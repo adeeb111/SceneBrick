@@ -58,11 +58,13 @@ export async function studio(): Promise<void> {
   root.className = 'studio';
   root.innerHTML = `<nav class="side"><span class="logo">${icons.logo}</span>
     ${NAV.map(([p, ic, label]) => `<button data-p="${p}" title="${label}">${ic}<span>${label}</span></button>`).join('')}
-    <span class="grow"></span><button data-p="settings" title="Settings">${icons.settings}<span>Settings</span></button></nav><main class="main"></main>`;
+    <span class="grow"></span><button data-p="settings" title="Settings">${icons.settings}<span>Settings</span></button>
+    <button data-q="quit" title="Quit SceneBrick (stops the tray too)">${icons.close}<span>Quit</span></button></nav><main class="main"></main>`;
   main = root.querySelector('main')!;
   root.querySelector('nav')!.addEventListener('click', e => {
     const b = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-p]');
     if (b) go(b.dataset.p as Page);
+    if ((e.target as HTMLElement).closest('[data-q="quit"]')) void quit();
   });
   await listen<string>('route', e => routeFrom(e.payload));
   await listen<string>('toast', e => toast(e.payload));
@@ -90,6 +92,7 @@ function home(): void {
       ${tile('window', icons.window, 'Window', 'Click a window')}
       ${tile('screen', icons.screen, 'Screen', 'The whole monitor')}
       ${tile('delay', icons.timer, 'In 3 seconds', 'Open a menu first')}
+      ${tile('repeat', icons.repeat, 'Last region', 'Same spot again')}
       ${tile('steps', icons.steps, settings.steps ? 'Steps mode is on' : 'Create a guide', settings.steps ? 'Every capture is a step' : 'Number every capture')}
       ${tile('collect', icons.collect, 'Collection', 'Your screenshots')}
       ${tile('draw', icons.draw, 'New drawing', 'Diagrams and notes')}
@@ -100,9 +103,16 @@ function home(): void {
     if (!a) return;
     if (a === 'region' || a === 'window' || a === 'screen') return void api.captureStart(a);
     if (a === 'delay') return void api.captureStart('region', 3);
+    if (a === 'repeat') { void api.repeatLast(); return toast('Taken into the tray'); }
     if (a === 'steps') { await api.setSteps(!settings.steps); settings.steps = !settings.steps; if (settings.steps) toast('Steps mode on: every capture is numbered'); return void render(); }
     go(a as Page);
   });
+}
+
+async function quit(): Promise<void> {
+  const r = await dialog('Quit SceneBrick?', '<p style="margin:0">The tray icon closes too, so Print Screen stops taking screenshots until you open SceneBrick again.</p>',
+    [['', 'Cancel'], ['ok', 'Quit', 'primary']]);
+  if (r?.value === 'ok') await api.quit();
 }
 
 const JOBS: [string, string][] = [['network', 'Network'], ['it', 'IT and office'], ['developer', 'Developer'], ['teacher', 'Teacher'], ['creator', 'Designer or creator'], ['everyday', 'Everyday']];
