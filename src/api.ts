@@ -35,6 +35,9 @@ export const api = {
   reorder: (collection: string, files: string[]) => invoke<void>('lib_reorder', { collection, files }),
   replace: (collection: string, file: string, png: Uint8Array) =>
     invoke<Item>('lib_replace', png, { headers: { 'x-collection': collection, 'x-file': file } }),
+  saveNamed: (collection: string, label: string, png: Uint8Array) => invoke<Item>('lib_save_named', png, { headers: { 'x-collection': collection, 'x-label': encodeURIComponent(label) } }),
+  sceneWrite: (collection: string, label: string, json: string) => invoke<void>('lib_scene_write', { collection, label, json }),
+  sceneRead: (collection: string, label: string) => invoke<string | null>('lib_scene_read', { collection, label }),
   remove: (collection: string, files: string[]) => invoke<void>('lib_delete', { collection, files }),
   recycle: () => invoke<Recycled[]>('lib_recycle'),
   recycleRead: async (id: string) => bytes(await invoke('lib_recycle_read', { id })),
