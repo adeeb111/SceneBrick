@@ -7,6 +7,7 @@ import { collect } from './collect';
 import { recycleBin } from './recycle';
 import { settingsPage } from './settings';
 import { soon } from './soon';
+import { editor } from '../edit/editor';
 
 export type Page = 'home' | 'collect' | 'edit' | 'draw' | 'story' | 'automate' | 'settings' | 'recycle';
 const NAV: [Page, string, string][] = [
@@ -44,6 +45,7 @@ export async function render(): Promise<void> {
     if (current === 'collect') return await collect(main, routeArg);
     if (current === 'recycle') return await recycleBin(main);
     if (current === 'settings') return await settingsPage(main);
+    if (current === 'edit') return routeArg ? await editor(main, routeArg) : editStart();
     return soon(main, current);
   } catch (e) {
     toast(errText(e), true);
@@ -68,12 +70,14 @@ export async function studio(): Promise<void> {
   });
   await listen<string>('route', e => routeFrom(e.payload));
   await listen<string>('toast', e => toast(e.payload));
+  await listen<string[]>('open-files', e => { if (e.payload[0]) go('edit', `file:${e.payload[0]}`); });
   await listen('library-changed', () => { if (current === 'collect' || current === 'home') void render(); });
   await listen<boolean>('steps-changed', e => { settings.steps = e.payload; if (current === 'collect' || current === 'home') void render(); });
   addEventListener('keydown', e => {
     if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'n') void api.captureStart('region');
   });
-  routeFrom(location.hash.slice(1));
+  const files = await api.startFiles().catch(() => [] as string[]);
+  if (files[0]) go('edit', `file:${files[0]}`); else routeFrom(location.hash.slice(1));
   if (!settings.job) void firstRun();
 }
 
@@ -81,6 +85,23 @@ function routeFrom(r: string): void {
   const [p, ...rest] = r.split('/');
   const page = (['home', 'collect', 'edit', 'draw', 'story', 'automate', 'settings', 'recycle'].includes(p) ? p : 'home') as Page;
   go(page, rest.map(decodeURIComponent).join('/'));
+}
+
+function editStart(): void {
+  main.innerHTML = `<div class="page"><h1>Edit</h1><p class="sub">Open a picture, start blank, or pick one in Collect.</p><div class="tiles">
+    <button class="tile" data-a="open">${icons.open}<b>Open a picture</b><span>PNG, JPG, BMP, GIF, WebP</span></button>
+    <button class="tile" data-a="blank">${icons.plus}<b>Blank canvas</b><span>1280 × 800</span></button>
+    <button class="tile" data-a="collect">${icons.collect}<b>From Collect</b><span>Your screenshots</span></button></div></div>`;
+  main.querySelector('.tiles')!.addEventListener('click', async e => {
+    const a = (e.target as HTMLElement).closest<HTMLElement>('[data-a]')?.dataset.a;
+    if (a === 'blank') return void editor(main, '');
+    if (a === 'collect') return go('collect');
+    if (a === 'open') {
+      const { open } = await import('@tauri-apps/plugin-dialog');
+      const f = await open({ title: 'Open a picture', filters: [{ name: 'Pictures', extensions: ['png', 'jpg', 'jpeg', 'bmp', 'gif', 'webp', 'ico'] }] });
+      if (typeof f === 'string') go('edit', `file:${f}`);
+    }
+  });
 }
 
 function home(): void {

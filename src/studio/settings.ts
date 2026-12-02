@@ -3,6 +3,7 @@ import { api, toast, errText } from '../api';
 import { icons } from '../ui/icons';
 import { esc } from '../ui/dom';
 import { settings, saveSettings, go } from './studio';
+import { OCR_LANGS } from '../core/ocr-langs';
 
 const KEYS = ['PrintScreen', 'Ctrl+Shift+X', 'Ctrl+Shift+S', 'Alt+PrintScreen', 'Ctrl+PrintScreen'];
 const JOBS: [string, string][] = [['network', 'Network'], ['it', 'IT and office'], ['developer', 'Developer'], ['teacher', 'Teacher'], ['creator', 'Designer or creator'], ['everyday', 'Everyday']];
@@ -19,6 +20,7 @@ export async function settingsPage(main: HTMLElement): Promise<void> {
     ${q('Clean up old captures?', sel('autoclean_days', [['0', 'Never'], ['7', 'After 7 days'], ['30', 'After 30 days'], ['90', 'After 90 days']], String(settings.autoclean_days)) + '<span>Evidence collections are never cleaned up. Clean-up goes to the Recycle bin first.</span>')}
     ${q('New collections start as', sel('default_mode', [['creative', 'Creative'], ['evidence', 'Evidence']], settings.default_mode))}
     ${q('What do you do?', sel('job', JOBS, settings.job || 'everyday') + '<span>Draw shows these icons first.</span>')}
+    ${q('Text in pictures is in', sel('ocr_lang', OCR_LANGS, settings.ocr_lang || 'eng') + '<span>For Copy text and Find private info.</span>')}
     ${q('Look', sel('theme', [['system', 'Like Windows'], ['light', 'Light'], ['dark', 'Dark']], settings.theme))}
     </div></div>`;
   main.querySelectorAll<HTMLSelectElement>('select').forEach(s => s.addEventListener('change', async () => {

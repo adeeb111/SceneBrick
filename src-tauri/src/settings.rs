@@ -25,6 +25,8 @@ pub struct Settings {
     /// The person has been told the folder is synced to the cloud and chose to keep it there.
     pub cloud_ok: bool,
     pub theme: String,
+    /// The language OCR reads ("eng", or two joined: "ben+eng").
+    pub ocr_lang: String,
 }
 
 impl Default for Settings {
@@ -40,6 +42,7 @@ impl Default for Settings {
             scatter: false,
             cloud_ok: false,
             theme: "system".into(),
+            ocr_lang: "eng".into(),
         }
     }
 }

@@ -158,6 +158,7 @@ export async function overlay(m: number): Promise<void> {
       ['pen', icons.pen, 'Pen (P)'], ['ruler', icons.ruler, 'Measure (M)'],
     ];
     const acts: [string, string, string][] = [
+      ['ocr', icons.ocr, 'Copy the text in it'], ['private', icons.lock, 'Find private info to black out'],
       ['undo', icons.undo, 'Undo (Ctrl+Z)'], ['copy', icons.copy, 'Copy (Ctrl+C)'], ['saveas', icons.save, 'Save as… (Ctrl+S)'],
       ['tray', icons.tray, 'Add to tray (Enter)'], ['pin', icons.pin, 'Pin on screen'], ['edit', icons.edit, 'Open in Studio'],
       ['cancel', icons.close, 'Cancel (Esc)'],
@@ -195,6 +196,7 @@ export async function overlay(m: number): Promise<void> {
   async function act(a: string): Promise<void> {
     if (a === 'undo') { marks.pop(); draw(); return; }
     if (a === 'cancel') { await api.captureCancel(); return; }
+    if (a === 'ocr' || a === 'private') { if (sel) await readText(a); return; }
     if (!sel || finishing) return;
     finishing = true;
     try {
@@ -209,6 +211,30 @@ export async function overlay(m: number): Promise<void> {
       finishing = false;
       toast(errText(e), true);
     }
+  }
+
+  /** Reads the selection's text: copies it, or suggests black-outs for anything private (undo removes them). */
+  async function readText(a: string): Promise<void> {
+    if (!sel) return;
+    toast('Reading…');
+    try {
+      const c = new OffscreenCanvas(Math.round(sel.w), Math.round(sel.h));
+      c.getContext('2d')!.drawImage(pic, sel.x, sel.y, sel.w, sel.h, 0, 0, sel.w, sel.h);
+      const { readWords, wordsToText } = await import('../core/ocr');
+      const words = await readWords(c, info.ocr_lang || 'eng');
+      if (a === 'ocr') {
+        const text = wordsToText(words);
+        if (!text.trim()) return toast('No text found here.');
+        await navigator.clipboard.writeText(text);
+        return toast(`${text.split(/\s+/).length} words copied`);
+      }
+      const { findPrivate } = await import('../core/private');
+      const found = findPrivate(words);
+      if (!found.length) return toast('Nothing private found. Check by eye too.');
+      for (const f of found) marks.push({ t: 'redact', color: '#1d1f29', x: sel.x + f.x, y: sel.y + f.y, x2: sel.x + f.x + f.w, y2: sel.y + f.y + f.h });
+      draw();
+      toast(`${found.length} blacked out. Ctrl+Z takes one back.`);
+    } catch (e) { toast(errText(e), true); }
   }
 
   function textAt(p: { x: number; y: number }): void {

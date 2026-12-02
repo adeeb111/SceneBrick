@@ -33,6 +33,7 @@ pub struct FrameInfo {
     pub cursor: Option<(i32, i32)>,
     pub mode: String,
     pub steps: bool,
+    pub ocr_lang: String,
     /// The last region taken on this monitor (for "repeat last region").
     pub last: Option<(i32, i32, u32, u32)>,
 }
@@ -63,7 +64,9 @@ pub fn start(app: &AppHandle, mode: &str) {
         }
         s.busy = true;
     }
-    let steps = crate::settings::load(app).steps;
+    let set = crate::settings::load(app);
+    let steps = set.steps;
+    let ocr_lang = if set.ocr_lang.is_empty() { "eng".to_string() } else { set.ocr_lang.clone() };
     let cursor = app.cursor_position().ok().map(|p| (p.x as i32, p.y as i32));
     let monitors = match xcap::Monitor::all() {
         Ok(m) => m,
@@ -106,6 +109,7 @@ pub fn start(app: &AppHandle, mode: &str) {
             cursor: cursor.filter(|c| on(c.0, c.1)).map(|c| local(c.0, c.1)),
             mode: mode.to_string(),
             steps,
+            ocr_lang: ocr_lang.clone(),
             last: last.filter(|l| l.0 == index).map(|l| (l.1, l.2, l.3, l.4)),
         };
         frames.push((info, img.into_raw(), (x, y, w, h)));
