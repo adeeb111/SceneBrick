@@ -3,7 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 
 export interface Settings {
   root: string; active: string; steps: boolean; autoclean_days: number; hotkey: string; job: string;
-  default_mode: 'creative' | 'evidence'; scatter: boolean; cloud_ok: boolean; theme: 'system' | 'light' | 'dark';
+  default_mode: 'creative' | 'evidence'; scatter: boolean; cloud_ok: boolean; theme: 'system' | 'light' | 'dark'; ocr_lang: string;
 }
 export interface Item {
   file: string; label: string; num: number; renamed: boolean; created: number; sha256: string; w: number; h: number;
@@ -16,7 +16,7 @@ export interface Recycled { id: string; collection: string; item: Item; deleted:
 export interface WinRect { x: number; y: number; w: number; h: number; title: string; app: string }
 export interface FrameInfo {
   index: number; x: number; y: number; w: number; h: number; scale: number; primary: boolean; windows: WinRect[];
-  cursor: [number, number] | null; mode: 'region' | 'window' | 'screen'; steps: boolean; last: [number, number, number, number] | null;
+  cursor: [number, number] | null; mode: 'region' | 'window' | 'screen'; steps: boolean; ocr_lang: string; last: [number, number, number, number] | null;
 }
 
 const bytes = (v: unknown) => new Uint8Array(v as ArrayBuffer);

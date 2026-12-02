@@ -2,7 +2,6 @@
 import { icons } from '../ui/icons';
 
 const WHAT: Record<string, [string, string, string]> = {
-  edit: [icons.edit, 'Edit', 'Paint-style tools first, then layers, Bézier pen, masks, cutouts, clone and heal.'],
   draw: [icons.draw, 'Draw', 'TopoDraw with your job\'s icons, connectors, looks and SVG.'],
   story: [icons.story, 'Story', 'Scenes, timeline, motion paths, GIF and MP4.'],
   automate: [icons.automate, 'Automate', 'Recipes: capture, redact, resize, number, export.'],

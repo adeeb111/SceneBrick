@@ -59,7 +59,7 @@ function cloudWarning(info: LibInfo): string {
 const card = (meta: Meta) => (it: Item) => `<div class="card ${selected.has(it.file) ? 'sel' : ''}" draggable="true" data-f="${esc(it.file)}">
   <div class="ph"></div>
   <div class="strip">${meta.evidence ? `<span class="lock" title="Evidence">${icons.lock}</span>` : ''}<span class="lbl" title="${esc(it.label)}">${esc(it.label)}</span><span class="dt">${esc(when(it.created))}</span></div>
-  <div class="acts"><button data-c="copy" title="Copy">${icons.copy}</button><button data-c="pin" title="Pin on screen">${icons.pin}</button>
+  <div class="acts"><button data-c="copy" title="Copy">${icons.copy}</button><button data-c="ocr" title="Copy the text in it">${icons.ocr}</button><button data-c="pin" title="Pin on screen">${icons.pin}</button>
   <button data-c="edit" title="Edit">${icons.edit}</button><button data-c="rename" title="Rename">${icons.text}</button><button data-c="delete" title="Delete">${icons.trash}</button></div></div>`;
 
 function loadThumbs(main: HTMLElement, name: string, items: Item[]): void {
@@ -127,6 +127,14 @@ function wire(main: HTMLElement, name: string, meta: Meta, info: LibInfo): void 
     const c = t.closest<HTMLElement>('[data-c]')?.dataset.c;
     try {
       if (c === 'copy') { await api.copy(await api.read(name, f)); return toast(`${it.label} copied`); }
+      if (c === 'ocr') {
+        toast('Reading…');
+        const { readWords, wordsToText } = await import('../core/ocr');
+        const text = wordsToText(await readWords(new Blob([await api.read(name, f) as BlobPart]), settings.ocr_lang || 'eng'));
+        if (!text.trim()) return toast('No text found.');
+        await navigator.clipboard.writeText(text);
+        return toast(`Text of ${it.label} copied`);
+      }
       if (c === 'pin') return void api.pinBytes(await api.read(name, f));
       if (c === 'edit') return go('edit', `${name}/${f}`);
       if (c === 'rename') {
