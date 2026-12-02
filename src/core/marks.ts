@@ -1,0 +1,125 @@
+// Quick marks on a screenshot: arrows, boxes, numbered steps, text, highlighter, redaction and pen. Coordinates are
+// picture pixels. The same drawing code runs in the capture overlay (scaled to the screen) and when the picture is
+// flattened for saving, so what you see is what is saved. Redaction is pixelated and then covered, and it is drawn into
+// the picture's pixels: nothing under it survives in the saved file.
+export type Ctx = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
+export type Tool = 'arrow' | 'box' | 'ellipse' | 'num' | 'text' | 'marker' | 'redact' | 'pen';
+export interface Mark {
+  t: Tool; color: string; x: number; y: number; x2: number; y2: number;
+  n?: number; text?: string; pts?: [number, number][];
+}
+
+export const COLORS = ['#e5484d', '#f2a33a', '#30a46c', '#3e63dd', '#1d1f29', '#ffffff'];
+
+/** Line width for a picture of this size, so marks look the same on a small crop and a 4K screen. */
+export function weight(w: number, h: number): number {
+  return Math.max(2, Math.round(Math.sqrt(w * h) / 260));
+}
+
+export function drawMarks(g: Ctx, marks: Mark[], lw: number, src?: CanvasImageSource): void {
+  for (const m of marks) drawMark(g, m, lw, src);
+}
+
+export function drawMark(g: Ctx, m: Mark, lw: number, src?: CanvasImageSource): void {
+  const x = Math.min(m.x, m.x2), y = Math.min(m.y, m.y2), w = Math.abs(m.x2 - m.x), h = Math.abs(m.y2 - m.y);
+  g.save();
+  g.strokeStyle = g.fillStyle = m.color;
+  g.lineWidth = lw;
+  g.lineCap = g.lineJoin = 'round';
+  switch (m.t) {
+    case 'box':
+      g.strokeRect(x, y, w, h);
+      break;
+    case 'ellipse':
+      g.beginPath(); g.ellipse(x + w / 2, y + h / 2, Math.max(1, w / 2), Math.max(1, h / 2), 0, 0, Math.PI * 2); g.stroke();
+      break;
+    case 'arrow': {
+      const a = Math.atan2(m.y2 - m.y, m.x2 - m.x), head = lw * 4.5;
+      const bx = m.x2 - Math.cos(a) * head * 0.8, by = m.y2 - Math.sin(a) * head * 0.8;
+      g.beginPath(); g.moveTo(m.x, m.y); g.lineTo(bx, by); g.stroke();
+      g.beginPath(); g.moveTo(m.x2, m.y2);
+      g.lineTo(m.x2 - head * Math.cos(a - 0.45), m.y2 - head * Math.sin(a - 0.45));
+      g.lineTo(m.x2 - head * Math.cos(a + 0.45), m.y2 - head * Math.sin(a + 0.45));
+      g.closePath(); g.fill();
+      break;
+    }
+    case 'num': {
+      const r = lw * 5.5;
+      g.beginPath(); g.arc(m.x, m.y, r, 0, Math.PI * 2); g.fill();
+      g.fillStyle = m.color === '#ffffff' ? '#1d1f29' : '#ffffff';
+      g.font = `700 ${Math.round(r * 1.15)}px "Segoe UI", sans-serif`;
+      g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillText(String(m.n ?? 1), m.x, m.y + r * 0.04);
+      break;
+    }
+    case 'text': {
+      const size = lw * 8;
+      g.font = `600 ${size}px "Segoe UI", sans-serif`;
+      g.textBaseline = 'top';
+      g.lineWidth = Math.max(2, size / 6);
+      g.strokeStyle = m.color === '#ffffff' || m.color === '#f2a33a' ? 'rgba(0,0,0,.65)' : 'rgba(255,255,255,.9)';
+      (m.text ?? '').split('\n').forEach((line, i) => {
+        g.strokeText(line, m.x, m.y + i * size * 1.25);
+        g.fillText(line, m.x, m.y + i * size * 1.25);
+      });
+      break;
+    }
+    case 'marker':
+      g.globalAlpha = 0.35;
+      g.globalCompositeOperation = 'multiply';
+      g.fillRect(x, y, w, h);
+      break;
+    case 'redact': {
+      if (src && w > 1 && h > 1) {
+        const k = Math.max(6, Math.round(lw * 4));
+        const sw = Math.max(1, Math.round(w / k)), sh = Math.max(1, Math.round(h / k));
+        const tmp = new OffscreenCanvas(sw, sh);
+        const tg = tmp.getContext('2d')!;
+        tg.drawImage(src, x, y, w, h, 0, 0, sw, sh);
+        g.imageSmoothingEnabled = false;
+        g.drawImage(tmp, 0, 0, sw, sh, x, y, w, h);
+      }
+      g.globalAlpha = 0.92;
+      g.fillStyle = '#1d1f29';
+      g.fillRect(x, y, w, h);
+      break;
+    }
+    case 'pen': {
+      const pts = m.pts ?? [];
+      if (pts.length < 2) break;
+      g.beginPath(); g.moveTo(pts[0][0], pts[0][1]);
+      for (let i = 1; i < pts.length - 1; i++) {
+        const mx = (pts[i][0] + pts[i + 1][0]) / 2, my = (pts[i][1] + pts[i + 1][1]) / 2;
+        g.quadraticCurveTo(pts[i][0], pts[i][1], mx, my);
+      }
+      g.lineTo(pts[pts.length - 1][0], pts[pts.length - 1][1]);
+      g.stroke();
+      break;
+    }
+  }
+  g.restore();
+}
+
+/** The ring Steps mode draws where the mouse was. */
+export function drawCursorRing(g: Ctx, x: number, y: number, lw: number): void {
+  g.save();
+  g.strokeStyle = '#e5484d';
+  g.lineWidth = lw * 1.2;
+  g.globalAlpha = 0.9;
+  g.beginPath(); g.arc(x, y, lw * 9, 0, Math.PI * 2); g.stroke();
+  g.globalAlpha = 0.25; g.fillStyle = '#e5484d';
+  g.beginPath(); g.arc(x, y, lw * 9, 0, Math.PI * 2); g.fill();
+  g.restore();
+}
+
+/** The picture with its marks burned in, as PNG bytes. `src` is the whole picture; `crop` is the part kept. */
+export async function flatten(src: CanvasImageSource, crop: { x: number; y: number; w: number; h: number }, marks: Mark[]): Promise<Uint8Array> {
+  const c = new OffscreenCanvas(Math.max(1, Math.round(crop.w)), Math.max(1, Math.round(crop.h)));
+  const g = c.getContext('2d')!;
+  g.drawImage(src, crop.x, crop.y, crop.w, crop.h, 0, 0, crop.w, crop.h);
+  const shifted = marks.map(m => ({ ...m, x: m.x - crop.x, y: m.y - crop.y, x2: m.x2 - crop.x, y2: m.y2 - crop.y, pts: m.pts?.map(([a, b]) => [a - crop.x, b - crop.y] as [number, number]) }));
+  /* redaction reads from what is already on this canvas, so it covers pixels and nothing else */
+  drawMarks(g, shifted, weight(crop.w, crop.h), c);
+  const blob = await c.convertToBlob({ type: 'image/png' });
+  return new Uint8Array(await blob.arrayBuffer());
+}

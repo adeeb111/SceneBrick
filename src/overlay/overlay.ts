@@ -1,0 +1,315 @@
+// The capture overlay: the frozen screen of one monitor. Drag a region (or click a window), mark it up, then Copy,
+// Save, Add to tray, Pin or Edit. Keyboard: Enter adds to the tray, Ctrl+C copies, Ctrl+S saves as, Esc cancels,
+// Ctrl+Z undoes a mark, L takes the last region again, C copies the colour under the mouse.
+import { api, toast, errText, type FrameInfo } from '../api';
+import { icons } from '../ui/icons';
+import { COLORS, drawMarks, flatten, weight, type Mark, type Tool } from '../core/marks';
+
+type Rect = { x: number; y: number; w: number; h: number };
+type Handle = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw' | 'move';
+
+export async function overlay(m: number): Promise<void> {
+  document.body.className = 'overlay';
+  const info: FrameInfo = await api.captureInfo(m);
+  const raw = await api.captureFrame(m);
+  const dv = new DataView(raw.buffer, raw.byteOffset, 8);
+  const pw = dv.getUint32(0, true), ph = dv.getUint32(4, true);
+  const pic = new OffscreenCanvas(pw, ph);
+  const pg = pic.getContext('2d', { willReadFrequently: true })!;
+  pg.putImageData(new ImageData(new Uint8ClampedArray(raw.buffer, raw.byteOffset + 8, pw * ph * 4), pw, ph), 0, 0);
+
+  const cv = document.createElement('canvas');
+  cv.className = 'ov-canvas';
+  document.body.append(cv);
+  const g = cv.getContext('2d')!;
+  const dpr = devicePixelRatio || 1;
+  let k = 1;
+  const fit = () => {
+    cv.width = Math.round(innerWidth * dpr); cv.height = Math.round(innerHeight * dpr);
+    k = innerWidth / pw;
+  };
+  fit();
+
+  let stage: 'pick' | 'edit' = 'pick';
+  let sel: Rect | null = null;
+  let hoverWin: Rect | null = null;
+  let mouse = { x: 0, y: 0 };
+  let drag: { from: { x: number; y: number }; h?: Handle; start?: Rect; mark?: Mark; moved: boolean } | null = null;
+  const marks: Mark[] = [];
+  let tool: Tool | 'ruler' | null = null;
+  let color = COLORS[0];
+  let ruler: { x: number; y: number; x2: number; y2: number } | null = null;
+
+  const toPic = (e: MouseEvent) => ({ x: Math.max(0, Math.min(pw, e.clientX / k)), y: Math.max(0, Math.min(ph, e.clientY / k)) });
+  const norm = (a: { x: number; y: number }, b: { x: number; y: number }): Rect =>
+    ({ x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y) });
+  const clip = (r: Rect): Rect => {
+    const x = Math.max(0, r.x), y = Math.max(0, r.y);
+    return { x, y, w: Math.max(1, Math.min(pw, r.x + r.w) - x), h: Math.max(1, Math.min(ph, r.y + r.h) - y) };
+  };
+  const winAt = (p: { x: number; y: number }): Rect | null => {
+    const w = info.windows.find(r => p.x >= r.x && p.y >= r.y && p.x < r.x + r.w && p.y < r.y + r.h);
+    return w ? clip(w) : null;
+  };
+
+  const sizeEl = document.createElement('div'); sizeEl.className = 'ov-size'; sizeEl.hidden = true;
+  const loupe = document.createElement('div'); loupe.className = 'ov-loupe';
+  const lc = document.createElement('canvas'); lc.width = 11; lc.height = 11;
+  const ltext = document.createElement('div');
+  loupe.append(lc, ltext);
+  const hint = document.createElement('div'); hint.className = 'ov-hint';
+  const tools = document.createElement('div'); tools.className = 'ov-tools'; tools.hidden = true;
+  document.body.append(sizeEl, loupe, hint, tools);
+  hint.textContent = info.mode === 'window' ? 'Click a window. Esc cancels.'
+    : `Drag a region or click a window.${info.last ? ' L takes the last region.' : ''} Esc cancels.`;
+  if (info.steps) hint.textContent += ' Steps mode is on.';
+
+  const hex = (x: number, y: number) => {
+    const d = pg.getImageData(Math.min(pw - 1, Math.floor(x)), Math.min(ph - 1, Math.floor(y)), 1, 1).data;
+    return '#' + [d[0], d[1], d[2]].map(v => v.toString(16).padStart(2, '0')).join('');
+  };
+
+  function draw(): void {
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.imageSmoothingQuality = 'high';
+    g.drawImage(pic, 0, 0, pw * k, ph * k);
+    const r = sel ?? (drag && !drag.h && drag.moved ? norm(drag.from, mouse) : hoverWin);
+    g.fillStyle = 'rgba(8,10,20,0.45)';
+    if (r) {
+      const s = { x: r.x * k, y: r.y * k, w: r.w * k, h: r.h * k };
+      g.beginPath(); g.rect(0, 0, innerWidth, innerHeight); g.rect(s.x, s.y + s.h, s.w, -s.h); g.fill('evenodd');
+      g.save();
+      g.beginPath(); g.rect(s.x, s.y, s.w, s.h); g.clip();
+      g.scale(k, k);
+      const all = drag?.mark ? [...marks, drag.mark] : marks;
+      drawMarks(g, all, weight(r.w, r.h), pic);
+      g.restore();
+      g.strokeStyle = '#868cec'; g.lineWidth = 1.5; g.setLineDash(sel ? [] : [5, 4]);
+      g.strokeRect(s.x + 0.5, s.y + 0.5, s.w - 1, s.h - 1); g.setLineDash([]);
+      if (sel && stage === 'edit') {
+        g.fillStyle = '#868cec';
+        for (const [hx, hy] of handlePts(s)) g.fillRect(hx - 4, hy - 4, 8, 8);
+      }
+      sizeEl.hidden = false;
+      sizeEl.textContent = `${Math.round(r.w)} × ${Math.round(r.h)}`;
+      sizeEl.style.left = `${Math.max(4, s.x)}px`;
+      sizeEl.style.top = `${s.y > 26 ? s.y - 24 : s.y + 6}px`;
+    } else {
+      g.fillRect(0, 0, innerWidth, innerHeight);
+      sizeEl.hidden = true;
+    }
+    if (ruler) {
+      g.strokeStyle = '#f2a33a'; g.lineWidth = 2; g.setLineDash([6, 4]);
+      g.beginPath(); g.moveTo(ruler.x * k, ruler.y * k); g.lineTo(ruler.x2 * k, ruler.y2 * k); g.stroke(); g.setLineDash([]);
+      const d = Math.hypot(ruler.x2 - ruler.x, ruler.y2 - ruler.y);
+      sizeEl.hidden = false;
+      sizeEl.textContent = `${Math.round(d)} px  (${Math.round(Math.abs(ruler.x2 - ruler.x))} × ${Math.round(Math.abs(ruler.y2 - ruler.y))})`;
+      sizeEl.style.left = `${ruler.x2 * k + 12}px`; sizeEl.style.top = `${ruler.y2 * k + 12}px`;
+    }
+    drawLoupe();
+  }
+
+  function drawLoupe(): void {
+    const show = stage === 'pick' || tool === 'ruler';
+    loupe.hidden = !show;
+    if (!show) return;
+    const lg = lc.getContext('2d')!;
+    lg.imageSmoothingEnabled = false;
+    lg.fillStyle = '#000'; lg.fillRect(0, 0, 11, 11);
+    lg.drawImage(pic, Math.floor(mouse.x) - 5, Math.floor(mouse.y) - 5, 11, 11, 0, 0, 11, 11);
+    ltext.innerHTML = `<span>${Math.floor(mouse.x)}, ${Math.floor(mouse.y)}</span><span>${hex(mouse.x, mouse.y)}</span>`;
+    const sx = mouse.x * k, sy = mouse.y * k;
+    loupe.style.left = `${sx + 160 > innerWidth ? sx - 150 : sx + 20}px`;
+    loupe.style.top = `${sy + 180 > innerHeight ? sy - 175 : sy + 20}px`;
+  }
+  /* a crosshair over the middle pixel */
+  const cross = document.createElement('i');
+  cross.style.cssText = 'position:absolute;left:60px;top:60px;width:12px;height:12px;border:1px solid #fff;box-shadow:0 0 0 1px #000;pointer-events:none';
+  loupe.style.position = 'fixed';
+  loupe.append(cross);
+
+  function handlePts(s: Rect): [number, number][] {
+    const { x, y, w, h } = s;
+    return [[x, y], [x + w / 2, y], [x + w, y], [x + w, y + h / 2], [x + w, y + h], [x + w / 2, y + h], [x, y + h], [x, y + h / 2]];
+  }
+  function handleAt(px: number, py: number): Handle | null {
+    if (!sel) return null;
+    const s = { x: sel.x * k, y: sel.y * k, w: sel.w * k, h: sel.h * k };
+    const names: Handle[] = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
+    const hp = handlePts(s);
+    for (let i = 0; i < 8; i++) if (Math.abs(px - hp[i][0]) < 9 && Math.abs(py - hp[i][1]) < 9) return names[i];
+    if (px > s.x && py > s.y && px < s.x + s.w && py < s.y + s.h) return 'move';
+    return null;
+  }
+
+  function choose(r: Rect): void {
+    sel = clip(r);
+    stage = 'edit';
+    hint.hidden = true;
+    showTools();
+    draw();
+  }
+
+  function showTools(): void {
+    if (!sel) return;
+    const t: [Tool | 'ruler', string, string][] = [
+      ['arrow', icons.arrow, 'Arrow (A)'], ['box', icons.box, 'Box (B)'], ['ellipse', icons.ellipse, 'Circle (O)'], ['num', icons.num, 'Numbered step (N)'],
+      ['text', icons.text, 'Text (T)'], ['marker', icons.marker, 'Highlight (H)'], ['redact', icons.redact, 'Black out, for good (X)'],
+      ['pen', icons.pen, 'Pen (P)'], ['ruler', icons.ruler, 'Measure (M)'],
+    ];
+    const acts: [string, string, string][] = [
+      ['undo', icons.undo, 'Undo (Ctrl+Z)'], ['copy', icons.copy, 'Copy (Ctrl+C)'], ['saveas', icons.save, 'Save as… (Ctrl+S)'],
+      ['tray', icons.tray, 'Add to tray (Enter)'], ['pin', icons.pin, 'Pin on screen'], ['edit', icons.edit, 'Open in Studio'],
+      ['cancel', icons.close, 'Cancel (Esc)'],
+    ];
+    tools.innerHTML = t.map(([id, ic, tip]) => `<button data-tool="${id}" title="${tip}" class="${tool === id ? 'on' : ''}">${ic}</button>`).join('')
+      + '<span class="sep"></span>'
+      + COLORS.slice(0, 5).map(c => `<button data-color="${c}" title="Colour" class="${c === color ? 'on' : ''}"><span class="sw" style="background:${c}"></span></button>`).join('')
+      + '<span class="sep"></span>'
+      + acts.map(([id, ic, tip]) => `<button data-act="${id}" title="${tip}">${ic}</button>`).join('');
+    tools.hidden = false;
+    place();
+  }
+
+  function place(): void {
+    if (!sel) return;
+    const s = { x: sel.x * k, y: sel.y * k, w: sel.w * k, h: sel.h * k };
+    const tw = tools.offsetWidth || 560, th = tools.offsetHeight || 40;
+    let left = Math.min(innerWidth - tw - 8, Math.max(8, s.x + s.w - tw));
+    let top = s.y + s.h + 8;
+    if (top + th > innerHeight - 8) top = s.y - th - 8;
+    if (top < 8) { top = Math.min(innerHeight - th - 8, s.y + s.h - th - 8); left = Math.min(innerWidth - tw - 8, s.x + s.w - tw - 8); }
+    tools.style.left = `${left}px`; tools.style.top = `${top}px`;
+  }
+
+  tools.addEventListener('mousedown', e => e.stopPropagation());
+  tools.addEventListener('click', e => {
+    const b = (e.target as HTMLElement).closest('button');
+    if (!b) return;
+    if (b.dataset.tool) { const t = b.dataset.tool as Tool | 'ruler'; tool = tool === t ? null : t; ruler = null; showTools(); draw(); }
+    if (b.dataset.color) { color = b.dataset.color; showTools(); }
+    if (b.dataset.act) void act(b.dataset.act);
+  });
+
+  let finishing = false;
+  async function act(a: string): Promise<void> {
+    if (a === 'undo') { marks.pop(); draw(); return; }
+    if (a === 'cancel') { await api.captureCancel(); return; }
+    if (!sel || finishing) return;
+    finishing = true;
+    try {
+      const png = await flatten(pic, sel, marks);
+      const cur = info.cursor && info.cursor[0] >= sel.x && info.cursor[1] >= sel.y && info.cursor[0] < sel.x + sel.w && info.cursor[1] < sel.y + sel.h
+        ? `${Math.round(info.cursor[0] - sel.x)},${Math.round(info.cursor[1] - sel.y)}` : '';
+      await api.captureFinish(png, {
+        'x-action': a, 'x-monitor': String(m),
+        'x-region': [sel.x, sel.y, sel.w, sel.h].map(Math.round).join(','), 'x-cursor': info.steps ? cur : '',
+      });
+    } catch (e) {
+      finishing = false;
+      toast(errText(e), true);
+    }
+  }
+
+  function textAt(p: { x: number; y: number }): void {
+    const inp = document.createElement('div');
+    inp.className = 'ov-text'; inp.contentEditable = 'true';
+    inp.style.left = `${p.x * k}px`; inp.style.top = `${p.y * k}px`; inp.style.color = color;
+    document.body.append(inp);
+    setTimeout(() => inp.focus(), 0);
+    const done = (keep: boolean) => {
+      const text = inp.innerText.trim();
+      inp.remove();
+      if (keep && text) { marks.push({ t: 'text', color, x: p.x, y: p.y, x2: p.x, y2: p.y, text }); draw(); }
+    };
+    inp.addEventListener('keydown', e => {
+      e.stopPropagation();
+      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); done(true); }
+      if (e.key === 'Escape') done(false);
+    });
+    inp.addEventListener('blur', () => done(true));
+    inp.addEventListener('mousedown', e => e.stopPropagation());
+  }
+
+  cv.addEventListener('mousedown', e => {
+    if (e.button !== 0) return;
+    const p = toPic(e);
+    if (stage === 'pick') { drag = { from: p, moved: false }; return; }
+    if (tool === 'ruler') { ruler = { x: p.x, y: p.y, x2: p.x, y2: p.y }; drag = { from: p, moved: false }; return; }
+    if (tool && sel) {
+      if (tool === 'num') { marks.push({ t: 'num', color, x: p.x, y: p.y, x2: p.x, y2: p.y, n: marks.filter(x => x.t === 'num').length + 1 }); draw(); return; }
+      if (tool === 'text') { textAt(p); return; }
+      drag = { from: p, moved: false, mark: { t: tool, color: tool === 'marker' && color === COLORS[0] ? '#ffe14d' : color, x: p.x, y: p.y, x2: p.x, y2: p.y, pts: tool === 'pen' ? [[p.x, p.y]] : undefined } };
+      return;
+    }
+    const h = handleAt(e.clientX, e.clientY);
+    if (h && sel) { drag = { from: p, h, start: { ...sel }, moved: false }; return; }
+    /* a click outside the selection starts a new one */
+    stage = 'pick'; sel = null; tools.hidden = true; marks.length = 0;
+    drag = { from: p, moved: false };
+  });
+
+  addEventListener('mousemove', e => {
+    mouse = toPic(e);
+    if (drag) {
+      if (Math.hypot(mouse.x - drag.from.x, mouse.y - drag.from.y) * k > 3) drag.moved = true;
+      if (ruler) { ruler.x2 = mouse.x; ruler.y2 = mouse.y; }
+      else if (drag.mark) {
+        drag.mark.x2 = mouse.x; drag.mark.y2 = mouse.y;
+        if (drag.mark.pts) drag.mark.pts.push([mouse.x, mouse.y]);
+      } else if (drag.h && drag.start && sel) {
+        const dx = mouse.x - drag.from.x, dy = mouse.y - drag.from.y, s = drag.start;
+        let { x, y, w, h } = s;
+        if (drag.h === 'move') { x = Math.max(0, Math.min(pw - w, s.x + dx)); y = Math.max(0, Math.min(ph - h, s.y + dy)); }
+        if (drag.h.includes('w')) { x = s.x + dx; w = s.w - dx; }
+        if (drag.h.includes('e')) w = s.w + dx;
+        if (drag.h.includes('n')) { y = s.y + dy; h = s.h - dy; }
+        if (drag.h.includes('s')) h = s.h + dy;
+        sel = clip(norm({ x, y }, { x: x + w, y: y + h }));
+        place();
+      }
+    } else if (stage === 'pick') {
+      hoverWin = winAt(mouse);
+    } else {
+      const h = tool ? null : handleAt(e.clientX, e.clientY);
+      cv.style.cursor = tool ? 'crosshair' : h === 'move' ? 'move' : h ? `${h}-resize` : 'crosshair';
+    }
+    draw();
+  });
+
+  addEventListener('mouseup', () => {
+    if (!drag) return;
+    const d = drag; drag = null;
+    if (stage === 'pick') {
+      if (d.moved && info.mode !== 'window') choose(norm(d.from, mouse));
+      else if (hoverWin) choose(hoverWin);
+      else if (info.mode !== 'window') choose({ x: 0, y: 0, w: pw, h: ph });
+      return;
+    }
+    if (d.mark && (d.moved || d.mark.t === 'pen')) marks.push(d.mark);
+    draw();
+  });
+
+  addEventListener('keydown', e => {
+    const key = e.key.toLowerCase();
+    if (e.key === 'Escape') { if (tool) { tool = null; ruler = null; showTools(); draw(); } else void api.captureCancel(); return; }
+    if (stage === 'pick') {
+      if (key === 'l' && info.last) { const [x, y, w, h] = info.last; choose({ x, y, w, h }); }
+      if (key === 'c' && !e.ctrlKey) { void navigator.clipboard.writeText(hex(mouse.x, mouse.y)).then(() => toast(`${hex(mouse.x, mouse.y)} copied`)); }
+      if (e.key === 'Enter') choose(hoverWin ?? { x: 0, y: 0, w: pw, h: ph });
+      return;
+    }
+    if (e.ctrlKey && key === 'z') { e.preventDefault(); void act('undo'); return; }
+    if (e.ctrlKey && key === 'c') { e.preventDefault(); void act('copy'); return; }
+    if (e.ctrlKey && key === 's') { e.preventDefault(); void act('saveas'); return; }
+    if (e.key === 'Enter') { e.preventDefault(); void act('tray'); return; }
+    const map: Record<string, Tool | 'ruler'> = { a: 'arrow', b: 'box', o: 'ellipse', n: 'num', t: 'text', h: 'marker', x: 'redact', p: 'pen', m: 'ruler' };
+    if (!e.ctrlKey && map[key]) { tool = tool === map[key] ? null : map[key]; ruler = null; showTools(); draw(); }
+  });
+  addEventListener('resize', () => { fit(); place(); draw(); });
+  addEventListener('contextmenu', e => { e.preventDefault(); void api.captureCancel(); });
+
+  draw();
+  if (info.mode === 'screen') choose({ x: 0, y: 0, w: pw, h: ph });
+  await api.captureReady(m);
+}

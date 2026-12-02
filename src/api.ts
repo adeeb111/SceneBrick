@@ -1,0 +1,75 @@
+// Every call to the Rust side goes through here, so the names live in one place.
+import { invoke } from '@tauri-apps/api/core';
+
+export interface Settings {
+  root: string; active: string; steps: boolean; autoclean_days: number; hotkey: string; job: string;
+  default_mode: 'creative' | 'evidence'; scatter: boolean; cloud_ok: boolean; theme: 'system' | 'light' | 'dark';
+}
+export interface Item {
+  file: string; label: string; num: number; renamed: boolean; created: number; sha256: string; w: number; h: number;
+  caption: string; cursor: [number, number] | null;
+}
+export interface Meta { next: number; evidence: boolean; created: number; items: Item[] }
+export interface CollectionInfo { name: string; count: number; bytes: number; evidence: boolean; created: number }
+export interface LibInfo { root: string; cloud: boolean; cloud_ok: boolean; active: string; collections: CollectionInfo[]; recycled: number; bytes: number }
+export interface Recycled { id: string; collection: string; item: Item; deleted: number }
+export interface WinRect { x: number; y: number; w: number; h: number; title: string; app: string }
+export interface FrameInfo {
+  index: number; x: number; y: number; w: number; h: number; scale: number; primary: boolean; windows: WinRect[];
+  cursor: [number, number] | null; mode: 'region' | 'window' | 'screen'; steps: boolean; last: [number, number, number, number] | null;
+}
+
+const bytes = (v: unknown) => new Uint8Array(v as ArrayBuffer);
+
+export const api = {
+  settings: () => invoke<Settings>('get_settings'),
+  setSettings: (settings: Settings) => invoke<void>('set_settings', { settings }),
+  info: () => invoke<LibInfo>('lib_info'),
+  items: (collection: string) => invoke<Meta>('lib_items', { collection }),
+  read: async (collection: string, file: string, thumb = false) => bytes(await invoke('lib_read', { collection, file, thumb })),
+  newCollection: (name: string, evidence: boolean) => invoke<string>('lib_new_collection', { name, evidence }),
+  setActive: (name: string) => invoke<void>('lib_set_active', { name }),
+  setEvidence: (collection: string, evidence: boolean) => invoke<void>('lib_set_evidence', { collection, evidence }),
+  rename: (collection: string, file: string, label: string) => invoke<Item>('lib_rename', { collection, file, label }),
+  caption: (collection: string, file: string, caption: string) => invoke<void>('lib_caption', { collection, file, caption }),
+  reorder: (collection: string, files: string[]) => invoke<void>('lib_reorder', { collection, files }),
+  replace: (collection: string, file: string, png: Uint8Array) =>
+    invoke<Item>('lib_replace', png, { headers: { 'x-collection': collection, 'x-file': file } }),
+  remove: (collection: string, files: string[]) => invoke<void>('lib_delete', { collection, files }),
+  recycle: () => invoke<Recycled[]>('lib_recycle'),
+  recycleRead: async (id: string) => bytes(await invoke('lib_recycle_read', { id })),
+  restore: (id: string) => invoke<void>('lib_restore', { id }),
+  purge: (ids: string[], all = false) => invoke<void>('lib_purge', { ids, all }),
+  openFolder: (collection?: string) => invoke<void>('lib_open_folder', { collection: collection ?? null }),
+  setRoot: (path: string) => invoke<void>('lib_set_root', { path }),
+  captureInfo: (m: number) => invoke<FrameInfo>('capture_info', { m }),
+  captureFrame: async (m: number) => bytes(await invoke('capture_frame', { m })),
+  captureReady: (m: number) => invoke<void>('capture_ready', { m }),
+  captureCancel: () => invoke<void>('capture_cancel'),
+  captureFinish: (png: Uint8Array, h: Record<string, string>) => invoke<string>('capture_finish', png, { headers: h }),
+  captureStart: (mode: string, delay = 0) => invoke<void>('capture_start', { mode, delay }),
+  pinImage: async (id: number) => bytes(await invoke('pin_image', { id })),
+  pinClose: (id: number) => invoke<void>('pin_close', { id }),
+  pinBytes: (png: Uint8Array) => invoke<void>('pin_bytes', png),
+  copy: (png: Uint8Array) => invoke<void>('copy_bytes', png),
+  setSteps: (on: boolean) => invoke<void>('set_steps', { on }),
+  openStudio: (route?: string) => invoke<void>('open_studio', { route: route ?? null }),
+  startFiles: () => invoke<string[]>('start_files'),
+  saveFile: (bytes: Uint8Array, name: string) => invoke<string>('save_file', bytes, { headers: { 'x-name': name } }),
+  reveal: (path: string) => invoke<void>('reveal', { path }),
+  readStartFile: async (path: string) => bytes(await invoke('read_start_file', { path })),
+};
+
+export function toast(text: string, bad = false): void {
+  if (!text) return;
+  document.querySelectorAll('.toast').forEach(t => t.remove());
+  const t = document.createElement('div');
+  t.className = `toast${bad ? ' bad' : ''}`;
+  t.textContent = text;
+  document.body.append(t);
+  setTimeout(() => t.remove(), 2600);
+}
+
+export function errText(e: unknown): string {
+  return typeof e === 'string' ? e : e instanceof Error ? e.message : String(e);
+}

@@ -1,0 +1,29 @@
+{
+  "name": "scenebrick",
+  "version": "1.0.0",
+  "description": "SceneBrick: Capture. Create. Animate. Offline, on your own computer.",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "tauri": "tauri",
+    "check:comments": "node scripts/trailing-comments.mjs"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "~2.12.5",
+    "@tauri-apps/plugin-dialog": "^2.8.4",
+    "fflate": "^0.8.3",
+    "pdf-lib": "^1.17.1"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.0",
+    "happy-dom": "^21.0.4",
+    "typescript": "^5.9.0",
+    "vite": "^8.4.0",
+    "vitest": "^5.1.2"
+  }
+}
