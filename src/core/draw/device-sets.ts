@@ -34,9 +34,9 @@ const EVERYDAY: Group[] = [
 const NETWORK: Group[] = [
   ['Network and transport', [['switch', 'Switch'], ['firewall', 'Firewall'], ['rack', 'Rack / DC'], ['loadbal', 'Load balancer'], ['olt', 'OLT'], ['ont', 'ONT'], ['splitter', 'PON splitter'], ['patch', 'Patch panel'], ['dwdm', 'DWDM / mux'], ['sfp', 'SFP / optic'], ['cpe', 'CPE / home router']]],
   ['TDM and utility', [['pbx', 'PBX'], ['chanbank', 'Channel bank'], ['rtu', 'RTU / IED'], ['relay', 'Protection relay'], ['adm', 'SDH / SONET ADM'], ['dacs', 'DACS / cross-connect']]],
-  ['Radio and timing', [['tower', 'Tower / eNB / gNB'], ['receiver', 'Receiver'], ['gnss', 'GNSS / Starlink dish'], ['gnssant', 'GNSS antenna'], ['ptpclock', 'PTP clock / GM'], ['sat', 'Satellite'], ['iot', 'Sensor / IoT']]],
+  ['Radio and timing', [['tower', 'Tower / eNB / gNB'], ['receiver', 'Receiver'], ['gnss', 'GNSS / satellite dish'], ['gnssant', 'GNSS antenna'], ['ptpclock', 'PTP clock / GM'], ['sat', 'Satellite'], ['iot', 'Sensor / IoT']]],
   ['Sites, power and cabinets', [['cabinet', 'Cabinet'], ['roadside', 'Roadside cabinet'], ['pole', 'Pole'], ['power', 'Substation / power'], ['turbine', 'Wind turbine'], ['ups', 'UPS / battery']]],
-  ['Operations', [['nms', 'NMS / monitoring'], ['nsp', 'SDN controller'], ['cut', 'Fibre cut'], ['sniff', 'Capture / sniffer'], ['bug', 'Bug / defect'], ['packet', 'Packet']]],
+  ['Operations', [['nms', 'NMS / monitoring'], ['sdn', 'SDN controller'], ['cut', 'Fibre cut'], ['sniff', 'Capture / sniffer'], ['bug', 'Bug / defect'], ['packet', 'Packet']]],
 ];
 const DEVELOPER: Group[] = [
   ['Software', [['api', 'API'], ['container', 'Container'], ['queue', 'Queue / topic'], ['database', 'Database'], ['webapp', 'Web app'], ['lambda', 'Function'], ['cache', 'Cache'], ['repo', 'Git repo'], ['codefile', 'Code file'], ['cli', 'Terminal / CLI'], ['rack', 'Rack / DC'], ['bug', 'Bug'], ['nms', 'Monitoring']]],

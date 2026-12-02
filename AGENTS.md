@@ -1,6 +1,6 @@
 # Working on SceneBrick
 
-SceneBrick: Capture. Create. Animate. A Lightshot-simple screenshot tool outside, a full visual workstation inside.
+SceneBrick: Capture. Create. Animate. A one-click screenshot tool outside, a full visual workstation inside.
 Tauri 2 (Rust) + TypeScript + Vite, the same stack as PDFBrick. Apache-2.0. Windows first.
 
 ## Hard rules
@@ -12,7 +12,7 @@ Tauri 2 (Rust) + TypeScript + Vite, the same stack as PDFBrick. Apache-2.0. Wind
 - **Paths.** Every file the app reads or writes is checked to stay inside the screenshots folder (`library.rs`).
 - **Numbers.** Capture numbers (ss1, ss2 …) are never reused in a collection.
 - **UI.** Short text, icons, the restrained palette (one purple accent). No extra animation.
-- **No competitor names** in the app or on the website.
+- **No company, product or competitor names** in the code, the app or the website. `tests/names.test.ts` checks.
 
 ## Layout
 - `src-tauri/src`: `capture.rs` (monitors, overlays, finish, pins), `library.rs` (folder, collections, Recycle bin),
