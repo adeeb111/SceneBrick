@@ -353,6 +353,14 @@ async def main():
             ok('save writes framed picture with drawing', it['w'] > 1280 and await p.evaluate("window.__lib['Case 1'].items.length") == items0 + 1, json.dumps([it['w'], it['h']]))
             await p.locator('.side button[data-p="collect"]').click(); await p.wait_for_timeout(500)
             ok('after save, leaving does not ask', await p.locator('.dlg').count() == 0)
+            # the drawing opens again as shapes, not as part of the picture
+            await p.evaluate("f => document.querySelector(`.card[data-f='${f}'] [data-c='edit']`).click()", it['file']); await p.wait_for_timeout(1500)
+            await p.locator('.ed-top [data-mode="draw"]').click(); await p.wait_for_timeout(1200)
+            texts = await p.locator('.dw-items [data-item]').all_text_contents()
+            ok('drawn shapes come back as shapes', await p.locator('.dw-items [data-item]').count() >= 2 and any('Note' in t for t in texts), str(texts)[:120])
+            await p.locator('.dw-top [data-mode="edit"]').click(); await p.wait_for_timeout(600)
+            await p.locator('.side button[data-p="collect"]').click(); await p.wait_for_timeout(500)
+            ok('reopened drawing is not unsaved', await p.locator('.dlg').count() == 0)
             ok('photo no errors', not errs, '; '.join(errs)[:300])
             # bold and italic text in Edit
             p, errs = await page_for(b, hash='#edit/Case%201/ss2.png'); await p.wait_for_timeout(1200)
@@ -376,8 +384,9 @@ async def main():
             await p.locator('[data-look="warm"]').click(); await p.wait_for_timeout(300)
             await p.locator('.ed-top [data-a="save"]').click(); await p.wait_for_timeout(1200)
             f = await p.evaluate("window.__lib['Case 1'].items.at(-1).file")
-            await p.evaluate(f"location.hash = '#collect'"); await p.wait_for_timeout(300)
-            await p.evaluate(f"location.hash = '#edit/Case%201/{f}'"); await p.wait_for_timeout(1500)
+            await p.locator('.side button[data-p="collect"]').click(); await p.wait_for_timeout(600)
+            ok('reopen check really left the editor', await p.locator('.ed-cv').count() == 0)
+            await p.evaluate("f => document.querySelector(`.card[data-f='${f}'] [data-c='edit']`).click()", f); await p.wait_for_timeout(1500)
             ok('saved edits come back on reopening', await p.locator('.ad-item').count() >= 1 and 'warm' in (await p.locator('.ad-item').first.text_content()), str(await p.locator('.ad-item').count()))
             ok('reopen no errors', not errs, '; '.join(errs)[:300])
         if 'tutorial' in which:

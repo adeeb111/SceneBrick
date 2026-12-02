@@ -186,7 +186,10 @@ pub fn reveal(path: String) -> Result<(), String> {
 /// these names are served, read from the Windows Fonts folder; nothing is downloaded.
 #[tauri::command(async)]
 pub fn system_font(name: String) -> Result<tauri::ipc::Response, String> {
-    const ALLOWED: [&str; 8] = ["segoeui.ttf", "segoeuib.ttf", "Nirmala.ttf", "NirmalaB.ttf", "seguisym.ttf", "seguiemj.ttf", "arial.ttf", "arialbd.ttf"];
+    const ALLOWED: [&str; 14] = [
+        "segoeui.ttf", "segoeuib.ttf", "Nirmala.ttf", "NirmalaB.ttf", "seguisym.ttf", "seguiemj.ttf", "arial.ttf", "arialbd.ttf",
+        "msyh.ttc", "msyhbd.ttc", "YuGothM.ttc", "YuGothB.ttc", "malgun.ttf", "malgunbd.ttf",
+    ];
     if !ALLOWED.contains(&name.as_str()) {
         return Err("Unknown font.".into());
     }

@@ -24,7 +24,7 @@ const COLS = ['#1F5FD6', '#16181D', '#D93B2B', '#1D9E75', '#BA7517', '#7F77DD', 
 const glyphSvg = (id: string) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="${GLYPH[id] ?? ''}"/></svg>`;
 
 /** Draw opened from Edit on one picture: the picture is the locked background, and Save saves them together. */
-export interface DrawOnPicture { base: { src: string; w: number; h: number }; name: string; back: () => void }
+export interface DrawOnPicture { base: { src: string; w: number; h: number }; name: string; back: () => void; shapes?: string | null }
 const BASE = 'DP:base';
 
 export async function draw(main: HTMLElement, arg: string, onPic?: DrawOnPicture): Promise<void> {
@@ -43,6 +43,8 @@ export async function draw(main: HTMLElement, arg: string, onPic?: DrawOnPicture
       catch { toast('That drawing could not be read.', true); }
     }
   }
+  /* shapes kept with a saved picture come back as shapes, on the picture as it is now */
+  if (onPic?.shapes) { try { page = normalizePage(sanitizePage(JSON.parse(onPic.shapes))); } catch { page = emptyPage(); } }
   if (onPic) page.pics.push({ id: BASE, x: 0, y: 0, w: onPic.base.w, h: onPic.base.h, src: onPic.base.src, lock: true });
   run(main, page, where, onPic);
 }
@@ -650,6 +652,11 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
         c.getContext('2d')!.drawImage(img, 0, 0, b.w, b.h);
         return c;
       } finally { URL.revokeObjectURL(url); }
+    },
+    shapes: () => {
+      const rest = { ...page, pics: page.pics.filter(x => x.id !== BASE) };
+      const any = rest.boxes.length + rest.texts.length + rest.links.length + rest.pics.length + rest.ink.length + rest.tables.length + rest.notes.length;
+      return any ? JSON.stringify(rest) : null;
     },
     dirty: () => dirty(),
     markSaved: () => { savedAt = changes; },

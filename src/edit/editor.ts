@@ -23,7 +23,7 @@ export async function editor(main: HTMLElement, arg: string): Promise<void> {
   let src: Src;
   let bmp: ImageBitmap | null = null;
   let kept: { list?: unknown; masks?: Record<string, string> } | undefined;
-  let keptOverlay: string | undefined;
+  let keptOverlay: string | undefined, keptShapes: string | undefined;
   if (arg === 'recover') {
     const r = JSON.parse(await api.recoveryRead('edit')) as { src: Src; png: string; photo?: { list?: unknown; masks?: Record<string, string> } };
     bmp = await createImageBitmap(await (await fetch(r.png)).blob());
@@ -43,21 +43,21 @@ export async function editor(main: HTMLElement, arg: string): Promise<void> {
     const json = item?.sha256 ? await api.editsRead(collection, item.sha256).catch(() => null) : null;
     if (json && item) {
       try {
-        const k = JSON.parse(json) as { photo?: { list?: unknown; masks?: Record<string, string> }; overlay?: string };
+        const k = JSON.parse(json) as { photo?: { list?: unknown; masks?: Record<string, string> }; overlay?: string; shapes?: string };
         bmp = await createImageBitmap(new Blob([await api.editsPng(collection, item.sha256) as BlobPart]));
-        kept = k.photo; keptOverlay = k.overlay;
-      } catch { bmp = null; kept = undefined; }
+        kept = k.photo; keptOverlay = k.overlay; keptShapes = typeof k.shapes === 'string' ? k.shapes : undefined;
+      } catch { bmp = null; kept = undefined; keptOverlay = undefined; keptShapes = undefined; }
     }
     bmp ??= await createImageBitmap(new Blob([await api.read(collection, file) as BlobPart]));
   } else {
     src = { collection: '', file: '', evidence: false, name: 'Untitled' };
   }
   const W0 = bmp?.width ?? 1280, H0 = bmp?.height ?? 800;
-  start(main, src, W0, H0, bmp, kept, keptOverlay);
+  start(main, src, W0, H0, bmp, kept, keptOverlay, keptShapes);
   bmp?.close();
 }
 
-function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBitmap | null, keptPhoto?: { list?: unknown; masks?: Record<string, string> }, keptOverlay?: string): void {
+function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBitmap | null, keptPhoto?: { list?: unknown; masks?: Record<string, string> }, keptOverlay?: string, keptShapes?: string): void {
   let W = W0, H = H0;
   let nextId = 1;
   const layers: Layer[] = [];
@@ -198,6 +198,8 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
   let preview: HTMLCanvasElement | null = null;
   /* shapes, arrows and text made in Draw on this picture */
   let overlay: HTMLCanvasElement | null = null;
+  /* Draw's shapes as shapes, kept with the saved picture so Draw opens them again */
+  let shapes: string | null = keptShapes ?? null;
   function drawLayers(c: CanvasRenderingContext2D): void {
     for (const l of layers) {
       if (!l.visible) continue;
@@ -1004,7 +1006,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     if (!sha || (!ph.state().list.length && !overlay)) return;
     try {
       await api.editsBase(collection, sha, await pngOf(flat()));
-      await api.editsWrite(collection, sha, JSON.stringify({ v: 1, photo: await ph.save(), overlay: overlay?.toDataURL('image/png') }));
+      await api.editsWrite(collection, sha, JSON.stringify({ v: 1, photo: await ph.save(), overlay: overlay?.toDataURL('image/png'), shapes: overlay ? shapes ?? undefined : undefined }));
     } catch { /* the picture is saved; only re-editing it later is lost */ }
   }
   function setSize(n: number): void {
@@ -1087,6 +1089,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
       const src = await new Promise<string>(res => { const f = new FileReader(); f.onload = () => res(String(f.result)); f.readAsDataURL(blob); });
       return { src, w: out.width, h: out.height };
     },
+    setShapes: json => { shapes = json; },
     setOverlay: (c, changed) => { overlay = c; if (changed) { hist.changes++; dirty = true; } paint(false); },
     dirty: () => dirty,
     save: () => save(),
@@ -1103,15 +1106,15 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     },
     left: () => void api.recoveryClear('edit'),
   }, {
-    draw: async (host, base) => {
+    draw: async (host, base, kept) => {
       const { draw } = await import('../draw/draw');
-      await draw(host, '', { base, name: src.name, back });
+      await draw(host, '', { base, name: src.name, back, shapes: kept });
     },
     story: async (host, pic) => {
       const { story } = await import('../story/story');
       await story(host, '', { pic, name: src.name, back });
     },
-  });
+  }, shapes);
   wireModeSwitch(main.querySelector<HTMLElement>('.ed-top')!);
   function back(): void { void go(src.collection ? 'collect' : 'home', src.collection); }
   setTool('brush');
