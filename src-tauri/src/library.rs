@@ -133,14 +133,14 @@ pub fn clean_name(s: &str) -> String {
     out.chars().take(80).collect()
 }
 
-fn inside(root: &Path, p: &Path) -> bool {
+pub fn inside(root: &Path, p: &Path) -> bool {
     match (root.canonicalize(), p.canonicalize()) {
         (Ok(r), Ok(q)) => q.starts_with(r),
         _ => false,
     }
 }
 
-fn collection_dir(app: &AppHandle, name: &str) -> Result<PathBuf, String> {
+pub fn collection_dir(app: &AppHandle, name: &str) -> Result<PathBuf, String> {
     let n = clean_name(name);
     if n.is_empty() {
         return Err("Give the collection a name.".into());
@@ -535,7 +535,7 @@ pub fn lib_delete(app: AppHandle, collection: String, files: Vec<String>) -> Res
 #[tauri::command]
 pub fn lib_recycle(app: AppHandle) -> Vec<Recycled> {
     let mut v = recycle_index(&root(&app));
-    v.sort_by(|a, b| b.deleted.cmp(&a.deleted));
+    v.sort_by_key(|r| std::cmp::Reverse(r.deleted));
     v
 }
 

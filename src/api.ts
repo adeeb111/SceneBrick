@@ -75,6 +75,8 @@ export const api = {
   saveFile: (bytes: Uint8Array, name: string) => invoke<string>('save_file', bytes, { headers: { 'x-name': name } }),
   reveal: (path: string) => invoke<void>('reveal', { path }),
   readAudio: async (path: string) => bytes(await invoke('read_audio', { path })),
+  share: (collection: string, files: string[]) => invoke<void>('share_items', { collection, files }),
+  importFiles: (collection: string, paths: string[]) => invoke<Item[]>('lib_import', { collection, paths }),
   readStartFile: async (path: string) => bytes(await invoke('read_start_file', { path })),
 };
 
