@@ -121,19 +121,47 @@ pub async fn lib_import(app: AppHandle, collection: String, paths: Vec<String>) 
         if !crate::studio::allowed(path) {
             return Err("Add pictures with the Add button.".into());
         }
-        let lower = path.to_lowercase();
-        if ![".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp", ".ico"].iter().any(|e| lower.ends_with(e)) {
-            return Err(format!("{path} is not a picture."));
-        }
-        if std::fs::metadata(path).map_err(|e| e.to_string())?.len() > 200 * 1024 * 1024 {
-            return Err(format!("{path} is too big."));
+        let name = std::path::Path::new(path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        picture_name(&name)?;
+        if std::fs::metadata(path).map_err(|e| e.to_string())?.len() > MAX_BYTES {
+            return Err(format!("{name} is too big."));
         }
         let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-        let png = library::as_png_checked(&bytes)?;
-        let it = library::save_png(&app, &collection, &png, None)?;
-        let name = std::path::Path::new(path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-        library::lib_caption(app.clone(), collection.clone(), it.file.clone(), format!("From {name}"))?;
-        out.push(library::Item { caption: format!("From {name}"), ..it });
+        out.push(add_one(&app, &collection, &name, &bytes)?);
     }
     Ok(out)
+}
+
+const MAX_BYTES: u64 = 200 * 1024 * 1024;
+
+fn picture_name(name: &str) -> Result<(), String> {
+    let lower = name.to_lowercase();
+    if [".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp", ".ico"].iter().any(|e| lower.ends_with(e)) {
+        Ok(())
+    } else {
+        Err(format!("{name} is not a picture."))
+    }
+}
+
+fn add_one(app: &AppHandle, collection: &str, name: &str, bytes: &[u8]) -> Result<library::Item, String> {
+    let png = library::as_png_checked(bytes)?;
+    let it = library::save_png(app, collection, &png, None)?;
+    library::lib_caption(app.clone(), collection.to_string(), it.file.clone(), format!("From {name}"))?;
+    Ok(library::Item { caption: format!("From {name}"), ..it })
+}
+
+/// A picture dropped on Studio from Explorer: the page has its contents, never its path, so nothing on the PC is read
+/// here. Checked and saved like `lib_import`. Headers: x-collection, x-name.
+#[tauri::command]
+pub async fn lib_import_bytes(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<library::Item, String> {
+    let h = request.headers();
+    let get = |k: &str| library::pct_decode(h.get(k).and_then(|v| v.to_str().ok()).unwrap_or_default());
+    let (collection, name) = (get("x-collection"), get("x-name"));
+    let name = std::path::Path::new(&name).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    picture_name(&name)?;
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else { return Err("No picture.".into()) };
+    if bytes.len() as u64 > MAX_BYTES {
+        return Err(format!("{name} is too big."));
+    }
+    add_one(&app, &collection, &name, bytes)
 }

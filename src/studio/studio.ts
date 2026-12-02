@@ -4,6 +4,8 @@ import { api, toast, errText, type Settings } from '../api';
 import { icons } from '../ui/icons';
 import { el, esc, dialog, applyLook, closeDialogs } from '../ui/dom';
 import { endSession } from './workspace';
+import { hasFiles, importDropped, firstPicture, holdDropped, droppedFiles } from './drop';
+let drops = 0;
 
 export type Page = 'home' | 'collect' | 'edit' | 'draw' | 'story' | 'automate' | 'settings' | 'recycle' | 'tutorial';
 const NAV: [Page, string, string][] = [
@@ -115,6 +117,24 @@ export async function studio(): Promise<void> {
   /* closed while kept ready: a page with nothing unsaved is let go, so the hidden window holds no pictures */
   await listen('parked', () => { if (current !== 'home' && !leaveCheck?.()) void go('home'); });
   await listen('open-files', async () => { const f = await api.startFiles().catch(() => [] as string[]); if (f[0]) void openFile(f[0]); });
+  /* a picture dropped where no page takes it goes into the active collection; nothing dropped ever opens as a page */
+  addEventListener('dragover', e => { if (hasFiles(e)) e.preventDefault(); });
+  addEventListener('drop', async e => {
+    if (!hasFiles(e) || e.defaultPrevented) return;
+    e.preventDefault();
+    const files = droppedFiles(e), many = files.length > 1;
+    /* on Edit (or Home, for one picture) it opens in Edit; anywhere else it joins the active collection */
+    if (current === 'edit' || (current === 'home' && !many)) {
+      const f = firstPicture(files);
+      if (f) { holdDropped(f); void go('edit', `dropped:${++drops}`); }
+      return;
+    }
+    const coll = (await api.info()).active;
+    const got = await importDropped(files, coll);
+    if (!got.length) return;
+    toast(`${got.length} added to ${coll}`);
+    if (current === 'collect' || current === 'home') void render();
+  });
   await listen('library-changed', () => { if (current === 'collect' || current === 'home') void render(); });
   await listen<boolean>('steps-changed', e => { settings.steps = e.payload; if (current === 'collect' || current === 'home') void render(); });
   addEventListener('keydown', e => {
@@ -143,7 +163,7 @@ function routeFrom(r: string): void {
 }
 
 function editStart(main: HTMLElement): void {
-  main.innerHTML = `<div class="page"><h1>Edit</h1><p class="sub">Open a picture, start blank, or pick one in Collect.</p><div class="tiles">
+  main.innerHTML = `<div class="page"><h1>Edit</h1><p class="sub">Open a picture, drop one anywhere here, start blank, or pick one in Collect.</p><div class="tiles">
     <button class="tile" data-a="open">${icons.open}<b>Open a picture</b><span>PNG, JPG, BMP, GIF, WebP</span></button>
     <button class="tile" data-a="blank">${icons.plus}<b>Blank canvas</b><span>1280 × 800</span></button>
     <button class="tile" data-a="collect">${icons.collect}<b>From Collect</b><span>Your screenshots</span></button></div></div>`;

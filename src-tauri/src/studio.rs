@@ -20,6 +20,8 @@ pub fn open(app: &AppHandle, route: Option<String>) {
         .inner_size(1280.0, 800.0)
         .min_inner_size(900.0, 600.0)
         .center()
+        /* the page handles drops itself: Windows' file-drop handler would also stop dragging scenes and cards */
+        .disable_drag_drop_handler()
         .build();
 }
 

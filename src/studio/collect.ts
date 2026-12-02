@@ -7,6 +7,7 @@ import { settings, saveSettings, go } from './studio';
 import { onClose } from './workspace';
 import { exportDialog } from './exporter';
 import { drawCursorRing, weight } from '../core/marks';
+import { hasFiles, importDropped, droppedFiles } from './drop';
 
 let urls: string[] = [];
 let query = '';
@@ -232,17 +233,27 @@ function wire(main: HTMLElement, name: string, meta: Meta): void {
   let dragging = '';
   main.querySelectorAll<HTMLElement>('.card').forEach(cd => {
     cd.addEventListener('dragstart', () => { dragging = cd.dataset.f!; cd.classList.add('drag'); });
-    cd.addEventListener('dragend', () => cd.classList.remove('drag'));
+    cd.addEventListener('dragend', () => { cd.classList.remove('drag'); dragging = ''; });
     cd.addEventListener('dragover', ev => ev.preventDefault());
     cd.addEventListener('drop', async ev => {
+      if (hasFiles(ev)) return;
       ev.preventDefault();
-      const to = cd.dataset.f!;
-      if (!dragging || dragging === to) return;
-      const files = meta.items.map(i => i.file).filter(x => x !== dragging);
-      files.splice(files.indexOf(to), 0, dragging);
+      const to = cd.dataset.f!, from = dragging;
+      dragging = '';
+      if (!from || from === to) return;
+      const files = meta.items.map(i => i.file).filter(x => x !== from);
+      files.splice(files.indexOf(to), 0, from);
       await api.reorder(name, files);
       rerender();
     });
+  });
+  /* pictures dropped from Explorer join the collection shown */
+  main.addEventListener('dragover', ev => { if (hasFiles(ev)) ev.preventDefault(); });
+  main.addEventListener('drop', async ev => {
+    if (!hasFiles(ev)) return;
+    ev.preventDefault();
+    const got = await importDropped(droppedFiles(ev), name);
+    if (got.length) { toast(`${got.length} added`); rerender(); }
   });
   if (pageKeys) removeEventListener('keydown', pageKeys);
   pageKeys = function onKey(ev: KeyboardEvent) {

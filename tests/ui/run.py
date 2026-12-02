@@ -16,6 +16,27 @@ async def take_coverage():
         try: out += (await c.send('Profiler.takePreciseCoverage'))['result']
         except Exception: pass
     json.dump([r for r in out if '/assets/' in r['url']], open(TMP + 'scenebrick-cov.json', 'w'))
+# drops files from "Explorer" on an element: PNGs made on the spot, anything else as plain text
+DROP = """async ([sel, names]) => {
+  const dt = new DataTransfer();
+  for (const n of names) {
+    let blob;
+    if (/\.png$/.test(n)) { const c = new OffscreenCanvas(40, 30); c.getContext('2d').fillRect(0, 0, 40, 30); blob = await c.convertToBlob(); }
+    else blob = new Blob(['hello']);
+    dt.items.add(new File([blob], n));
+  }
+  const el = document.querySelector(sel);
+  el.dispatchEvent(new DragEvent('dragover', { dataTransfer: dt, bubbles: true, cancelable: true }));
+  /* as in a real drop, the files can only be read while the drop is being handled, not after an await */
+  let live = true;
+  const ev = new DragEvent('drop', { bubbles: true, cancelable: true });
+  Object.defineProperty(ev, 'dataTransfer', { get: () => live ? dt : new DataTransfer() });
+  el.dispatchEvent(ev);
+  live = false;
+}"""
+async def drop(p, sel, names):
+    await p.evaluate(DROP, [sel, names]); await p.wait_for_timeout(900)
+
 def ok(name, cond, info=''):
     results.append((name, bool(cond), info)); print(('PASS ' if cond else 'FAIL ') + name + (f'  [{info}]' if info else ''), flush=True)
 
@@ -94,6 +115,14 @@ async def main():
             await p.fill('.find', '')
             await p.screenshot(path=TMP + 'scenebrick-ui-collect.png')
             ok('collect no errors', not errs, '; '.join(errs)[:400])
+            # a picture dropped on a card joins the collection and does not reorder anything
+            p, errs = await page_for(b, hash='#collect'); await p.wait_for_timeout(600)
+            order = await p.evaluate("window.__lib['Case 1'].items.map(i => i.file).join()")
+            await drop(p, '.card', ['phone.png'])
+            await p.wait_for_timeout(600)
+            ok('collect: dropped picture is added', await p.locator('.card').count() == 4, str(await p.locator('.card').count()))
+            ok('collect: drop keeps the order', (await p.evaluate("window.__lib['Case 1'].items.map(i => i.file).join()")).startswith(order))
+            ok('collect drop no errors', not errs, '; '.join(errs)[:300])
         if 'export' in which:
             for fmt, check in [('docx', 'zip'), ('pdf', 'pdf'), ('pptx', 'zip'), ('md', 'zip'), ('vstrip', 'png'), ('sheet', 'png'), ('pretty', 'zip'), ('manifest', 'json')]:
                 p, errs = await page_for(b, hash='#collect')
@@ -185,6 +214,16 @@ async def main():
             ok('draw saved with scene', await p.evaluate("!!window.__lib['Case 1'].scenes['Net']"))
             await p.screenshot(path=TMP + 'scenebrick-ui-draw.png')
             ok('draw no errors', not errs, '; '.join(errs)[:400])
+            # network pieces are for network work: an Everyday user sees no kit and gets plain lines
+            p, errs = await page_for(b, hash='#settings'); await p.wait_for_timeout(500)
+            await p.select_option('select[name="job"]', 'everyday'); await p.wait_for_timeout(400)
+            await p.locator('.side button[data-p="draw"]').click(); await p.wait_for_timeout(900)
+            ok('draw: no network kit for everyday', await p.locator('[data-x="kit"]').count() == 0 and await p.locator('.dw-tools').count() == 1)
+            await p.locator('[data-t="link"]').click(); await p.wait_for_timeout(200)
+            ok('draw: plain lines without the line-type list', await p.locator('.dw-pop').is_hidden())
+            await drop(p, '.dw-stage', ['shot.png'])
+            ok('draw: a dropped picture goes into the drawing', await p.locator('.dw-items image').count() >= 1, str(await p.locator('.dw-items image').count()))
+            ok('draw everyday no errors', not errs, '; '.join(errs)[:300])
         if 'story' in which:
             p, errs = await page_for(b, hash='#story')
             await p.wait_for_timeout(800)
@@ -205,6 +244,18 @@ async def main():
             ok('story exports', len(s) >= 5, ', '.join(f"{x['name']}:{x['n']}" for x in s) + ' ' + '; '.join(errs)[:300])
             await p.screenshot(path=TMP + 'scenebrick-ui-story.png')
             ok('story no errors', not errs, '; '.join(errs)[:400])
+            # pictures dropped from Explorer become scenes; anything else is left out
+            p, errs = await page_for(b, hash='#story'); await p.wait_for_timeout(800)
+            n0 = await p.locator('.sy-item').count()
+            await drop(p, '.sy-scenes', ['a.png', 'b.png', 'notes.txt'])
+            ok('story: dropped pictures become scenes', await p.locator('.sy-item').count() == n0 + 2, str(await p.locator('.sy-item').count()))
+            ok('story drop no errors', not errs, '; '.join(errs)[:300])
+            # Edit: a picture dropped anywhere opens as an untitled copy
+            p, errs = await page_for(b, hash='#edit'); await p.wait_for_timeout(600)
+            await drop(p, '.page', ['photo.png']); await p.wait_for_timeout(800)
+            ok('edit: a dropped picture opens', 'dropped' in await p.evaluate('location.hash') and '40' in (await p.locator('[data-v="info"]').text_content() or ''), await p.evaluate('location.hash'))
+            ok('edit: nothing added to the collection', 'lib_import_bytes' not in await p.evaluate('window.__calls'))
+            ok('edit drop no errors', not errs, '; '.join(errs)[:300])
         if 'overlay' in which:
             p, errs = await page_for(b, view='overlay&m=0')
             await p.wait_for_timeout(800)
@@ -219,9 +270,20 @@ async def main():
             ok('leaving the window redraws once', await p.evaluate('window.__fullPaints') >= 1)
             await p.mouse.move(150, 120); await p.mouse.down(); await p.mouse.move(900, 600, steps=8); await p.mouse.up()
             ok('overlay toolbar shows', await p.locator('.ov-tools').is_visible())
+            # the bar shows only the main buttons; drawing tools and the rarer actions open from two buttons
+            ok('bar keeps to a few big buttons', await p.locator('.ov-tools > button').count() <= 6 and (await p.locator('.ov-tools > button').first.bounding_box())['width'] >= 40)
+            await p.locator('[data-menu="draw"]').click()
+            ok('mark-up menu shows the tools and colours', await p.locator('.ov-menu [data-tool]').count() == 10 and await p.locator('.ov-menu [data-color]').count() == 5)
+            await p.locator('.ov-menu [data-tool="box"]').click()
+            ok('picking a tool closes the menu and shows it on the bar', await p.locator('.ov-menu').count() == 0 and await p.locator('[data-menu="draw"].on').count() == 1)
+            await p.keyboard.press('Escape')
+            await p.locator('[data-menu="more"]').click()
+            ok('more menu opens', await p.locator('.ov-menu [data-act="scroll"]').count() == 1)
+            await p.keyboard.press('Escape')
+            ok('Esc closes the menu, not the capture', await p.locator('.ov-menu').count() == 0 and 'capture_cancel' not in await p.evaluate("window.__calls"))
             await p.keyboard.press('a'); await p.mouse.move(300, 400); await p.mouse.down(); await p.mouse.move(500, 300, steps=4); await p.mouse.up()
             await p.keyboard.press('n'); await p.mouse.click(600, 450)
-            await p.locator('[data-act="private"]').click(); await p.wait_for_timeout(5000)
+            await p.locator('[data-menu="more"]').click(); await p.locator('[data-act="private"]').click(); await p.wait_for_timeout(5000)
             # saving is refused while the text is still being read (so black-outs are never skipped): on a busy PC that
             # takes longer, so Enter is tried again until the picture goes out
             for _ in range(90):
@@ -357,6 +419,7 @@ async def main():
             for act in ['pin', 'edit', 'scroll']:
                 p, errs = await page_for(b, view='overlay&m=0'); await p.wait_for_timeout(800)
                 await p.mouse.move(150, 120); await p.mouse.down(); await p.mouse.move(700, 500, steps=6); await p.mouse.up()
+                if act in ('pin', 'edit', 'scroll', 'ocr', 'private', 'saveas'): await p.locator('[data-menu="more"]').click()
                 await p.locator(f'[data-act="{act}"]').click(); await p.wait_for_timeout(1200)
                 s = await saved(p)
                 ok(f'overlay {act}', bool(s) and s[-1]['name'] == f'capture-{act}', s[-1]['name'] if s else 'none')

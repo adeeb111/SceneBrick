@@ -177,6 +177,8 @@ export async function overlay(m: number): Promise<void> {
     draw();
   }
 
+  /* the bar shows what is used most; the drawing tools and the rarer actions open from two buttons */
+  let menu: 'draw' | 'more' | null = null;
   function showTools(): void {
     if (!sel) return;
     const t: [Tool | 'ruler', string, string][] = [
@@ -184,19 +186,32 @@ export async function overlay(m: number): Promise<void> {
       ['text', icons.text, 'Text (T)'], ['marker', icons.marker, 'Highlight (H)'], ['redact', icons.redact, 'Black out, for good (X)'],
       ['pen', icons.pen, 'Pen (P)'], ['magnify', icons.magnify, 'Magnify (Z)'], ['ruler', icons.ruler, 'Measure (M)'],
     ];
-    const acts: [string, string, string][] = [
-      ['ocr', icons.ocr, 'Copy the text in it'], ['private', icons.lock, 'Find private info to black out'],
-      ['undo', icons.undo, 'Undo (Ctrl+Z)'], ['copy', icons.copy, 'Copy (Ctrl+C)'], ['saveas', icons.save, 'Save as… (Ctrl+S)'],
-      ['tray', icons.tray, 'Add to tray (Enter)'], ['scroll', icons.scrolldown, 'Scrolling capture: scroll the page, it joins the pictures'], ['pin', icons.pin, 'Pin on screen'], ['edit', icons.edit, 'Open in Studio'],
-      ['cancel', icons.close, 'Cancel (Esc)'],
+    const more: [string, string, string][] = [
+      ['ocr', icons.ocr, 'Copy the text'], ['private', icons.lock, 'Find private info'], ['saveas', icons.save, 'Save as… (Ctrl+S)'],
+      ['scroll', icons.scrolldown, 'Scrolling capture'], ['pin', icons.pin, 'Pin on screen'], ['edit', icons.open, 'Open in Studio'],
     ];
-    tools.innerHTML = t.map(([id, ic, tip]) => `<button data-tool="${id}" title="${tip}" aria-label="${tip}" class="${tool === id ? 'on' : ''}">${ic}</button>`).join('')
+    const main: [string, string, string][] = [
+      ['undo', icons.undo, 'Undo (Ctrl+Z)'], ['copy', icons.copy, 'Copy (Ctrl+C)'], ['tray', icons.tray, 'Add to tray (Enter)'], ['cancel', icons.close, 'Cancel (Esc)'],
+    ];
+    const btn = (attr: string, id: string, ic: string, tip: string, cls = '') => `<button ${attr}="${id}" title="${tip}" aria-label="${tip}" class="${cls}">${ic}</button>`;
+    const cur = t.find(x => x[0] === tool);
+    let pop = '';
+    if (menu === 'draw') {
+      pop = `<div class="ov-menu ov-grid">${t.map(([id, ic, tip]) => btn('data-tool', id, ic, tip, tool === id ? 'on' : '')).join('')}`
+        + COLORS.slice(0, 5).map((c, i) => `<button data-color="${c}" title="${COLOR_NAMES[i]}" aria-label="${COLOR_NAMES[i]}" aria-pressed="${c === color}" class="${c === color ? 'on' : ''}"><span class="sw" style="background:${c}"></span></button>`).join('') + '</div>';
+    } else if (menu === 'more') {
+      pop = `<div class="ov-menu ov-list">${more.map(([id, ic, tip]) => `<button data-act="${id}" title="${tip}">${ic}<span>${tip}</span></button>`).join('')}</div>`;
+    }
+    tools.innerHTML = btn('data-menu', 'draw', cur ? cur[1] : icons.edit, cur ? `${cur[2]}: pick another tool or colour` : 'Mark up: arrows, boxes, text, black-out…', `${tool ? 'on' : ''} ${menu === 'draw' ? 'open' : ''}`)
+      + btn('data-menu', 'more', icons.more, 'More: copy text, private info, save as, scroll, pin, Studio', menu === 'more' ? 'open' : '')
       + '<span class="sep"></span>'
-      + COLORS.slice(0, 5).map((c, i) => `<button data-color="${c}" title="${COLOR_NAMES[i]}" aria-label="${COLOR_NAMES[i]}" aria-pressed="${c === color}" class="${c === color ? 'on' : ''}"><span class="sw" style="background:${c}"></span></button>`).join('')
-      + '<span class="sep"></span>'
-      + acts.map(([id, ic, tip]) => `<button data-act="${id}" title="${tip}" aria-label="${tip}">${ic}</button>`).join('');
+      + main.map(([id, ic, tip]) => btn('data-act', id, ic, tip, id === 'tray' ? 'primary' : '')).join('')
+      + pop;
     tools.hidden = false;
     place();
+    const m = tools.querySelector<HTMLElement>('.ov-menu');
+    /* the menu opens below the bar, or above it when the screen ends first */
+    if (m) m.classList.toggle('up', tools.getBoundingClientRect().bottom + m.offsetHeight + 8 > innerHeight);
   }
 
   function place(): void {
@@ -214,9 +229,10 @@ export async function overlay(m: number): Promise<void> {
   tools.addEventListener('click', e => {
     const b = (e.target as HTMLElement).closest('button');
     if (!b) return;
-    if (b.dataset.tool) { const t = b.dataset.tool as Tool | 'ruler'; tool = tool === t ? null : t; ruler = null; showTools(); draw(); }
+    if (b.dataset.menu) { menu = menu === b.dataset.menu ? null : b.dataset.menu as 'draw' | 'more'; showTools(); return; }
+    if (b.dataset.tool) { const t = b.dataset.tool as Tool | 'ruler'; tool = tool === t ? null : t; ruler = null; menu = null; showTools(); draw(); }
     if (b.dataset.color) { color = b.dataset.color; showTools(); }
-    if (b.dataset.act) void act(b.dataset.act);
+    if (b.dataset.act) { if (menu) { menu = null; showTools(); } void act(b.dataset.act); }
   });
 
   let finishing = false;
@@ -369,6 +385,7 @@ export async function overlay(m: number): Promise<void> {
   addEventListener('keydown', e => {
     const key = e.key.toLowerCase();
     const onButton = (e.target as HTMLElement).closest('button');
+    if (e.key === 'Escape' && menu) { menu = null; showTools(); return; }
     if (e.key === 'Escape') { if (tool) { tool = null; ruler = null; showTools(); draw(); } else void api.captureCancel(); return; }
     if (stage === 'pick') {
       if (key === 'l' && info.last) { const [x, y, w, h] = info.last; choose({ x, y, w, h }); }

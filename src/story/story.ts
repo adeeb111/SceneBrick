@@ -10,6 +10,7 @@ import { COLORS, drawMarks, weight, type Mark } from '../core/marks';
 import { FULL, newStory, sid, drawScene, toSrt, totalSeconds, sanitizeStory, type Scene, type Story, type View, type Ease, type Transition } from './model';
 import { makeVideo, makeGif, makeFrames, makeHtml, drawAt } from './video';
 import { toSheet } from '../core/export';
+import { hasFiles, importDropped, droppedFiles } from '../studio/drop';
 
 type Mode = 'from' | 'to' | 'arrow' | 'box' | 'marker' | 'pen' | 'num';
 
@@ -187,7 +188,7 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
   function renderList(): void {
     list.innerHTML = st.scenes.map((s, i) => `<div class="sy-item ${i === cur ? 'on' : ''}" data-i="${i}" draggable="true" tabindex="0" role="button" aria-current="${i === cur}" aria-label="Scene ${i + 1}">
       <canvas width="160" height="90"></canvas><span>${i + 1}. ${esc(s.kind === 'text' ? s.title || 'Text' : s.caption || (s.ref?.file === LIVE ? 'This picture' : s.ref?.file) || '')}</span><em>${s.seconds}s</em></div>`).join('')
-      || '<p class="sub" style="padding:10px">No scenes yet.</p>';
+      || '<p class="sub" style="padding:10px">No scenes yet. Add pictures, or drop them here.</p>';
     st.scenes.forEach((s, i) => {
       const c = list.querySelector<HTMLCanvasElement>(`[data-i="${i}"] canvas`)!;
       void pic(s).then(img => drawScene(c.getContext('2d')!, s, 160, 90, st.theme, 1, img));
@@ -266,11 +267,30 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
   });
   let dragI = -1;
   list.addEventListener('dragstart', e => { dragI = Number((e.target as HTMLElement).closest<HTMLElement>('[data-i]')?.dataset.i ?? -1); });
+  list.addEventListener('dragend', () => { dragI = -1; });
   list.addEventListener('dragover', e => e.preventDefault());
   list.addEventListener('drop', e => {
     const to = Number((e.target as HTMLElement).closest<HTMLElement>('[data-i]')?.dataset.i ?? -1);
-    if (dragI < 0 || to < 0 || dragI === to) return;
-    const [s] = st.scenes.splice(dragI, 1); st.scenes.splice(to, 0, s); cur = to; renderList(); void paint();
+    const from = dragI; dragI = -1;
+    if (hasFiles(e) || from < 0 || to < 0 || from === to) return;
+    e.preventDefault();
+    const [s] = st.scenes.splice(from, 1); st.scenes.splice(to, 0, s); cur = to; renderList(); void paint();
+  });
+
+  /* pictures dropped from Explorer join the story's collection (or the active one) and become scenes at the end */
+  const root = main.querySelector<HTMLElement>('.sy')!;
+  root.addEventListener('dragover', e => { if (hasFiles(e)) e.preventDefault(); });
+  root.addEventListener('drop', async e => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    const files = droppedFiles(e);
+    const coll = where?.collection || (await api.info()).active;
+    const got = await importDropped(files, coll);
+    if (!got.length) return;
+    for (const it of got) st.scenes.push({ id: sid(), kind: 'picture', ref: { collection: coll, file: it.file }, title: '', caption: '', seconds: 4, ease: 'ease', from: { ...FULL }, to: { ...FULL }, marks: [] });
+    cur = st.scenes.length - got.length;
+    renderList(); void paint();
+    toast(`${got.length} scene${got.length === 1 ? '' : 's'} added`);
   });
 
   /* ---------- adding scenes ---------- */

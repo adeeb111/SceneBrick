@@ -40,6 +40,7 @@ export const icons = {
   marker: p('<path d="M4 20h16"/><path d="M7 15l8-8 3 3-8 8H7z"/>'),
   redact: p('<rect x="3" y="7" width="18" height="10" rx="1.5" fill="currentColor" stroke="none"/>'),
   pen: p('<path d="M3 17c3-3 5 3 8 0s5-9 8-6"/>'),
+  more: p('<circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/>'),
   undo: p('<path d="M9 14L4 9l5-5"/><path d="M4 9h11a5 5 0 010 10h-3"/>'),
   ruler: p('<path d="M3 17L17 3l4 4L7 21z"/><path d="M7 13l2 2M10 10l2 2M13 7l2 2"/>'),
   ocr: p('<path d="M4 8V5a1 1 0 011-1h3M16 4h3a1 1 0 011 1v3M20 16v3a1 1 0 01-1 1h-3M8 20H5a1 1 0 01-1-1v-3"/><path d="M8 10h8M8 14h5"/>'),
