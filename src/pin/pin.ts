@@ -11,7 +11,7 @@ export async function pin(id: number): Promise<void> {
   img.className = 'pin-img'; img.src = url; img.draggable = false;
   const bar = document.createElement('div');
   bar.className = 'pin-bar';
-  bar.innerHTML = `<button data-a="copy" title="Copy">${icons.copy}</button><button data-a="close" title="Close (Esc)">${icons.close}</button>`;
+  bar.innerHTML = `<button data-a="copy" title="Copy" aria-label="Copy">${icons.copy}</button><button data-a="close" title="Close (Esc)" aria-label="Close (Esc)">${icons.close}</button>`;
   document.body.append(img, bar);
   const win = getCurrentWindow();
   const close = () => void api.pinClose(id);

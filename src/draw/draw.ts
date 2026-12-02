@@ -53,8 +53,8 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
     <div class="dw-top row">
       <b>${esc(where?.label ?? 'New drawing')}</b><span class="spacer"></span>
       <span class="dw-props row"></span>
-      <button class="btn ghost" data-a="undo" title="Undo (Ctrl+Z)">${icons.undo}</button>
-      <button class="btn ghost" data-a="grid" title="Snap to grid">${icons.grid}</button>
+      <button class="btn ghost" data-a="undo" title="Undo (Ctrl+Z)" aria-label="Undo (Ctrl+Z)">${icons.undo}</button>
+      <button class="btn ghost" data-a="grid" title="Snap to grid" aria-label="Snap to grid">${icons.grid}</button>
       <button class="btn ghost" data-a="notes" title="Show or hide the notes layer">${icons.doc} Notes</button>
       <select data-a="look" title="Export in a hand-drawn look"><option value="">Look…</option>${LOOKS.map(l => `<option value="${l.id}">${l.name}</option>`).join('')}</select>
       <select data-a="export"><option value="">Export…</option><option value="png">Picture (PNG)</option><option value="svg">SVG</option><option value="copy">Copy picture</option></select>
@@ -66,9 +66,9 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
         ['device', icons.screen, 'Device icon (D)'], ['note', icons.doc, 'Sticky note (N)'], ['pen', icons.pen, 'Pen (P)'], ['hl', icons.marker, 'Highlighter (H)'], ['erase', icons.trash, 'Erase (E)'],
       ] as [Tool, string, string][]).map(([t, ic, tip]) => `<button data-t="${t}" title="${tip}">${ic}</button>`).join('')}
         <span class="dw-sep"></span>
-        <button data-x="pic" title="Picture or screenshot">${icons.collect}</button>
-        <button data-x="kit" title="Network kit pieces">${icons.grid}</button>
-        <button data-x="paste" title="Paste CLI, a table or Mermaid">${icons.doc}</button>
+        <button data-x="pic" title="Picture or screenshot" aria-label="Picture or screenshot">${icons.collect}</button>
+        <button data-x="kit" title="Network kit pieces" aria-label="Network kit pieces">${icons.grid}</button>
+        <button data-x="paste" title="Paste CLI, a table or Mermaid" aria-label="Paste CLI, a table or Mermaid">${icons.doc}</button>
         <span class="dw-sep"></span>
         ${COLS.map(c => `<button data-c="${c}" title="Colour"><span class="dw-sw" style="background:${c}"></span></button>`).join('')}
       </div>
@@ -371,7 +371,7 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
     if (boxes.length) h += `<button class="btn ghost" data-p="front">Front</button><button class="btn ghost" data-p="back">Back</button><button class="btn ghost" data-p="layer" title="Move to the notes layer, or back">${boxes[0].layer === 'notes' ? 'To drawing' : 'To notes'}</button>`;
     const pics = page.pics.filter(x => sel.has(x.id));
     if (pics.length === 1) h += `<button class="btn ghost" data-p="editable" title="Read the screenshot and suggest editable boxes">Make editable</button>`;
-    if (sel.size) h += `<button class="btn ghost" data-p="del" title="Delete">${icons.trash}</button>`;
+    if (sel.size) h += `<button class="btn ghost" data-p="del" title="Delete" aria-label="Delete">${icons.trash}</button>`;
     props.innerHTML = h;
   }
   props.addEventListener('change', e => {

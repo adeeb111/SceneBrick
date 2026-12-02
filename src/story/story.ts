@@ -39,7 +39,7 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
   const picAt = (i: number) => pic(st.scenes[i]);
 
   main.innerHTML = `<div class="sy">
-    <div class="sy-top row"><b class="sy-title">${esc(st.title)}</b><button class="btn ghost" data-a="rename" title="Rename">${icons.text}</button><span class="spacer"></span>
+    <div class="sy-top row"><b class="sy-title">${esc(st.title)}</b><button class="btn ghost" data-a="rename" title="Rename" aria-label="Rename">${icons.text}</button><span class="spacer"></span>
       <select data-a="size"><option value="1080p" ${st.size === '1080p' ? 'selected' : ''}>1080p</option><option value="720p" ${st.size === '720p' ? 'selected' : ''}>720p</option></select>
       <select data-a="theme"><option value="dark" ${st.theme === 'dark' ? 'selected' : ''}>Dark</option><option value="light" ${st.theme === 'light' ? 'selected' : ''}>Light</option></select>
       <button class="btn" data-a="play">${icons.story} Play</button>
@@ -53,7 +53,7 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
         <div class="sy-modes row">${([['from', 'Start view'], ['to', 'End view'], ['arrow', 'Arrow'], ['box', 'Box'], ['marker', 'Highlight'], ['pen', 'Path'], ['num', 'Step']] as [Mode, string][])
           .map(([m, l]) => `<button class="chip" data-m="${m}">${l}</button>`).join('')}
           <span class="spacer"></span>${COLORS.slice(0, 4).map(c => `<button class="chip" data-c="${c}" title="Colour" style="padding:4px 8px"><span style="display:inline-block;width:12px;height:12px;border-radius:50%;background:${c}"></span></button>`).join('')}
-          <button class="chip" data-a="undomark" title="Remove the last mark">${icons.undo}</button><label class="row" title="Show the scene before, faintly"><input type="checkbox" data-a="onion"> Onion</label></div>
+          <button class="chip" data-a="undomark" title="Remove the last mark" aria-label="Remove the last mark">${icons.undo}</button><label class="row" title="Show the scene before, faintly"><input type="checkbox" data-a="onion"> Onion</label></div>
         <div class="sy-stage"><canvas class="sy-cv"></canvas></div>
         <input type="range" class="sy-scrub" min="0" max="1000" value="1000" title="Preview this scene at a moment">
         <div class="sy-time"></div>
@@ -390,7 +390,7 @@ function ensureStyle(): void {
   .sy-mid{display:grid;grid-template-rows:auto 1fr auto auto;min-width:0;padding:8px;gap:6px}
   .sy-modes{gap:4px}.sy-stage{position:relative;min-height:0;background:var(--panel2);border-radius:10px}.sy-cv{display:block;touch-action:none}
   .sy-scrub{width:100%}.sy-time{display:flex;gap:2px;height:26px;position:relative}
-  .sy-time button{min-width:18px;border:0;border-radius:4px;background:var(--panel2);color:var(--ink2);font-size:11px;cursor:pointer}.sy-time button.on{background:var(--accent2);color:#fff}
+  .sy-time button{min-width:18px;border:0;border-radius:4px;background:var(--panel2);color:var(--ink2);font-size:11px;cursor:pointer}.sy-time button.on{background:var(--accent);color:var(--on-accent)}
   .sy-time i{position:absolute;left:0;right:0;bottom:-5px;height:3px;background:#30a46c;border-radius:2px}
   .sy-props{background:var(--panel);border-left:1px solid var(--line);padding:12px;display:flex;flex-direction:column;gap:10px;overflow:auto}
   .sy-props label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--ink2)}.sy-props label.row{flex-direction:row}
@@ -398,7 +398,7 @@ function ensureStyle(): void {
   .sy-pick{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px;max-height:55vh;overflow:auto}
   .sy-pick button{border:2px solid transparent;border-radius:8px;background:var(--panel2);padding:4px;cursor:pointer;position:relative;font-size:12px}
   .sy-pick button.on{border-color:var(--accent2)}.sy-pick img{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:5px;display:block}
-  .sy-pick b{position:absolute;top:6px;left:6px;background:var(--accent);color:#fff;border-radius:50%;min-width:20px;height:20px;line-height:20px;font-size:11px}
+  .sy-pick b{position:absolute;top:6px;left:6px;background:var(--accent);color:var(--on-accent);border-radius:50%;min-width:20px;height:20px;line-height:20px;font-size:11px}
   .sy-pick b:empty{display:none}`;
   document.head.append(s);
 }

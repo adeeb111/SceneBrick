@@ -169,11 +169,11 @@ export async function overlay(m: number): Promise<void> {
       ['tray', icons.tray, 'Add to tray (Enter)'], ['scroll', icons.scrolldown, 'Scrolling capture: scroll the page, it joins the pictures'], ['pin', icons.pin, 'Pin on screen'], ['edit', icons.edit, 'Open in Studio'],
       ['cancel', icons.close, 'Cancel (Esc)'],
     ];
-    tools.innerHTML = t.map(([id, ic, tip]) => `<button data-tool="${id}" title="${tip}" class="${tool === id ? 'on' : ''}">${ic}</button>`).join('')
+    tools.innerHTML = t.map(([id, ic, tip]) => `<button data-tool="${id}" title="${tip}" aria-label="${tip}" class="${tool === id ? 'on' : ''}">${ic}</button>`).join('')
       + '<span class="sep"></span>'
       + COLORS.slice(0, 5).map(c => `<button data-color="${c}" title="Colour" class="${c === color ? 'on' : ''}"><span class="sw" style="background:${c}"></span></button>`).join('')
       + '<span class="sep"></span>'
-      + acts.map(([id, ic, tip]) => `<button data-act="${id}" title="${tip}">${ic}</button>`).join('');
+      + acts.map(([id, ic, tip]) => `<button data-act="${id}" title="${tip}" aria-label="${tip}">${ic}</button>`).join('');
     tools.hidden = false;
     place();
   }
