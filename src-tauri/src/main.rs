@@ -23,7 +23,6 @@ fn main() {
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .manage(capture::State::default())
-        .manage(tray::State::default())
         .setup(|app| {
             let h = app.handle().clone();
             tray::build(&h)?;
@@ -68,6 +67,8 @@ fn main() {
             capture::pin_bytes,
             capture::copy_bytes,
             tray::set_steps,
+            tray::quit_app,
+            tray::repeat_last,
             studio::open_studio,
             studio::read_start_file,
             studio::start_files,
