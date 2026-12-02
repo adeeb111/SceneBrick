@@ -5,7 +5,7 @@ import { icons } from '../ui/icons';
 import { el, esc, dialog, applyLook } from '../ui/dom';
 import { endSession } from './workspace';
 
-export type Page = 'home' | 'collect' | 'edit' | 'draw' | 'story' | 'automate' | 'settings' | 'recycle';
+export type Page = 'home' | 'collect' | 'edit' | 'draw' | 'story' | 'automate' | 'settings' | 'recycle' | 'tutorial';
 const NAV: [Page, string, string][] = [
   ['home', icons.home, 'Home'], ['collect', icons.collect, 'Collect'], ['edit', icons.edit, 'Edit'], ['draw', icons.draw, 'Draw'],
   ['story', icons.story, 'Story'], ['automate', icons.automate, 'Automate'],
@@ -72,6 +72,7 @@ export async function render(keepScroll = false): Promise<void> {
       : page === 'draw' ? (await import('../draw/draw')).draw
       : page === 'story' ? (await import('../story/story')).story
       : page === 'automate' ? (await import('../automate/automate')).automate
+      : page === 'tutorial' ? (await import('../tutorial/tutorial')).tutorial
       : page === 'edit' ? (await import('../edit/editor')).editor
       : null;
     if (stale()) return;
@@ -79,7 +80,7 @@ export async function render(keepScroll = false): Promise<void> {
     /* the old page stays up until the new one is ready, so a refresh does not flash */
     const old = [...main.children];
     /* editors measure their canvas while starting, so they are shown at once */
-    const swap = page === 'collect' || page === 'recycle' || page === 'settings' || page === 'automate';
+    const swap = page === 'collect' || page === 'recycle' || page === 'settings' || page === 'automate' || page === 'tutorial';
     if (swap) { host.hidden = true; main.append(host); } else { main.replaceChildren(host); old.length = 0; }
     await run(host, arg);
     if (stale()) { host.remove(); return; }
@@ -132,7 +133,7 @@ async function openFile(path: string): Promise<void> {
 
 function routeFrom(r: string): void {
   const [p, ...rest] = r.split('/');
-  const page = (['home', 'collect', 'edit', 'draw', 'story', 'automate', 'settings', 'recycle'].includes(p) ? p : 'home') as Page;
+  const page = (['home', 'collect', 'edit', 'draw', 'story', 'automate', 'settings', 'recycle', 'tutorial'].includes(p) ? p : 'home') as Page;
   const dec = (s: string) => { try { return decodeURIComponent(s); } catch { return s; } };
   go(page, rest.map(dec).join('/'));
 }
@@ -169,6 +170,7 @@ function home(main: HTMLElement): void {
     <h3 class="group">Create</h3>
     <div class="tiles">
       ${tile('steps', icons.steps, settings.steps ? 'Steps mode is on' : 'Create a guide', settings.steps ? 'Every capture is a step' : 'Number every capture')}
+      ${tile('tutorial', icons.doc, 'Tutorial', 'Steps to PDF, Word or video')}
       ${tile('draw', icons.draw, 'New drawing', 'Diagrams and notes')}
       ${tile('story', icons.story, 'New story', 'Scenes to a video')}
       ${tile('cli', icons.doc, 'CLI to picture', 'Paste terminal output')}

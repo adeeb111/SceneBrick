@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-lib-edits-base"
+description = "Enables the lib_edits_base command without any pre-configured scope."
+commands.allow = ["lib_edits_base"]
+
+[[permission]]
+identifier = "deny-lib-edits-base"
+description = "Denies the lib_edits_base command without any pre-configured scope."
+commands.deny = ["lib_edits_base"]

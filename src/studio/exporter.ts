@@ -2,7 +2,7 @@
 import { api, toast, errText, type Item } from '../api';
 import { esc, dialog } from '../ui/dom';
 import { prettyFrame, toPptx, manifest, FRAME_BGS } from '../core/extras';
-import { zipSync } from 'fflate';
+import { zipAsync } from '../core/zip';
 import { exportProgress, TEMPLATES, toDocx, toPdf, toMarkdownZip, toStrip, toSheet, type Options, type Shot, type Template } from '../core/export';
 
 const FORMATS: [string, string][] = [
@@ -67,10 +67,10 @@ export async function exportDialog(collection: string, items: Item[]): Promise<v
       else {
         const seen = new Set<string>();
         const uniq = (n: string) => { let o = n, k = 1; while (seen.has(o.toLowerCase())) o = n.replace(/\.png$/, ` (${++k}).png`); seen.add(o.toLowerCase()); return o; };
-        out = zipSync(Object.fromEntries(pics.map((p, i) => [uniq(`${shots[i].label} framed.png`), p]))); name = `${base} framed.zip`;
+        out = await zipAsync(Object.fromEntries(pics.map((p, i) => [uniq(`${shots[i].label} framed.png`), p]))); name = `${base} framed.zip`;
       }
     } else if (fmt === 'docx') { out = await toDocx(shots, o); name = `${base}.docx`; }
-    else if (fmt === 'pdf') { out = await toPdf(shots, o); name = `${base}.pdf`; }
+    else if (fmt === 'pdf') { out = await toPdf(shots, o, api.systemFont); name = `${base}.pdf`; }
     else if (fmt === 'md') { out = await toMarkdownZip(shots, o); name = `${base}.zip`; }
     else if (fmt === 'sheet') { out = await toSheet(shots, shots.length > 6 ? 4 : 3, o.rings, o.title); name = `${base} sheet.png`; }
     else { out = await toStrip(shots, fmt === 'vstrip', o.rings); name = `${base} strip.png`; }

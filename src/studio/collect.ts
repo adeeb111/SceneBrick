@@ -29,6 +29,7 @@ export async function collect(main: HTMLElement, arg: string): Promise<void> {
     ${cloudWarning(info)}
     <div class="row" style="margin-bottom:4px"><h1 style="margin:0">${esc(name)}</h1>
       ${meta.evidence ? `<span class="chip on" title="Evidence: originals are never changed or cleaned up">${icons.lock} Evidence</span>` : ''}
+      ${meta.evidence || meta.items.some(i => i.protected) ? `<button class="btn ghost" data-a="verify" title="Check every original against its recorded SHA-256, and the history">${icons.check} Verify</button>` : ''}
       <span class="spacer"></span>
       <select class="pick" aria-label="Collection">${info.collections.map(c => `<option ${c.name === name ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}${info.collections.some(c => c.name === name) ? '' : `<option selected>${esc(name)}</option>`}</select>
       <button class="btn" data-a="new">${icons.plus} New</button>
@@ -37,6 +38,7 @@ export async function collect(main: HTMLElement, arg: string): Promise<void> {
     <div class="row">
       ${name === info.active ? '' : `<button class="btn" data-a="active">${icons.check} Capture into this</button>`}
       <button class="btn ${settings.steps ? 'primary' : ''}" data-a="steps">${icons.steps} Steps ${settings.steps ? 'on' : 'off'}</button>
+      <button class="btn" data-a="tutorial" ${meta.items.length ? '' : 'disabled'} title="Turn these pictures into a step-by-step tutorial">${icons.doc} Tutorial</button>
       <button class="btn" data-a="export" ${meta.items.length ? '' : 'disabled'}>${icons.doc} Export${selected.size ? ` ${selected.size}` : ''}</button>
       <button class="btn" data-a="compare" ${selected.size === 2 ? '' : 'disabled'} title="Select two pictures to compare">${icons.grid} Compare</button>
       <button class="btn" data-a="stitch" ${selected.size >= 2 ? '' : 'disabled'} title="Join overlapping screenshots top to bottom">${icons.steps} Stitch</button>
@@ -70,9 +72,9 @@ function cloudWarning(info: LibInfo): string {
     <span class="spacer"></span><button class="btn" data-a="pickroot">Pick another folder</button><button class="btn ghost" data-a="keepcloud">Keep it here</button></div>`;
 }
 
-const card = (meta: Meta) => (it: Item) => `<div class="card ${selected.has(it.file) ? 'sel' : ''}" ${matches(it) ? '' : 'hidden'} draggable="true" tabindex="0" aria-label="${esc(it.label)}" data-f="${esc(it.file)}">
+const card = (meta: Meta) => (it: Item) => `<div class="card ${selected.has(it.file) ? 'sel' : ''} ${it.missing ? 'missing' : ''}" ${matches(it) ? '' : 'hidden'} draggable="true" tabindex="0" aria-label="${esc(it.label)}" data-f="${esc(it.file)}">
   <div class="ph"></div>
-  <div class="strip">${meta.evidence ? `<span class="lock" title="Evidence">${icons.lock}</span>` : ''}<span class="lbl" title="${esc(it.label)}">${esc(it.label)}</span><span class="dt">${esc(when(it.created))}</span></div>
+  <div class="strip">${meta.evidence ? `<span class="lock" title="Evidence">${icons.lock}</span>` : ''}<span class="lbl" title="${esc(it.label)}">${esc(it.label)}</span><span class="dt">${it.missing ? 'Missing' : esc(when(it.created))}</span></div>
   <div class="acts"><button tabindex="-1" data-c="copy" title="Copy" aria-label="Copy">${icons.copy}</button><button data-c="ocr" title="Copy the text in it" aria-label="Copy the text in it">${icons.ocr}</button><button data-c="table" title="Copy a table in it (for Excel)" aria-label="Copy a table in it (for Excel)">${icons.grid}</button><button data-c="pin" title="Pin on screen" aria-label="Pin on screen">${icons.pin}</button><button data-c="phone" title="Send to phone" aria-label="Send to phone">${icons.phone}</button>
   <button data-c="edit" title="Edit" aria-label="Edit">${icons.edit}</button><button data-c="rename" title="Rename" aria-label="Rename">${icons.text}</button><button data-c="delete" title="Delete" aria-label="Delete">${icons.trash}</button></div></div>`;
 
@@ -123,6 +125,8 @@ function wire(main: HTMLElement, name: string, meta: Meta): void {
       if (a === 'folder') return void api.openFolder(name);
       if (a === 'compare') return await compare(name, meta.items.filter(i => selected.has(i.file)));
       if (a === 'readall') return void readAll(name, meta);
+      if (a === 'verify') return await verify(name);
+      if (a === 'tutorial') return go('tutorial', name);
       if (a === 'stitch') { toast('Joining…'); const files = meta.items.filter(i => selected.has(i.file)).map(i => i.file); const it = await api.stitch(name, files); toast(`Joined into ${it.label}`); selected.clear(); return rerender(); }
       if (a === 'pack') return await packProject(name, meta);
       if (a === 'phone') return void sendToPhone(name, (selected.size ? meta.items.filter(i => selected.has(i.file)) : meta.items).map(i => i.file));
@@ -280,6 +284,21 @@ function updateSel(main: HTMLElement): void {
   if (stBtn) stBtn.disabled = selected.size < 2;
 }
 
+/** Every original checked against the SHA-256 recorded when it was taken, and the history's chain of lines. A change
+ *  shows that something was altered; it cannot say who did it or when. */
+async function verify(name: string): Promise<void> {
+  toast('Checking…');
+  const v = await api.verify(name);
+  const ok = !v.changed.length && !v.missing.length && !v.broken_at;
+  const list = (t: string, xs: string[]) => (xs.length ? `<p style="margin:6px 0 0">${t}: ${xs.map(esc).join(', ')}</p>` : '');
+  await dialog(ok ? 'All originals match' : 'Something changed', `<div class="row">${ok ? icons.check : icons.lock}<b>${v.checked - v.changed.length} of ${v.checked} match</b></div>
+    <div class="bar" style="width:100%;margin-top:6px"><i style="width:${v.checked ? ((v.checked - v.changed.length) / v.checked) * 100 : 100}%"></i></div>
+    ${list('Changed since taken', v.changed)}${list('Missing from the folder', v.missing)}
+    <p style="margin:8px 0 0">History: ${v.lines} line${v.lines === 1 ? '' : 's'}, ${v.broken_at ? `changed at line ${v.broken_at}` : 'unbroken'}${v.unreadable ? `, ${v.unreadable} unreadable` : ''}.</p>
+    <p class="sub" style="margin:8px 0 0">This shows whether files or history changed after they were recorded. It does not prove who took them or when.</p>`,
+    [['ok', 'OK', 'primary']]);
+}
+
 /** Windows' Share panel with the pictures: Nearby sharing, Phone Link, Mail. Evidence pictures are the originals, so
  *  the person confirms first. */
 async function sendToPhone(name: string, files: string[]): Promise<void> {
@@ -299,7 +318,7 @@ async function packProject(name: string, meta: Meta): Promise<void> {
   const ok = await dialog('Save as a project file', `<p style="margin:0">The file holds every original picture${meta.evidence ? ' (unredacted, with their SHA-256 and history)' : ''}, captions, drawings and stories. Share it only with people who may see all of it.</p>`,
     [['', 'Cancel'], ['ok', 'Save', 'primary']]);
   if (ok?.value !== 'ok') return;
-  const { zipSync, strToU8 } = await import('fflate');
+  const { strToU8 } = await import('fflate');
   const files: Record<string, Uint8Array> = { 'collection.json': strToU8(JSON.stringify({ app: 'SceneBrick', v: 1, name, evidence: meta.evidence, items: meta.items, history: meta.evidence ? await api.history(name) : [] }, null, 1)) };
   for (const it of meta.items) {
     files[`pictures/${it.file}`] = await api.read(name, it.file);
@@ -307,7 +326,8 @@ async function packProject(name: string, meta: Meta): Promise<void> {
     if (scene) files[`scenes/${it.label}.scene`] = strToU8(scene);
     toast(`Packing ${Object.keys(files).length - 1}…`);
   }
-  const p = await api.saveFile(zipSync(files, { level: 0 }), `${name}.scenebrick`);
+  const { zipAsync } = await import('../core/zip');
+  const p = await api.saveFile(await zipAsync(files, 0), `${name}.scenebrick`);
   if (p) toast('Project saved');
 }
 

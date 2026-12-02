@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-lib-edits-png"
+description = "Enables the lib_edits_png command without any pre-configured scope."
+commands.allow = ["lib_edits_png"]
+
+[[permission]]
+identifier = "deny-lib-edits-png"
+description = "Denies the lib_edits_png command without any pre-configured scope."
+commands.deny = ["lib_edits_png"]

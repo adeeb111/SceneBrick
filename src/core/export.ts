@@ -1,6 +1,8 @@
 // Turning a collection into one file: a Word document, a PDF, a Markdown folder (zipped), one long picture or a contact
 // sheet. Pictures are re-drawn through a canvas, so the exported files carry no metadata from the originals.
-import { zipSync, strToU8 } from 'fflate';
+import { strToU8 } from 'fflate';
+import { zipAsync } from './zip';
+import { textKit, type FontLoader } from './pdftext';
 import { drawCursorRing, weight } from './marks';
 
 export interface Shot { label: string; caption: string; created: number; sha256: string; w: number; h: number; cursor: [number, number] | null; bytes: Uint8Array }
@@ -120,7 +122,7 @@ export async function toDocx(shots: Shot[], o: Options): Promise<Uint8Array> {
     body += picXml(rid, i + 1, w, h);
     const rest = s.caption.trim().split('\n').slice(1).join(' ').trim();
     if (o.captions && rest) body += para(run(rest));
-    if (ol.meta) body += sec({ kind: 'meta', text: `${s.label} · ${stamp(s.created)}${s.sha256 ? ` · SHA-256 ${s.sha256}` : ''}` });
+    if (ol.meta) body += sec({ kind: 'meta', text: `${s.label} · ${stamp(s.created)}${s.sha256 ? ` · original SHA-256 ${s.sha256}` : ''}` });
   });
   body += ol.after.map(sec).join('');
   const doc = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" `
@@ -142,61 +144,57 @@ export async function toDocx(shots: Shot[], o: Options): Promise<Uint8Array> {
     + `<Relationship Id="rIdStyles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>${rels.join('')}</Relationships>`);
   files['word/document.xml'] = strToU8(doc);
   files['word/styles.xml'] = strToU8(styles);
-  return zipSync(files, { level: 6 });
+  return zipAsync(files, 6);
 }
 
 // ------------------------------------------------------------------ PDF
-export async function toPdf(shots: Shot[], o: Options): Promise<Uint8Array> {
-  const { PDFDocument, StandardFonts, rgb } = await import('pdf-lib');
+export async function toPdf(shots: Shot[], o: Options, fonts?: FontLoader): Promise<Uint8Array> {
+  const { PDFDocument, rgb } = await import('pdf-lib');
   const pdf = await PDFDocument.create();
   pdf.setTitle(o.title || 'SceneBrick export');
   pdf.setProducer('SceneBrick');
-  const font = await pdf.embedFont(StandardFonts.Helvetica);
-  const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
   const W = 612, H = 792, M = 54;
   let page = pdf.addPage([W, H]);
   let y = H - M;
   const ink = rgb(0.09, 0.09, 0.14), mute = rgb(0.54, 0.56, 0.64);
-  /* the standard fonts know Windows Latin-1 (curly quotes, dashes, … and € included); anything else becomes "?" */
-  const safe = (t: string) => t.replace(/[^\x20-\x7e\xa0-\xff\u2018\u2019\u201a\u201c\u201d\u201e\u2013\u2014\u2026\u2022\u20ac\u2122\u2020\u2021\u2030\u0152\u0153\u0160\u0161\u0178\u017d\u017e\u0192\u02c6\u02dc\u2039\u203a]/g, '?');
-  const text = (t: string, size: number, f = font, color = ink) => {
-    const words = safe(t).split(/\s+/);
-    let line = '';
-    const lines: string[] = [];
-    for (const w of words) {
-      const next = line ? `${line} ${w}` : w;
-      if (f.widthOfTextAtSize(next, size) > W - 2 * M && line) { lines.push(line); line = w; } else line = next;
-    }
-    if (line) lines.push(line);
-    for (const l of lines) {
+  /* every text that goes in, so the fonts it needs are known before the first line */
+  const all = [o.title, ...shots.flatMap(s => [s.label, s.caption])].join(' ');
+  const kit = await textKit(pdf, all, fonts);
+  const lineH = (size: number) => size * 1.35;
+  const text = (t: string, size: number, bold = false, color = ink) => {
+    for (const l of kit.wrap(t, size, bold, W - 2 * M)) {
       if (y - size < M) { page = pdf.addPage([W, H]); y = H - M; }
-      page.drawText(l, { x: M, y: y - size, size, font: f, color });
-      y -= size * 1.35;
+      kit.draw(page, l, M, y - size, size, bold, color);
+      y -= lineH(size);
     }
   };
   const ol = outline(o, shots.length);
   const sec = (s: Section) => {
-    if (s.kind === 'h1') { text(s.text, 22, bold); y -= 8; }
-    else if (s.kind === 'h2') { y -= 10; text(s.text, 15, bold); y -= 2; }
-    else if (s.kind === 'hint') { text(s.text, 11, font, mute); y -= 4; }
-    else text(s.text, 8, font, mute);
+    if (s.kind === 'h1') { text(s.text, 22, true); y -= 8; }
+    else if (s.kind === 'h2') { y -= 10; text(s.text, 15, true); y -= 2; }
+    else if (s.kind === 'hint') { text(s.text, 11, false, mute); y -= 4; }
+    else text(s.text, 8, false, mute);
   };
   ol.before.forEach(sec);
-  const pics = await prepared(shots, o.rings);
-  for (const [i, { s, png, w: pw, h: ph }] of pics.entries()) {
+  /* one picture at a time: cleaned, put in the PDF, then let go, so a long collection never sits in memory twice */
+  for (const [i, s] of shots.entries()) {
+    onProgress?.(i + 1, shots.length);
+    const { png, w: pw, h: ph } = await cleanPng(s.bytes, s.cursor, o.rings);
     const img = await pdf.embedPng(png);
     const k = Math.min(1, (W - 2 * M) / pw, (H - 2 * M - 60) / ph, 0.75);
     const iw = pw * k, ih = ph * k;
-    if (y - ih - 40 < M) { page = pdf.addPage([W, H]); y = H - M; }
+    /* the heading and the picture stay on one page: the heading's real height is measured first */
+    const head = ol.heading(i, s), headH = kit.wrap(head, 13, true, W - 2 * M).length * lineH(13);
+    if (y - ih - headH - 12 < M) { page = pdf.addPage([W, H]); y = H - M; }
     y -= 8;
-    text(ol.heading(i, s), 13, bold);
+    text(head, 13, true);
     y -= 4;
     page.drawImage(img, { x: M + (W - 2 * M - iw) / 2, y: y - ih, width: iw, height: ih });
     page.drawRectangle({ x: M + (W - 2 * M - iw) / 2, y: y - ih, width: iw, height: ih, borderColor: rgb(0.82, 0.83, 0.86), borderWidth: 0.6 });
     y -= ih + 8;
     const rest = s.caption.trim().split('\n').slice(1).join(' ').trim();
     if (o.captions && rest) text(rest, 11);
-    if (ol.meta) text(`${s.label} · ${stamp(s.created)}${s.sha256 ? ` · SHA-256 ${s.sha256}` : ''}`, 7, font, mute);
+    if (ol.meta) text(`${s.label} · ${stamp(s.created)}${s.sha256 ? ` · original SHA-256 ${s.sha256}` : ''}`, 7, false, mute);
   }
   ol.after.forEach(sec);
   return pdf.save();
@@ -215,11 +213,11 @@ export async function toMarkdownZip(shots: Shot[], o: Options): Promise<Uint8Arr
     md += `\n### ${ol.heading(i, s)}\n\n![${s.label}](${name})\n`;
     const rest = s.caption.trim().split('\n').slice(1).join(' ').trim();
     if (o.captions && rest) md += `\n${rest}\n`;
-    if (ol.meta) md += `\n<sub>${s.label} · ${stamp(s.created)}${s.sha256 ? ` · SHA-256 ${s.sha256}` : ''}</sub>\n`;
+    if (ol.meta) md += `\n<sub>${s.label} · ${stamp(s.created)}${s.sha256 ? ` · original SHA-256 ${s.sha256}` : ''}</sub>\n`;
   });
   md += ol.after.map(sec).join('');
   files['README.md'] = strToU8(md);
-  return zipSync(files, { level: 6 });
+  return zipAsync(files, 6);
 }
 
 // ------------------------------------------------------------------ pictures

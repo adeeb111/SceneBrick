@@ -1,6 +1,7 @@
 // Smaller tools shared by Collect, Edit and Automate: presentation frames, PowerPoint, the evidence manifest,
 // before/after comparison, tables from a picture, colour palette and contrast, and plain-background removal.
-import { zipSync, strToU8 } from 'fflate';
+import { strToU8 } from 'fflate';
+import { zipAsync } from './zip';
 import { cleanPng, xmlText, type Shot } from './export';
 import type { Word } from './ocr';
 
@@ -110,7 +111,7 @@ export async function toPptx(shots: Shot[], title: string, heading: (i: number, 
   files['ppt/theme/theme1.xml'] = strToU8(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="SceneBrick"><a:themeElements><a:clrScheme name="SceneBrick">${clr('dk1', '161824')}${clr('lt1', 'FFFFFF')}${clr('dk2', '1D1F29')}${clr('lt2', 'EEF0F5')}${clr('accent1', '6B70E0')}${clr('accent2', '30A46C')}${clr('accent3', 'E5484D')}${clr('accent4', 'F2A33A')}${clr('accent5', '3E63DD')}${clr('accent6', '888780')}${clr('hlink', '3E63DD')}${clr('folHlink', '6B70E0')}</a:clrScheme>`
     + `<a:fontScheme name="SceneBrick"><a:majorFont><a:latin typeface="Segoe UI"/><a:ea typeface=""/><a:cs typeface=""/></a:majorFont><a:minorFont><a:latin typeface="Segoe UI"/><a:ea typeface=""/><a:cs typeface=""/></a:minorFont></a:fontScheme>`
     + `<a:fmtScheme name="SceneBrick"><a:fillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:fillStyleLst><a:lnStyleLst><a:ln w="6350"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln><a:ln w="12700"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln><a:ln w="19050"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln></a:lnStyleLst><a:effectStyleLst><a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst/></a:effectStyle></a:effectStyleLst><a:bgFillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:bgFillStyleLst></a:fmtScheme></a:themeElements></a:theme>`);
-  return zipSync(files, { level: 6 });
+  return zipAsync(files, 6);
 }
 
 // ------------------------------------------------------------------ evidence manifest
@@ -124,9 +125,11 @@ export async function manifest(collection: string, evidence: boolean, shots: Sho
     const now = await hex(s.bytes);
     const match = !s.sha256 || s.sha256 === now;
     if (!match) bad++;
-    pictures.push({ label: s.label, file: extra[i]?.file, taken: s.created ? new Date(s.created).toISOString() : null, width: s.w, height: s.h, sha256_recorded: s.sha256 || null, sha256_now: now, match, caption: s.caption || undefined });
+    pictures.push({ label: s.label, file: extra[i]?.file, taken: s.created ? new Date(s.created).toISOString() : null, width: s.w, height: s.h, original_sha256_recorded: s.sha256 || null, original_sha256_now: now, match, caption: s.caption || undefined });
   }
-  return [strToU8(JSON.stringify({ app: 'SceneBrick', made: new Date().toISOString(), collection, mode: evidence ? 'evidence' : 'creative', pictures }, null, 2)), bad];
+  return [strToU8(JSON.stringify({ app: 'SceneBrick', made: new Date().toISOString(), collection, mode: evidence ? 'evidence' : 'creative',
+    hashes: 'SHA-256 of the original files in the collection, as recorded when taken and as they are now. Exported copies (Word, PDF, pictures) are re-drawn without metadata, so their own hashes differ.',
+    pictures }, null, 2)), bad];
 }
 
 // ------------------------------------------------------------------ compare

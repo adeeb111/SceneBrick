@@ -182,6 +182,18 @@ pub fn reveal(path: String) -> Result<(), String> {
     crate::library::open_path(p.parent().unwrap_or(p))
 }
 
+/// One of Windows' own fonts, for PDFs with text the standard PDF fonts can't show (Bengali, Greek, Arabic …). Only
+/// these names are served, read from the Windows Fonts folder; nothing is downloaded.
+#[tauri::command(async)]
+pub fn system_font(name: String) -> Result<tauri::ipc::Response, String> {
+    const ALLOWED: [&str; 8] = ["segoeui.ttf", "segoeuib.ttf", "Nirmala.ttf", "NirmalaB.ttf", "seguisym.ttf", "seguiemj.ttf", "arial.ttf", "arialbd.ttf"];
+    if !ALLOWED.contains(&name.as_str()) {
+        return Err("Unknown font.".into());
+    }
+    let dir = std::env::var_os("WINDIR").map(std::path::PathBuf::from).unwrap_or_else(|| "C:\\Windows".into()).join("Fonts");
+    std::fs::read(dir.join(&name)).map(tauri::ipc::Response::new).map_err(|_| format!("{name} is not on this PC."))
+}
+
 /// A sound file for Story's voiceover, picked with `pick`.
 #[tauri::command(async)]
 pub fn read_audio(path: String) -> Result<tauri::ipc::Response, String> {

@@ -7,7 +7,7 @@ import { settings, saveSettings, go } from '../studio/studio';
 import { drawMarks, weight, type Mark } from '../core/marks';
 import { prettyFrame, toPptx, FRAME_BGS } from '../core/extras';
 import { toDocx, toPdf, type Shot } from '../core/export';
-import { zipSync } from 'fflate';
+import { zipAsync } from '../core/zip';
 import { LOOKS, sanitizeList, type Look } from '../core/look/engine';
 
 export interface Recipe { id: string; name: string; redact: boolean; look?: string; width: number; badge: boolean; frame: '' | 'plain' | 'window'; output: 'collection' | 'docx' | 'pdf' | 'pptx' | 'zip' }
@@ -135,9 +135,9 @@ async function run(r: Recipe, collection: string): Promise<void> {
   const o = { title: collection, template: 'howto' as const, captions: true, rings: false, numbered: true };
   const head = (i: number, s: Shot) => { const cap = s.caption.trim().split('\n')[0]; return `Step ${i + 1}${cap ? `: ${cap}` : ''}`; };
   const [out, name] = r.output === 'docx' ? [await toDocx(shots, o), `${base}.docx`]
-    : r.output === 'pdf' ? [await toPdf(shots, o), `${base}.pdf`]
+    : r.output === 'pdf' ? [await toPdf(shots, o, api.systemFont), `${base}.pdf`]
     : r.output === 'pptx' ? [await toPptx(shots, collection, head), `${base}.pptx`]
-    : [zipSync(Object.fromEntries(shots.map(s => [uniqueName(`${s.label}.png`), s.bytes]))), `${base}.zip`];
+    : [await zipAsync(Object.fromEntries(shots.map(s => [uniqueName(`${s.label}.png`), s.bytes]))), `${base}.zip`];
   uniqueName.seen.clear();
   const p = await api.saveFile(out, name);
   if (p) toast(`Saved ${p.split(/[\\/]/).pop()}`);
