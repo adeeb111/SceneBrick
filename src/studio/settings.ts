@@ -11,19 +11,19 @@ const ACCENTS: [string, string, string][] = [['teal', 'Teal', '#0b7a75'], ['blue
 const JOBS: [string, string][] = [['network', 'Network'], ['it', 'IT and office'], ['developer', 'Developer'], ['teacher', 'Teacher'], ['creator', 'Designer or creator'], ['everyday', 'Everyday']];
 
 export async function settingsPage(main: HTMLElement): Promise<void> {
-  const info = await api.info();
+  const [info, note] = await Promise.all([api.info(), api.hotkeyNote().catch(() => null)]);
   const sel = (name: string, opts: [string, string][], v: string) =>
     `<select name="${name}">${opts.map(([o, l]) => `<option value="${esc(o)}" ${o === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
   const q = (title: string, body: string) => `<div class="tile" style="cursor:default"><b>${esc(title)}</b>${body}</div>`;
   main.innerHTML = `<div class="page"><h1>Settings</h1><p class="sub">SceneBrick ${__APP_VERSION__}. Offline: nothing is sent anywhere.</p>
     <div class="tiles" style="grid-template-columns:repeat(auto-fill,minmax(300px,1fr))">
     ${q('Where do screenshots go?', `<span title="${esc(info.root)}">${esc(info.root)}</span><div class="row"><button class="btn" data-a="root">${icons.folder} Change</button><button class="btn" data-a="open">${icons.open} Open</button></div>`)}
-    ${q('Which key takes a screenshot?', sel('hotkey', KEYS.map(k => [k, k.replace('PrintScreen', 'Print Screen')]), settings.hotkey))}
+    ${q('Which key takes a screenshot?', sel('hotkey', KEYS.map(k => [k, k.replace('PrintScreen', 'Print Screen')]), settings.hotkey) + (note ? `<span class="hk-note">${esc(note)}</span>` : ''))}
     ${q('Clean up old captures?', sel('autoclean_days', [['0', 'Never'], ['7', 'After 7 days'], ['30', 'After 30 days'], ['90', 'After 90 days']], String(settings.autoclean_days)) + '<span>Evidence collections are never cleaned up. Clean-up goes to the Recycle bin first.</span>')}
     ${q('New collections start as', sel('default_mode', [['creative', 'Creative'], ['evidence', 'Evidence']], settings.default_mode))}
     ${q('What do you do?', sel('job', JOBS, settings.job || 'everyday') + '<span>Draw shows these icons first.</span>')}
     ${q('Text in pictures is in', sel('ocr_lang', OCR_LANGS, settings.ocr_lang || 'eng') + '<span>For Copy text and Find private info.</span>')}
-    ${q('Start with Windows?', sel('autostart', [['false', 'No'], ['true', 'Yes, in the tray']], String(settings.autostart)) + '<span>Print Screen works right after you sign in.</span>')}
+    ${q('Start with Windows?', sel('autostart', [['false', 'No'], ['true', 'Yes, in the tray']], String(settings.autostart)) + '<span>Your key works right after you sign in.</span>')}
     ${q('Open Studio faster?', sel('keep_warm', [['false', 'No, close it fully'], ['true', 'Yes, keep it ready']], String(settings.keep_warm)) + '<span>Keeping it ready uses more memory.</span>')}
     ${q('Make SceneBrick your picture editor', `<span>Windows asks you to choose it yourself.</span><div class="row"><button class="btn" data-a="defaults">${icons.open} Default apps</button></div>`)}
     ${q('Look', sel('theme', [['system', 'Like Windows'], ['light', 'Light'], ['dark', 'Dark']], settings.theme)
@@ -36,6 +36,11 @@ export async function settingsPage(main: HTMLElement): Promise<void> {
       await saveSettings({ [s.name]: v } as never);
       toast('Saved');
       before = s.value;
+      if (s.name === 'hotkey') {
+        const n = await api.hotkeyNote().catch(() => null);
+        s.parentElement!.querySelector('.hk-note')?.remove();
+        if (n) s.insertAdjacentHTML('afterend', `<span class="hk-note">${esc(n)}</span>`);
+      }
     } catch (e) { s.value = before; toast(errText(e), true); }
   }); });
   main.querySelector('.page')!.addEventListener('click', async e => {

@@ -4,7 +4,7 @@ import asyncio, sys, json, zipfile, io, base64, os, socket, subprocess, tempfile
 TMP = os.path.join(tempfile.gettempdir(), '')
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from playwright.async_api import async_playwright
-URL = 'http://localhost:4173/index.html'
+URL = 'http://127.0.0.1:4173/index.html'
 MOCK = open(__import__('os').path.join(__import__('os').path.dirname(__file__), 'mock.js')).read()
 results = []
 COVER = bool(__import__('os').environ.get('COVERAGE'))
@@ -42,18 +42,29 @@ def preview_up():
         k.settimeout(0.5)
         return k.connect_ex(('127.0.0.1', 4173)) == 0
 
+def stop_preview(srv):
+    if not srv: return
+    if os.name == 'nt': subprocess.run(f'taskkill /F /T /PID {srv.pid}', shell=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    else:
+        import signal; os.killpg(srv.pid, signal.SIGTERM)
+
 def ensure_preview():
     if preview_up(): return None
     if not os.path.exists(os.path.join(ROOT, 'dist', 'index.html')):
         sys.exit('Build first: npm run build')
-    srv = subprocess.Popen('npx vite preview --port 4173 --strictPort', cwd=ROOT, shell=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=os.name != 'nt')
+    # an explicit IPv4 address: on Windows "localhost" can bind to ::1 only, which the check above never sees
+    srv = subprocess.Popen('npx vite preview --host 127.0.0.1 --port 4173 --strictPort', cwd=ROOT, shell=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=os.name != 'nt')
     for _ in range(60):
         if preview_up(): return srv
         time.sleep(0.5)
+    stop_preview(srv)
     sys.exit('vite preview did not start on port 4173')
 
+SRV = None
+
 async def main():
-    srv = ensure_preview()
+    global SRV
+    srv = SRV = ensure_preview()
     async with async_playwright() as pw:
         chrome = os.environ.get('CHROME') or next((c for c in ['/usr/bin/google-chrome', r'C:\Program Files\Google\Chrome\Application\chrome.exe'] if os.path.exists(c)), None)
         b = await pw.chromium.launch(executable_path=chrome, args=['--no-sandbox', '--enable-unsafe-swiftshader'])
@@ -210,10 +221,14 @@ async def main():
             ok('overlay toolbar shows', await p.locator('.ov-tools').is_visible())
             await p.keyboard.press('a'); await p.mouse.move(300, 400); await p.mouse.down(); await p.mouse.move(500, 300, steps=4); await p.mouse.up()
             await p.keyboard.press('n'); await p.mouse.click(600, 450)
-            await p.locator('[data-act="private"]').click(); await p.wait_for_timeout(20000)
+            await p.locator('[data-act="private"]').click(); await p.wait_for_timeout(5000)
+            # saving is refused while the text is still being read (so black-outs are never skipped): on a busy PC that
+            # takes longer, so Enter is tried again until the picture goes out
+            for _ in range(90):
+                await p.keyboard.press('Enter'); await p.wait_for_timeout(1000)
+                s = await saved(p)
+                if s: break
             await p.screenshot(path=TMP + 'scenebrick-ui-overlay.png')
-            await p.keyboard.press('Enter'); await p.wait_for_timeout(1500)
-            s = await saved(p)
             ok('overlay finish sends png with steps cursor', bool(s) and s[-1]['name'] == 'capture-tray' and bytes(s[-1]['head'])[1:4] == b'PNG', json.dumps(s[-1]['headers']) if s else 'none')
             ok('overlay no errors', not [e for e in errs if 'clipboard' not in e], '; '.join(errs)[:400])
         if 'automate' in which:
@@ -226,6 +241,12 @@ async def main():
         if 'settings' in which:
             p, errs = await page_for(b, hash='#settings')
             ok('settings renders', await p.locator('select').count() >= 8)
+            # Print Screen may go to Windows' own capture tool: the note says so, and goes when another key is picked
+            ok('Print Screen note shows', await p.locator('.hk-note').count() == 1)
+            await p.select_option('select[name="hotkey"]', 'Ctrl+Shift+S'); await p.wait_for_timeout(400)
+            ok('note goes with another key', await p.locator('.hk-note').count() == 0)
+            await p.select_option('select[name="hotkey"]', 'PrintScreen'); await p.wait_for_timeout(400)
+            ok('note comes back with Print Screen', await p.locator('.hk-note').count() == 1)
             # the screenshots folder comes from the app's own folder dialog
             await p.evaluate("window.__pick = ['/home/test/New place']")
             await p.locator('[data-a="root"]').click(); await p.wait_for_timeout(500)
@@ -354,9 +375,13 @@ async def main():
             ids = await p.evaluate("[...document.querySelectorAll('[data-id]')].map(e => e.dataset.id)")
             for rid in ids:
                 n0 = len(await saved(p))
-                await p.locator(f'[data-id="{rid}"] [data-a="run"]').click(); await p.wait_for_timeout(5000)
-                if await p.locator('.dlg').count(): await p.locator('.dlg button.primary').click(); await p.wait_for_timeout(3000)
-                n1 = len(await saved(p)); items = len(await p.evaluate("window.__lib['Case 1'].items"))
+                await p.locator(f'[data-id="{rid}"] [data-a="run"]').click()
+                # recipes that read text take longer on a busy PC: wait for the result rather than a fixed time
+                for _ in range(60):
+                    await p.wait_for_timeout(1000)
+                    if await p.locator('.dlg').count(): await p.locator('.dlg button.primary').click()
+                    n1 = len(await saved(p)); items = len(await p.evaluate("window.__lib['Case 1'].items"))
+                    if n1 > n0 or items > 3: break
                 ok(f'automate {rid}', n1 > n0 or items > 3, f'saved {n0}->{n1}, items {items}')
             ok('automate all no errors', not errs, '; '.join(errs)[:300])
             # Draw: Mermaid paste and SVG export
@@ -553,11 +578,12 @@ async def main():
             ok('video no errors', not errs, '; '.join(errs)[:300])
         if COVER: await take_coverage()
         await b.close()
-    if srv:
-        if os.name == 'nt': subprocess.run(f'taskkill /F /T /PID {srv.pid}', shell=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        else:
-            import signal; os.killpg(srv.pid, signal.SIGTERM)
+    stop_preview(srv)
     bad = [r for r in results if not r[1]]
     print(f'\n{len(results) - len(bad)}/{len(results)} passed')
     sys.exit(1 if bad else 0)
-asyncio.run(main())
+try:
+    asyncio.run(main())
+finally:
+    # a check that crashes must not leave the preview server running
+    stop_preview(SRV)

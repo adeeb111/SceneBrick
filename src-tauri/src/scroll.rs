@@ -125,10 +125,7 @@ pub fn start(app: &AppHandle, monitor: usize, x: i32, y: i32, w: u32, h: u32) {
                 }
             }
             if let Some(m) = xcap::Monitor::all().ok().and_then(|v| v.into_iter().nth(monitor)) {
-                if let Ok(img) = m.capture_image() {
-                    let x = x.clamp(0, img.width() as i32 - 1) as u32;
-                    let y = y.clamp(0, img.height() as i32 - 1) as u32;
-                    let part = image::imageops::crop_imm(&img, x, y, w.min(img.width() - x), h.min(img.height() - y)).to_image();
+                if let Some(part) = crate::capture::grab_region(&m, x, y, w, h) {
                     let mut s = st.lock().unwrap();
                     if s.gen == gen && s.active && s.frames.last().map(|l| l.as_raw() != part.as_raw()).unwrap_or(true) {
                         s.frames.push(part);

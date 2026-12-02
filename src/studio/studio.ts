@@ -2,7 +2,7 @@
 import { listen } from '@tauri-apps/api/event';
 import { api, toast, errText, type Settings } from '../api';
 import { icons } from '../ui/icons';
-import { el, esc, dialog, applyLook } from '../ui/dom';
+import { el, esc, dialog, applyLook, closeDialogs } from '../ui/dom';
 import { endSession } from './workspace';
 
 export type Page = 'home' | 'collect' | 'edit' | 'draw' | 'story' | 'automate' | 'settings' | 'recycle' | 'tutorial';
@@ -43,7 +43,7 @@ export async function go(page: Page, arg = ''): Promise<void> {
     onLeave?.();
   }
   leaveCheck = null; onLeave = null;
-  if (!same) endSession();
+  if (!same) { closeDialogs(); endSession(); }
   current = page; routeArg = arg;
   /* each part is encoded, so a name with % or # can't break the address */
   history.replaceState(null, '', `#${page}${arg ? `/${arg.split('/').map(encodeURIComponent).join('/')}` : ''}`);
@@ -89,6 +89,8 @@ export async function render(keepScroll = false): Promise<void> {
     main.scrollTop = top;
   } catch (e) {
     toast(errText(e), true);
+    /* a page that could not open (a damaged picture) does not leave an empty page behind */
+    if (!stale() && current !== 'home') void go('home');
   }
 }
 
@@ -110,6 +112,8 @@ export async function studio(): Promise<void> {
   });
   await listen<string>('route', e => routeFrom(e.payload));
   await listen<string>('toast', e => toast(e.payload));
+  /* closed while kept ready: a page with nothing unsaved is let go, so the hidden window holds no pictures */
+  await listen('parked', () => { if (current !== 'home' && !leaveCheck?.()) void go('home'); });
   await listen('open-files', async () => { const f = await api.startFiles().catch(() => [] as string[]); if (f[0]) void openFile(f[0]); });
   await listen('library-changed', () => { if (current === 'collect' || current === 'home') void render(); });
   await listen<boolean>('steps-changed', e => { settings.steps = e.payload; if (current === 'collect' || current === 'home') void render(); });

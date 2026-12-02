@@ -124,12 +124,18 @@ pub fn dims(bytes: &[u8]) -> Result<(u32, u32), String> {
     Ok((w, h))
 }
 
-/// Decodes a picture with the size limits on.
+/// Decodes a picture with the size limits on, turned the way the camera says (phone photos are often stored sideways).
 pub fn decode(bytes: &[u8]) -> Result<image::DynamicImage, String> {
+    use image::ImageDecoder;
     dims(bytes)?;
     let mut r = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().map_err(|_| "That is not a picture.")?;
     r.limits(limits());
-    r.decode().map_err(|e| format!("That picture can't be read: {e}"))
+    let err = |e: image::ImageError| format!("That picture can't be read: {e}");
+    let mut dec = r.into_decoder().map_err(err)?;
+    let turn = dec.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
+    let mut img = image::DynamicImage::from_decoder(dec).map_err(err)?;
+    img.apply_orientation(turn);
+    Ok(img)
 }
 
 /// The bytes as PNG: PNG stays as it is, anything else is decoded (with the limits) and re-encoded.
@@ -453,6 +459,26 @@ fn civil(z: i64) -> (i64, u32, u32) {
 
 #[cfg(test)]
 mod tests {
+    /// A phone photo stored sideways with an EXIF "turn 90°" note comes in upright, and the shared copy too.
+    #[test]
+    fn camera_turn_is_applied() {
+        let mut jpg = vec![];
+        image::DynamicImage::ImageRgb8(image::RgbImage::new(4, 2))
+            .write_to(&mut std::io::Cursor::new(&mut jpg), image::ImageFormat::Jpeg)
+            .unwrap();
+        /* APP1 "Exif": a little-endian TIFF header and one entry, Orientation (0x0112) = 6 */
+        let tiff: [u8; 26] = [b'I', b'I', 42, 0, 8, 0, 0, 0, 1, 0, 0x12, 0x01, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0];
+        let mut app1 = vec![0xFF, 0xE1];
+        app1.extend_from_slice(&((2 + 6 + tiff.len()) as u16).to_be_bytes());
+        app1.extend_from_slice(b"Exif\0\0");
+        app1.extend_from_slice(&tiff);
+        jpg.splice(2..2, app1);
+        let img = super::decode(&jpg).unwrap();
+        assert_eq!((img.width(), img.height()), (2, 4));
+        let png = super::pixels_only(&jpg).unwrap();
+        assert_eq!(super::dims(&png).unwrap(), (2, 4));
+    }
+
     #[test]
     fn evidence_originals_are_never_overwritten_or_cleaned_up() {
         let it = |protected: bool, edited: bool| super::Item { file: "ss1.png".into(), num: 1, sha256: "x".into(), created: 1, protected, edited, ..Default::default() };

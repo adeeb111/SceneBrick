@@ -37,6 +37,8 @@ fn main() {
                 if w.label() == "studio" && settings::load(w.app_handle()).keep_warm {
                     api.prevent_close();
                     let _ = w.hide();
+                    /* the page lets go of a picture with nothing unsaved, so the hidden window stays small */
+                    let _ = w.emit("parked", ());
                 }
             }
             /* an overlay or pin closed some other way (Alt+F4, a crash) still frees its picture and the hotkey */
@@ -68,6 +70,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             settings::get_settings,
+            hotkey::hotkey_note,
             settings::set_settings,
             library::lib_info,
             library::lib_items,

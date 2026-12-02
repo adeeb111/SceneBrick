@@ -5,7 +5,7 @@ import { api, toast, errText, type Item } from '../api';
 import { icons } from '../ui/icons';
 import { esc, ask, blobUrl, dialog, accentColor } from '../ui/dom';
 import { guardLeave } from '../studio/studio';
-import { isLive, isShown, registerStory, pictureForStory, modeSwitch, wireModeSwitch } from '../studio/workspace';
+import { isLive, isShown, registerStory, pictureForStory, modeSwitch, wireModeSwitch, onClose } from '../studio/workspace';
 import { COLORS, drawMarks, weight, type Mark } from '../core/marks';
 import { FULL, newStory, sid, drawScene, toSrt, totalSeconds, sanitizeStory, type Scene, type Story, type View, type Ease, type Transition } from './model';
 import { makeVideo, makeGif, makeFrames, makeHtml, drawAt } from './video';
@@ -44,13 +44,28 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
   let savedJson = recovered ? '' : JSON.stringify(st);
   const dirty = () => JSON.stringify(st) !== savedJson;
   let cur = 0, mode: Mode = 'from', color = COLORS[0], onion = false;
-  const cache = new Map<string, ImageBitmap | null>();
+  /* the promise is kept, so the list and the stage asking at once decode a picture only once */
+  const cache = new Map<string, Promise<ImageBitmap | null>>();
   const pic = async (s: Scene | undefined): Promise<ImageBitmap | null> => {
     if (!s?.ref) return null;
     const key = `${s.ref.collection}/${s.ref.file}`;
     if (livePic && key === liveKey) return livePic;
-    if (!cache.has(key)) cache.set(key, await api.read(s.ref.collection, s.ref.file).then(b => createImageBitmap(new Blob([b as BlobPart]))).catch(() => null));
-    return cache.get(key)!;
+    let p = cache.get(key);
+    if (!p) { p = api.read(s.ref.collection, s.ref.file).then(b => createImageBitmap(new Blob([b as BlobPart]))).catch(() => null); cache.set(key, p); }
+    return p;
+  };
+  /* pictures replaced or closed while a video is made or played are freed when it ends, not while it draws them */
+  let retired: ImageBitmap[] = [], closed = false;
+  const busyDrawing = () => playing || exporting;
+  const release = (b: ImageBitmap | null) => { if (!b) return; if (busyDrawing()) retired.push(b); else b.close(); };
+  const freeAll = () => {
+    cache.forEach(p => void p.then(release));
+    cache.clear(); release(livePic); livePic = null;
+  };
+  const settle = () => {
+    if (busyDrawing()) return;
+    retired.forEach(b => b.close()); retired = [];
+    if (closed) freeAll();
   };
   const picAt = (i: number) => pic(st.scenes[i]);
 
@@ -324,7 +339,8 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
     const total = totalSeconds(st);
     const audio = st.voice ? new Audio(st.voice.data) : null;
     void audio?.play().catch(() => undefined);
-    while (playing) {
+    /* switching to Edit or Draw stops it (and the voiceover) */
+    while (playing && isShown(cv)) {
       const t = (performance.now() - start) / 1000;
       if (t >= total) break;
       let acc = 0, i = 0;
@@ -338,7 +354,8 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
     playing = false;
     audio?.pause();
     playBtn.innerHTML = `${icons.story} Play`;
-    void paint();
+    settle();
+    if (!closed) void paint();
   }
 
   /* ---------- export and save ---------- */
@@ -379,7 +396,7 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
         bar.remove();
         const p = await api.saveFile(out.bytes, `${name}.${out.ext}`);
         if (p) toast(`Saved ${p.split(/[\\/]/).pop()}`);
-      } finally { bar.remove(); exporting = false; }
+      } finally { bar.remove(); exporting = false; settle(); }
     } catch (e) { const m = errText(e); toast(m === 'cancelled' ? 'Stopped' : m, m !== 'cancelled'); }
   }
   let exporting = false, saving = false;
@@ -459,21 +476,24 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
     if (now !== lastKept && now !== savedJson && st.scenes.length) { lastKept = now; void api.recoveryWrite('story', JSON.stringify({ where, st })).catch(() => { lastKept = ''; }); }
   };
   const keep = setInterval(() => { if (!isLive(cv)) return clearInterval(keep); keepNow(); }, 30_000);
+  const life = new AbortController();
   const onHide = () => { if (!isLive(cv)) return removeEventListener('visibilitychange', onHide); if (document.hidden) keepNow(); };
-  addEventListener('visibilitychange', onHide);
+  addEventListener('visibilitychange', onHide, { signal: life.signal });
   if (onPic) {
     wireModeSwitch(main.querySelector<HTMLElement>('.sy-top')!);
     registerStory({
-      setPicture: b => { livePic?.close(); livePic = b; renderList(); void paint(); },
+      setPicture: b => { release(livePic); livePic = b; renderList(); void paint(); },
       dirty: () => dirty(),
     });
   } else guardLeave(() => isLive(cv) && dirty(), () => void api.recoveryClear('story'));
-  /* when the story closes, its decoded pictures are freed */
+  /* when the story closes, its decoded pictures are freed (after an export still running ends) */
+  const shut = () => { if (closed) return; closed = true; ro.disconnect(); clearInterval(keep); life.abort(); playing = false; settle(); };
   const ro = new ResizeObserver(() => {
-    if (!isLive(cv)) { ro.disconnect(); playing = false; cache.forEach(b => b?.close()); cache.clear(); livePic?.close(); return; }
+    if (!isLive(cv)) return shut();
     if (isShown(cv)) void paint();
   });
   ro.observe(stage);
+  onClose(shut);
   main.querySelector<HTMLElement>('[data-m="from"]')!.classList.add('on');
   renderList(); void paint();
   savedCursor = new Map();

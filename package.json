@@ -25,6 +25,7 @@
     "mp4-muxer": "^5.2.2",
     "onnxruntime-web": "^1.31.1",
     "pdf-lib": "^1.17.1",
+    "regenerator-runtime": "^0.13.11",
     "tesseract.js": "^7.0.0",
     "webm-muxer": "^5.1.4"
   },

@@ -7,7 +7,8 @@ SceneBrick (Apache-2.0) ships these, each under its own licence:
 | Tesseract.js and tesseract.js-core (OCR) and the traineddata files | Apache-2.0 |
 | ONNX Runtime Web (runs the cut-out model) | MIT |
 | U²-Net small model `u2netp.onnx` (Xuebin Qin et al.), as packaged by rembg | Apache-2.0 (model), MIT (rembg) |
-| pdf-lib | MIT |
+| pdf-lib, @pdf-lib/fontkit | MIT |
+| regenerator-runtime | MIT |
 | fflate | MIT |
 | mp4-muxer, webm-muxer | MIT |
 | gifenc | MIT |

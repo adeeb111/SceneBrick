@@ -28,6 +28,10 @@ export function size(b: number): string {
 
 /** A small dialog. Resolves with the button's value, or null when closed. */
 let dlgN = 0;
+/** Dialogs open now, so moving to another page can cancel them (a page's question has no page to answer once gone). */
+const openDialogs = new Set<() => void>();
+export function closeDialogs(): void { for (const cancel of [...openDialogs]) cancel(); }
+
 export function dialog(title: string, body: string, buttons: [string, string, string?][]): Promise<{ value: string; root: HTMLElement } | null> {
   return new Promise(resolve => {
     const id = `dlg-${++dlgN}`;
@@ -36,7 +40,9 @@ export function dialog(title: string, body: string, buttons: [string, string, st
       <div class="row"><span class="spacer"></span>${buttons.map(([v, label, cls]) => `<button class="btn ${cls ?? ''}" data-v="${v}">${esc(label)}</button>`).join('')}</div></div></div>`);
     document.body.append(back);
     /* the focus goes back where it was, so a keyboard user carries on from the same place */
-    const done = (v: string | null) => { back.remove(); resolve(v === null ? null : { value: v, root: back }); if (before?.isConnected) before.focus(); };
+    const done = (v: string | null) => { openDialogs.delete(cancel); back.remove(); resolve(v === null ? null : { value: v, root: back }); if (before?.isConnected) before.focus(); };
+    const cancel = () => done(null);
+    openDialogs.add(cancel);
     back.addEventListener('click', e => {
       if (e.target === back) return done(null);
       const b = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-v]');

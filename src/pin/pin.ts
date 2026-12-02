@@ -23,7 +23,7 @@ export async function pin(id: number): Promise<void> {
     if (a === 'close') close();
     if (a === 'copy') void api.copy(bytes).then(() => toast('Copied'), err => toast(errText(err), true));
   });
-  let opacity = 1;
+  let opacity = 1, width = 0;
   addEventListener('wheel', e => {
     e.preventDefault();
     if (e.ctrlKey) {
@@ -31,8 +31,10 @@ export async function pin(id: number): Promise<void> {
       img.style.opacity = String(opacity);
       return;
     }
-    const f = e.deltaY < 0 ? 1.1 : 1 / 1.1;
-    const w = Math.max(80, Math.min(4000, innerWidth * f)), h = w * (innerHeight / innerWidth);
-    void win.setSize(new LogicalSize(w, h));
+    /* the size asked for is kept here: the window reports its new size only later, so quick scrolling builds on it,
+       and the height always comes from the picture's own shape */
+    width = Math.max(80, Math.min(4000, (width || innerWidth) * (e.deltaY < 0 ? 1.1 : 1 / 1.1)));
+    const aspect = img.naturalWidth && img.naturalHeight ? img.naturalHeight / img.naturalWidth : innerHeight / innerWidth;
+    void win.setSize(new LogicalSize(Math.round(width), Math.round(width * aspect)));
   }, { passive: false });
 }

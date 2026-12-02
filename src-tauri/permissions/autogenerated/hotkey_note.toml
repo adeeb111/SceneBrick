@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-hotkey-note"
+description = "Enables the hotkey_note command without any pre-configured scope."
+commands.allow = ["hotkey_note"]
+
+[[permission]]
+identifier = "deny-hotkey-note"
+description = "Denies the hotkey_note command without any pre-configured scope."
+commands.deny = ["hotkey_note"]

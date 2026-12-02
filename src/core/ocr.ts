@@ -1,5 +1,6 @@
-// Reading text out of a picture, offline. Tesseract (from PDFBrick, same files) loads only when it is first used and is
-// shut down again after each job, so it costs nothing while idle.
+// Reading text out of a picture, offline. Tesseract (from PDFBrick, same files) loads only when it is first used. One
+// worker serves a run of pictures (Read all, Suggest titles, a recipe) and is shut down 15 seconds after the last one,
+// so it costs nothing while idle.
 export interface Word { s: string; x: number; y: number; w: number; h: number; c: number; line: number }
 
 type Src = HTMLCanvasElement | OffscreenCanvas | ImageBitmap | Blob;
@@ -19,9 +20,7 @@ export async function readWords(src: Src, lang = 'eng', minConf = 35): Promise<W
     g.drawImage(src as CanvasImageSource, 0, 0, c.width, c.height);
     input = c;
   }
-  const base = new URL('./ocr/', location.href).href;
-  const { createWorker } = await import('tesseract.js');
-  const worker = await createWorker(lang.split('+'), 1, { workerPath: `${base}worker.min.js`, corePath: base, langPath: base, gzip: true, workerBlobURL: false, cacheMethod: 'none' } as never);
+  const worker = await take(lang);
   try {
     const r = await worker.recognize(input, {}, { blocks: true } as never);
     type W = { text: string; confidence: number; bbox: { x0: number; y0: number; x1: number; y1: number } };
@@ -38,8 +37,40 @@ export async function readWords(src: Src, lang = 'eng', minConf = 35): Promise<W
     }
     return out;
   } finally {
-    await worker.terminate();
+    give(worker);
   }
+}
+
+type TWorker = Awaited<ReturnType<typeof import('tesseract.js')['createWorker']>>;
+let shared: { lang: string; worker: Promise<TWorker>; users: number; timer: ReturnType<typeof setTimeout> | null } | null = null;
+const spare = new Set<TWorker>();
+
+async function make(lang: string): Promise<TWorker> {
+  const base = new URL('./ocr/', location.href).href;
+  const { createWorker } = await import('tesseract.js');
+  return createWorker(lang.split('+'), 1, { workerPath: `${base}worker.min.js`, corePath: base, langPath: base, gzip: true, workerBlobURL: false, cacheMethod: 'none' } as never);
+}
+/** The shared worker for this language (a second language at the same time gets one of its own). */
+async function take(lang: string): Promise<TWorker> {
+  if (shared && shared.lang !== lang && !shared.users) { const old = shared; shared = null; void old.worker.then(w => w.terminate(), () => undefined); }
+  if (shared && shared.lang !== lang) { const w = await make(lang); spare.add(w); return w; }
+  if (!shared) {
+    const me = { lang, worker: make(lang), users: 0, timer: null as ReturnType<typeof setTimeout> | null };
+    shared = me;
+    /* a worker that failed to start is not kept: the next picture tries again */
+    me.worker.catch(() => { if (shared === me) shared = null; });
+  }
+  const s = shared;
+  if (s.timer) { clearTimeout(s.timer); s.timer = null; }
+  s.users++;
+  try { return await s.worker; } catch (e) { s.users--; throw e; }
+}
+function give(w: TWorker): void {
+  if (spare.delete(w)) { void w.terminate(); return; }
+  const s = shared;
+  if (!s) return;
+  s.users = Math.max(0, s.users - 1);
+  if (!s.users) s.timer = setTimeout(() => { if (shared === s && !s.users) { shared = null; void s.worker.then(x => x.terminate(), () => undefined); } }, 15_000);
 }
 
 /** Words back to text, line by line. Wide gaps on a line (columns in CLI output) are kept as runs of spaces. */

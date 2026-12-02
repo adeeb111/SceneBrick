@@ -82,6 +82,7 @@ export const api = {
   /** An Open dialog run by SceneBrick itself: only files picked here (or opened with Windows) can be read. */
   pick: (kind: 'picture' | 'drawing' | 'project' | 'audio' | 'folder', multiple = false) => invoke<string[]>('pick', { kind, multiple }),
   takeNotices: () => invoke<string[]>('take_notices'),
+  hotkeyNote: () => invoke<string | null>('hotkey_note'),
   share: (collection: string, files: string[]) => invoke<void>('share_items', { collection, files }),
   importFiles: (collection: string, paths: string[]) => invoke<Item[]>('lib_import', { collection, paths }),
   clipBegin: (ext: string) => invoke<void>('clip_begin', { ext }),

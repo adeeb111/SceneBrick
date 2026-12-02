@@ -146,7 +146,15 @@ function fresh(main: HTMLElement): HTMLElement {
 function park(el: HTMLElement): void { parked.add(el); el.remove(); }
 function unpark(main: HTMLElement, el: HTMLElement): void { parked.delete(el); main.replaceChildren(el); }
 
+/* what the open pages undo when they close: window listeners, timers, observers and pictures. Run when the session
+   ends (leaving the page, or another picture opening), not when a side is only parked. */
+let closers: (() => void)[] = [];
+export function onClose(fn: () => void): void { closers.push(fn); }
+
 export function endSession(): void {
   session = null;
   parked.clear();
+  const run = closers;
+  closers = [];
+  for (const fn of run) { try { fn(); } catch { /* one page failing to tidy up must not stop the others */ } }
 }
