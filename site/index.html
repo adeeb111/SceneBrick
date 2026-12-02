@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SceneBrick: Capture. Create. Animate.</title>
+<meta name="description" content="A free screenshot tool for Windows. One click to capture; a full studio to edit, draw and make videos. Offline, no account, no admin.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%231b1d27'/%3E%3Crect x='14.5' y='16.4' width='15.6' height='14.4' rx='2.8' fill='%23fff'/%3E%3Crect x='14.5' y='33.2' width='15.6' height='14.4' rx='2.8' fill='%23fff'/%3E%3Crect x='32.6' y='16.4' width='15.6' height='14.4' rx='2.8' fill='%23868cec'/%3E%3Cpath d='M32.6 33.2h15.6L32.6 47.6z' fill='%23868cec'/%3E%3C/svg%3E">
+<style>
+:root { --bg: #f5f6fa; --panel: #fff; --text: #16181d; --sub: #5d6273; --line: #e3e5ee; --accent: #5b60d6; --accentl: #eeeffd; --shadow: 0 1px 2px rgba(20,22,40,.05), 0 8px 24px rgba(20,22,40,.06); }
+[data-theme="dark"] { --bg: #12131a; --panel: #1b1d27; --text: #eceef5; --sub: #9a9fb3; --line: #2a2d3a; --accent: #8a8ff0; --accentl: #252744; --shadow: none; }
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.55 "Segoe UI", system-ui, -apple-system, sans-serif; }
+a { color: inherit; }
+svg { width: 22px; height: 22px; flex: none; }
+.wrap { max-width: 1120px; margin: 0 auto; padding: 0 22px; }
+header { position: sticky; top: 0; z-index: 5; background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(8px); border-bottom: 1px solid var(--line); }
+header .wrap { display: flex; align-items: center; gap: 12px; height: 60px; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 650; font-size: 18px; text-decoration: none; }
+.brand svg { width: 30px; height: 30px; }
+.spacer { flex: 1; }
+nav a { text-decoration: none; color: var(--sub); font-size: 14px; margin: 0 8px; }
+nav a:hover { color: var(--text); }
+.btn { display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--text); padding: 9px 16px; border-radius: 10px; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; text-decoration: none; }
+.btn svg { width: 18px; height: 18px; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn.big { padding: 13px 22px; font-size: 16px; border-radius: 12px; }
+.icon-btn { width: 38px; height: 38px; padding: 0; justify-content: center; }
+.hero { text-align: center; padding: 72px 0 36px; }
+.hero h1 { font-size: clamp(36px, 6vw, 60px); line-height: 1.08; margin: 0 0 14px; letter-spacing: -.02em; }
+.hero p { color: var(--sub); font-size: 19px; margin: 0 0 26px; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 18px; }
+.chip { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--sub); background: var(--panel); border: 1px solid var(--line); border-radius: 999px; padding: 5px 12px; }
+.chip svg { width: 15px; height: 15px; color: var(--accent); }
+.shot { display: block; width: 100%; height: auto; border-radius: 14px; border: 1px solid var(--line); box-shadow: var(--shadow); background: var(--panel); }
+.hero .shot { margin-top: 44px; }
+section { padding: 64px 0; }
+h2 { font-size: clamp(26px, 3.6vw, 36px); margin: 0 0 8px; letter-spacing: -.01em; }
+.lead { color: var(--sub); margin: 0 0 30px; }
+.steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; counter-reset: s; }
+.step { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 20px; }
+.step b { display: flex; align-items: center; gap: 10px; font-size: 17px; }
+.step b::before { counter-increment: s; content: counter(s); display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--accentl); color: var(--accent); font-size: 13px; }
+.step span { color: var(--sub); font-size: 14px; display: block; margin-top: 6px; }
+.split { display: grid; grid-template-columns: 1fr 1.3fr; gap: 40px; align-items: center; }
+.grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; }
+.f { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 18px; }
+.f .ic { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 10px; background: var(--accentl); color: var(--accent); margin-bottom: 12px; }
+.f b { display: block; font-size: 15px; }
+.f span { color: var(--sub); font-size: 13.5px; }
+.list { list-style: none; padding: 0; margin: 0; display: grid; gap: 12px; }
+.list li { display: flex; gap: 12px; align-items: center; }
+.list li svg { color: var(--accent); }
+.privacy { background: var(--panel); border: 1px solid var(--line); border-radius: 18px; padding: 36px; display: grid; grid-template-columns: auto 1fr; gap: 30px; align-items: center; }
+.vault { display: grid; place-items: center; width: 150px; height: 150px; border-radius: 30px; background: var(--accentl); color: var(--accent); }
+.vault svg { width: 70px; height: 70px; }
+.meter { display: flex; align-items: center; gap: 10px; font-size: 14px; color: var(--sub); }
+.meter .bar { width: 140px; height: 8px; border-radius: 99px; background: var(--line); overflow: hidden; }
+.meter .bar i { display: block; height: 100%; background: var(--accent); }
+.cta { text-align: center; }
+footer { border-top: 1px solid var(--line); padding: 26px 0 40px; color: var(--sub); font-size: 13px; }
+footer .wrap { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; }
+details { max-width: 720px; }
+details summary { cursor: pointer; color: var(--text); font-weight: 600; }
+@media (max-width: 860px) {
+  nav { display: none; }
+  .steps, .split, .privacy { grid-template-columns: 1fr; }
+  .grid { grid-template-columns: repeat(2, 1fr); }
+  .hero { padding-top: 44px; }
+  .vault { width: 100px; height: 100px; } .vault svg { width: 46px; height: 46px; }
+}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+  <a class="brand" href="#"><svg viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#1b1d27"/><rect x="14.5" y="16.4" width="15.6" height="14.4" rx="2.8" fill="#fff"/><rect x="14.5" y="33.2" width="15.6" height="14.4" rx="2.8" fill="#fff"/><rect x="32.6" y="16.4" width="15.6" height="14.4" rx="2.8" fill="#868cec"/><path d="M32.6 33.2h15.6L32.6 47.6z" fill="#868cec"/></svg>SceneBrick</a>
+  <span class="spacer"></span>
+  <nav><a href="#how">How it works</a><a href="#studio">Studio</a><a href="#privacy">Privacy</a></nav>
+  <button class="btn icon-btn" id="theme" aria-label="Light or dark" title="Light or dark"></button>
+  <a class="btn primary" href="https://github.com/adeeb111/SceneBrick/releases/latest"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v11M7.5 9.5L12 14l4.5-4.5M4 15v4a2 2 0 002 2h12a2 2 0 002-2v-4"/></svg>Download</a>
+</div></header>
+
+<main>
+<div class="wrap hero">
+  <h1>Capture. Create. Animate.</h1>
+  <p>One click to capture. A full studio when you want more.</p>
+  <a class="btn primary big" href="https://github.com/adeeb111/SceneBrick/releases/latest"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>Download for Windows</a>
+  <div class="chips">
+    <span class="chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"/></svg>Free</span>
+    <span class="chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 018 0v3"/></svg>Offline</span>
+    <span class="chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0116 0"/><path d="M3 3l18 18"/></svg>No account</span>
+    <span class="chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z"/></svg>No admin needed</span>
+    <span class="chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 9l-4 3 4 3M16 9l4 3-4 3M13 6l-2 12"/></svg>Open source</span>
+  </div>
+  <img class="shot" src="img/capture.webp" alt="Capturing part of the screen with an arrow, a numbered step, a box and blacked-out text" width="1180" height="740">
+</div>
+
+<section id="how"><div class="wrap">
+  <h2>Three steps</h2>
+  <p class="lead">Nothing to open first. It waits in the tray.</p>
+  <div class="steps">
+    <div class="step"><b>Press Print Screen</b><span>Or click the tray icon. Drag over any part of the screen.</span></div>
+    <div class="step"><b>Mark it up</b><span>Arrows, boxes, numbered steps, text, blur and black-out.</span></div>
+    <div class="step"><b>Copy, save or pin</b><span>Enter keeps it. Ctrl+C copies. Pin floats it on top.</span></div>
+  </div>
+</div></section>
+
+<section id="studio"><div class="wrap">
+  <h2>A full studio inside</h2>
+  <p class="lead">Right-click the tray icon to open it.</p>
+  <div class="grid">
+    <div class="f"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 15l5-5 4 4 3-3 6 6"/></svg></div><b>Collect</b><span>Folders of numbered, dated shots</span></div>
+    <div class="f"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13 7l4 4"/></svg></div><b>Edit</b><span>Layers, crop, cut-out, straighten</span></div>
+    <div class="f"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="7" height="6" rx="1"/><rect x="14" y="14" width="7" height="6" rx="1"/><path d="M10 7h4a2 2 0 012 2v5"/></svg></div><b>Draw</b><span>Diagrams with icons for your job</span></div>
+    <div class="f"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9l5 3-5 3z"/></svg></div><b>Story</b><span>Screens to a video, GIF or guide</span></div>
+    <div class="f"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8V5a1 1 0 011-1h3M16 4h3a1 1 0 011 1v3M20 16v3a1 1 0 01-1 1h-3M8 20H5a1 1 0 01-1-1v-3"/><path d="M8 10h8M8 14h5"/></svg></div><b>Copy text</b><span>Read the words in any picture</span></div>
+    <div class="f"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="10" rx="1.5"/><path d="M7 12h10"/></svg></div><b>Smart redact</b><span>Finds emails, IPs, keys and QR codes</span></div>
+    <div class="f"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6h11M9 12h11M9 18h11"/><path d="M4 6h1M4 12h1M4 18h1"/></svg></div><b>Step guides</b><span>Every capture becomes a step</span></div>
+    <div class="f"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 16h6"/></svg></div><b>Export</b><span>Word, PDF, slides, long images</span></div>
+    <div class="f"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="3" width="12" height="18" rx="2"/><path d="M12 8v7M9 12l3 3 3-3"/></svg></div><b>Scrolling capture</b><span>Whole pages in one picture</span></div>
+    <div class="f"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 4l5 5-3 1-4 4-1 5-3-3-5 5M9 15l-3-3 5-1 4-4 1-3"/></svg></div><b>Pin</b><span>Keep a shot floating on top</span></div>
+    <div class="f"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="2.5" width="10" height="19" rx="2.2"/><path d="M11 18.5h2"/></svg></div><b>Send to phone</b><span>With Windows' own sharing</span></div>
+    <div class="f"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h4l2-6 2 12 2-6h4"/></svg></div><b>Automate</b><span>One click: redact, resize, export</span></div>
+  </div>
+  <img class="shot" style="margin-top:36px" src="img/home-light.webp" alt="SceneBrick Studio home" width="1600" height="620">
+</div></section>
+
+<section><div class="wrap split">
+  <div>
+    <h2>Every shot, in order</h2>
+    <p class="lead">Each picture keeps a number and a date. Rename it, and the name shows instead.</p>
+    <ul class="list">
+      <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"/></svg>Search the text inside pictures</li>
+      <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"/></svg>Compare two shots side by side</li>
+      <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"/></svg>Recycle bin keeps deletes for 30 days</li>
+      <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"/></svg>Evidence mode never changes an original</li>
+    </ul>
+  </div>
+  <img class="shot" src="img/collect.webp" alt="A collection of numbered screenshots" width="1600" height="975">
+</div></section>
+
+<section><div class="wrap split">
+  <img class="shot" src="img/draw.webp" alt="A network diagram in Draw" width="1300" height="800">
+  <div>
+    <h2>Draw what you mean</h2>
+    <p class="lead">Boxes, links and icons picked for your work. Paste a table or a diagram as text and it draws itself.</p>
+    <ul class="list">
+      <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"/></svg>Network, office, developer and classroom icons</li>
+      <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"/></svg>Turn a screenshot's text into editable boxes</li>
+      <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"/></svg>Export as picture or SVG</li>
+    </ul>
+  </div>
+</div></section>
+
+<section id="privacy"><div class="wrap">
+  <div class="privacy">
+    <div class="vault"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/><rect x="9.5" y="8.5" width="5" height="4" rx="1"/><path d="M10.5 8.5V7.5a1.5 1.5 0 013 0v1"/></svg></div>
+    <div>
+      <h2>Your screenshots stay on your PC</h2>
+      <p class="lead" style="margin-bottom:18px">SceneBrick has no servers. It works with the network unplugged.</p>
+      <div style="display:grid;gap:10px">
+        <div class="meter"><span class="bar"><i style="width:0%"></i></span>0 uploads</div>
+        <div class="meter"><span class="bar"><i style="width:0%"></i></span>0 accounts</div>
+        <div class="meter"><span class="bar"><i style="width:0%"></i></span>0 tracking</div>
+        <div class="meter"><span class="bar"><i style="width:100%"></i></span>100% on your PC</div>
+      </div>
+      <details style="margin-top:18px"><summary>Privacy policy</summary>
+        <p class="lead" style="margin:10px 0 0">SceneBrick collects nothing. Pictures, text it reads and settings are kept only in folders on your PC that you choose. Nothing is sent anywhere unless you share it yourself, for example with Windows' sharing panel.</p>
+      </details>
+    </div>
+  </div>
+</div></section>
+
+<section class="cta"><div class="wrap">
+  <h2>Try it now</h2>
+  <p class="lead">Windows 10 and 11. Installs for you only, no admin.</p>
+  <a class="btn primary big" href="https://github.com/adeeb111/SceneBrick/releases/latest"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v11M7.5 9.5L12 14l4.5-4.5M4 15v4a2 2 0 002 2h12a2 2 0 002-2v-4"/></svg>Download for Windows</a>
+</div></section>
+</main>
+
+<footer><div class="wrap">
+  <span>© 2026 SceneBrick</span><span>Apache-2.0</span><a href="https://github.com/adeeb111/SceneBrick">Source code</a><a href="#privacy">Privacy</a>
+</div></footer>
+
+<script>
+(() => {
+  const sun = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>';
+  const moon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.5A8 8 0 019.5 4 8 8 0 1020 14.5z"/></svg>';
+  const b = document.getElementById('theme');
+  let t = 'light';
+  try { t = localStorage.getItem('sb-theme') || 'light'; } catch (e) {}
+  const set = v => { t = v; document.documentElement.dataset.theme = v; b.innerHTML = v === 'dark' ? sun : moon; try { localStorage.setItem('sb-theme', v); } catch (e) {} };
+  set(t);
+  b.addEventListener('click', () => set(t === 'dark' ? 'light' : 'dark'));
+})();
+</script>
+</body>
+</html>
