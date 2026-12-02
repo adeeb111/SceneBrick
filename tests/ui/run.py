@@ -23,7 +23,7 @@ async def saved(p):
 async def main():
     async with async_playwright() as pw:
         b = await pw.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox', '--enable-unsafe-swiftshader'])
-        which = sys.argv[1:] or ['home', 'collect', 'export', 'edit', 'draw', 'story', 'overlay', 'automate', 'settings', 'more', 'video', 'keys']
+        which = sys.argv[1:] or ['home', 'collect', 'export', 'edit', 'draw', 'story', 'overlay', 'automate', 'settings', 'more', 'video', 'keys', 'photo']
         if 'home' in which:
             p, errs = await page_for(b)
             ok('home renders tiles', await p.locator('.tile').count() >= 10)
@@ -316,6 +316,53 @@ async def main():
             ok('accent changes to blue', acc == ['blue', '#1f63d6'], str(acc))
             await p.screenshot(path='/tmp/scenebrick-ui-accent.png')
             ok('accent no errors', not errs, '; '.join(errs)[:300])
+        if 'photo' in which:
+            p, errs = await page_for(b, hash='#edit/Case%201/ss1.png'); await p.wait_for_timeout(1200)
+            await p.locator('[data-a="auto"]').click(); await p.wait_for_timeout(500)
+            ok('auto adds one edit', await p.locator('.ad-item').count() == 1 and 'screenshot' in (await p.locator('.ad-item').first.text_content()))
+            await p.locator('[data-act="kind"][data-v="photo"]').click(); await p.wait_for_timeout(300)
+            ok('auto switches to photo', 'photo' in (await p.locator('.ad-item').first.text_content()))
+            await p.locator('[data-act="kind"][data-v="shot"]').click(); await p.wait_for_timeout(300)
+            await p.select_option('select[data-act="add"]', 'tune'); await p.wait_for_timeout(300)
+            sl = p.locator('input[data-k="tune.exposure"]'); await sl.focus()
+            for _ in range(10): await p.keyboard.press('ArrowRight')
+            ok('tune slider by keyboard', (await p.locator('[data-val="tune.exposure"]').text_content()) == '+10')
+            await p.keyboard.press('Control+z'); await p.wait_for_timeout(200)
+            await p.locator('.ed-cv').click(position={'x': 5, 'y': 5}) if False else None
+            await p.locator('[data-look="mono"]').click(); await p.wait_for_timeout(300)
+            ok('look adds its edits', await p.locator('.ad-item').count() >= 3)
+            await p.locator('[data-a="split"]').click(); await p.wait_for_timeout(200)
+            ok('before/after on', await p.locator('[data-a="split"]').get_attribute('aria-pressed') == 'true')
+            await p.locator('.ed-top [data-mode="draw"]').click(); await p.wait_for_timeout(1200)
+            ok('switch to draw keeps the picture', await p.locator('.dw-items [data-item="DP:base"]').count() == 1)
+            svg = await p.locator('.dw-svg').bounding_box()
+            await p.keyboard.press('t'); await p.mouse.click(svg['x'] + 400, svg['y'] + 300); await p.wait_for_timeout(300)
+            await p.keyboard.type('Note'); await p.keyboard.press('Enter'); await p.wait_for_timeout(300)
+            await p.locator('.dw-top [data-mode="story"]').click(); await p.wait_for_timeout(1200)
+            ok('story starts with this picture', await p.locator('.sy-item').count() == 1 and 'This picture' in (await p.locator('.sy-item').first.text_content()))
+            await p.locator('.sy-top [data-mode="draw"]').click(); await p.wait_for_timeout(800)
+            ok('draw kept its text', await p.locator('.dw-items [data-item]').count() >= 2)
+            await p.locator('.dw-top [data-mode="edit"]').click(); await p.wait_for_timeout(800)
+            ok('back in edit, edits kept', await p.locator('.ad-item').count() >= 3)
+            n0 = len(await saved(p)); items0 = await p.evaluate("window.__lib['Case 1'].items.length")
+            await p.locator('.ed-top [data-a="save"]').click(); await p.wait_for_timeout(1500)
+            it = await p.evaluate("window.__lib['Case 1'].items.at(-1)")
+            ok('save writes framed picture with drawing', it['w'] > 1280 and await p.evaluate("window.__lib['Case 1'].items.length") == items0 + 1, json.dumps([it['w'], it['h']]))
+            await p.locator('.side button[data-p="collect"]').click(); await p.wait_for_timeout(500)
+            ok('after save, leaving does not ask', await p.locator('.dlg').count() == 0)
+            ok('photo no errors', not errs, '; '.join(errs)[:300])
+            # bold and italic text in Edit
+            p, errs = await page_for(b, hash='#edit/Case%201/ss2.png'); await p.wait_for_timeout(1200)
+            await p.keyboard.press('t')
+            ok('text style buttons show for text', await p.locator('[data-textstyle]').is_visible())
+            await p.locator('[data-a="bold"]').click()
+            cv = await p.locator('.ed-cv').bounding_box(); await p.mouse.click(cv['x'] + 300, cv['y'] + 300); await p.wait_for_timeout(200)
+            await p.keyboard.press('Control+i'); await p.keyboard.type('Hello')
+            await p.select_option('select[data-a="font"]', 'Georgia'); await p.wait_for_timeout(200)
+            ok('font change keeps the text open', await p.locator('.ed-text').is_visible() and 'Georgia' in (await p.locator('.ed-text').get_attribute('style')))
+            await p.locator('.ed-text').press('Enter'); await p.wait_for_timeout(300)
+            ok('bold and italic set', await p.locator('[data-a="bold"]').get_attribute('aria-pressed') == 'true' and await p.locator('[data-a="italic"]').get_attribute('aria-pressed') == 'true')
+            ok('text no errors', not errs, '; '.join(errs)[:300])
         if 'video' in which:
             p, errs = await page_for(b)
             await p.evaluate('''navigator.mediaDevices.getDisplayMedia = async () => {

@@ -7,8 +7,20 @@ export type Tool = 'arrow' | 'box' | 'ellipse' | 'num' | 'text' | 'marker' | 're
 export interface Mark {
   t: Tool; color: string; x: number; y: number; x2: number; y2: number;
   n?: number; text?: string; pts?: [number, number][];
+  /** Text only: bold and italic. Left out, text is semi-bold and upright, as it always was. */
+  b?: boolean; i?: boolean;
+  /** Text only: the font family (one of FONTS); left out, the app's own. */
+  f?: string;
 }
 
+/** Fonts that come with Windows, so text looks the same on any PC and nothing is downloaded. */
+export const FONTS: [string, string][] = [
+  ['Segoe UI', 'Segoe UI'], ['Arial', 'Arial'], ['Calibri', 'Calibri'], ['Verdana', 'Verdana'], ['Trebuchet MS', 'Trebuchet'],
+  ['Georgia', 'Georgia'], ['Times New Roman', 'Times'], ['Cambria', 'Cambria'], ['Consolas', 'Consolas'], ['Courier New', 'Courier'],
+  ['Impact', 'Impact'], ['Segoe Print', 'Handwriting'], ['Segoe Script', 'Script'], ['Comic Sans MS', 'Comic'],
+];
+/** A font family safe to put in a CSS font string: only a known one, else the default. */
+export const fontOf = (f?: string) => (f && FONTS.some(([v]) => v === f) ? `"${f}", ` : '');
 export const COLORS = ['#e5484d', '#f2a33a', '#30a46c', '#3e63dd', '#1d1f29', '#ffffff'];
 
 /** Line width for a picture of this size, so marks look the same on a small crop and a 4K screen. */
@@ -69,7 +81,7 @@ export function drawMark(g: Ctx, m: Mark, lw: number, src?: CanvasImageSource): 
     }
     case 'text': {
       const size = lw * 8;
-      g.font = `600 ${size}px "Segoe UI", sans-serif`;
+      g.font = `${m.i ? 'italic ' : ''}${m.b === undefined ? 600 : m.b ? 800 : 500} ${size}px ${fontOf(m.f)}"Segoe UI", sans-serif`;
       g.textBaseline = 'top';
       g.lineWidth = Math.max(2, size / 6);
       g.strokeStyle = m.color === '#ffffff' || m.color === '#f2a33a' ? 'rgba(0,0,0,.65)' : 'rgba(255,255,255,.9)';

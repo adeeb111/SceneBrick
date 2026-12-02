@@ -3,7 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 
 export interface Settings {
   root: string; active: string; steps: boolean; autoclean_days: number; hotkey: string; job: string;
-  default_mode: 'creative' | 'evidence'; scatter: boolean; cloud_ok: boolean; theme: 'system' | 'light' | 'dark'; accent: string; ocr_lang: string; recipes: unknown[] | null; keep_warm: boolean; autostart: boolean;
+  default_mode: 'creative' | 'evidence'; scatter: boolean; cloud_ok: boolean; theme: 'system' | 'light' | 'dark'; accent: string; ocr_lang: string; recipes: unknown[] | null; looks?: unknown[] | null; keep_warm: boolean; autostart: boolean;
 }
 export interface Item {
   file: string; label: string; num: number; renamed: boolean; created: number; sha256: string; w: number; h: number;

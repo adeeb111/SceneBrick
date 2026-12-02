@@ -122,7 +122,7 @@ export function sanitizeStory(d: unknown): Story {
     if (!TOOLS.includes(x.t as Mark['t'])) return null;
     const pts = Array.isArray(x.pts) ? (x.pts as unknown[]).filter((p): p is [number, number] => Array.isArray(p) && p.length >= 2 && p.every(n => typeof n === 'number' && isFinite(n))).slice(0, 5000).map(p => [p[0], p[1]] as [number, number]) : undefined;
     return { t: x.t as Mark['t'], color: /^#[0-9a-f]{3,8}$/i.test(str(x.color)) ? str(x.color) : '#e5484d', x: num(x.x, -1e6, 1e6, 0), y: num(x.y, -1e6, 1e6, 0), x2: num(x.x2, -1e6, 1e6, 0), y2: num(x.y2, -1e6, 1e6, 0),
-      ...(typeof x.n === 'number' ? { n: num(x.n, 0, 999, 1) } : {}), ...(typeof x.text === 'string' ? { text: str(x.text, 500) } : {}), ...(pts ? { pts } : {}) };
+      ...(typeof x.n === 'number' ? { n: num(x.n, 0, 999, 1) } : {}), ...(typeof x.text === 'string' ? { text: str(x.text, 500) } : {}), ...(typeof x.b === 'boolean' ? { b: x.b } : {}), ...(typeof x.i === 'boolean' ? { i: x.i } : {}), ...(typeof x.f === 'string' && x.f.length < 40 ? { f: x.f } : {}), ...(pts ? { pts } : {}) };
   };
   const scenes = (Array.isArray(o.scenes) ? o.scenes : []).slice(0, 500).map((v): Scene => {
     const s = (v && typeof v === 'object' ? v : {}) as Record<string, unknown>;

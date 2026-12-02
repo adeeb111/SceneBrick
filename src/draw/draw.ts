@@ -6,6 +6,7 @@ import { api, toast, errText } from '../api';
 import { icons } from '../ui/icons';
 import { esc, ask, dialog } from '../ui/dom';
 import { settings, guardLeave } from '../studio/studio';
+import { isLive, isShown, registerDraw, saveFromDraw, modeSwitch, wireModeSwitch } from '../studio/workspace';
 import { emptyPage, normalizePage, sanitizePage, uid, bbOf, parseTsv, type DPage, type DBox, type Shape, type DLink } from '../core/draw/model';
 import { toPrims, toSvg, type Prim } from '../core/draw/display';
 import { GLYPH } from '../core/draw/glyphs';
@@ -22,7 +23,11 @@ const SHAPES: [Shape, string][] = [['box', 'Box'], ['circle', 'Circle'], ['diamo
 const COLS = ['#1F5FD6', '#16181D', '#D93B2B', '#1D9E75', '#BA7517', '#7F77DD', '#888780'];
 const glyphSvg = (id: string) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="${GLYPH[id] ?? ''}"/></svg>`;
 
-export async function draw(main: HTMLElement, arg: string): Promise<void> {
+/** Draw opened from Edit on one picture: the picture is the locked background, and Save saves them together. */
+export interface DrawOnPicture { base: { src: string; w: number; h: number }; name: string; back: () => void }
+const BASE = 'DP:base';
+
+export async function draw(main: HTMLElement, arg: string, onPic?: DrawOnPicture): Promise<void> {
   /* arg: "<collection>/<label>" to open a saved drawing; empty for a new one */
   let page: DPage = emptyPage();
   let where: { collection: string; label: string } | null = null;
@@ -38,10 +43,11 @@ export async function draw(main: HTMLElement, arg: string): Promise<void> {
       catch { toast('That drawing could not be read.', true); }
     }
   }
-  run(main, page, where);
+  if (onPic) page.pics.push({ id: BASE, x: 0, y: 0, w: onPic.base.w, h: onPic.base.h, src: onPic.base.src, lock: true });
+  run(main, page, where, onPic);
 }
 
-function run(main: HTMLElement, startPage: DPage, startWhere: { collection: string; label: string } | null): void {
+function run(main: HTMLElement, startPage: DPage, startWhere: { collection: string; label: string } | null, onPic?: DrawOnPicture): void {
   let page = startPage, where = startWhere;
   let tool: Tool = 'select', shape: Shape = 'box', color = COLS[0], linkType = '', device = '';
   const sel = new Set<string>();
@@ -54,7 +60,9 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
 
   main.innerHTML = `<div class="dw">
     <div class="dw-top row">
-      <b>${esc(where?.label ?? 'New drawing')}</b><span class="spacer"></span>
+      ${onPic ? `<button class="btn ghost" data-a="back" title="Back" aria-label="Back"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+      ${modeSwitch('draw')}` : ''}
+      <b>${esc(onPic?.name ?? where?.label ?? 'New drawing')}</b><span class="spacer"></span>
       <span class="dw-props row"></span>
       <button class="btn ghost" data-a="undo" title="Undo (Ctrl+Z)" aria-label="Undo (Ctrl+Z)">${icons.undo}</button>
       <button class="btn ghost" data-a="grid" title="Snap to grid" aria-label="Snap to grid">${icons.grid}</button>
@@ -125,10 +133,10 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
     return b && r ? `rotate(${r} ${b.x} ${b.y})` : '';
   }
   const rotTag = (id: string) => (rotOf(id) ? `<!--${rotOf(id)}-->` : '');
-  function itemsSvg(): string {
+  function itemsSvg(skipBase = false): string {
     const prims = toPrims(page, { notes: showNotes });
     const by = new Map<string, Prim[]>();
-    for (const p of prims) by.set(p.id, [...(by.get(p.id) ?? []), p]);
+    for (const p of prims) if (!(skipBase && p.id === BASE)) by.set(p.id, [...(by.get(p.id) ?? []), p]);
     return [...by].map(([id, ps]) => { const r = rotOf(id); return r ? `<g transform="${r}">${toSvg(ps)}</g>` : toSvg(ps); }).join('');
   }
   let showNotes = true;
@@ -158,9 +166,11 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
     return { x: p.x, y: p.y };
   };
   const sn = (v: number) => (gridSnap ? Math.round(v / 10) * 10 : v);
+  /* the picture from Edit is the background: it cannot be picked, moved or deleted here */
   const itemAt = (e: Event): string | null => {
     const t = (e.target as Element).closest('[data-item]') as SVGGElement | null;
-    return t?.dataset.item ?? null;
+    const id = t?.dataset.item ?? null;
+    return id === BASE ? null : id;
   };
   const boxAt = (p: { x: number; y: number }) => [...page.boxes].reverse().find(b => { const bb = bbOf(b); return p.x >= bb.left && p.x <= bb.right && p.y >= bb.top && p.y <= bb.bottom; });
   function moveItem(id: string, dx: number, dy: number): void {
@@ -172,6 +182,7 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
     for (const k of page.ink) if (k.id === id) k.pts = k.pts.map(([x, y, w]) => [x + dx, y + dy, w]);
   }
   function removeItems(ids: Set<string>): void {
+    ids.delete(BASE);
     page.boxes = page.boxes.filter(b => !ids.has(b.id));
     const left = new Set(page.boxes.map(b => b.id));
     page.links = page.links.filter(l => !ids.has(l.id) && left.has(l.a) && left.has(l.b));
@@ -324,7 +335,7 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
       const inside = (x: number, y: number) => x >= x0 && x <= x1 && y >= y0 && y <= y1;
       page.boxes.forEach(b => inside(b.x, b.y) && sel.add(b.id));
       page.texts.forEach(t => inside(t.x, t.y) && sel.add(t.id));
-      page.pics.forEach(t => inside(t.x + t.w / 2, t.y + t.h / 2) && sel.add(t.id));
+      page.pics.forEach(t => t.id !== BASE && inside(t.x + t.w / 2, t.y + t.h / 2) && sel.add(t.id));
       page.ink.forEach(k => k.pts.every(q => inside(q[0], q[1])) && sel.add(k.id));
       render();
     }
@@ -611,16 +622,38 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
     if (a === 'undo') back(undo, redo);
     if (a === 'redo') back(redo, undo);
     if (a === 'grid') { gridSnap = !gridSnap; svg.querySelector<SVGRectElement>('.dw-bg')!.setAttribute('fill', gridSnap ? 'url(#dwgrid)' : 'transparent'); toast(gridSnap ? 'Snap to grid on' : 'Snap to grid off'); }
-    if (a === 'save') void save();
+    if (a === 'save') void (onPic ? saveFromDraw().catch(err => toast(errText(err), true)) : save());
+    if (a === 'back') onPic?.back();
     if (a === 'notes') { showNotes = !showNotes; render(); toast(showNotes ? 'Notes layer shown' : 'Notes layer hidden'); }
   });
   /* unsaved work is kept every 30 seconds, only when something changed since the last time */
   let kept = 0;
   const keepNow = () => { if (!dirty() || kept === changes) return; kept = changes; void api.recoveryWrite('draw', JSON.stringify({ where, page, at: Date.now() })).catch(() => { kept = -1; }); };
-  const keep = setInterval(() => { if (!document.body.contains(svg)) return clearInterval(keep); keepNow(); }, 30_000);
-  const onHide = () => { if (!document.body.contains(svg)) return removeEventListener('visibilitychange', onHide); if (document.hidden) keepNow(); };
-  addEventListener('visibilitychange', onHide);
-  guardLeave(() => document.body.contains(svg) && dirty(), () => void api.recoveryClear('draw'));
+  if (onPic) wireModeSwitch(main.querySelector<HTMLElement>('.dw-top')!);
+  /* on a picture from Edit, the picture's own recovery and leave check cover both sides */
+  if (!onPic) {
+    const keep = setInterval(() => { if (!isLive(svg)) return clearInterval(keep); keepNow(); }, 30_000);
+    const onHide = () => { if (!isLive(svg)) return removeEventListener('visibilitychange', onHide); if (document.hidden) keepNow(); };
+    addEventListener('visibilitychange', onHide);
+    guardLeave(() => isLive(svg) && dirty(), () => void api.recoveryClear('draw'));
+  } else registerDraw({
+    setBase: (src, w, h) => { const b = page.pics.find(x => x.id === BASE); if (b) { b.src = src; b.w = w; b.h = h; render(); } },
+    overlay: async () => {
+      const b = page.pics.find(x => x.id === BASE);
+      const items = itemsSvg(true);
+      if (!b || !items) return null;
+      const text = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${b.w} ${b.h}" width="${b.w}" height="${b.h}" font-family="Segoe UI, sans-serif">${items}</svg>`;
+      const url = URL.createObjectURL(new Blob([text], { type: 'image/svg+xml' }));
+      try {
+        const img = new Image(); img.src = url; await img.decode();
+        const c = document.createElement('canvas'); c.width = b.w; c.height = b.h;
+        c.getContext('2d')!.drawImage(img, 0, 0, b.w, b.h);
+        return c;
+      } finally { URL.revokeObjectURL(url); }
+    },
+    dirty: () => dirty(),
+    markSaved: () => { savedAt = changes; },
+  });
   main.querySelector('.dw-top')!.addEventListener('change', async e => {
     const s = e.target as HTMLSelectElement, v = s.value; s.value = '';
     if (!v) return;
@@ -636,20 +669,20 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
   /* ---------- keys and clipboard ---------- */
   let spaceDown = false;
   const onKey = (e: KeyboardEvent) => {
-    if (!document.body.contains(svg)) { removeEventListener('keydown', onKey); removeEventListener('keyup', onUp); removeEventListener('paste', onPaste); return; }
+    if (!isShown(svg)) { if (!isLive(svg)) { removeEventListener('keydown', onKey); removeEventListener('keyup', onUp); removeEventListener('paste', onPaste); } return; }
     if ((e.target as HTMLElement).closest('input,textarea,select,.dlg') || document.querySelector('.dlg-back')) return;
     const k = e.key.toLowerCase();
     if (e.ctrlKey && k === 'z' && e.shiftKey) { e.preventDefault(); back(redo, undo); return; }
     if (e.ctrlKey && k === 'z') { e.preventDefault(); back(undo, redo); return; }
     if (e.ctrlKey && k === 'y') { e.preventDefault(); back(redo, undo); return; }
     if (e.ctrlKey && k === 's') { e.preventDefault(); void save(); return; }
-    if (e.ctrlKey && k === 'a') { e.preventDefault(); [...page.boxes, ...page.texts, ...page.links, ...page.pics, ...page.ink, ...page.tables].forEach(x => sel.add(x.id)); render(); return; }
+    if (e.ctrlKey && k === 'a') { e.preventDefault(); [...page.boxes, ...page.texts, ...page.links, ...page.pics, ...page.ink, ...page.tables].forEach(x => x.id !== BASE && sel.add(x.id)); render(); return; }
     if ((k === 'delete' || k === 'backspace') && !(e.target as HTMLElement).closest('button')) { if (sel.size) { snap(); removeItems(sel); sel.clear(); render(); } return; }
     if (k === 'escape') { sel.clear(); setTool('select'); render(); return; }
     if (k === ' ') { if ((e.target as HTMLElement).closest('button')) return; e.preventDefault(); spaceDown = true; svg.style.cursor = 'grab'; return; }
     /* keyboard drawing, while the drawing has the focus: Tab walks the items, Enter adds at the centre or edits */
     if (e.target === svg && k === 'tab') {
-      const ids = [...page.boxes, ...page.texts, ...page.notes, ...page.links, ...page.pics, ...page.tables, ...page.ink].map(x => x.id);
+      const ids = [...page.boxes, ...page.texts, ...page.notes, ...page.links, ...page.pics, ...page.tables, ...page.ink].map(x => x.id).filter(x => x !== BASE);
       if (!ids.length) return;
       e.preventDefault();
       const at = sel.size === 1 ? ids.indexOf([...sel][0]) : -1;
@@ -679,7 +712,7 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
   const onUp = (e: KeyboardEvent) => { if (e.key === ' ' && spaceDown) { spaceDown = false; svg.style.cursor = tool === 'select' ? 'default' : 'crosshair'; } };
   const toScreen = (p: { x: number; y: number }) => { const m = svg.getScreenCTM()!; return new DOMPoint(p.x, p.y).matrixTransform(m); };
   const onPaste = (e: ClipboardEvent) => {
-    if ((e.target as HTMLElement).closest('input,textarea,.dlg') || !document.body.contains(svg)) return;
+    if ((e.target as HTMLElement).closest('input,textarea,.dlg') || !isShown(svg)) return;
     const img = [...(e.clipboardData?.items ?? [])].find(i => i.type.startsWith('image/'));
     if (img) { e.preventDefault(); void placeImage(img.getAsFile()!); return; }
     const t = e.clipboardData?.getData('text/plain');
@@ -690,8 +723,14 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
   addEventListener('paste', onPaste);
 
   /* stops watching once the drawing is closed, so the page and its pictures can be freed */
-  const ro = new ResizeObserver(() => { if (!document.body.contains(svg)) return ro.disconnect(); fitView(); drawHandles(); });
+  const ro = new ResizeObserver(() => { if (!isLive(svg)) return ro.disconnect(); if (!isShown(svg)) return; fitView(); drawHandles(); });
   ro.observe(svg);
+  /* on a picture, the view starts on the whole picture */
+  if (onPic) {
+    const m = Math.max(onPic.base.w, onPic.base.h) * 0.04, r = svg.getBoundingClientRect(), aspect = r.width / Math.max(1, r.height);
+    const w = Math.max(onPic.base.w + 2 * m, (onPic.base.h + 2 * m) * aspect);
+    vb = { x: onPic.base.w / 2 - w / 2, y: -m, w, h: w / aspect };
+  }
   fitView();
   setTool('select');
   render();

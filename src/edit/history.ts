@@ -4,7 +4,9 @@
 export interface LayerLike { c: HTMLCanvasElement; mask: HTMLCanvasElement | null; marks: unknown[] }
 type LayerStep<L> = { kind: 'layer'; layer: L; data: ImageData; mask: ImageData | null; marks: unknown[] };
 type DocStep<L> = { kind: 'doc'; layers: { layer: L; c: HTMLCanvasElement; mask: HTMLCanvasElement | null; marks: unknown[] }[]; w: number; h: number; active: L };
-export type Step<L> = (LayerStep<L> | DocStep<L>) & { bytes: number };
+/** The edit list (Adjust panel) as it was, with copies of its Brush masks. */
+type ListStep = { kind: 'list'; list: string; masks: Map<string, HTMLCanvasElement> };
+export type Step<L> = (LayerStep<L> | DocStep<L> | ListStep) & { bytes: number };
 
 const BUDGET = 600 * 1024 * 1024, MAX = 40;
 
@@ -29,6 +31,18 @@ export class History<L extends LayerLike> {
     };
     const all = layers.map(layer => ({ layer, c: copy(layer.c)!, mask: copy(layer.mask), marks: [...layer.marks] }));
     return { kind: 'doc', layers: all, w, h, active, bytes: all.reduce((t, x) => t + w * h * 4 * (x.mask ? 2 : 1), 0) };
+  }
+
+  listStep(list: unknown, masks: Map<string, HTMLCanvasElement>): Step<L> {
+    const copy = new Map<string, HTMLCanvasElement>();
+    let bytes = 0;
+    for (const [id, c] of masks) {
+      const n = document.createElement('canvas'); n.width = c.width; n.height = c.height;
+      n.getContext('2d')!.drawImage(c, 0, 0);
+      copy.set(id, n); bytes += c.width * c.height * 4;
+    }
+    const json = JSON.stringify(list);
+    return { kind: 'list', list: json, masks: copy, bytes: bytes + json.length };
   }
 
   push(s: Step<L>): void {
