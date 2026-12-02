@@ -15,13 +15,20 @@ Put a timeout on anything long. If something can't finish, stop it and report ra
   - Edit: restyle text, re-edit after save
   - Drawings reopen as shapes
   - Chinese, Japanese and Korean text in PDFs
+  - Review fixes:
+    - Send to phone shares pixel-only copies.
+    - Pictures from outside are fully checked, with a 120 million pixel cap.
+    - The folder can only be picked in the app's dialog.
+    - Verify shows a history fingerprint.
 - Last checked in a Linux cloud session:
-  - typecheck, 34 unit tests, 138 UI checks, 7 Rust tests, Linux clippy: all pass.
+  - typecheck, 34 unit tests, 144 UI checks, 11 Rust tests, Linux clippy: all pass.
   - UI line coverage is about 55% of app code. Unit tests cover the shared engines on top of that.
 - **Never checked on Windows:**
   - The Windows clippy target.
   - The real capture path: hotkey, overlays, DPI, protected windows, scroll capture, tray.
   - PDF text with the real Windows fonts.
+  - The Share panel with the new pixel-only copies (`share.rs`, Windows-only code).
+  - Memory use with Studio kept warm.
 
 ## 1. Tools (no admin)
 
