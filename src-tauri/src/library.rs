@@ -29,6 +29,8 @@ pub struct Item {
     pub caption: String,
     /// Where the mouse was when the picture was taken (pixels in the picture), for Steps mode's ring.
     pub cursor: Option<(i32, i32)>,
+    /// The text OCR read in it, kept for search.
+    pub text: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -234,6 +236,7 @@ pub fn save_png(app: &AppHandle, collection: &str, png: &[u8], cursor: Option<(i
         h,
         caption: String::new(),
         cursor,
+        text: None,
     };
     m.next = num + 1;
     m.items.push(item.clone());
@@ -377,6 +380,15 @@ pub fn lib_caption(app: AppHandle, collection: String, file: String, caption: St
     let mut m = read_meta(&dir);
     let it = m.items.iter_mut().find(|i| i.file == file).ok_or("That picture is gone.")?;
     it.caption = caption.chars().take(2000).collect();
+    write_meta(&dir, &m)
+}
+
+#[tauri::command]
+pub fn lib_set_text(app: AppHandle, collection: String, file: String, text: String) -> Result<(), String> {
+    let dir = collection_dir(&app, &collection)?;
+    let mut m = read_meta(&dir);
+    let it = m.items.iter_mut().find(|i| i.file == file).ok_or("That picture is gone.")?;
+    it.text = Some(text.chars().take(200_000).collect());
     write_meta(&dir, &m)
 }
 

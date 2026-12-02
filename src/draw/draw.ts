@@ -175,7 +175,27 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
 
   /* ---------- pointer ---------- */
   let drag: { kind: 'move' | 'pan' | 'resize' | 'band' | 'ink' | 'link'; from: { x: number; y: number }; last: { x: number; y: number }; id?: string; pts?: [number, number, number][]; a?: DBox; moved?: boolean; sx?: number; sy?: number } | null = null;
+  /* two fingers: pinch to zoom, move to pan (touch screens and pens) */
+  const touches = new Map<number, { x: number; y: number }>();
+  let pinch: { d: number; c: { x: number; y: number } } | null = null;
+  const spread = () => { const [a, b] = [...touches.values()]; return { d: Math.hypot(a.x - b.x, a.y - b.y), c: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } }; };
+  svg.addEventListener('pointerdown', e => { if (e.pointerType === 'touch') { touches.set(e.pointerId, { x: e.clientX, y: e.clientY }); if (touches.size === 2) { pinch = spread(); drag = null; liveG.innerHTML = ''; } } }, true);
+  svg.addEventListener('pointermove', e => {
+    if (!touches.has(e.pointerId)) return;
+    touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (touches.size === 2 && pinch) {
+      e.stopImmediatePropagation();
+      const now = spread(), k = vb.w / svg.clientWidth, f = pinch.d / Math.max(1, now.d);
+      vb.x -= (now.c.x - pinch.c.x) * k; vb.y -= (now.c.y - pinch.c.y) * k;
+      const r = svg.getBoundingClientRect(), cx = vb.x + (now.c.x - r.left) * k, cy = vb.y + (now.c.y - r.top) * k;
+      vb = { x: cx - (cx - vb.x) * f, y: cy - (cy - vb.y) * f, w: vb.w * f, h: vb.h * f };
+      pinch = now; applyView(); drawHandles();
+    }
+  }, true);
+  const lift = (e: PointerEvent) => { touches.delete(e.pointerId); if (touches.size < 2) pinch = null; };
+  svg.addEventListener('pointerup', lift, true); svg.addEventListener('pointercancel', lift, true);
   svg.addEventListener('pointerdown', e => {
+    if (pinch) return;
     svg.setPointerCapture(e.pointerId);
     const p = pt(e);
     if (e.button === 1 || spaceDown) { drag = { kind: 'pan', from: { x: e.clientX, y: e.clientY }, last: { x: e.clientX, y: e.clientY } }; return; }

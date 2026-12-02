@@ -155,7 +155,7 @@ export async function overlay(m: number): Promise<void> {
     const t: [Tool | 'ruler', string, string][] = [
       ['arrow', icons.arrow, 'Arrow (A)'], ['box', icons.box, 'Box (B)'], ['ellipse', icons.ellipse, 'Circle (O)'], ['num', icons.num, 'Numbered step (N)'],
       ['text', icons.text, 'Text (T)'], ['marker', icons.marker, 'Highlight (H)'], ['redact', icons.redact, 'Black out, for good (X)'],
-      ['pen', icons.pen, 'Pen (P)'], ['ruler', icons.ruler, 'Measure (M)'],
+      ['pen', icons.pen, 'Pen (P)'], ['magnify', icons.ocr, 'Magnify (Z)'], ['ruler', icons.ruler, 'Measure (M)'],
     ];
     const acts: [string, string, string][] = [
       ['ocr', icons.ocr, 'Copy the text in it'], ['private', icons.lock, 'Find private info to black out'],
@@ -329,7 +329,7 @@ export async function overlay(m: number): Promise<void> {
     if (e.ctrlKey && key === 'c') { e.preventDefault(); void act('copy'); return; }
     if (e.ctrlKey && key === 's') { e.preventDefault(); void act('saveas'); return; }
     if (e.key === 'Enter') { e.preventDefault(); void act('tray'); return; }
-    const map: Record<string, Tool | 'ruler'> = { a: 'arrow', b: 'box', o: 'ellipse', n: 'num', t: 'text', h: 'marker', x: 'redact', p: 'pen', m: 'ruler' };
+    const map: Record<string, Tool | 'ruler'> = { z: 'magnify', a: 'arrow', b: 'box', o: 'ellipse', n: 'num', t: 'text', h: 'marker', x: 'redact', p: 'pen', m: 'ruler' };
     if (!e.ctrlKey && map[key]) { tool = tool === map[key] ? null : map[key]; ruler = null; showTools(); draw(); }
   });
   addEventListener('resize', () => { fit(); place(); draw(); });

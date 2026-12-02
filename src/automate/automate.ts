@@ -1,0 +1,109 @@
+// Automate: recipes that run the same steps over a whole collection. Black out private info, shrink, number, frame,
+// then put the results in a new collection or straight into one Word, PDF, PowerPoint or zip file.
+import { api, toast, errText, type Item } from '../api';
+import { icons } from '../ui/icons';
+import { esc, dialog } from '../ui/dom';
+import { settings, saveSettings, go } from '../studio/studio';
+import { drawMarks, weight, type Mark } from '../core/marks';
+import { prettyFrame, toPptx, FRAME_BGS } from '../core/extras';
+import { toDocx, toPdf, type Shot } from '../core/export';
+import { zipSync } from 'fflate';
+
+export interface Recipe { id: string; name: string; redact: boolean; width: number; badge: boolean; frame: '' | 'plain' | 'window'; output: 'collection' | 'docx' | 'pdf' | 'pptx' | 'zip' }
+const DEFAULTS: Recipe[] = [
+  { id: 'safe-guide', name: 'Share-safe guide', redact: true, width: 0, badge: true, frame: '', output: 'docx' },
+  { id: 'social', name: 'Social post pictures', redact: true, width: 1600, badge: false, frame: 'window', output: 'zip' },
+  { id: 'email', name: 'Small for email', redact: false, width: 1280, badge: false, frame: '', output: 'zip' },
+  { id: 'deck', name: 'Slides from screenshots', redact: false, width: 0, badge: true, frame: 'plain', output: 'pptx' },
+];
+const OUT: [Recipe['output'], string][] = [['collection', 'A new collection'], ['docx', 'Word'], ['pdf', 'PDF'], ['pptx', 'PowerPoint'], ['zip', 'Zip of pictures']];
+const recipes = (): Recipe[] => (settings.recipes?.length ? settings.recipes as Recipe[] : DEFAULTS);
+
+export async function automate(main: HTMLElement): Promise<void> {
+  const info = await api.info();
+  const list = recipes();
+  const line = (r: Recipe) => [r.redact && 'black out private info', r.width && `shrink to ${r.width} px`, r.badge && 'number each', r.frame && (r.frame === 'window' ? 'window frame' : 'frame'), `→ ${OUT.find(o => o[0] === r.output)?.[1]}`].filter(Boolean).join(' · ');
+  main.innerHTML = `<div class="page"><h1>Automate</h1><p class="sub">Run the same steps over a whole collection.</p>
+    <div class="row" style="margin-bottom:14px">Collection <select class="coll">${info.collections.map(c => `<option ${c.name === info.active ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
+      <span class="spacer"></span><button class="btn" data-a="new">${icons.plus} New recipe</button></div>
+    <div class="tiles" style="grid-template-columns:repeat(auto-fill,minmax(300px,1fr))">${list.map(r => `<div class="tile" style="cursor:default" data-id="${esc(r.id)}">
+      ${icons.automate}<b>${esc(r.name)}</b><span>${esc(line(r))}</span>
+      <div class="row"><button class="btn primary" data-a="run">Run</button><button class="btn" data-a="edit">Change</button><button class="btn ghost" data-a="del" title="Delete">${icons.trash}</button></div></div>`).join('')}</div></div>`;
+  main.querySelector('.page')!.addEventListener('click', async e => {
+    const a = (e.target as HTMLElement).closest<HTMLElement>('[data-a]')?.dataset.a;
+    const id = (e.target as HTMLElement).closest<HTMLElement>('[data-id]')?.dataset.id;
+    const r = list.find(x => x.id === id);
+    const coll = main.querySelector<HTMLSelectElement>('.coll')!.value;
+    try {
+      if (a === 'run' && r) await runRecipe(r, coll);
+      if (a === 'new' || (a === 'edit' && r)) {
+        const nr = await editRecipe(r ?? { id: `r${Date.now().toString(36)}`, name: 'My recipe', redact: true, width: 0, badge: false, frame: '', output: 'docx' });
+        if (nr) { await saveSettings({ recipes: r ? list.map(x => (x.id === r.id ? nr : x)) : [...list, nr] }); go('automate'); }
+      }
+      if (a === 'del' && r) { await saveSettings({ recipes: list.filter(x => x.id !== r.id) }); go('automate'); }
+    } catch (err) { toast(errText(err), true); }
+  });
+}
+
+async function editRecipe(r: Recipe): Promise<Recipe | null> {
+  const d = await dialog('Recipe', `<input type="text" name="name" value="${esc(r.name)}" style="width:100%">
+    <label class="row"><input type="checkbox" name="redact" ${r.redact ? 'checked' : ''}> Black out private info (IPs, emails, tokens …)</label>
+    <label class="row">Shrink to <select name="width">${[0, 1920, 1600, 1280, 1024, 800].map(w => `<option value="${w}" ${w === r.width ? 'selected' : ''}>${w ? `${w} px wide` : 'keep size'}</option>`).join('')}</select></label>
+    <label class="row"><input type="checkbox" name="badge" ${r.badge ? 'checked' : ''}> Number each picture</label>
+    <label class="row">Frame <select name="frame"><option value="">None</option><option value="plain" ${r.frame === 'plain' ? 'selected' : ''}>Plain</option><option value="window" ${r.frame === 'window' ? 'selected' : ''}>Window</option></select></label>
+    <label class="row">Results go to <select name="output">${OUT.map(([v, l]) => `<option value="${v}" ${v === r.output ? 'selected' : ''}>${l}</option>`).join('')}</select></label>`, [['', 'Cancel'], ['ok', 'Save', 'primary']]);
+  if (d?.value !== 'ok') return null;
+  const v = (n: string) => d.root.querySelector<HTMLInputElement>(`[name="${n}"]`)!;
+  return { id: r.id, name: v('name').value.trim() || 'Recipe', redact: v('redact').checked, width: Number(v('width').value), badge: v('badge').checked, frame: v('frame').value as Recipe['frame'], output: v('output').value as Recipe['output'] };
+}
+
+/** One picture through the recipe's steps. The original is never changed. */
+async function process(bytes: Uint8Array, r: Recipe, n: number): Promise<Uint8Array> {
+  let bmp = await createImageBitmap(new Blob([bytes as BlobPart]));
+  let c = new OffscreenCanvas(bmp.width, bmp.height);
+  let g = c.getContext('2d')!;
+  g.drawImage(bmp, 0, 0);
+  if (r.redact) {
+    const { readWords } = await import('../core/ocr');
+    const { findPrivate } = await import('../core/private');
+    const found = findPrivate(await readWords(c, settings.ocr_lang || 'eng'));
+    const marks: Mark[] = found.map(f => ({ t: 'redact', color: '#1d1f29', x: f.x, y: f.y, x2: f.x + f.w, y2: f.y + f.h }));
+    drawMarks(g, marks, weight(c.width, c.height), c);
+  }
+  if (r.width && c.width > r.width) {
+    const k = r.width / c.width, d = new OffscreenCanvas(r.width, Math.round(c.height * k)), dg = d.getContext('2d')!;
+    dg.imageSmoothingQuality = 'high'; dg.drawImage(c, 0, 0, d.width, d.height);
+    c = d; g = dg;
+  }
+  if (r.badge) drawMarks(g, [{ t: 'num', color: '#e5484d', x: weight(c.width, c.height) * 9, y: weight(c.width, c.height) * 9, x2: 0, y2: 0, n }], weight(c.width, c.height));
+  let out = new Uint8Array(await (await c.convertToBlob({ type: 'image/png' })).arrayBuffer());
+  if (r.frame) out = await prettyFrame(out, { bg: FRAME_BGS[0], pad: 6, radius: 12, shadow: true, window: r.frame === 'window' }) as Uint8Array<ArrayBuffer>;
+  bmp.close(); bmp = null as never;
+  return out;
+}
+
+export async function runRecipe(r: Recipe, collection: string): Promise<void> {
+  const items: Item[] = (await api.items(collection)).items;
+  if (!items.length) return toast('That collection is empty.');
+  const shots: Shot[] = [];
+  for (const [i, it] of items.entries()) {
+    toast(`${r.name}: ${i + 1} of ${items.length}…`);
+    const bytes = await process(await api.read(collection, it.file), r, i + 1);
+    shots.push({ ...it, bytes, label: it.label });
+  }
+  const base = `${collection} ${r.name}`.replace(/[^\w .-]+/g, '_');
+  if (r.output === 'collection') {
+    const target = await api.newCollection(`${collection} (${r.name})`, false);
+    for (const s of shots) await api.saveNamed(target, s.label, s.bytes);
+    toast(`Done: ${shots.length} in ${target}`);
+    return go('collect', target);
+  }
+  const o = { title: collection, template: 'howto' as const, captions: true, rings: false, numbered: true };
+  const head = (i: number, s: Shot) => { const cap = s.caption.trim().split('\n')[0]; return `Step ${i + 1}${cap ? `: ${cap}` : ''}`; };
+  const [out, name] = r.output === 'docx' ? [await toDocx(shots, o), `${base}.docx`]
+    : r.output === 'pdf' ? [await toPdf(shots, o), `${base}.pdf`]
+    : r.output === 'pptx' ? [await toPptx(shots, collection, head), `${base}.pptx`]
+    : [zipSync(Object.fromEntries(shots.map(s => [`${s.label}.png`, s.bytes]))), `${base}.zip`];
+  const p = await api.saveFile(out, name);
+  if (p) toast(`Saved ${p.split(/[\\/]/).pop()}`);
+}

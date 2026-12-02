@@ -17,8 +17,12 @@
     "@tauri-apps/api": "~2.12.5",
     "@tauri-apps/plugin-dialog": "^2.8.4",
     "fflate": "^0.8.3",
+    "gifenc": "^1.0.3",
+    "mp4-muxer": "^5.2.2",
+    "onnxruntime-web": "^1.31.1",
     "pdf-lib": "^1.17.1",
-    "tesseract.js": "^7.0.0"
+    "tesseract.js": "^7.0.0",
+    "webm-muxer": "^5.1.4"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.13.0",

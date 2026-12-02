@@ -3,7 +3,7 @@
 // flattened for saving, so what you see is what is saved. Redaction is pixelated and then covered, and it is drawn into
 // the picture's pixels: nothing under it survives in the saved file.
 export type Ctx = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
-export type Tool = 'arrow' | 'box' | 'ellipse' | 'num' | 'text' | 'marker' | 'redact' | 'pen';
+export type Tool = 'arrow' | 'box' | 'ellipse' | 'num' | 'text' | 'marker' | 'redact' | 'pen' | 'magnify';
 export interface Mark {
   t: Tool; color: string; x: number; y: number; x2: number; y2: number;
   n?: number; text?: string; pts?: [number, number][];
@@ -82,6 +82,21 @@ export function drawMark(g: Ctx, m: Mark, lw: number, src?: CanvasImageSource): 
       g.globalAlpha = 0.92;
       g.fillStyle = '#1d1f29';
       g.fillRect(x, y, w, h);
+      break;
+    }
+    case 'magnify': {
+      /* the dragged area, enlarged 2x in a round bubble beside it, with a line back to it */
+      if (!src || w < 4 || h < 4) { g.strokeRect(x, y, w, h); break; }
+      const r = Math.max(w, h) * 1.1, cx = x + w + r + lw * 6, cy = y + h / 2;
+      g.strokeRect(x, y, w, h);
+      g.beginPath(); g.moveTo(x + w, y + h / 2); g.lineTo(cx - r, cy); g.stroke();
+      g.save();
+      g.beginPath(); g.arc(cx, cy, r, 0, Math.PI * 2); g.clip();
+      g.fillStyle = '#fff'; g.fillRect(cx - r, cy - r, 2 * r, 2 * r);
+      g.drawImage(src, x + w / 2 - r / 2, y + h / 2 - r / 2, r, r, cx - r, cy - r, 2 * r, 2 * r);
+      g.restore();
+      g.lineWidth = lw * 1.2;
+      g.beginPath(); g.arc(cx, cy, r, 0, Math.PI * 2); g.stroke();
       break;
     }
     case 'pen': {

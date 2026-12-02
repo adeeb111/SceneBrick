@@ -27,6 +27,8 @@ pub struct Settings {
     pub theme: String,
     /// The language OCR reads ("eng", or two joined: "ben+eng").
     pub ocr_lang: String,
+    /// Automate's recipes, as the page wrote them.
+    pub recipes: Vec<serde_json::Value>,
 }
 
 impl Default for Settings {
@@ -43,6 +45,7 @@ impl Default for Settings {
             cloud_ok: false,
             theme: "system".into(),
             ocr_lang: "eng".into(),
+            recipes: vec![],
         }
     }
 }

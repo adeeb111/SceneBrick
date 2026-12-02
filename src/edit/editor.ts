@@ -635,10 +635,15 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
         <button class="btn" data-s="maskapply" title="Make the mask permanent">Apply</button><button class="btn" data-s="maskdrop">Remove</button></div>
       <h3>Adjust</h3><div class="row">${[['bright', 'Brighter'], ['dark', 'Darker'], ['contrast', 'Contrast'], ['soft', 'Softer'], ['sat', 'Colour'], ['gray', 'Grey'], ['sepia', 'Sepia'], ['invert', 'Invert'], ['blur', 'Blur'], ['sharpen', 'Crisper']]
         .map(([k, l]) => `<button class="btn" data-adj="${k}">${l}</button>`).join('')}</div>
+      <div class="row"><button class="btn" data-s="ai" title="Runs on this PC. The result is a new layer, marked as edited.">AI cut-out</button><button class="btn" data-s="nobg" title="For flat backgrounds: screenshots, logos, product shots">Remove plain background</button></div>
+      <h3>Colour</h3><div class="row"><button class="btn" data-s="palette">Palette</button><span class="ed-pal row"></span></div>
+      <div class="row" title="Contrast of your two colours, for readable text"><span class="ed-con"></span></div>
       <h3>Marks</h3><div class="row"><button class="btn" data-s="flatmarks" title="Turn this layer's marks into pixels">Burn in marks</button><button class="btn" data-s="clearmarks">Clear marks</button></div>`;
   }
   side.addEventListener('click', async e => {
     const t = e.target as HTMLElement;
+    const hx = t.closest<HTMLElement>('[data-hex]')?.dataset.hex;
+    if (hx) { color = hx; syncColors(); void navigator.clipboard.writeText(hx); toast(`${hx} copied`); showContrast(); return; }
     const row = t.closest<HTMLElement>('[data-l]');
     if (row) {
       const l = layers.find(x => x.id === Number(row.dataset.l))!;
@@ -685,11 +690,51 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
       }
       case 'maskapply': if (active.mask) { snap(); const lg = active.c.getContext('2d')!; lg.globalCompositeOperation = 'destination-in'; lg.drawImage(active.mask, 0, 0); lg.globalCompositeOperation = 'source-over'; active.mask = null; } break;
       case 'maskdrop': active.mask = null; break;
+      case 'ai': {
+        toast('Finding the subject… (the first time takes a few seconds)');
+        try {
+          const { subjectMask } = await import('../core/cutout');
+          const src = flat();
+          const mask = await subjectMask(src);
+          const m = canvas(W, H); m.getContext('2d')!.putImageData(mask, 0, 0);
+          const l = addLayer('AI cut-out (edited)', src);
+          l.mask = m;
+          layers.splice(layers.indexOf(l), 1); layers.splice(i + 1, 0, l);
+          layers.forEach(x => { if (x !== l) x.visible = false; });
+          active = l;
+          toast('Cut out to a new layer. Hidden layers keep the original; paint the mask to fix edges.');
+        } catch (err) { toast(errText(err), true); }
+        break;
+      }
+      case 'nobg': {
+        snap();
+        const lg = active.c.getContext('2d')!, id = lg.getImageData(0, 0, W, H);
+        const { removePlainBackground } = await import('../core/extras');
+        const n = removePlainBackground(id, tolerance);
+        lg.putImageData(id, 0, 0);
+        toast(n ? 'Background cleared. Save as PNG to keep it clear.' : 'No plain background found at the corners.');
+        break;
+      }
+      case 'palette': {
+        const { palette } = await import('../core/extras');
+        const cols = palette(flat().getContext('2d')!.getImageData(0, 0, W, H).data, 8);
+        side.querySelector('.ed-pal')!.innerHTML = cols.map(c => `<button title="${c}: click to copy" data-hex="${c}" style="width:22px;height:22px;border-radius:5px;border:1px solid var(--line);background:${c};cursor:pointer"></button>`).join('');
+        return;
+      }
       case 'flatmarks': snap(); drawMarks(active.c.getContext('2d')!, active.marks, weight(W, H), active.c); active.marks = []; break;
       case 'clearmarks': snap(); active.marks = []; break;
     }
-    renderSide(); paint();
+    renderSide(); paint(); void showContrast();
   });
+  async function showContrast(): Promise<void> {
+    const el = side.querySelector<HTMLElement>('.ed-con');
+    if (!el) return;
+    const { contrast } = await import('../core/extras');
+    const r = contrast(color, color2);
+    el.innerHTML = `<span style="display:inline-block;width:18px;height:18px;border-radius:4px;background:${color2};border:1px solid var(--line);color:${color};font-weight:700;text-align:center;line-height:18px">A</span>
+      <b>${r.toFixed(1)} : 1</b><div class="bar" style="width:80px"><i style="width:${Math.min(100, (r / 7) * 100)}%;background:${r >= 4.5 ? 'var(--ok)' : r >= 3 ? '#f2a33a' : 'var(--danger)'}"></i></div>
+      <span class="sub" style="margin:0">${r >= 7 ? 'Great' : r >= 4.5 ? 'Good for text' : r >= 3 ? 'Large text only' : 'Too low'}</span>`;
+  }
   side.addEventListener('input', e => {
     const t = e.target as HTMLInputElement;
     if (t.dataset.s === 'opacity') { active.opacity = Number(t.value) / 100; paint(); }
@@ -716,6 +761,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     const t = e.target as HTMLInputElement;
     if (t.dataset.a === 'color') color = t.value;
     if (t.dataset.a === 'color2') color2 = t.value;
+    if (t.dataset.a === 'color' || t.dataset.a === 'color2') void showContrast();
     if (t.dataset.a === 'size') { size = Number(t.value); main.querySelector('[data-v="size"]')!.textContent = t.value; }
     if (t.dataset.a === 'tol') tolerance = Number(t.value);
   });
@@ -742,7 +788,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     if (a === 'more') {
       side.hidden = !side.hidden;
       main.querySelector<HTMLElement>('.ed-more-tools')!.hidden = side.hidden;
-      renderSide(); fit(); paint();
+      renderSide(); void showContrast(); fit(); paint();
     }
     if (a === 'copy') { await api.copy(await pngOf(flat())); toast('Copied'); }
     if (a === 'save') await save();

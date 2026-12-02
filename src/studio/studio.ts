@@ -6,9 +6,10 @@ import { el, esc, dialog } from '../ui/dom';
 import { collect } from './collect';
 import { recycleBin } from './recycle';
 import { settingsPage } from './settings';
-import { soon } from './soon';
 import { editor } from '../edit/editor';
 import { draw } from '../draw/draw';
+import { story } from '../story/story';
+import { automate } from '../automate/automate';
 
 export type Page = 'home' | 'collect' | 'edit' | 'draw' | 'story' | 'automate' | 'settings' | 'recycle';
 const NAV: [Page, string, string][] = [
@@ -47,8 +48,10 @@ export async function render(): Promise<void> {
     if (current === 'recycle') return await recycleBin(main);
     if (current === 'settings') return await settingsPage(main);
     if (current === 'draw') return await draw(main, routeArg);
+    if (current === 'story') return await story(main, routeArg);
+    if (current === 'automate') return await automate(main);
     if (current === 'edit') return routeArg ? await editor(main, routeArg) : editStart();
-    return soon(main, current);
+    return home();
   } catch (e) {
     toast(errText(e), true);
   }
@@ -117,15 +120,22 @@ function home(): void {
       ${tile('delay', icons.timer, 'In 3 seconds', 'Open a menu first')}
       ${tile('repeat', icons.repeat, 'Last region', 'Same spot again')}
       ${tile('steps', icons.steps, settings.steps ? 'Steps mode is on' : 'Create a guide', settings.steps ? 'Every capture is a step' : 'Number every capture')}
+      ${tile('clip', icons.story, 'Record a clip', 'Screen or window, up to 10 min')}
       ${tile('collect', icons.collect, 'Collection', 'Your screenshots')}
       ${tile('draw', icons.draw, 'New drawing', 'Diagrams and notes')}
       ${tile('story', icons.story, 'New story', 'Scenes to a video')}
-    </div></div>`;
-  main.querySelector('.tiles')!.addEventListener('click', async e => {
+    </div><h3 style="margin:26px 0 10px;font-size:15px">Recent</h3><div class="row recent"></div></div>`;
+  void api.info().then(info => {
+    const el = main.querySelector('.recent');
+    if (el) el.innerHTML = info.collections.slice(0, 8).map(c => `<button class="chip" data-a="recent" data-c="${esc(c.name)}">${c.evidence ? icons.lock.replace('<svg', '<svg width="12" height="12"') : ''} ${esc(c.name)} · ${c.count}</button>`).join('') || '<span class="sub">Nothing yet.</span>';
+  });
+  main.querySelector('.page')!.addEventListener('click', async e => {
     const a = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-a]')?.dataset.a;
     if (!a) return;
     if (a === 'region' || a === 'window' || a === 'screen') return void api.captureStart(a);
     if (a === 'delay') return void api.captureStart('region', 3);
+    if (a === 'clip') { const { recordClip } = await import('./clip'); return void recordClip(); }
+    if (a === 'recent') return go('collect', (e.target as HTMLElement).closest<HTMLElement>('[data-c]')!.dataset.c!);
     if (a === 'repeat') { void api.repeatLast(); return toast('Taken into the tray'); }
     if (a === 'steps') { await api.setSteps(!settings.steps); settings.steps = !settings.steps; if (settings.steps) toast('Steps mode on: every capture is numbered'); return void render(); }
     go(a as Page);
