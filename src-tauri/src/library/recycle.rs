@@ -36,8 +36,14 @@ fn recycle_one(root: &Path, dir: &Path, collection: &str, m: &mut Meta, idx: &mu
         let _ = std::fs::rename(&scene, d.join(format!("{id}.scene")));
     }
     let _ = std::fs::remove_file(dir.join(THUMBS).join(format!("{}.jpg", item.file)));
-    log(dir, m.evidence, "deleted", &item.file, &item.sha256, "");
-    idx.push(Recycled { id, collection: collection.to_string(), item, deleted: now_ms(), evidence: m.evidence });
+    let evidence = m.evidence || item.protected;
+    if let Err(e) = log(dir, evidence, "deleted", &item.file, &item.sha256, "") {
+        /* no history line, no delete: the picture goes back where it was */
+        let _ = std::fs::rename(d.join(&id), dir.join(&item.file));
+        m.items.insert(pos, item);
+        return Err(e);
+    }
+    idx.push(Recycled { id, collection: collection.to_string(), item, deleted: now_ms(), evidence });
     Ok(())
 }
 
@@ -105,7 +111,7 @@ pub fn lib_restore(app: AppHandle, id: String) -> Result<(), String> {
     m.items.push(item.clone());
     m.items.sort_by_key(|i| i.num);
     write_meta(&dir, &m)?;
-    log(&dir, m.evidence, "restored", &item.file, &item.sha256, "");
+    log(&dir, m.evidence || item.protected, "restored", &item.file, &item.sha256, "")?;
     let _ = make_thumb(&dir, &item.file);
     write_recycle(&r, &idx)
 }
@@ -146,10 +152,7 @@ pub fn housekeeping(app: &AppHandle) {
         }
     }
     let days = settings::load(app).autoclean_days;
-    if days == 0 {
-        return;
-    }
-    let cut = now_ms().saturating_sub(days as u64 * 86_400_000);
+    let cut = if days == 0 { 0 } else { now_ms().saturating_sub(days as u64 * 86_400_000) };
     let Ok(mut idx) = recycle_index(&r) else { return };
     let Ok(rd) = std::fs::read_dir(&r) else { return };
     for e in rd.flatten() {
@@ -159,13 +162,14 @@ pub fn housekeeping(app: &AppHandle) {
             continue;
         }
         let Ok(mut m) = read_meta(&dir) else { continue };
+        prune_edits(&dir, &m);
         if m.evidence {
             continue;
         }
         let old: Vec<String> = m
             .items
             .iter()
-            .filter(|i| i.num > 0 && !i.renamed && !i.sha256.is_empty() && i.created > 0 && i.created < cut)
+            .filter(|i| i.num > 0 && !i.renamed && !i.protected && !i.sha256.is_empty() && i.created > 0 && i.created < cut)
             .map(|i| i.file.clone())
             .collect();
         for f in &old {

@@ -4,7 +4,7 @@
 import { api, toast, errText, type Item } from '../api';
 import { icons } from '../ui/icons';
 import { esc, dialog, accentColor } from '../ui/dom';
-import { COLORS, FONTS, drawMarks, weight, type Mark } from '../core/marks';
+import { COLORS, FONTS, drawMarks, fontOf, weight, type Mark } from '../core/marks';
 import { I } from './icons';
 import { canvas, pngOf, inside, region, maskBounds, goodQuad } from './pixels';
 import { History } from './history';
@@ -23,6 +23,7 @@ export async function editor(main: HTMLElement, arg: string): Promise<void> {
   let src: Src;
   let bmp: ImageBitmap | null = null;
   let kept: { list?: unknown; masks?: Record<string, string> } | undefined;
+  let keptOverlay: string | undefined;
   if (arg === 'recover') {
     const r = JSON.parse(await api.recoveryRead('edit')) as { src: Src; png: string; photo?: { list?: unknown; masks?: Record<string, string> } };
     bmp = await createImageBitmap(await (await fetch(r.png)).blob());
@@ -37,17 +38,26 @@ export async function editor(main: HTMLElement, arg: string): Promise<void> {
     const collection = arg.slice(0, i), file = arg.slice(i + 1);
     const meta = await api.items(collection);
     const item = meta.items.find(x => x.file === file);
-    bmp = await createImageBitmap(new Blob([await api.read(collection, file) as BlobPart]));
-    src = { collection, file, item, evidence: meta.evidence, name: item?.label ?? file };
+    src = { collection, file, item, evidence: meta.evidence || !!item?.protected, name: item?.label ?? file };
+    /* edits kept from the last save of this exact picture come back: the picture before them, and the edit list */
+    const json = item?.sha256 ? await api.editsRead(collection, item.sha256).catch(() => null) : null;
+    if (json && item) {
+      try {
+        const k = JSON.parse(json) as { photo?: { list?: unknown; masks?: Record<string, string> }; overlay?: string };
+        bmp = await createImageBitmap(new Blob([await api.editsPng(collection, item.sha256) as BlobPart]));
+        kept = k.photo; keptOverlay = k.overlay;
+      } catch { bmp = null; kept = undefined; }
+    }
+    bmp ??= await createImageBitmap(new Blob([await api.read(collection, file) as BlobPart]));
   } else {
     src = { collection: '', file: '', evidence: false, name: 'Untitled' };
   }
   const W0 = bmp?.width ?? 1280, H0 = bmp?.height ?? 800;
-  start(main, src, W0, H0, bmp, kept);
+  start(main, src, W0, H0, bmp, kept, keptOverlay);
   bmp?.close();
 }
 
-function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBitmap | null, keptPhoto?: { list?: unknown; masks?: Record<string, string> }): void {
+function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBitmap | null, keptPhoto?: { list?: unknown; masks?: Record<string, string> }, keptOverlay?: string): void {
   let W = W0, H = H0;
   let nextId = 1;
   const layers: Layer[] = [];
@@ -162,14 +172,16 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     pg.fillStyle = '#fff'; pg.fillRect(0, 0, 16, 16); pg.fillStyle = '#e6e8ee'; pg.fillRect(0, 0, 8, 8); pg.fillRect(8, 8, 8, 8);
     return g.createPattern(p, 'repeat')!;
   })();
-  let live: Mark | null = null;
+  let live: Mark | null = null, hidingText: Mark | null = null;
   /** The layer as it shows: pixels, marks, mask. Uses the shared work canvas, so draw it before asking for another. */
   function layerImage(l: Layer, pixels: HTMLCanvasElement = l.c): CanvasImageSource {
     const withLive = live && l === active && ['arrow', 'box', 'ellipse', 'pen', 'text'].includes(live.t);
     if (!l.mask && !l.marks.length && !withLive) return pixels;
     const tg = workCtx();
     tg.drawImage(pixels, 0, 0);
-    if (l.marks.length || withLive) drawMarks(tg, withLive ? [...l.marks, live!] : l.marks, weight(W, H), pixels);
+    /* text being retyped is hidden under its text box */
+    const ms = hidingText ? l.marks.filter(m => m !== hidingText) : l.marks;
+    if (ms.length || withLive) drawMarks(tg, withLive ? [...ms, live!] : ms, weight(W, H), pixels);
     if (l.mask) { tg.globalCompositeOperation = 'destination-in'; tg.drawImage(l.mask, 0, 0); tg.globalCompositeOperation = 'source-over'; }
     return work;
   }
@@ -641,17 +653,45 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
   });
   /* a click on B or I while typing keeps the text box open */
   main.querySelector('[data-textstyle]')!.addEventListener('pointerdown', e => { if ((e.target as HTMLElement).closest('button')) e.preventDefault(); });
+  /** The text mark under a point on the active layer, if any (its box measured with its own font). */
+  function textMarkAt(p: { x: number; y: number }): Mark | null {
+    const g2 = work.getContext('2d')!, sz = weight(W, H) * 8;
+    for (const m of [...active.marks].reverse()) {
+      if (m.t !== 'text' || !m.text) continue;
+      g2.font = `${m.i ? 'italic ' : ''}${m.b === undefined ? 600 : m.b ? 800 : 500} ${sz}px ${fontOf(m.f)}"Segoe UI", sans-serif`;
+      const lines = m.text.split('\n'), w = Math.max(...lines.map(l => g2.measureText(l).width)), h = lines.length * sz * 1.25;
+      if (p.x >= m.x - 4 && p.x <= m.x + w + 4 && p.y >= m.y - 4 && p.y <= m.y + h + 4) return m;
+    }
+    return null;
+  }
   function textAt(p: { x: number; y: number }): void {
     const r = cv.getBoundingClientRect(), sr = stage.getBoundingClientRect();
-    textInput.hidden = false; textInput.value = '';
+    /* a click on text already there opens it again, with its own font, bold and italic, to change */
+    const old = textMarkAt(p);
+    if (old) {
+      p = { x: old.x, y: old.y };
+      bold = !!old.b; italic = !!old.i; font = old.f ?? 'Segoe UI'; color = old.color;
+      main.querySelector<HTMLSelectElement>('[data-a="font"]')!.value = font; syncColors();
+      hidingText = old; paint();
+    }
+    textInput.hidden = false; textInput.value = old?.text ?? '';
     textStyle(bold, italic);
     textInput.style.left = `${r.left - sr.left + panX + p.x * zoom}px`; textInput.style.top = `${r.top - sr.top + panY + p.y * zoom}px`;
     textInput.style.color = color;
     /* focused after the click has finished, so the click itself does not take the focus away again */
     requestAnimationFrame(() => textInput.focus());
     const done = (keep: boolean) => {
-      textInput.onkeydown = null; textInput.onblur = null; textInput.hidden = true;
-      if (keep && textInput.value.trim()) { snap(); active.marks.push({ t: 'text', color, x: p.x, y: p.y, x2: p.x, y2: p.y, text: textInput.value, b: bold, i: italic, f: font }); paint(); }
+      textInput.onkeydown = null; textInput.onblur = null; textInput.hidden = true; hidingText = null;
+      if (!keep) { paint(); return; }
+      const next: Mark = { t: 'text', color, x: p.x, y: p.y, x2: p.x, y2: p.y, text: textInput.value, b: bold, i: italic, f: font };
+      if (old) {
+        /* changed (or emptied, which removes it): one undo step either way */
+        if (old.text === next.text && old.b === next.b && old.i === next.i && old.f === next.f && old.color === next.color) { paint(); return; }
+        snap();
+        const k = active.marks.indexOf(old);
+        if (next.text!.trim()) active.marks[k] = next; else active.marks.splice(k, 1);
+      } else if (next.text!.trim()) { snap(); active.marks.push(next); }
+      paint();
     };
     textInput.onkeydown = e => {
       e.stopPropagation();
@@ -934,6 +974,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
       const png = await outputPng();
       if (src.collection) {
         const it = await api.replace(src.collection, src.file, png);
+        await keepEdits(src.collection, it.sha256);
         if (src.evidence) toast(`Saved as ${it.label}. The original is unchanged.`);
         else toast(`${it.label} saved`);
         if (src.evidence) { src.file = it.file; src.name = it.label; }
@@ -956,6 +997,15 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
       if (!dirty) { void api.recoveryClear('edit'); savedBoth(); }
     } catch (e) { toast(errText(e), true); }
     finally { saving = false; }
+  }
+  /** Keeps the picture before the photo edits, and the edit list, beside the saved picture, so opening it again brings
+   *  the edits back. Nothing is kept when there are no photo edits or drawing. */
+  async function keepEdits(collection: string, sha: string): Promise<void> {
+    if (!sha || (!ph.state().list.length && !overlay)) return;
+    try {
+      await api.editsBase(collection, sha, await pngOf(flat()));
+      await api.editsWrite(collection, sha, JSON.stringify({ v: 1, photo: await ph.save(), overlay: overlay?.toDataURL('image/png') }));
+    } catch { /* the picture is saved; only re-editing it later is lost */ }
   }
   function setSize(n: number): void {
     size = Math.max(1, Math.min(200, n));
@@ -1067,5 +1117,14 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
   setTool('brush');
   fit(); zoomFit();
   renderSide();
-  void ph.load(keptPhoto).then(() => { ph.renderPanel(); ph.renderStrip(true); paint(); });
+  void ph.load(keptPhoto).then(async () => {
+    if (keptOverlay?.startsWith('data:image/png;base64,')) {
+      const img = new Image(); img.src = keptOverlay;
+      await img.decode().catch(() => undefined);
+      const c = canvas(img.naturalWidth || 1, img.naturalHeight || 1); c.getContext('2d')!.drawImage(img, 0, 0);
+      overlay = c;
+    }
+    ph.renderPanel(); ph.renderStrip(true); paint(); zoomFit();
+    if (keptPhoto && !src.recovered) toast('Your edits are back: change any of them');
+  });
 }

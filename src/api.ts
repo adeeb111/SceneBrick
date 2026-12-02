@@ -7,8 +7,7 @@ export interface Settings {
 }
 export interface Item {
   file: string; label: string; num: number; renamed: boolean; created: number; sha256: string; w: number; h: number;
-  caption: string; cursor: [number, number] | null; text?: string | null;
-}
+  caption: string; cursor: [number, number] | null; text?: string | null; protected?: boolean; missing?: boolean; made?: boolean }
 export interface Meta { next: number; evidence: boolean; created: number; items: Item[] }
 export interface CollectionInfo { name: string; count: number; bytes: number; evidence: boolean; created: number }
 export interface LibInfo { root: string; cloud: boolean; cloud_ok: boolean; active: string; collections: CollectionInfo[]; recycled: number; bytes: number }
@@ -33,6 +32,12 @@ export const api = {
   rename: (collection: string, file: string, label: string) => invoke<Item>('lib_rename', { collection, file, label }),
   caption: (collection: string, file: string, caption: string) => invoke<void>('lib_caption', { collection, file, caption }),
   setText: (collection: string, file: string, text: string) => invoke<void>('lib_set_text', { collection, file, text }),
+  systemFont: (name: string) => invoke<ArrayBuffer>('system_font', { name }).then(b => new Uint8Array(b)),
+  editsBase: (collection: string, sha: string, png: Uint8Array) => invoke<void>('lib_edits_base', png, { headers: { 'x-collection': encodeURIComponent(collection), 'x-sha': sha } }),
+  editsWrite: (collection: string, sha: string, json: string) => invoke<void>('lib_edits_write', { collection, sha, json }),
+  editsRead: (collection: string, sha: string) => invoke<string | null>('lib_edits_read', { collection, sha }),
+  editsPng: (collection: string, sha: string) => invoke<ArrayBuffer>('lib_edits_png', { collection, sha }).then(b => new Uint8Array(b)),
+  verify: (collection: string) => invoke<{ checked: number; changed: string[]; missing: string[]; broken_at: number; unreadable: number; lines: number }>('lib_verify', { collection }),
   history: (collection: string) => invoke<{ at: number; action: string; file: string; sha256: string; before: string }[]>('lib_history', { collection }),
   stitch: (collection: string, files: string[]) => invoke<Item>('lib_stitch', { collection, files }),
   scrollDone: (keep: boolean) => invoke<string>('scroll_done', { keep }),

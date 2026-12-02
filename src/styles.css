@@ -284,3 +284,17 @@ body.pin:hover .pin-bar { display: flex; }
 .seg button svg{width:16px;height:16px}.seg button[aria-pressed="true"]{background:var(--panel);color:var(--accent);font-weight:600;box-shadow:0 1px 2px rgba(20,22,40,.08)}
 .btn.fmt{width:32px;justify-content:center;padding:0}.btn.fmt[aria-pressed="true"]{background:var(--accentl);color:var(--accent)}
 input[type=range],input[type=checkbox],input[type=radio]{accent-color:var(--accent)}
+.card.missing .ph{background:repeating-linear-gradient(45deg,var(--panel2),var(--panel2) 8px,var(--panel) 8px,var(--panel) 16px)}.card.missing .dt{color:var(--danger)}
+/* Tutorial Studio */
+.tu-head{gap:10px;margin-bottom:6px}.tu-title{font-size:22px;font-weight:700;border:1px solid transparent;background:transparent;padding:4px 8px;flex:1;min-width:200px}
+.tu-title:hover,.tu-title:focus{border-color:var(--line);background:var(--panel)}
+.tu-sub{gap:8px;flex-wrap:wrap;margin-bottom:14px;color:var(--ink2);font-size:13px}.tu-sub .btn.on{background:var(--accentl);color:var(--accent);border-color:var(--accent)}
+.tu-steps{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px}
+.tu-step{display:grid;grid-template-columns:36px 200px 1fr auto;gap:14px;align-items:start;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px}
+.tu-step.skip{opacity:.55}.tu-n{width:30px;height:30px;border-radius:50%;background:var(--accent);color:var(--on-accent);display:grid;place-items:center;font-weight:700}
+.tu-step.skip .tu-n{background:var(--panel2);color:var(--mute)}
+.tu-pic{width:200px;height:125px;border-radius:8px;border:1px solid var(--line)}
+.tu-text{display:flex;flex-direction:column;gap:6px;min-width:0}.tu-text input{font-weight:600;font-size:15px}.tu-text textarea{resize:vertical}
+.tu-acts{display:flex;flex-direction:column;align-items:flex-end;gap:4px}
+.tu-warn{display:flex;gap:6px;align-items:center;font-size:12px;color:var(--accent)}.tu-warn svg{width:14px;height:14px}.tu-hint{font-size:12px;color:var(--mute)}
+@media (max-width:820px){.tu-step{grid-template-columns:36px 1fr}.tu-pic{grid-column:2}.tu-text,.tu-acts{grid-column:2}.tu-acts{flex-direction:row;align-items:center}}

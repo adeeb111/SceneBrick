@@ -23,7 +23,7 @@ async def saved(p):
 async def main():
     async with async_playwright() as pw:
         b = await pw.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox', '--enable-unsafe-swiftshader'])
-        which = sys.argv[1:] or ['home', 'collect', 'export', 'edit', 'draw', 'story', 'overlay', 'automate', 'settings', 'more', 'video', 'keys', 'photo']
+        which = sys.argv[1:] or ['home', 'collect', 'export', 'edit', 'draw', 'story', 'overlay', 'automate', 'settings', 'more', 'video', 'keys', 'photo', 'tutorial']
         if 'home' in which:
             p, errs = await page_for(b)
             ok('home renders tiles', await p.locator('.tile').count() >= 10)
@@ -195,6 +195,9 @@ async def main():
             ok('evidence asks before sending', await p.locator('.dlg').count() == 1 and not await p.evaluate("window.__shared"))
             await p.locator('.dlg button[data-v="ok"]').click(); await p.wait_for_timeout(300)
             ok('evidence sends after yes', bool(await p.evaluate("window.__shared")))
+            await p.locator('[data-a="verify"]').click(); await p.wait_for_timeout(500)
+            ok('verify shows all originals match', 'All originals match' in (await p.locator('.dlg').text_content()))
+            await p.keyboard.press('Escape'); await p.wait_for_timeout(200)
             await p.locator('.card').nth(0).hover(); await p.locator('.card').nth(0).locator('[data-c="delete"]').click(); await p.wait_for_timeout(300)
             if await p.locator('.dlg').count(): await p.locator('.dlg button.primary').click(); await p.wait_for_timeout(500)
             ok('delete card', 'lib_delete' in await p.evaluate("window.__calls"))
@@ -362,7 +365,46 @@ async def main():
             ok('font change keeps the text open', await p.locator('.ed-text').is_visible() and 'Georgia' in (await p.locator('.ed-text').get_attribute('style')))
             await p.locator('.ed-text').press('Enter'); await p.wait_for_timeout(300)
             ok('bold and italic set', await p.locator('[data-a="bold"]').get_attribute('aria-pressed') == 'true' and await p.locator('[data-a="italic"]').get_attribute('aria-pressed') == 'true')
+            # click the text again: it opens with its style, and a new font replaces it in place
+            await p.mouse.click(cv['x'] + 305, cv['y'] + 308); await p.wait_for_timeout(300)
+            ok('click on text reopens it', await p.locator('.ed-text').is_visible() and await p.locator('.ed-text').input_value() == 'Hello' and await p.locator('[data-a="italic"]').get_attribute('aria-pressed') == 'true')
+            await p.select_option('select[data-a="font"]', 'Consolas'); await p.wait_for_timeout(200)
+            await p.locator('.ed-text').press('Enter'); await p.wait_for_timeout(300)
             ok('text no errors', not errs, '; '.join(errs)[:300])
+            # edits come back after saving
+            p, errs = await page_for(b, hash='#edit/Case%201/ss3.png'); await p.wait_for_timeout(1200)
+            await p.locator('[data-look="warm"]').click(); await p.wait_for_timeout(300)
+            await p.locator('.ed-top [data-a="save"]').click(); await p.wait_for_timeout(1200)
+            f = await p.evaluate("window.__lib['Case 1'].items.at(-1).file")
+            await p.evaluate(f"location.hash = '#collect'"); await p.wait_for_timeout(300)
+            await p.evaluate(f"location.hash = '#edit/Case%201/{f}'"); await p.wait_for_timeout(1500)
+            ok('saved edits come back on reopening', await p.locator('.ad-item').count() >= 1 and 'warm' in (await p.locator('.ad-item').first.text_content()), str(await p.locator('.ad-item').count()))
+            ok('reopen no errors', not errs, '; '.join(errs)[:300])
+        if 'tutorial' in which:
+            p, errs = await page_for(b, hash='#tutorial/Case%201'); await p.wait_for_timeout(1200)
+            ok('tutorial lists steps', await p.locator('.tu-step').count() == 3)
+            await p.locator('[data-a="titles"]').click()
+            for _ in range(40):
+                await p.wait_for_timeout(1000)
+                if (await p.locator('.tu-step [data-k="title"]').first.input_value()): break
+            t1 = await p.locator('.tu-step [data-k="title"]').first.input_value()
+            ok('title suggested from the click, private words left out', t1.startswith('Click') and 'hunter' not in t1, t1)
+            await p.locator('.tu-step [data-k="title"]').nth(1).fill('Check the ports'); await p.locator('.tu-step [data-k="title"]').nth(1).press('Tab')
+            await p.wait_for_timeout(200)
+            ok('title saved as caption', (await p.evaluate("window.__lib['Case 1'].items[1].caption")) == 'Check the ports')
+            await p.locator('.tu-step').nth(2).locator('[data-a="skip"]').uncheck(); await p.wait_for_timeout(300)
+            ok('skip a step', '2 of 3' in (await p.locator('.tu-sub').text_content()))
+            await p.locator('[data-a="dupes"]').click(); await p.wait_for_timeout(800)
+            for fmt in ['pdf', 'docx', 'md', 'html', 'mp4']:
+                n0 = len(await saved(p))
+                await p.select_option('select.tu-export', fmt)
+                for _ in range(120):
+                    await p.wait_for_timeout(1000)
+                    if len(await saved(p)) > n0: break
+            s = await saved(p)
+            ok('tutorial exports all formats', len(s) >= 5, ', '.join(f"{x['name']}:{x['n']}" for x in s))
+            await p.screenshot(path='/tmp/scenebrick-ui-tutorial.png')
+            ok('tutorial no errors', not errs, '; '.join(errs)[:300])
         if 'video' in which:
             p, errs = await page_for(b)
             await p.evaluate('''navigator.mediaDevices.getDisplayMedia = async () => {

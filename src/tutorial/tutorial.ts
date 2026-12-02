@@ -1,0 +1,280 @@
+// Tutorial Studio: a collection's screenshots as numbered steps to review, then one click to a PDF, Word document,
+// video, web page or Markdown. Titles can be suggested from the words under each click; pictures that did not change
+// are found; private info can be blacked out in every exported copy, and the click can get a zoomed callout. The
+// originals are never changed: titles and notes are saved as the pictures' captions, everything else is applied to
+// the exported copies only.
+import { api, toast, errText, type Item } from '../api';
+import { icons } from '../ui/icons';
+import { esc } from '../ui/dom';
+import { settings } from '../studio/studio';
+import { drawCursorRing, weight } from '../core/marks';
+import type { Shot } from '../core/export';
+
+interface Tut { kind: 'tutorial'; v: 1; title: string; skip: string[]; zoom: boolean; hide: boolean }
+const KEY = 'Tutorial';
+
+export async function tutorial(main: HTMLElement, arg: string): Promise<void> {
+  const info = await api.info();
+  const coll = arg || info.active;
+  const meta = await api.items(coll);
+  let t: Tut = { kind: 'tutorial', v: 1, title: coll, skip: [], zoom: true, hide: true };
+  try {
+    const j = JSON.parse((await api.sceneRead(coll, KEY)) ?? 'null');
+    if (j?.kind === 'tutorial') t = { ...t, ...j, skip: Array.isArray(j.skip) ? j.skip.map(String) : [] };
+  } catch { /* a damaged settings file starts fresh */ }
+  const items = meta.items.filter(i => !i.missing);
+  const same = new Map<string, number>();
+  const split = (c: string) => { const [a, ...b] = c.split('\n'); return [a ?? '', b.join('\n').trim()]; };
+  const included = () => items.filter(i => !t.skip.includes(i.file));
+
+  const render = () => {
+    const n = included().length;
+    main.innerHTML = `<div class="page tu">
+      <div class="row tu-head"><input class="tu-title" type="text" value="${esc(t.title)}" aria-label="Tutorial title">
+        <span class="spacer"></span>
+        <select class="tu-export" aria-label="Export"><option value="">${'Export…'}</option><option value="pdf">PDF</option><option value="docx">Word</option><option value="mp4">Video</option><option value="html">Web page</option><option value="md">Markdown</option></select></div>
+      <div class="row tu-sub"><span>${n} of ${items.length} steps</span><div class="bar" style="width:120px"><i style="width:${items.length ? (n / items.length) * 100 : 0}%"></i></div>
+        <span class="spacer"></span>
+        <button class="btn" data-a="titles" title="Read the words under each click and suggest a title">${icons.ocr} Suggest titles</button>
+        <button class="btn" data-a="dupes" title="Find steps where nothing changed">${icons.grid} Find repeats</button>
+        <button class="btn ${t.hide ? 'on' : ''}" data-a="hide" aria-pressed="${t.hide}" title="Black out IPs, emails, tokens and QR codes in the exported copies">${icons.lock} Hide private info</button>
+        <button class="btn ${t.zoom ? 'on' : ''}" data-a="zoom" aria-pressed="${t.zoom}" title="A zoomed bubble of where each click was">${icons.region} Zoom on clicks</button></div>
+      ${items.length ? `<ol class="tu-steps">${items.map((it, i) => {
+        const [title, note] = split(it.caption);
+        const skip = t.skip.includes(it.file);
+        return `<li class="tu-step ${skip ? 'skip' : ''}" data-f="${esc(it.file)}">
+          <span class="tu-n" aria-hidden="true">${skip ? '–' : included().indexOf(it) + 1}</span>
+          <canvas class="tu-pic" width="320" height="200" aria-hidden="true"></canvas>
+          <div class="tu-text">
+            <input type="text" data-k="title" value="${esc(title)}" placeholder="Step title, e.g. Open Settings" aria-label="Title of step ${i + 1}">
+            <textarea data-k="note" rows="2" placeholder="What to do or notice (optional)" aria-label="Note for step ${i + 1}">${esc(note)}</textarea>
+            ${same.has(it.file) ? `<span class="tu-warn">${icons.grid} Same as step ${same.get(it.file)}: skip it?</span>` : ''}
+            ${it.cursor ? '' : '<span class="tu-hint">No click recorded (Steps mode was off)</span>'}
+          </div>
+          <div class="tu-acts">
+            <button class="btn ghost" data-a="up" aria-label="Move step up" title="Move up" ${i ? '' : 'disabled'}>↑</button>
+            <button class="btn ghost" data-a="down" aria-label="Move step down" title="Move down" ${i < items.length - 1 ? '' : 'disabled'}>↓</button>
+            <label class="row" title="Leave this step out"><input type="checkbox" data-a="skip" ${skip ? '' : 'checked'}> Use</label>
+          </div></li>`;
+      }).join('')}</ol>`
+        : `<div class="empty">${icons.steps}<p>No pictures yet. Turn on Steps mode, then take a screenshot of each step.</p></div>`}
+    </div>`;
+    items.forEach((it, i) => void thumb(it, main.querySelectorAll<HTMLCanvasElement>('.tu-pic')[i]));
+  };
+
+  async function thumb(it: Item, cv: HTMLCanvasElement | undefined): Promise<void> {
+    if (!cv) return;
+    try {
+      const b = await createImageBitmap(new Blob([await api.read(coll, it.file, true) as BlobPart]));
+      const g = cv.getContext('2d')!, k = Math.min(cv.width / b.width, cv.height / b.height);
+      g.fillStyle = '#eef0f5'; g.fillRect(0, 0, cv.width, cv.height);
+      const dx = (cv.width - b.width * k) / 2, dy = (cv.height - b.height * k) / 2;
+      g.drawImage(b, dx, dy, b.width * k, b.height * k);
+      /* the thumbnail is smaller than the picture: the click is scaled the same way */
+      if (it.cursor && it.w) { const s = (b.width / it.w) * k; drawCursorRing(g as unknown as OffscreenCanvasRenderingContext2D, dx + it.cursor[0] * s, dy + it.cursor[1] * s, 3); }
+      b.close();
+    } catch { /* a picture that cannot be read keeps a blank thumbnail */ }
+  }
+
+  const saveT = () => api.sceneWrite(coll, KEY, JSON.stringify(t)).catch(e => toast(errText(e), true));
+  /* titles and notes are the pictures' captions, so Collect, exports and Story all see them */
+  const saveCaption = (file: string) => {
+    const li = main.querySelector<HTMLElement>(`.tu-step[data-f="${CSS.escape(file)}"]`)!;
+    const title = li.querySelector<HTMLInputElement>('[data-k="title"]')!.value.trim();
+    const note = li.querySelector<HTMLTextAreaElement>('[data-k="note"]')!.value.trim();
+    const it = items.find(i => i.file === file)!;
+    it.caption = note ? `${title}\n${note}` : title;
+    return api.caption(coll, file, it.caption).catch(e => toast(errText(e), true));
+  };
+
+  main.addEventListener('change', e => {
+    const el = e.target as HTMLElement;
+    if (el.classList.contains('tu-title')) { t.title = (el as HTMLInputElement).value.trim() || coll; void saveT(); return; }
+    const li = el.closest<HTMLElement>('.tu-step');
+    if (li && el.matches('[data-k]')) void saveCaption(li.dataset.f!);
+    if (li && el.matches('[data-a="skip"]')) {
+      const f = li.dataset.f!;
+      t.skip = (el as HTMLInputElement).checked ? t.skip.filter(x => x !== f) : [...t.skip, f];
+      void saveT(); render();
+      main.querySelector<HTMLElement>(`.tu-step[data-f="${CSS.escape(f)}"] [data-a="skip"]`)?.focus();
+    }
+    if (el.classList.contains('tu-export')) { const v = (el as HTMLSelectElement).value; (el as HTMLSelectElement).value = ''; if (v) void exportAs(v); }
+  });
+  main.addEventListener('click', async e => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('button[data-a]');
+    if (!b) return;
+    const a = b.dataset.a, li = b.closest<HTMLElement>('.tu-step');
+    if ((a === 'up' || a === 'down') && li) {
+      const i = items.findIndex(x => x.file === li.dataset.f), j = i + (a === 'up' ? -1 : 1);
+      [items[i], items[j]] = [items[j], items[i]];
+      await api.reorder(coll, items.map(x => x.file)).catch(err => toast(errText(err), true));
+      render();
+      main.querySelector<HTMLElement>(`.tu-step[data-f="${CSS.escape(items[j].file)}"] [data-a="${a}"]:not(:disabled)`)?.focus();
+    }
+    if (a === 'hide' || a === 'zoom') { t[a] = !t[a]; void saveT(); render(); main.querySelector<HTMLElement>(`[data-a="${a}"]`)?.focus(); }
+    if (a === 'titles') await suggestTitles();
+    if (a === 'dupes') await findRepeats();
+  });
+
+  /** For each step with a recorded click, the words on the line under it become "Click …". Titles typed already stay. */
+  async function suggestTitles(): Promise<void> {
+    const todo = items.filter(i => i.cursor && !split(i.caption)[0]);
+    if (!todo.length) return toast('Every step with a click already has a title.');
+    const { readWords } = await import('../core/ocr');
+    let done = 0, got = 0;
+    for (const it of todo) {
+      toast(`Reading ${++done} of ${todo.length}…`);
+      try {
+        const all = await readWords(new Blob([await api.read(coll, it.file) as BlobPart]), settings.ocr_lang || 'eng');
+        /* words that are private (or labelled so, like "password:") never go into a title: titles are plain text */
+        const { findPrivate } = await import('../core/private');
+        const priv = findPrivate(all);
+        const hit = (w: typeof all[number]) => priv.some(f => w.x < f.x + f.w && w.x + w.w > f.x && w.y < f.y + f.h && w.y + w.h > f.y);
+        const words = all.filter(w => !hit(w) && !/^(pass(word)?|pwd|pin|key|secret|token)\W*$/i.test(w.s));
+        const [cx, cy] = it.cursor!;
+        /* the word under the click, else the nearest one close by; then the rest of its line */
+        const nearest = (ws: typeof all) => ws.map(w => ({ w, d: Math.hypot(Math.max(w.x - cx, 0, cx - (w.x + w.w)), Math.max(w.y - cy, 0, cy - (w.y + w.h))) })).filter(x => x.d < 60).sort((a, b) => a.d - b.d)[0];
+        const near = nearest(words);
+        const line = near ? words.filter(w => w.line === near.w.line && Math.abs(w.x - near.w.x) < 260).sort((a, b) => a.x - b.x).map(w => w.s).join(' ').replace(/\s+/g, ' ').trim().slice(0, 60) : '';
+        const title = line ? `Click “${line}”` : nearest(all) ? 'Click the private field' : '';
+        if (!title) continue;
+        it.caption = [title, split(it.caption)[1]].filter(Boolean).join('\n');
+        await api.caption(coll, it.file, it.caption);
+        got++;
+      } catch { /* a picture that cannot be read keeps its empty title */ }
+    }
+    toast(got ? `${got} title${got === 1 ? '' : 's'} suggested. Change any you like.` : 'No words found under the clicks.');
+    render();
+  }
+
+  /** Steps whose picture looks the same as the step before (nothing changed on screen) are marked. */
+  async function findRepeats(): Promise<void> {
+    same.clear();
+    const small = async (it: Item) => {
+      const b = await createImageBitmap(new Blob([await api.read(coll, it.file, true) as BlobPart]));
+      const c = new OffscreenCanvas(64, 40), g = c.getContext('2d')!; g.drawImage(b, 0, 0, 64, 40); b.close();
+      return g.getImageData(0, 0, 64, 40).data;
+    };
+    let prev: Uint8ClampedArray | null = null;
+    for (const [i, it] of items.entries()) {
+      try {
+        const d = await small(it);
+        if (prev) {
+          let diff = 0;
+          for (let k = 0; k < d.length; k += 4) diff += Math.abs(d[k] - prev[k]) + Math.abs(d[k + 1] - prev[k + 1]) + Math.abs(d[k + 2] - prev[k + 2]);
+          if (diff / (64 * 40 * 3 * 255) < 0.01) same.set(it.file, i);
+        }
+        prev = d;
+      } catch { prev = null; }
+    }
+    toast(same.size ? `${same.size} step${same.size === 1 ? ' looks' : 's look'} the same as the one before` : 'No repeats found.');
+    render();
+  }
+
+  /** One step's picture as it goes out: private info blacked out, the click ringed, and a zoomed bubble of it. */
+  async function stepPicture(it: Item): Promise<Uint8Array> {
+    const bmp = await createImageBitmap(new Blob([await api.read(coll, it.file) as BlobPart]));
+    const c = new OffscreenCanvas(bmp.width, bmp.height), g = c.getContext('2d')!;
+    g.drawImage(bmp, 0, 0); bmp.close();
+    if (t.hide) {
+      const { readWords } = await import('../core/ocr');
+      const { findPrivate } = await import('../core/private');
+      const { findQr } = await import('../core/qr');
+      const found = [...findPrivate(await readWords(c, settings.ocr_lang || 'eng', 0)), ...await findQr(c)];
+      g.fillStyle = '#1d1f29';
+      for (const f of found) g.fillRect(f.x - 2, f.y - 2, f.w + 4, f.h + 4);
+    }
+    if (it.cursor) {
+      const [x, y] = it.cursor, lw = weight(c.width, c.height);
+      if (t.zoom) callout(g, c, x, y, lw);
+      drawCursorRing(g, x, y, lw);
+    }
+    return new Uint8Array(await (await c.convertToBlob({ type: 'image/png' })).arrayBuffer());
+  }
+
+  async function exportAs(kind: string): Promise<void> {
+    const steps = included();
+    if (!steps.length) return toast('Use at least one step.');
+    const bar = document.createElement('div'); bar.className = 'toast keep'; bar.setAttribute('role', 'status');
+    document.body.append(bar);
+    try {
+      const shots: Shot[] = [];
+      for (const [i, it] of steps.entries()) {
+        bar.textContent = `Preparing step ${i + 1} of ${steps.length}…`;
+        const bytes = await stepPicture(it);
+        /* the ring is already drawn, so exports get no cursor of their own */
+        shots.push({ label: it.label, caption: it.caption, created: it.created, sha256: it.sha256, w: it.w, h: it.h, cursor: null, bytes });
+      }
+      const base = t.title.replace(/[^\w .-]+/g, '_') || 'Tutorial';
+      const o = { title: t.title, template: 'howto' as const, captions: true, rings: false, numbered: true };
+      let out: Uint8Array, name: string;
+      if (kind === 'pdf') { const { toPdf } = await import('../core/export'); out = await toPdf(shots, o, api.systemFont); name = `${base}.pdf`; }
+      else if (kind === 'docx') { const { toDocx } = await import('../core/export'); out = await toDocx(shots, o); name = `${base}.docx`; }
+      else if (kind === 'md') { const { toMarkdownZip } = await import('../core/export'); out = await toMarkdownZip(shots, o); name = `${base}.zip`; }
+      else {
+        const st = await storyOf(shots, steps);
+        const pics = shots.map(s => createImageBitmap(new Blob([s.bytes as BlobPart])));
+        /* scene 0 is the title card; scene i shows step i */
+        const pic = (i: number): Promise<ImageBitmap | null> => (i > 0 && i <= pics.length ? pics[i - 1] : Promise.resolve(null));
+        const video = await import('../story/video');
+        if (kind === 'html') { out = await video.makeHtml(st, pic); name = `${base}.html`; }
+        else {
+          let stop = false;
+          bar.innerHTML = 'Making the video… <span>0%</span> <button class="btn" style="padding:2px 8px">Stop</button>';
+          bar.querySelector('button')!.onclick = () => { stop = true; };
+          const r = await video.makeVideo(st, pic, f => { bar.querySelector('span')!.textContent = `${Math.round(f * 100)}%`; }, () => stop);
+          out = r.bytes; name = `${base}.${r.ext}`;
+        }
+        (await Promise.all(pics)).forEach(b => b.close());
+      }
+      bar.remove();
+      const p = await api.saveFile(out, name);
+      if (p) toast(`Saved ${p.split(/[\\/]/).pop()}`);
+    } catch (e) { const m = errText(e); toast(m === 'cancelled' ? 'Stopped' : m, m !== 'cancelled'); }
+    finally { bar.remove(); }
+  }
+
+  /** The steps as a story: a title card, then each step zooming in on its click, with its title typed in. */
+  async function storyOf(shots: Shot[], steps: Item[]) {
+    const { newStory, sid, FULL } = await import('../story/model');
+    const st = newStory(t.title);
+    st.theme = 'light';
+    st.scenes.push({ id: sid(), kind: 'text', title: t.title, caption: `${steps.length} steps`, seconds: 2.5, ease: 'ease', from: { ...FULL }, to: { ...FULL }, marks: [] });
+    shots.forEach((s, i) => {
+      const it = steps[i], [title] = split(it.caption);
+      /* the camera moves from the whole screen to the area around the click */
+      let to = { ...FULL };
+      if (it.cursor && it.w && it.h) {
+        /* a view keeps the video's 16:9 shape on the picture, as Story's own views do */
+        const ar = (16 / 9) * (it.h / it.w);
+        let w = 0.55, h = w / ar;
+        if (h > 1) { h = 1; w = ar; }
+        to = { x: Math.min(1 - w, Math.max(0, it.cursor[0] / it.w - w / 2)), y: Math.min(1 - h, Math.max(0, it.cursor[1] / it.h - h / 2)), w, h };
+      }
+      st.scenes.push({ id: sid(), kind: 'picture', ref: { collection: '', file: '' }, title: '', caption: `${i + 1}. ${title || s.label}`, seconds: 4, ease: 'ease', from: { ...FULL }, to, marks: [] });
+    });
+    return st;
+  }
+
+  render();
+}
+
+/** A round, 2x zoomed bubble of the area around the click, placed where there is room, with a line back to it. */
+function callout(g: OffscreenCanvasRenderingContext2D, src: OffscreenCanvas, x: number, y: number, lw: number): void {
+  const W = src.width, H = src.height, a = Math.max(40, Math.min(W, H) * 0.07), r = a * 1.7;
+  const right = x + a + r * 2 + lw * 8 < W;
+  const cx = right ? x + a + r + lw * 6 : x - a - r - lw * 6;
+  const cy = Math.min(H - r - lw * 2, Math.max(r + lw * 2, y));
+  if (cx - r < 0 || cx + r > W) return;
+  const snap = new OffscreenCanvas(W, H); snap.getContext('2d')!.drawImage(src, 0, 0);
+  g.save();
+  g.strokeStyle = '#0b7a75'; g.lineWidth = lw * 1.2;
+  g.beginPath(); g.moveTo(x + (right ? a * 0.6 : -a * 0.6), y); g.lineTo(cx + (right ? -r : r), cy); g.stroke();
+  g.beginPath(); g.arc(cx, cy, r, 0, Math.PI * 2); g.save(); g.clip();
+  g.fillStyle = '#fff'; g.fillRect(cx - r, cy - r, r * 2, r * 2);
+  g.drawImage(snap, x - r / 2, y - r / 2, r, r, cx - r, cy - r, r * 2, r * 2);
+  g.restore();
+  g.shadowColor = 'rgba(10,12,24,.3)'; g.shadowBlur = lw * 4;
+  g.beginPath(); g.arc(cx, cy, r, 0, Math.PI * 2); g.stroke();
+  g.restore();
+}

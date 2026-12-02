@@ -50,6 +50,12 @@ pub struct Item {
     pub text: Option<String>,
     /// An edited copy made in an Evidence collection: saving again updates the copy, never the original.
     pub edited: bool,
+    /// An Evidence original: never changed and never cleaned up, even after the collection is switched to Creative.
+    pub protected: bool,
+    /// Made in SceneBrick under its own name (a drawing, a story's poster, a CLI picture): not an original.
+    pub made: bool,
+    /// A protected picture whose file is no longer in the folder (deleted outside SceneBrick). It stays listed.
+    pub missing: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -327,7 +333,19 @@ fn read_meta(dir: &Path) -> Result<Meta, String> {
             m.items.push(Item { file: f, label, renamed: true, created, ..Default::default() });
         }
     }
-    m.items.retain(|i| dir.join(&i.file).exists());
+    /* a file gone from the folder: a plain picture leaves the list, an Evidence original stays listed as missing */
+    m.items.retain_mut(|i| {
+        let there = dir.join(&i.file).exists();
+        i.missing = !there && (i.protected || m.evidence);
+        there || i.missing
+    });
+    /* anything that appears in an Evidence collection (a picture dropped in, one saved when its list could not be) is
+       treated as an original */
+    if m.evidence {
+        for i in m.items.iter_mut().filter(|i| !i.edited && !i.made) {
+            i.protected = true;
+        }
+    }
     Ok(m)
 }
 
@@ -356,17 +374,27 @@ fn dir_bytes(d: &Path) -> u64 {
         .unwrap_or(0)
 }
 
+const HISTORY: &str = ".history.jsonl";
+
 /// Evidence collections keep a history: one JSON line per change (taken, edited, renamed, deleted, restored, Evidence
-/// turned on or off), with the picture's SHA-256 before and after. It is only ever appended to.
-fn log(dir: &Path, evidence: bool, action: &str, file: &str, sha: &str, before: &str) {
+/// turned on or off), with the picture's SHA-256 before and after. It is only ever appended to, and each line carries
+/// the SHA-256 of the line before it (`prev`), so a line changed or removed later breaks the chain and Verify shows
+/// where. This shows that the history was changed; it cannot prove who wrote it or when. A line that cannot be
+/// written is an error: an Evidence change never happens without its line.
+fn log(dir: &Path, evidence: bool, action: &str, file: &str, sha: &str, before: &str) -> Result<(), String> {
     if !evidence {
-        return;
+        return Ok(());
     }
     use std::io::Write;
-    let line = serde_json::json!({ "at": now_ms(), "action": action, "file": file, "sha256": sha, "before": before });
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join(".history.jsonl")) {
-        let _ = writeln!(f, "{line}");
-    }
+    let path = dir.join(HISTORY);
+    let prev = std::fs::read_to_string(&path).ok().and_then(|t| t.lines().rev().find(|l| !l.trim().is_empty()).map(|l| hex_sha(l.as_bytes()))).unwrap_or_default();
+    let line = serde_json::json!({ "at": now_ms(), "action": action, "file": file, "sha256": sha, "before": before, "prev": prev });
+    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(&path).map_err(|e| format!("The Evidence history can't be written ({e}), so nothing was changed."))?;
+    writeln!(f, "{line}").and_then(|_| f.sync_all()).map_err(|e| format!("The Evidence history can't be written ({e}), so nothing was changed."))
+}
+
+fn hex_sha(b: &[u8]) -> String {
+    Sha256::digest(b).iter().map(|x| format!("{x:02x}")).collect()
 }
 
 // ------------------------------------------------------------------ dates
@@ -405,6 +433,22 @@ fn civil(z: i64) -> (i64, u32, u32) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn history_chain_shows_a_changed_line() {
+        let d = std::env::temp_dir().join(format!("sb-chain-{}", now_ms()));
+        std::fs::create_dir_all(&d).unwrap();
+        for a in ["taken", "renamed", "deleted"] {
+            log(&d, true, a, "ss1.png", "abc", "").unwrap();
+        }
+        let text = std::fs::read_to_string(d.join(HISTORY)).unwrap();
+        assert_eq!(items::check_chain(&text), (0, 0, 3));
+        let tampered = text.replacen("renamed", "restored", 1);
+        assert_eq!(items::check_chain(&tampered).0, 3);
+        let cut: String = text.lines().enumerate().filter(|(i, _)| *i != 1).map(|(_, l)| format!("{l}\n")).collect();
+        assert_eq!(items::check_chain(&cut).0, 2);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     use super::*;
 
     #[test]
