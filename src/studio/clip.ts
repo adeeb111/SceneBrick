@@ -21,7 +21,9 @@ export async function recordClip(): Promise<void> {
   if (!pick) { stream.getTracks().forEach(t => t.stop()); return; }
   const cropped = crop(stream, pick.box, pick.fps);
   if (!(await countdown())) { cropped.stop(); stream.getTracks().forEach(t => t.stop()); return; }
-  await record(stream, cropped);
+  const s = stream.getVideoTracks()[0].getSettings();
+  const size = pick.box ? { w: pick.box.w & ~1, h: pick.box.h & ~1 } : { w: s.width ?? 1920, h: s.height ?? 1080 };
+  await record(stream, cropped, size);
 }
 
 /** The part of the picture to keep, as its own video track. Frames are cropped as they arrive, so the video keeps going
@@ -72,11 +74,10 @@ function countdown(): Promise<boolean> {
   });
 }
 
-async function record(source: MediaStream, cropped: { stream: MediaStream; stop: () => void }): Promise<void> {
+async function record(source: MediaStream, cropped: { stream: MediaStream; stop: () => void }, size: { w: number; h: number }): Promise<void> {
   const type = ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'].find(t => MediaRecorder.isTypeSupported(t)) ?? 'video/webm';
   const ext = type.startsWith('video/mp4') ? 'mp4' : 'webm';
-  const track = cropped.stream.getVideoTracks()[0];
-  const { width = 1920, height = 1080 } = track.getSettings();
+  const { w: width, h: height } = size;
   const bits = Math.min(16_000_000, Math.max(4_000_000, Math.round((width * height) / (1920 * 1080) * 10_000_000)));
   try { await api.clipBegin(ext); } catch (e) { cropped.stop(); source.getTracks().forEach(t => t.stop()); return toast(errText(e), true); }
   rec = new MediaRecorder(cropped.stream, { mimeType: type, videoBitsPerSecond: bits });

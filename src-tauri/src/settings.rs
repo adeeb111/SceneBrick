@@ -84,6 +84,8 @@ pub fn get_settings(app: AppHandle) -> Settings {
 #[tauri::command]
 pub fn set_settings(app: AppHandle, settings: Settings) -> Result<(), String> {
     let old = load(&app);
+    /* the page's copy can be out of date on what other commands own: the folder, the active collection and Steps */
+    let settings = Settings { root: old.root.clone(), active: old.active.clone(), steps: old.steps, ..settings };
     save(&app, &settings)?;
     if old.hotkey != settings.hotkey {
         crate::hotkey::register(&app);

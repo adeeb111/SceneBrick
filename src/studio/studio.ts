@@ -28,7 +28,9 @@ export function applyTheme(): void {
 }
 
 export async function saveSettings(patch: Partial<Settings>): Promise<void> {
-  settings = { ...settings, ...patch };
+  /* start from what is saved now, so a change made elsewhere (the active collection, Steps) is not undone */
+  const now = await api.settings().catch(() => settings);
+  settings = { ...now, ...patch };
   await api.setSettings(settings);
   applyTheme();
 }
@@ -75,16 +77,23 @@ export async function studio(): Promise<void> {
   });
   await listen<string>('route', e => routeFrom(e.payload));
   await listen<string>('toast', e => toast(e.payload));
-  await listen<string[]>('open-files', e => { if (e.payload[0]) go('edit', `file:${e.payload[0]}`); });
+  await listen('open-files', async () => { const f = await api.startFiles().catch(() => [] as string[]); if (f[0]) void openFile(f[0]); });
   await listen('library-changed', () => { if (current === 'collect' || current === 'home') void render(); });
   await listen<boolean>('steps-changed', e => { settings.steps = e.payload; if (current === 'collect' || current === 'home') void render(); });
   addEventListener('keydown', e => {
     if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'n') void api.captureStart('region');
   });
   const files = await api.startFiles().catch(() => [] as string[]);
-  if (files[0]) go('edit', `file:${files[0]}`); else routeFrom(location.hash.slice(1));
+  if (files[0]) void openFile(files[0]); else routeFrom(location.hash.slice(1));
   if (!settings.job) void firstRun();
   else void import('./tools').then(m => m.offerRecovery());
+}
+
+/** A file from Open with, the right-click menu or a double-click: projects become collections, pictures open in Edit. */
+async function openFile(path: string): Promise<void> {
+  if (path.toLowerCase().endsWith('.scenebrick')) { const { openProject } = await import('./tools'); return openProject(path); }
+  if (path.toLowerCase().endsWith('.scene')) { go('home'); return toast('Open drawings and stories from their collection in Collect.', true); }
+  go('edit', `file:${path}`);
 }
 
 function routeFrom(r: string): void {

@@ -23,10 +23,20 @@ pub fn clip_begin(app: AppHandle, ext: String) -> Result<(), String> {
     if let Some((p, _, _)) = cur.take() {
         let _ = std::fs::remove_file(p);
     }
+    cleanup(&app);
     let path = part_path(&app, ext)?;
     let file = std::fs::File::create(&path).map_err(|e| e.to_string())?;
     *cur = Some((path, file, 0));
     Ok(())
+}
+
+/// Removes a recording left behind when Studio closed mid-take (it can be gigabytes). Runs at start and before a take.
+pub fn cleanup(app: &AppHandle) {
+    for ext in ["mp4", "webm"] {
+        if let Ok(p) = part_path(app, ext) {
+            let _ = std::fs::remove_file(p);
+        }
+    }
 }
 
 #[tauri::command]

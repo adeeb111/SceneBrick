@@ -37,9 +37,9 @@ export async function cliToPicture(): Promise<void> {
 }
 
 /** A .scenebrick project file from another PC becomes a new collection here. */
-export async function openProject(): Promise<void> {
+export async function openProject(path?: string): Promise<void> {
   const { open } = await import('@tauri-apps/plugin-dialog');
-  const f = await open({ title: 'Open a SceneBrick project', filters: [{ name: 'SceneBrick project', extensions: ['scenebrick'] }] });
+  const f = path ?? await open({ title: 'Open a SceneBrick project', filters: [{ name: 'SceneBrick project', extensions: ['scenebrick'] }] });
   if (typeof f !== 'string') return;
   try {
     const { unzipSync, strFromU8 } = await import('fflate');

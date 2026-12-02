@@ -658,7 +658,9 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
   addEventListener('paste', onPaste);
   void dirty;
 
-  new ResizeObserver(() => { fitView(); drawHandles(); }).observe(svg);
+  /* stops watching once the drawing is closed, so the page and its pictures can be freed */
+  const ro = new ResizeObserver(() => { if (!document.body.contains(svg)) return ro.disconnect(); fitView(); drawHandles(); });
+  ro.observe(svg);
   fitView();
   setTool('select');
   render();

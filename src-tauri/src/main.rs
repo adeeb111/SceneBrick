@@ -19,9 +19,12 @@ fn main() {
         // A second launch ("Edit with SceneBrick", Open with, the Start menu) hands its files to Studio and exits.
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             let files = studio::file_args(argv.into_iter().skip(1));
+            let any = !files.is_empty();
+            studio::PENDING.lock().unwrap().extend(files);
             studio::open(app, None);
-            if !files.is_empty() {
-                let _ = app.emit("open-files", files);
+            if any {
+                /* a Studio that is already open picks them up now; a new one takes them as it starts */
+                let _ = app.emit("open-files", ());
             }
         }))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
@@ -29,13 +32,21 @@ fn main() {
         .manage(capture::State::default())
         .manage(scroll::State::default())
         // "Open faster": closing Studio only hides it
-        .on_window_event(|w, ev| {
-            if let tauri::WindowEvent::CloseRequested { api, .. } = ev {
+        .on_window_event(|w, ev| match ev {
+            tauri::WindowEvent::CloseRequested { api, .. } => {
                 if w.label() == "studio" && settings::load(w.app_handle()).keep_warm {
                     api.prevent_close();
                     let _ = w.hide();
                 }
             }
+            /* an overlay or pin closed some other way (Alt+F4, a crash) still frees its picture and the hotkey */
+            tauri::WindowEvent::Destroyed => {
+                capture::window_gone(w.app_handle(), w.label());
+                if w.label() == "scroll" {
+                    scroll::gone(w.app_handle());
+                }
+            }
+            _ => {}
         })
         .setup(|app| {
             let h = app.handle().clone();
@@ -43,7 +54,11 @@ fn main() {
             hotkey::register(&h);
             // the Recycle bin's 30 days and the optional clean-up, off the main thread
             let h2 = h.clone();
-            std::thread::spawn(move || library::housekeeping(&h2));
+            std::thread::spawn(move || {
+                library::housekeeping(&h2);
+                clip::cleanup(&h2);
+            });
+            studio::PENDING.lock().unwrap().extend(studio::file_args(std::env::args().skip(1)));
             // opened by hand (Start menu, a picture's Open with): show Studio; started with Windows: stay in the tray
             if !std::env::args().any(|a| a == "--tray") {
                 studio::open(&h, None);

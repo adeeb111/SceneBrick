@@ -26,7 +26,9 @@ pub fn register(app: &AppHandle) {
         }
     }
     crate::tray::set_hotkey_label(app, &used);
-    if used != want {
+    if used.is_empty() {
+        let _ = app.emit("toast", format!("{want} and {FALLBACK} are both taken. Click the tray icon to capture."));
+    } else if used != want {
         let _ = app.emit("toast", format!("{want} is taken by another app. Captures use {used} for now."));
     }
 }
