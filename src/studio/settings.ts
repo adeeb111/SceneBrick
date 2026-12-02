@@ -49,9 +49,8 @@ export async function settingsPage(main: HTMLElement): Promise<void> {
     if (a === 'open') return void api.openFolder();
     if (a === 'defaults') return void api.openDefaultApps().catch(err => toast(errText(err), true));
     if (a === 'root') {
-      const { open } = await import('@tauri-apps/plugin-dialog');
-      const dir = await open({ directory: true, title: 'Where should screenshots go?' });
-      if (typeof dir === 'string') { try { await api.setRoot(dir); toast('Saved'); go('settings'); } catch (err) { toast(errText(err), true); } }
+      const [dir] = await api.pick('folder');
+      if (dir) { try { await api.setRoot(dir); toast('Saved'); go('settings'); } catch (err) { toast(errText(err), true); } }
     }
   });
 }

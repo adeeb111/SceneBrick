@@ -19,6 +19,7 @@
 | **Edit** | Layers, masks, selections, clone and heal, straighten, adjust, AI cut-out (on this PC). |
 | **Draw** | Diagrams with device icons, link types, network kit, Mermaid and CLI paste, hand-drawn looks. |
 | **Story** | Screenshots into scenes with camera moves and marks. MP4, GIF, storyboard, web page, subtitles. |
+| **Tutorial** | A collection becomes numbered steps: titles from the click, private text hidden, zoom on the click. PDF, Word, Markdown, web page, video. |
 | **Export** | Word, PDF, PowerPoint, Markdown, long strips, contact sheets, framed pictures. Metadata always stripped. |
 | **Automate** | Recipes over a whole collection: black out private info, shrink, number, frame, export. |
 
@@ -29,16 +30,29 @@
 - **Offline.** No network code, no telemetry, no account. Nothing uploads.
 - **No admin.** Per-user install. The hotkey is a normal Windows hotkey, not a keyboard hook.
 - **Light.** Only the tray runs between captures.
-- **Private.** Black-outs are burned into the pixels before anything is written.
+- **Private.** Black-outs are burned into the pixels before anything is written. Exports and Send to phone carry pixels
+  only, never a picture's notes (date, place, camera).
 - **Keyboard.** The basics work without a mouse: Tab, arrows, Enter, Esc.
 
 ## Install
 
-1. Download `SceneBrick_0.1.0_x64-setup.exe` from [Releases](https://github.com/adeeb111/SceneBrick/releases/latest).
+1. Download the `x64-setup.exe` from [Releases](https://github.com/adeeb111/SceneBrick/releases/latest).
 2. Run it. No admin prompt.
 3. Press **Print Screen**.
 
-Needs Windows 10 or 11 with WebView2 (already there on most PCs).
+Needs Windows 10 or 11 with WebView2. It's already on almost every PC. If it isn't, the installer downloads it once;
+that is the only time SceneBrick's setup uses the internet, and the app itself never does.
+
+## Good to know
+
+- **Evidence history** is a chain: each line carries the SHA-256 of the line before, so a changed or removed line shows
+  in Verify. Someone with the folder could still rewrite every file and the whole chain. Copy the fingerprint Verify
+  shows and keep it outside the PC (email it to yourself): a different fingerprint later means the history was rebuilt.
+  None of this proves who took a picture or when.
+- **Re-editing later.** Edit keeps the picture as it was before your edits (black-outs and paint already in it) in a
+  hidden `.edits` folder in the collection, so you can change the edits after saving. It is deleted with the picture.
+  Don't use Draw boxes to hide things: use black-out or paint, which are burned in.
+- **Limits.** Pictures up to 16,000 pixels a side and 120 million pixels. Damaged files are turned away when added.
 
 ## Build from source
 

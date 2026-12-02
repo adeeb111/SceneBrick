@@ -62,6 +62,8 @@ pub fn lib_delete(app: AppHandle, collection: String, files: Vec<String>) -> Res
     }
     write_recycle(&r, &idx)?;
     write_meta(&dir, &m)?;
+    /* kept edits hold the picture as it was before its edits: they go with the picture, not at the next start */
+    prune_edits(&dir, &m);
     err.map_or(Ok(()), Err)
 }
 
@@ -161,23 +163,50 @@ pub fn housekeeping(app: &AppHandle) {
         if name.starts_with('.') || !dir.is_dir() || !dir.join(META).exists() {
             continue;
         }
+        sweep_tmp(&dir);
         let Ok(mut m) = read_meta(&dir) else { continue };
-        prune_edits(&dir, &m);
-        if m.evidence {
-            continue;
-        }
-        let old: Vec<String> = m
-            .items
-            .iter()
-            .filter(|i| i.num > 0 && !i.renamed && !i.protected && !i.sha256.is_empty() && i.created > 0 && i.created < cut)
-            .map(|i| i.file.clone())
-            .collect();
+        let old = auto_clean(&m, cut);
         for f in &old {
             let _ = recycle_one(&r, &dir, &name, &mut m, &mut idx, f);
         }
         if !old.is_empty() {
             let _ = write_meta(&dir, &m);
         }
+        prune_edits(&dir, &m);
     }
     let _ = write_recycle(&r, &idx);
+    /* copies made for the Share panel last time */
+    use tauri::Manager;
+    if let Ok(c) = app.path().app_cache_dir() {
+        let _ = std::fs::remove_dir_all(c.join("share"));
+    }
+}
+
+/// Half-written files (`.name.tmp`) a crash or a power cut left behind, here and in the thumbnail and kept-edits
+/// folders. Only ones older than an hour, so a save happening right now is never touched.
+pub(crate) fn sweep_tmp(dir: &Path) {
+    let hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    for d in [dir.to_path_buf(), dir.join(THUMBS), dir.join(".edits")] {
+        let Ok(rd) = std::fs::read_dir(&d) else { continue };
+        for e in rd.flatten() {
+            let n = e.file_name().to_string_lossy().to_string();
+            let old = e.metadata().and_then(|m| m.modified()).is_ok_and(|t| t < hour_ago);
+            if n.starts_with('.') && n.ends_with(".tmp") && old {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+    }
+}
+
+/// The pictures auto clean-up may move to the Recycle bin: old, unnamed captures only. Never anything in an Evidence
+/// collection, never a protected original, never a picture someone named. `cut` 0 means clean-up is off.
+pub(crate) fn auto_clean(m: &Meta, cut: u64) -> Vec<String> {
+    if m.evidence {
+        return vec![];
+    }
+    m.items
+        .iter()
+        .filter(|i| i.num > 0 && !i.renamed && !i.protected && !i.sha256.is_empty() && i.created > 0 && i.created < cut)
+        .map(|i| i.file.clone())
+        .collect()
 }

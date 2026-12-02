@@ -74,10 +74,15 @@ pub fn allowed(path: &str) -> bool {
 }
 
 /// An Open dialog run here, so every path it gives back is one the person picked: only those may be read.
-/// `kind`: picture, drawing (pictures and SVG), project, audio.
+/// `kind`: picture, drawing (pictures and SVG), project, audio, folder (where screenshots go).
 #[tauri::command]
 pub async fn pick(app: AppHandle, kind: String, multiple: bool) -> Vec<String> {
     use tauri_plugin_dialog::DialogExt;
+    if kind == "folder" {
+        let p: Vec<String> = app.dialog().file().set_title("Where should screenshots go?").blocking_pick_folder().and_then(|p| p.into_path().ok()).map(|p| vec![p.to_string_lossy().to_string()]).unwrap_or_default();
+        allow(&p);
+        return p;
+    }
     let (title, name, ext): (&str, &str, &[&str]) = match kind.as_str() {
         "drawing" => ("Add a picture or an SVG", "Pictures and SVG", &["png", "jpg", "jpeg", "bmp", "gif", "webp", "svg"]),
         "project" => ("Open a SceneBrick project", "SceneBrick project", &["scenebrick"]),
@@ -173,13 +178,6 @@ pub async fn save_file(app: AppHandle, request: tauri::ipc::Request<'_>) -> Resu
     let Some(path) = d.blocking_save_file().and_then(|p| p.into_path().ok()) else { return Ok(String::new()) };
     crate::library::write_atomic(&path, bytes)?;
     Ok(path.to_string_lossy().to_string())
-}
-
-/// Shows a saved export in Explorer.
-#[tauri::command(async)]
-pub fn reveal(path: String) -> Result<(), String> {
-    let p = std::path::Path::new(&path);
-    crate::library::open_path(p.parent().unwrap_or(p))
 }
 
 /// One of Windows' own fonts, for PDFs with text the standard PDF fonts can't show (Bengali, Greek, Arabic …). Only

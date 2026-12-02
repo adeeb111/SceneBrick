@@ -38,6 +38,10 @@ pub fn open_path(p: &Path) -> Result<(), String> {
 /// A new screenshots folder. It must be a full path (a relative one would move with the working folder).
 #[tauri::command(async)]
 pub fn lib_set_root(app: AppHandle, path: String) -> Result<(), String> {
+    /* only a folder the person picked in the app's own dialog: a page can't point the library somewhere else */
+    if !crate::studio::allowed(&path) {
+        return Err("Pick the folder with the Change button.".into());
+    }
     let p = PathBuf::from(path.trim());
     if !p.is_absolute() {
         return Err("Pick a folder with its full path, for example C:\\Users\\you\\Pictures\\SceneBrick.".into());
