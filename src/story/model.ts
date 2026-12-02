@@ -5,13 +5,16 @@ import { drawMarks, drawCursorRing, weight, type Mark, type Ctx } from '../core/
 
 export interface View { x: number; y: number; w: number; h: number }  /* 0..1 of the picture */
 export type Ease = 'linear' | 'ease' | 'in' | 'out';
+export type Transition = 'fade' | 'cut' | 'slide';
 export interface Scene {
   id: string; kind: 'picture' | 'text';
   ref?: { collection: string; file: string };
   title: string; caption: string; seconds: number; ease: Ease;
   from: View; to: View; marks: Mark[]; cursor?: [number, number] | null;
+  /** How the next scene comes in. */
+  trans?: Transition;
 }
-export interface Story { v: 1; kind: 'story'; title: string; size: '720p' | '1080p'; theme: 'light' | 'dark'; scenes: Scene[] }
+export interface Story { v: 1; kind: 'story'; title: string; size: '720p' | '1080p'; theme: 'light' | 'dark'; scenes: Scene[]; voice?: { name: string; data: string } }
 
 export const FULL: View = { x: 0, y: 0, w: 1, h: 1 };
 export const newStory = (title = 'Story'): Story => ({ v: 1, kind: 'story', title, size: '1080p', theme: 'dark', scenes: [] });
@@ -68,6 +71,12 @@ export function drawScene(g: Ctx, s: Scene, W: number, H: number, theme: Story['
   const lw = weight(iw, ih), n = s.marks.length;
   const shown = s.marks.map((m, i) => partial(m, (t - 0.12 - (i * 0.6) / Math.max(1, n)) / (0.6 / Math.max(1, n)))).filter((m): m is Mark => !!m);
   drawMarks(g, shown, lw, img);
+  /* a pen path is a motion path: a dot travels along it while it draws */
+  for (const m of shown) if (m.t === 'pen' && m.pts && m.pts.length > 1) {
+    const [hx, hy] = m.pts[m.pts.length - 1];
+    g.fillStyle = m.color; g.beginPath(); g.arc(hx, hy, lw * 3.2, 0, Math.PI * 2); g.fill();
+    g.strokeStyle = '#fff'; g.lineWidth = lw * 0.8; g.stroke();
+  }
   if (s.cursor) { g.globalAlpha = 0.5 + 0.5 * Math.sin(t * Math.PI * 6); drawCursorRing(g, s.cursor[0], s.cursor[1], lw); g.globalAlpha = 1; }
   g.restore();
   if (s.caption) {

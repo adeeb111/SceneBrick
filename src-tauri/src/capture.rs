@@ -221,6 +221,10 @@ pub async fn capture_finish(app: AppHandle, request: tauri::ipc::Request<'_>) ->
         app.state::<State>().lock().unwrap().last = Some((monitor, region[0], region[1], region[2].max(1) as u32, region[3].max(1) as u32));
     }
     close_overlays(&app);
+    if action == "scroll" && region.len() == 4 {
+        crate::scroll::start(&app, monitor, region[0], region[1], region[2].max(1) as u32, region[3].max(1) as u32);
+        return Ok(String::new());
+    }
     let cursor = if cursor.len() == 2 { Some((cursor[0], cursor[1])) } else { None };
     deliver(&app, &action, png, cursor)
 }
@@ -245,13 +249,14 @@ pub fn deliver(app: &AppHandle, action: &str, png: Vec<u8>, cursor: Option<(i32,
             let Some(path) = path.and_then(|p| p.into_path().ok()) else { return Ok(String::new()) };
             let lower = path.to_string_lossy().to_lowercase();
             if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
-                let img = image::load_from_memory(&png).map_err(|e| e.to_string())?.to_rgb8();
+                let img = crate::library::decode(&png)?.to_rgb8();
                 img.save_with_format(&path, image::ImageFormat::Jpeg).map_err(|e| e.to_string())?;
             } else {
                 std::fs::write(&path, &png).map_err(|e| e.to_string())?;
             }
             Ok("Saved".into())
         }
+        "scroll" => Ok(String::new()),
         "pin" => {
             pin(app, png);
             Ok(String::new())
@@ -272,7 +277,7 @@ pub fn deliver(app: &AppHandle, action: &str, png: Vec<u8>, cursor: Option<(i32,
 }
 
 pub fn copy_png(png: &[u8]) -> Result<(), String> {
-    let img = image::load_from_memory(png).map_err(|e| e.to_string())?.to_rgba8();
+    let img = crate::library::decode(png)?.to_rgba8();
     let (w, h) = (img.width() as usize, img.height() as usize);
     let mut cb = arboard::Clipboard::new().map_err(|e| e.to_string())?;
     cb.set_image(arboard::ImageData { width: w, height: h, bytes: img.into_raw().into() }).map_err(|e| e.to_string())
@@ -302,7 +307,7 @@ pub fn repeat_last(app: &AppHandle) {
 
 /// A picture floating above every window, as a reference while you work.
 pub fn pin(app: &AppHandle, png: Vec<u8>) {
-    let (w, h) = image::load_from_memory(&png).map(|i| (i.width(), i.height())).unwrap_or((400, 300));
+    let (w, h) = crate::library::dims(&png).unwrap_or((400, 300));
     let st = app.state::<State>();
     let id = {
         let mut s = st.lock().unwrap();

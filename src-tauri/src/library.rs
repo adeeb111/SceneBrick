@@ -72,6 +72,36 @@ pub struct LibInfo {
     pub free: Option<u64>,
 }
 
+/// The largest picture SceneBrick opens: 16,000 pixels a side and 512 MB decoded. A bigger or broken file (a
+/// "decompression bomb") is refused instead of freezing the app.
+pub const MAX_SIDE: u32 = 16_000;
+
+fn limits() -> image::Limits {
+    let mut l = image::Limits::default();
+    l.max_image_width = Some(MAX_SIDE);
+    l.max_image_height = Some(MAX_SIDE);
+    l.max_alloc = Some(512 * 1024 * 1024);
+    l
+}
+
+/// Width and height from the file's header, without decoding it.
+pub fn dims(bytes: &[u8]) -> Result<(u32, u32), String> {
+    let r = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().map_err(|_| "That is not a picture.")?;
+    let (w, h) = r.into_dimensions().map_err(|_| "That is not a picture.")?;
+    if w == 0 || h == 0 || w > MAX_SIDE || h > MAX_SIDE {
+        return Err(format!("That picture is too big ({w} × {h}). The most is {MAX_SIDE} pixels a side."));
+    }
+    Ok((w, h))
+}
+
+/// Decodes a picture with the size limits on.
+pub fn decode(bytes: &[u8]) -> Result<image::DynamicImage, String> {
+    dims(bytes)?;
+    let mut r = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().map_err(|_| "That is not a picture.")?;
+    r.limits(limits());
+    r.decode().map_err(|e| format!("That picture can't be read: {e}"))
+}
+
 pub fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
@@ -206,6 +236,29 @@ fn civil(z: i64) -> (i64, u32, u32) {
     (if m <= 2 { y + 1 } else { y }, m, d)
 }
 
+/// Evidence collections keep a history: one JSON line per change (taken, edited, renamed, deleted, restored), with the
+/// picture's SHA-256 before and after. It is only ever appended to.
+fn log(dir: &Path, evidence: bool, action: &str, file: &str, sha: &str, before: &str) {
+    if !evidence {
+        return;
+    }
+    use std::io::Write;
+    let line = serde_json::json!({ "at": now_ms(), "action": action, "file": file, "sha256": sha, "before": before });
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join(".history.jsonl")) {
+        let _ = writeln!(f, "{line}");
+    }
+}
+
+#[tauri::command]
+pub fn lib_history(app: AppHandle, collection: String) -> Result<Vec<serde_json::Value>, String> {
+    let dir = collection_dir(&app, &collection)?;
+    Ok(std::fs::read_to_string(dir.join(".history.jsonl"))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect())
+}
+
 /// Saves a PNG into a collection as the next number. Returns the new item.
 pub fn save_png(app: &AppHandle, collection: &str, png: &[u8], cursor: Option<(i32, i32)>) -> Result<Item, String> {
     let dir = collection_dir(app, collection)?;
@@ -214,7 +267,7 @@ pub fn save_png(app: &AppHandle, collection: &str, png: &[u8], cursor: Option<(i
         m.created = now_ms();
         m.evidence = settings::load(app).default_mode == "evidence";
     }
-    let (w, h) = image::load_from_memory(png).map(|i| (i.width(), i.height())).map_err(|_| "That is not a picture.")?;
+    let (w, h) = dims(png)?;
     let mut num = m.next.max(1);
     let file = loop {
         let f = format!("ss{num}.png");
@@ -241,12 +294,13 @@ pub fn save_png(app: &AppHandle, collection: &str, png: &[u8], cursor: Option<(i
     m.next = num + 1;
     m.items.push(item.clone());
     write_meta(&dir, &m)?;
+    log(&dir, m.evidence, "taken", &item.file, &item.sha256, "");
     let _ = make_thumb(&dir, &file);
     Ok(item)
 }
 
 fn make_thumb(dir: &Path, file: &str) -> Result<(), String> {
-    let img = image::open(dir.join(file)).map_err(|e| e.to_string())?;
+    let img = decode(&std::fs::read(dir.join(file)).map_err(|e| e.to_string())?)?;
     let t = img.thumbnail(480, 480).to_rgb8();
     let td = dir.join(THUMBS);
     std::fs::create_dir_all(&td).map_err(|e| e.to_string())?;
@@ -301,6 +355,16 @@ pub fn lib_items(app: AppHandle, collection: String) -> Result<Meta, String> {
     let m = read_meta(&dir);
     write_meta(&dir, &m)?;
     Ok(m)
+}
+
+/// A picture's bytes, checked to be inside the screenshots folder.
+pub fn read_item(app: &AppHandle, collection: &str, file: &str) -> Result<Vec<u8>, String> {
+    let dir = collection_dir(app, collection)?;
+    let p = dir.join(clean_name(file));
+    if !inside(&root(app), &p) {
+        return Err("Not in the screenshots folder.".into());
+    }
+    std::fs::read(p).map_err(|e| e.to_string())
 }
 
 /// The picture (or its small thumbnail) as raw bytes.
@@ -371,6 +435,7 @@ pub fn lib_rename(app: AppHandle, collection: String, file: String, label: Strin
     it.renamed = true;
     let out = it.clone();
     write_meta(&dir, &m)?;
+    log(&dir, m.evidence, "renamed", &out.file, &out.sha256, &file);
     Ok(out)
 }
 
@@ -412,10 +477,13 @@ pub fn lib_replace(app: AppHandle, request: tauri::ipc::Request) -> Result<Item,
     let dir = collection_dir(&app, &collection)?;
     let mut m = read_meta(&dir);
     if m.evidence || file.is_empty() {
-        return save_png(&app, &collection, png, None);
+        let before = m.items.iter().find(|i| i.file == file).map(|i| i.sha256.clone()).unwrap_or_default();
+        let it = save_png(&app, &collection, png, None)?;
+        log(&dir, m.evidence, "edited copy", &it.file, &it.sha256, &before);
+        return Ok(it);
     }
     let it = m.items.iter_mut().find(|i| i.file == file).ok_or("That picture is gone.")?;
-    let (w, hgt) = image::load_from_memory(png).map(|i| (i.width(), i.height())).map_err(|_| "That is not a picture.")?;
+    let (w, hgt) = dims(png)?;
     std::fs::write(dir.join(&it.file), png).map_err(|e| e.to_string())?;
     it.sha256 = format!("{:x}", Sha256::digest(png));
     it.w = w;
@@ -442,6 +510,7 @@ fn write_recycle(root: &Path, v: &[Recycled]) -> Result<(), String> {
 fn recycle_one(root: &Path, dir: &Path, collection: &str, m: &mut Meta, file: &str) -> Result<(), String> {
     let pos = m.items.iter().position(|i| i.file == file).ok_or("That picture is gone.")?;
     let item = m.items.remove(pos);
+    log(dir, m.evidence, "deleted", &item.file, &item.sha256, "");
     let id = format!("{}-{}", now_ms(), item.num);
     let d = root.join(RECYCLE);
     std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
@@ -499,6 +568,7 @@ pub fn lib_restore(app: AppHandle, id: String) -> Result<(), String> {
     m.items.push(item.clone());
     m.items.sort_by_key(|i| i.num);
     write_meta(&dir, &m)?;
+    log(&dir, m.evidence, "restored", &item.file, &item.sha256, "");
     let _ = make_thumb(&dir, &item.file);
     write_recycle(&r, &idx)
 }
@@ -624,7 +694,7 @@ pub fn lib_save_named(app: AppHandle, request: tauri::ipc::Request) -> Result<It
     let dir = collection_dir(&app, &collection)?;
     let mut m = read_meta(&dir);
     let file = format!("{label}.png");
-    let (w, hh) = image::load_from_memory(png).map(|i| (i.width(), i.height())).map_err(|_| "That is not a picture.")?;
+    let (w, hh) = dims(png)?;
     std::fs::write(dir.join(&file), png).map_err(|e| e.to_string())?;
     let sha256 = format!("{:x}", Sha256::digest(png));
     let out = if let Some(it) = m.items.iter_mut().find(|i| i.file == file) {

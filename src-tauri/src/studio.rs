@@ -27,19 +27,54 @@ pub fn open_studio(app: AppHandle, route: Option<String>) {
     open(&app, route);
 }
 
+/// Pictures opened from disk this session: only these may be saved back over themselves.
+pub static OPENED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// Saves an edited picture over the file it was opened from (Edit's Save, like Paint). PNG stays PNG; JPEG is written
+/// as JPEG; other kinds are written as PNG beside the original.
+#[tauri::command]
+pub fn write_start_file(request: tauri::ipc::Request) -> Result<String, String> {
+    let path = crate::library::pct_decode(request.headers().get("x-path").and_then(|v| v.to_str().ok()).unwrap_or(""));
+    if !OPENED.lock().unwrap().contains(&path) {
+        return Err("That file was not opened here.".into());
+    }
+    let tauri::ipc::InvokeBody::Raw(png) = request.body() else { return Err("Nothing to save.".into()) };
+    let lower = path.to_lowercase();
+    let (target, bytes) = if lower.ends_with(".png") {
+        (path.clone(), png.clone())
+    } else if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
+        let img = crate::library::decode(png)?.to_rgb8();
+        let mut out = vec![];
+        image::DynamicImage::ImageRgb8(img).write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Jpeg).map_err(|e| e.to_string())?;
+        (path.clone(), out)
+    } else {
+        let p = std::path::Path::new(&path).with_extension("png").to_string_lossy().to_string();
+        (p, png.clone())
+    };
+    let tmp = format!("{target}.scenebrick-tmp");
+    std::fs::write(&tmp, &bytes).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, &target).map_err(|e| e.to_string())?;
+    Ok(target)
+}
+
 /// Files the app was started with ("Edit with SceneBrick", Open with): their bytes, read once.
 #[tauri::command]
 pub fn read_start_file(path: String) -> Result<tauri::ipc::Response, String> {
     let lower = path.to_lowercase();
-    let ok = [".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp", ".ico", ".scene"].iter().any(|e| lower.ends_with(e));
+    let ok = [".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp", ".ico", ".scene", ".scenebrick"].iter().any(|e| lower.ends_with(e));
     if !ok {
         return Err("SceneBrick opens pictures and .scene projects.".into());
     }
     let meta = std::fs::metadata(&path).map_err(|e| e.to_string())?;
-    if meta.len() > 512 * 1024 * 1024 {
+    if meta.len() > 200 * 1024 * 1024 {
         return Err("That file is too big to open.".into());
     }
-    std::fs::read(&path).map(tauri::ipc::Response::new).map_err(|e| e.to_string())
+    let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
+    if !lower.ends_with(".scene") && !lower.ends_with(".scenebrick") {
+        crate::library::dims(&bytes)?;
+        OPENED.lock().unwrap().push(path);
+    }
+    Ok(tauri::ipc::Response::new(bytes))
 }
 
 /// Saves an export the page made (a Word file, a PDF, a long picture …) where the person picks. Returns the path, or
@@ -67,6 +102,19 @@ pub async fn save_file(app: AppHandle, request: tauri::ipc::Request<'_>) -> Resu
 pub fn reveal(path: String) -> Result<(), String> {
     let p = std::path::Path::new(&path);
     crate::library::open_path(p.parent().unwrap_or(p))
+}
+
+/// A sound file for Story's voiceover.
+#[tauri::command]
+pub fn read_audio(path: String) -> Result<tauri::ipc::Response, String> {
+    let lower = path.to_lowercase();
+    if ![".mp3", ".wav", ".m4a", ".aac", ".ogg", ".opus"].iter().any(|e| lower.ends_with(e)) {
+        return Err("Pick an MP3, WAV, M4A, AAC or OGG file.".into());
+    }
+    if std::fs::metadata(&path).map_err(|e| e.to_string())?.len() > 100 * 1024 * 1024 {
+        return Err("That sound file is too big (100 MB at most).".into());
+    }
+    std::fs::read(&path).map(tauri::ipc::Response::new).map_err(|e| e.to_string())
 }
 
 pub fn file_args(args: impl Iterator<Item = String>) -> Vec<String> {

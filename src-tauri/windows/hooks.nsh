@@ -1,0 +1,63 @@
+; SceneBrick's place in Windows, all per user (HKCU, no admin):
+;  - right-click on any picture: "Edit with SceneBrick"
+;  - "Open with" lists SceneBrick for pictures
+;  - Default apps can offer SceneBrick as the picture editor (the person chooses it there)
+;  - .scenebrick project files open in SceneBrick
+!macro NSIS_HOOK_POSTINSTALL
+  WriteRegStr HKCU "Software\Classes\SystemFileAssociations\image\shell\SceneBrick" "" "Edit with SceneBrick"
+  WriteRegStr HKCU "Software\Classes\SystemFileAssociations\image\shell\SceneBrick" "Icon" "$INSTDIR\${MAINBINARYNAME}.exe,0"
+  WriteRegStr HKCU "Software\Classes\SystemFileAssociations\image\shell\SceneBrick\command" "" '"$INSTDIR\${MAINBINARYNAME}.exe" "%1"'
+
+  WriteRegStr HKCU "Software\Classes\Applications\${MAINBINARYNAME}.exe" "FriendlyAppName" "SceneBrick"
+  WriteRegStr HKCU "Software\Classes\Applications\${MAINBINARYNAME}.exe\shell\open\command" "" '"$INSTDIR\${MAINBINARYNAME}.exe" "%1"'
+  WriteRegStr HKCU "Software\Classes\Applications\${MAINBINARYNAME}.exe\SupportedTypes" ".png" ""
+  WriteRegStr HKCU "Software\Classes\Applications\${MAINBINARYNAME}.exe\SupportedTypes" ".jpg" ""
+  WriteRegStr HKCU "Software\Classes\Applications\${MAINBINARYNAME}.exe\SupportedTypes" ".jpeg" ""
+  WriteRegStr HKCU "Software\Classes\Applications\${MAINBINARYNAME}.exe\SupportedTypes" ".bmp" ""
+  WriteRegStr HKCU "Software\Classes\Applications\${MAINBINARYNAME}.exe\SupportedTypes" ".gif" ""
+  WriteRegStr HKCU "Software\Classes\Applications\${MAINBINARYNAME}.exe\SupportedTypes" ".webp" ""
+
+  WriteRegStr HKCU "Software\Classes\SceneBrick.Image" "" "Picture"
+  WriteRegStr HKCU "Software\Classes\SceneBrick.Image\DefaultIcon" "" "$INSTDIR\${MAINBINARYNAME}.exe,0"
+  WriteRegStr HKCU "Software\Classes\SceneBrick.Image\shell\open\command" "" '"$INSTDIR\${MAINBINARYNAME}.exe" "%1"'
+  WriteRegStr HKCU "Software\Classes\.png\OpenWithProgids" "SceneBrick.Image" ""
+  WriteRegStr HKCU "Software\Classes\.jpg\OpenWithProgids" "SceneBrick.Image" ""
+  WriteRegStr HKCU "Software\Classes\.jpeg\OpenWithProgids" "SceneBrick.Image" ""
+  WriteRegStr HKCU "Software\Classes\.bmp\OpenWithProgids" "SceneBrick.Image" ""
+  WriteRegStr HKCU "Software\Classes\.gif\OpenWithProgids" "SceneBrick.Image" ""
+  WriteRegStr HKCU "Software\Classes\.webp\OpenWithProgids" "SceneBrick.Image" ""
+
+  WriteRegStr HKCU "Software\SceneBrick\Capabilities" "ApplicationName" "SceneBrick"
+  WriteRegStr HKCU "Software\SceneBrick\Capabilities" "ApplicationDescription" "Capture. Create. Animate."
+  WriteRegStr HKCU "Software\SceneBrick\Capabilities\FileAssociations" ".png" "SceneBrick.Image"
+  WriteRegStr HKCU "Software\SceneBrick\Capabilities\FileAssociations" ".jpg" "SceneBrick.Image"
+  WriteRegStr HKCU "Software\SceneBrick\Capabilities\FileAssociations" ".jpeg" "SceneBrick.Image"
+  WriteRegStr HKCU "Software\SceneBrick\Capabilities\FileAssociations" ".bmp" "SceneBrick.Image"
+  WriteRegStr HKCU "Software\SceneBrick\Capabilities\FileAssociations" ".gif" "SceneBrick.Image"
+  WriteRegStr HKCU "Software\SceneBrick\Capabilities\FileAssociations" ".webp" "SceneBrick.Image"
+  WriteRegStr HKCU "Software\RegisteredApplications" "SceneBrick" "Software\SceneBrick\Capabilities"
+
+  WriteRegStr HKCU "Software\Classes\.scenebrick" "" "SceneBrick.Project"
+  WriteRegStr HKCU "Software\Classes\SceneBrick.Project" "" "SceneBrick project"
+  WriteRegStr HKCU "Software\Classes\SceneBrick.Project\DefaultIcon" "" "$INSTDIR\${MAINBINARYNAME}.exe,0"
+  WriteRegStr HKCU "Software\Classes\SceneBrick.Project\shell\open\command" "" '"$INSTDIR\${MAINBINARYNAME}.exe" "%1"'
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
+!macroend
+
+!macro NSIS_HOOK_PREUNINSTALL
+  DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\image\shell\SceneBrick"
+  DeleteRegKey HKCU "Software\Classes\Applications\${MAINBINARYNAME}.exe"
+  DeleteRegKey HKCU "Software\Classes\SceneBrick.Image"
+  DeleteRegKey HKCU "Software\Classes\SceneBrick.Project"
+  DeleteRegKey HKCU "Software\Classes\.scenebrick"
+  DeleteRegValue HKCU "Software\Classes\.png\OpenWithProgids" "SceneBrick.Image"
+  DeleteRegValue HKCU "Software\Classes\.jpg\OpenWithProgids" "SceneBrick.Image"
+  DeleteRegValue HKCU "Software\Classes\.jpeg\OpenWithProgids" "SceneBrick.Image"
+  DeleteRegValue HKCU "Software\Classes\.bmp\OpenWithProgids" "SceneBrick.Image"
+  DeleteRegValue HKCU "Software\Classes\.gif\OpenWithProgids" "SceneBrick.Image"
+  DeleteRegValue HKCU "Software\Classes\.webp\OpenWithProgids" "SceneBrick.Image"
+  DeleteRegValue HKCU "Software\RegisteredApplications" "SceneBrick"
+  DeleteRegKey HKCU "Software\SceneBrick"
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "SceneBrick"
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
+!macroend

@@ -34,6 +34,8 @@ export async function collect(main: HTMLElement, arg: string): Promise<void> {
       <button class="btn ${settings.steps ? 'primary' : ''}" data-a="steps">${icons.steps} Steps ${settings.steps ? 'on' : 'off'}</button>
       <button class="btn" data-a="export" ${meta.items.length ? '' : 'disabled'}>${icons.doc} Export${selected.size ? ` ${selected.size}` : ''}</button>
       <button class="btn" data-a="compare" ${selected.size === 2 ? '' : 'disabled'} title="Select two pictures to compare">${icons.grid} Compare</button>
+      <button class="btn" data-a="stitch" ${selected.size >= 2 ? '' : 'disabled'} title="Join overlapping screenshots top to bottom">${icons.steps} Stitch</button>
+      <button class="btn" data-a="pack" title="One file with every picture, drawing and story, to move to another PC">${icons.save} Project</button>
       <button class="btn" data-a="folder">${icons.folder} Open folder</button>
       <button class="btn" data-a="evidence">${icons.lock} ${meta.evidence ? 'Evidence' : 'Creative'}</button>
       <span class="spacer"></span>
@@ -110,6 +112,8 @@ function wire(main: HTMLElement, name: string, meta: Meta, info: LibInfo): void 
       if (a === 'folder') return void api.openFolder(name);
       if (a === 'compare') return void compare(name, meta.items.filter(i => selected.has(i.file)));
       if (a === 'readall') return void readAll(name, meta);
+      if (a === 'stitch') { const files = meta.items.filter(i => selected.has(i.file)).map(i => i.file); const it = await api.stitch(name, files); toast(`Joined into ${it.label}`); selected.clear(); return rerender(); }
+      if (a === 'pack') return void packProject(name, meta);
       if (a === 'recycle') return go('recycle');
       if (a === 'neat' || a === 'scatter') { await saveSettings({ scatter: a === 'scatter' }); return rerender(); }
       if (a === 'evidence') {
@@ -184,6 +188,8 @@ function wire(main: HTMLElement, name: string, meta: Meta, info: LibInfo): void 
     if (ex) ex.innerHTML = `${icons.doc} Export${selected.size ? ` ${selected.size}` : ''}`;
     const cmpBtn = main.querySelector<HTMLButtonElement>('[data-a="compare"]');
     if (cmpBtn) cmpBtn.disabled = selected.size !== 2;
+    const stBtn = main.querySelector<HTMLButtonElement>('[data-a="stitch"]');
+    if (stBtn) stBtn.disabled = selected.size < 2;
   });
   main.querySelector('.page')!.addEventListener('dblclick', e => {
     const f = (e.target as HTMLElement).closest<HTMLElement>('.card')?.dataset.f;
@@ -212,6 +218,23 @@ function wire(main: HTMLElement, name: string, meta: Meta, info: LibInfo): void 
     if (ev.ctrlKey && ev.key.toLowerCase() === 'a') { ev.preventDefault(); meta.items.forEach(i => selected.add(i.file)); rerender(); }
   });
   void info;
+}
+
+/** The whole collection in one file (pictures, captions, drawings and stories) to open on another PC. It carries the
+ *  originals and anything hidden in drawings, so the person is told before it is made. */
+async function packProject(name: string, meta: Meta): Promise<void> {
+  const ok = await dialog('Save as a project file', `<p style="margin:0">The file holds every original picture${meta.evidence ? ' (unredacted, with their SHA-256 and history)' : ''}, captions, drawings and stories. Share it only with people who may see all of it.</p>`,
+    [['', 'Cancel'], ['ok', 'Save', 'primary']]);
+  if (ok?.value !== 'ok') return;
+  const { zipSync, strToU8 } = await import('fflate');
+  const files: Record<string, Uint8Array> = { 'collection.json': strToU8(JSON.stringify({ app: 'SceneBrick', v: 1, name, evidence: meta.evidence, items: meta.items, history: meta.evidence ? await api.history(name) : [] }, null, 1)) };
+  for (const it of meta.items) {
+    files[`pictures/${it.file}`] = await api.read(name, it.file);
+    const scene = await api.sceneRead(name, it.label).catch(() => null);
+    if (scene) files[`scenes/${it.label}.scene`] = strToU8(scene);
+  }
+  const p = await api.saveFile(zipSync(files, { level: 0 }), `${name}.scenebrick`);
+  if (p) toast('Project saved');
 }
 
 /** Reads the text in every picture that has not been read yet, so search can find words inside screenshots. */
@@ -305,7 +328,8 @@ async function viewer(name: string, meta: Meta, file: string, after: () => void)
       <div class="row" style="color:#fff;gap:12px"><b>${esc(it.label)}</b><span style="opacity:.7">${esc(when(it.created))} · ${it.w} × ${it.h}</span>
       ${it.sha256 ? `<span style="opacity:.5;font:11px ui-monospace,monospace" title="SHA-256 of the original">${it.sha256.slice(0, 16)}…</span>` : ''}</div>
       <textarea rows="2" style="width:min(700px,90vw)" placeholder="Caption: the first line is the step's title">${esc(it.caption)}</textarea>
-      <div class="row"><button class="btn" data-v="prev">‹</button><button class="btn" data-v="next">›</button><button class="btn" data-v="close">Close</button></div></div>`;
+      <div class="info" style="color:#fff;font-size:12px;opacity:.85;max-width:700px"></div>
+      <div class="row"><button class="btn" data-v="info">Info</button><button class="btn" data-v="prev">‹</button><button class="btn" data-v="next">›</button><button class="btn" data-v="close">Close</button></div></div>`;
     const ta = v.querySelector('textarea')!;
     ta.addEventListener('change', async () => { it.caption = ta.value; await api.caption(name, it.file, ta.value); });
   };
@@ -322,6 +346,16 @@ async function viewer(name: string, meta: Meta, file: string, after: () => void)
     if (e.target === v || b === 'close') close();
     if (b === 'next' && i < meta.items.length - 1) { i++; void show(); }
     if (b === 'prev' && i > 0) { i--; void show(); }
+    if (b === 'info') void (async () => {
+      const it = meta.items[i];
+      const { readExif } = await import('../core/qr');
+      const ex = await readExif(await api.read(name, it.file));
+      const hist = meta.evidence ? (await api.history(name)).filter(h => h.file === it.file) : [];
+      const el = v.querySelector<HTMLElement>('.info')!;
+      el.innerHTML = `<div>SHA-256 ${esc(it.sha256 || 'not recorded')}</div>`
+        + (ex.length ? `<div>${ex.map(([k, x]) => `${esc(k)}: ${esc(x)}`).join(' · ')}<br><i>Exports leave these details out.</i></div>` : '<div>No camera or place details in this picture.</div>')
+        + (hist.length ? `<div>History: ${hist.map(h => `${esc(h.action)} ${new Date(h.at).toLocaleString()}`).join(' · ')}</div>` : '');
+    })();
   });
   await show();
 }

@@ -3,7 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 
 export interface Settings {
   root: string; active: string; steps: boolean; autoclean_days: number; hotkey: string; job: string;
-  default_mode: 'creative' | 'evidence'; scatter: boolean; cloud_ok: boolean; theme: 'system' | 'light' | 'dark'; ocr_lang: string; recipes: unknown[];
+  default_mode: 'creative' | 'evidence'; scatter: boolean; cloud_ok: boolean; theme: 'system' | 'light' | 'dark'; ocr_lang: string; recipes: unknown[]; keep_warm: boolean; autostart: boolean;
 }
 export interface Item {
   file: string; label: string; num: number; renamed: boolean; created: number; sha256: string; w: number; h: number;
@@ -33,6 +33,17 @@ export const api = {
   rename: (collection: string, file: string, label: string) => invoke<Item>('lib_rename', { collection, file, label }),
   caption: (collection: string, file: string, caption: string) => invoke<void>('lib_caption', { collection, file, caption }),
   setText: (collection: string, file: string, text: string) => invoke<void>('lib_set_text', { collection, file, text }),
+  history: (collection: string) => invoke<{ at: number; action: string; file: string; sha256: string; before: string }[]>('lib_history', { collection }),
+  stitch: (collection: string, files: string[]) => invoke<Item>('lib_stitch', { collection, files }),
+  scrollDone: (keep: boolean) => invoke<string>('scroll_done', { keep }),
+  recoveryWrite: (key: string, json: string) => invoke<void>('recovery_write', { key, json }),
+  recoveryList: () => invoke<[string, number][]>('recovery_list'),
+  recoveryRead: (key: string) => invoke<string>('recovery_read', { key }),
+  recoveryClear: (key: string) => invoke<void>('recovery_clear', { key }),
+  setAutostart: (on: boolean) => invoke<void>('set_autostart', { on }),
+  openInPdfbrick: (pdf: Uint8Array) => invoke<void>('open_in_pdfbrick', pdf),
+  openDefaultApps: () => invoke<void>('open_default_apps'),
+  writeStartFile: (path: string, bytes: Uint8Array) => invoke<string>('write_start_file', bytes, { headers: { 'x-path': encodeURIComponent(path) } }),
   reorder: (collection: string, files: string[]) => invoke<void>('lib_reorder', { collection, files }),
   replace: (collection: string, file: string, png: Uint8Array) =>
     invoke<Item>('lib_replace', png, { headers: { 'x-collection': collection, 'x-file': file } }),
@@ -63,6 +74,7 @@ export const api = {
   startFiles: () => invoke<string[]>('start_files'),
   saveFile: (bytes: Uint8Array, name: string) => invoke<string>('save_file', bytes, { headers: { 'x-name': name } }),
   reveal: (path: string) => invoke<void>('reveal', { path }),
+  readAudio: async (path: string) => bytes(await invoke('read_audio', { path })),
   readStartFile: async (path: string) => bytes(await invoke('read_start_file', { path })),
 };
 

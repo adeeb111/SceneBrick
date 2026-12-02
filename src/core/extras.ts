@@ -8,7 +8,7 @@ const blobBytes = async (b: Blob) => new Uint8Array(await b.arrayBuffer());
 export const bitmap = (bytes: Uint8Array) => createImageBitmap(new Blob([bytes as BlobPart]));
 
 // ------------------------------------------------------------------ "Make it pretty"
-export interface Frame { bg: string; pad: number; radius: number; shadow: boolean; window: boolean }
+export interface Frame { bg: string; pad: number; radius: number; shadow: boolean; window: boolean; device?: '' | 'laptop' | 'phone'; brand?: string }
 export const FRAME_BGS = ['#eef0f5', '#1d1f29', '#dfe3f7', '#e8efe9', '#f6eee4', '#ffffff'];
 
 /** The picture on a calm background with padding, rounded corners, a soft shadow and (optionally) a window bar. */
@@ -30,7 +30,35 @@ export async function prettyFrame(bytes: Uint8Array, f: Frame): Promise<Uint8Arr
   }
   g.drawImage(img, x, y + bar);
   g.restore();
-  return blobBytes(await c.convertToBlob({ type: 'image/png' }));
+  if (f.brand) {
+    const fs = Math.max(14, Math.round(pad * 0.32));
+    g.font = `600 ${fs}px "Segoe UI", sans-serif`; g.textAlign = 'right'; g.textBaseline = 'middle';
+    g.fillStyle = f.bg === '#1d1f29' ? 'rgba(255,255,255,.75)' : 'rgba(22,24,36,.6)';
+    g.fillText(f.brand, W - pad * 0.5, H - pad * 0.45);
+  }
+  const out = f.device ? await deviceFrame(c, f.device, f.bg) : c;
+  return blobBytes(await out.convertToBlob({ type: 'image/png' }));
+}
+
+/** A simple flat laptop or phone drawn around the picture: no brand's real device, just the shape. */
+async function deviceFrame(inner: OffscreenCanvas, kind: 'laptop' | 'phone', bg: string): Promise<OffscreenCanvas> {
+  const iw = inner.width, ih = inner.height;
+  if (kind === 'phone') {
+    const b = Math.round(iw * 0.05), W = iw + b * 2, H = ih + b * 4, c = new OffscreenCanvas(W + b * 4, H + b * 4), g = c.getContext('2d')!;
+    g.fillStyle = bg; g.fillRect(0, 0, c.width, c.height);
+    g.fillStyle = '#1d1f29'; g.beginPath(); g.roundRect(b * 2, b * 2, W, H, b * 3); g.fill();
+    g.save(); g.beginPath(); g.roundRect(b * 3, b * 4, iw, ih, b * 1.2); g.clip(); g.drawImage(inner, b * 3, b * 4); g.restore();
+    g.fillStyle = '#3a3d4a'; g.beginPath(); g.roundRect(b * 2 + W / 2 - b * 2, b * 2.7, b * 4, b * 0.6, b * 0.3); g.fill();
+    return c;
+  }
+  const b = Math.round(iw * 0.03), base = Math.round(ih * 0.06), W = iw + b * 2, c = new OffscreenCanvas(Math.round(W * 1.16), ih + b * 2 + base + b * 4), g = c.getContext('2d')!;
+  g.fillStyle = bg; g.fillRect(0, 0, c.width, c.height);
+  const x0 = (c.width - W) / 2;
+  g.fillStyle = '#1d1f29'; g.beginPath(); g.roundRect(x0, b * 2, W, ih + b * 2, [b, b, 0, 0]); g.fill();
+  g.drawImage(inner, x0 + b, b * 3);
+  g.fillStyle = '#c9ccd6'; g.beginPath(); g.roundRect((c.width - W * 1.14) / 2, b * 4 + ih, W * 1.14, base, [0, 0, base, base]); g.fill();
+  g.fillStyle = '#a7abb8'; g.fillRect(c.width / 2 - W * 0.08, b * 4 + ih, W * 0.16, base * 0.3);
+  return c;
 }
 
 // ------------------------------------------------------------------ PowerPoint (.pptx), written by hand
