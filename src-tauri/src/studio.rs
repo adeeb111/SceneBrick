@@ -66,7 +66,8 @@ pub fn read_start_file(path: String) -> Result<tauri::ipc::Response, String> {
         return Err("SceneBrick opens pictures and .scene projects.".into());
     }
     let meta = std::fs::metadata(&path).map_err(|e| e.to_string())?;
-    if meta.len() > 200 * 1024 * 1024 {
+    let cap: u64 = if lower.ends_with(".scenebrick") { 1024 } else { 200 };
+    if meta.len() > cap * 1024 * 1024 {
         return Err("That file is too big to open.".into());
     }
     let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
@@ -83,7 +84,7 @@ pub fn read_start_file(path: String) -> Result<tauri::ipc::Response, String> {
 pub async fn save_file(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<String, String> {
     use tauri_plugin_dialog::DialogExt;
     let name = request.headers().get("x-name").and_then(|v| v.to_str().ok()).unwrap_or("export").to_string();
-    let name = crate::library::clean_name(&name);
+    let name = crate::library::clean_name(&crate::library::pct_decode(&name));
     let ext = name.rsplit_once('.').map(|(_, e)| e.to_lowercase()).unwrap_or_default();
     let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else { return Err("Nothing to save.".into()) };
     let mut d = app.dialog().file().set_file_name(&name);
@@ -121,7 +122,12 @@ pub fn file_args(args: impl Iterator<Item = String>) -> Vec<String> {
     args.filter(|a| !a.starts_with("--") && std::path::Path::new(a).is_file()).collect()
 }
 
+/// Files waiting for Studio: the ones SceneBrick was started with, then any a second launch hands over. Studio takes
+/// them once, so closing and reopening it never opens the same file again, and a file sent while Studio is still
+/// loading is not lost.
+pub static PENDING: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
 #[tauri::command]
 pub fn start_files() -> Vec<String> {
-    file_args(std::env::args().skip(1))
+    std::mem::take(&mut *PENDING.lock().unwrap())
 }

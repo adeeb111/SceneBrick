@@ -50,6 +50,8 @@ pub struct CaptureState {
     last: Option<(usize, i32, i32, u32, u32)>,
     pins: Vec<(u32, Vec<u8>)>,
     next_pin: u32,
+    /// Counts captures, so a window closing late from the previous one cannot end the next.
+    gen: u32,
 }
 
 pub type State = Mutex<CaptureState>;
@@ -63,7 +65,9 @@ pub fn start(app: &AppHandle, mode: &str) {
             return;
         }
         s.busy = true;
+        s.gen = s.gen.wrapping_add(1);
     }
+    let gen = st.lock().unwrap().gen;
     let set = crate::settings::load(app);
     let steps = set.steps;
     let ocr_lang = if set.ocr_lang.is_empty() { "eng".to_string() } else { set.ocr_lang.clone() };
@@ -121,8 +125,9 @@ pub fn start(app: &AppHandle, mode: &str) {
     }
     let geo: Vec<_> = frames.iter().map(|f| (f.0.index, f.2)).collect();
     st.lock().unwrap().frames = frames.into_iter().map(|(info, rgba, _)| Frame { info, rgba }).collect();
+    let mut opened = 0;
     for (index, (x, y, w, h)) in geo {
-        let label = format!("overlay-{index}");
+        let label = format!("overlay-{gen}-{index}");
         let url = WebviewUrl::App(format!("index.html?view=overlay&m={index}").into());
         let Ok(win) = WebviewWindowBuilder::new(app, &label, url)
             .title("SceneBrick capture")
@@ -139,6 +144,31 @@ pub fn start(app: &AppHandle, mode: &str) {
         };
         let _ = win.set_position(PhysicalPosition::new(x, y));
         let _ = win.set_size(PhysicalSize::new(w, h));
+        opened += 1;
+    }
+    if opened == 0 {
+        close_overlays(app);
+        let _ = app.emit("toast", "Can't take a screenshot: the capture window did not open.");
+    }
+}
+
+/// A window closed. When the last overlay goes, the capture is over (frames freed, hotkey free again); a pin's picture
+/// is dropped with its window.
+pub fn window_gone(app: &AppHandle, label: &str) {
+    if let Some(rest) = label.strip_prefix("overlay-") {
+        let st = app.state::<State>();
+        let gen = st.lock().unwrap().gen;
+        let mine = rest.split('-').next().and_then(|g| g.parse::<u32>().ok()) == Some(gen);
+        let prefix = format!("overlay-{gen}-");
+        let others = app.webview_windows().keys().any(|l| l.starts_with(&prefix) && l != label);
+        if mine && !others {
+            let mut s = st.lock().unwrap();
+            s.frames.clear();
+            s.frames.shrink_to_fit();
+            s.busy = false;
+        }
+    } else if let Some(id) = label.strip_prefix("pin-").and_then(|n| n.parse::<u32>().ok()) {
+        app.state::<State>().lock().unwrap().pins.retain(|p| p.0 != id);
     }
 }
 
@@ -180,7 +210,8 @@ pub fn capture_frame(state: tauri::State<State>, m: usize) -> Result<tauri::ipc:
 /// The overlay has drawn its picture: show it (so the person never sees a blank window).
 #[tauri::command]
 pub fn capture_ready(app: AppHandle, m: usize) {
-    if let Some(w) = app.get_webview_window(&format!("overlay-{m}")) {
+    let gen = app.state::<State>().lock().unwrap().gen;
+    if let Some(w) = app.get_webview_window(&format!("overlay-{gen}-{m}")) {
         let _ = w.show();
         let _ = w.set_focus();
     }

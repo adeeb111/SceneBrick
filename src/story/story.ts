@@ -367,7 +367,8 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
     const now = JSON.stringify(st);
     if (now !== lastKept && st.scenes.length) { lastKept = now; void api.recoveryWrite('story', JSON.stringify({ where, st })); }
   }, 30_000);
-  new ResizeObserver(() => void paint()).observe(stage);
+  const ro = new ResizeObserver(() => { if (!document.body.contains(cv)) return ro.disconnect(); void paint(); });
+  ro.observe(stage);
   main.querySelector<HTMLElement>('[data-m="from"]')!.classList.add('on');
   renderList(); void paint();
   savedCursor = new Map();

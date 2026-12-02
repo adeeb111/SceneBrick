@@ -83,7 +83,15 @@ async function process(bytes: Uint8Array, r: Recipe, n: number): Promise<Uint8Ar
   return out;
 }
 
+let running = false;
 export async function runRecipe(r: Recipe, collection: string): Promise<void> {
+  /* a second click while it runs would make every file twice */
+  if (running) return toast('A recipe is already running.');
+  running = true;
+  try { await run(r, collection); } finally { running = false; }
+}
+
+async function run(r: Recipe, collection: string): Promise<void> {
   const items: Item[] = (await api.items(collection)).items;
   if (!items.length) return toast('That collection is empty.');
   const shots: Shot[] = [];

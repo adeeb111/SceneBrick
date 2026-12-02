@@ -11,12 +11,17 @@ let urls: string[] = [];
 let query = '';
 const matches = (it: Item) => !query || [it.label, it.caption, it.text ?? ''].join('\n').toLowerCase().includes(query.toLowerCase());
 const selected = new Set<string>();
+let shownName = '';
+/* one keyboard handler for the page: each refresh replaces it instead of adding another */
+let pageKeys: ((e: KeyboardEvent) => void) | null = null;
 
 export async function collect(main: HTMLElement, arg: string): Promise<void> {
   urls.forEach(URL.revokeObjectURL); urls = [];
   const info = await api.info();
   const name = arg || info.active;
   const meta = await api.items(name);
+  /* a selection belongs to one collection: ss1 here is not ss1 there */
+  if (name !== shownName) { selected.clear(); shownName = name; }
   for (const f of [...selected]) if (!meta.items.some(i => i.file === f)) selected.delete(f);
   const total = Math.max(1, info.bytes);
   const coll = info.collections.find(c => c.name === name);
@@ -226,9 +231,10 @@ function wire(main: HTMLElement, name: string, meta: Meta, info: LibInfo): void 
       rerender();
     });
   });
-  addEventListener('keydown', function onKey(ev) {
-    if (!document.body.contains(main) || location.hash.slice(1).split('/')[0] !== 'collect') return removeEventListener('keydown', onKey);
-    if ((ev.target as HTMLElement).closest('input,textarea,select,.dlg')) return;
+  if (pageKeys) removeEventListener('keydown', pageKeys);
+  pageKeys = function onKey(ev: KeyboardEvent) {
+    if (!document.body.contains(main) || location.hash.slice(1).split('/')[0] !== 'collect') { removeEventListener('keydown', onKey); pageKeys = null; return; }
+    if ((ev.target as HTMLElement).closest('input,textarea,select,.dlg') || document.querySelector('.viewer,.dlg-back')) return;
     const focused = (ev.target as HTMLElement).closest<HTMLElement>('.card');
     if (focused && ev.target === focused && (ev.key === 'Enter' || ev.key === ' ')) {
       ev.preventDefault();
@@ -240,7 +246,8 @@ function wire(main: HTMLElement, name: string, meta: Meta, info: LibInfo): void 
     }
     if (ev.key === 'Delete' && selected.size) void remove(name, meta, [...selected]);
     if (ev.ctrlKey && ev.key.toLowerCase() === 'a') { ev.preventDefault(); meta.items.forEach(i => selected.add(i.file)); rerender(); }
-  });
+  };
+  addEventListener('keydown', pageKeys);
   void info;
 }
 

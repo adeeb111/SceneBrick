@@ -17,6 +17,9 @@ export async function overlay(m: number): Promise<void> {
   const pic = new OffscreenCanvas(pw, ph);
   const pg = pic.getContext('2d', { willReadFrequently: true })!;
   pg.putImageData(new ImageData(new Uint8ClampedArray(raw.buffer, raw.byteOffset + 8, pw * ph * 4), pw, ph), 0, 0);
+  /* a GPU copy for drawing: the readable canvas above lives in memory, and drawing it each frame would upload the
+     whole screen every time */
+  const shot = await createImageBitmap(pic);
 
   const cv = document.createElement('canvas');
   cv.className = 'ov-canvas';
@@ -70,10 +73,18 @@ export async function overlay(m: number): Promise<void> {
     return '#' + [d[0], d[1], d[2]].map(v => v.toString(16).padStart(2, '0')).join('');
   };
 
+  /* at most one repaint per screen refresh, however fast the mouse sends moves */
+  let queued = false;
   function draw(): void {
+    if (queued) return;
+    queued = true;
+    requestAnimationFrame(() => { queued = false; paint(); });
+  }
+
+  function paint(): void {
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.imageSmoothingQuality = 'high';
-    g.drawImage(pic, 0, 0, pw * k, ph * k);
+    g.drawImage(shot, 0, 0, pw * k, ph * k);
     const r = sel ?? (drag && !drag.h && drag.moved ? norm(drag.from, mouse) : hoverWin);
     g.fillStyle = 'rgba(8,10,20,0.45)';
     if (r) {
@@ -83,7 +94,7 @@ export async function overlay(m: number): Promise<void> {
       g.beginPath(); g.rect(s.x, s.y, s.w, s.h); g.clip();
       g.scale(k, k);
       const all = drag?.mark ? [...marks, drag.mark] : marks;
-      drawMarks(g, all, weight(r.w, r.h), pic);
+      drawMarks(g, all, weight(r.w, r.h), shot);
       g.restore();
       g.strokeStyle = '#868cec'; g.lineWidth = 1.5; g.setLineDash(sel ? [] : [5, 4]);
       g.strokeRect(s.x + 0.5, s.y + 0.5, s.w - 1, s.h - 1); g.setLineDash([]);
@@ -117,7 +128,7 @@ export async function overlay(m: number): Promise<void> {
     const lg = lc.getContext('2d')!;
     lg.imageSmoothingEnabled = false;
     lg.fillStyle = '#000'; lg.fillRect(0, 0, 11, 11);
-    lg.drawImage(pic, Math.floor(mouse.x) - 5, Math.floor(mouse.y) - 5, 11, 11, 0, 0, 11, 11);
+    lg.drawImage(shot, Math.floor(mouse.x) - 5, Math.floor(mouse.y) - 5, 11, 11, 0, 0, 11, 11);
     ltext.innerHTML = `<span>${Math.floor(mouse.x)}, ${Math.floor(mouse.y)}</span><span>${hex(mouse.x, mouse.y)}</span>`;
     const sx = mouse.x * k, sy = mouse.y * k;
     loupe.style.left = `${sx + 160 > innerWidth ? sx - 150 : sx + 20}px`;
@@ -250,7 +261,11 @@ export async function overlay(m: number): Promise<void> {
     inp.style.left = `${p.x * k}px`; inp.style.top = `${p.y * k}px`; inp.style.color = color;
     document.body.append(inp);
     setTimeout(() => inp.focus(), 0);
+    let ended = false;
     const done = (keep: boolean) => {
+      /* Enter and the blur that follows must not add the text twice */
+      if (ended) return;
+      ended = true;
       const text = inp.innerText.trim();
       inp.remove();
       if (keep && text) { marks.push({ t: 'text', color, x: p.x, y: p.y, x2: p.x, y2: p.y, text }); draw(); }
@@ -306,6 +321,8 @@ export async function overlay(m: number): Promise<void> {
     } else {
       const h = tool ? null : handleAt(e.clientX, e.clientY);
       cv.style.cursor = tool ? 'crosshair' : h === 'move' ? 'move' : h ? `${h}-resize` : 'crosshair';
+      /* nothing on screen follows the mouse here (no drag, no magnifier): skip the repaint */
+      if (tool !== 'ruler') return;
     }
     draw();
   });
@@ -342,7 +359,9 @@ export async function overlay(m: number): Promise<void> {
   addEventListener('resize', () => { fit(); place(); draw(); });
   addEventListener('contextmenu', e => { e.preventDefault(); void api.captureCancel(); });
 
-  draw();
+  paint();
   if (info.mode === 'screen') choose({ x: 0, y: 0, w: pw, h: ph });
+  /* painted before the window is shown, so it never flashes blank */
+  if (queued) { queued = false; paint(); }
   await api.captureReady(m);
 }

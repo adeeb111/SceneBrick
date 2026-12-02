@@ -93,8 +93,13 @@ pub fn start(app: &AppHandle, monitor: usize, x: i32, y: i32, w: u32, h: u32) {
         let started = std::time::Instant::now();
         loop {
             let st = a.state::<State>();
-            if !st.lock().unwrap().active || started.elapsed().as_secs() > 300 || st.lock().unwrap().frames.len() >= 200 {
-                break;
+            {
+                let s = st.lock().unwrap();
+                /* 300 MB of frames is far past what one 16,000-pixel picture can hold, so stop there */
+                let bytes: usize = s.frames.iter().map(|f| f.as_raw().len()).sum();
+                if !s.active || started.elapsed().as_secs() > 300 || s.frames.len() >= 200 || bytes > 300 * 1024 * 1024 {
+                    break;
+                }
             }
             if let Some(m) = xcap::Monitor::all().ok().and_then(|v| v.into_iter().nth(monitor)) {
                 if let Ok(img) = m.capture_image() {
@@ -112,6 +117,14 @@ pub fn start(app: &AppHandle, monitor: usize, x: i32, y: i32, w: u32, h: u32) {
         }
         a.state::<State>().lock().unwrap().active = false;
     });
+}
+
+/// The Done window closed some other way: stop grabbing and drop the frames.
+pub fn gone(app: &AppHandle) {
+    let st = app.state::<State>();
+    let mut s = st.lock().unwrap();
+    s.active = false;
+    s.frames = Vec::new();
 }
 
 /// Done: stitches what was grabbed and saves it in the active collection. `keep` false throws it away.

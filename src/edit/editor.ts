@@ -858,8 +858,9 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
   const onUp = (e: KeyboardEvent) => { if (e.key === ' ') { spacePan = false; setTool(tool); } };
   addEventListener('keydown', onKey);
   addEventListener('keyup', onUp);
-  addEventListener('beforeunload', ev => { if (dirty) ev.preventDefault(); });
-  new ResizeObserver(() => { fit(); paint(); }).observe(stage);
+  /* stops watching once the editor is closed, so its layers can be freed */
+  const ro = new ResizeObserver(() => { if (!document.body.contains(cv)) return ro.disconnect(); fit(); paint(); });
+  ro.observe(stage);
   /* unsaved work is kept every 30 seconds, so a crash or power cut loses at most that */
   const keep = setInterval(async () => {
     if (!document.body.contains(cv)) return clearInterval(keep);
