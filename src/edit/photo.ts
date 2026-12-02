@@ -28,6 +28,8 @@ export interface PhotoHost {
 
 type Cache = { key: string; out: HTMLCanvasElement; before: HTMLCanvasElement; rs: number; ox: number; oy: number };
 
+const STEPS = [0.25, 0.35, 0.5, 0.7, 1];
+
 export function photo(host: PhotoHost, panel: HTMLElement, strip: HTMLElement) {
   let list: Adj[] = [];
   const masks = new Map<string, HTMLCanvasElement>();
@@ -91,7 +93,9 @@ export function photo(host: PhotoHost, panel: HTMLElement, strip: HTMLElement) {
 
   /** Draws the picture with its edits, in picture coordinates (the context is already zoomed and panned). */
   function draw(g: CanvasRenderingContext2D, zoom: number): void {
-    const rs = Math.round(Math.min(1, Math.max(0.2, zoom * devicePixelRatio), 2400 / Math.max(W(), H())) * 100) / 100;
+    /* a few fixed sizes, so zooming redoes the edits only when it crosses one, not on every wheel step */
+    const cap = Math.min(1, 2400 / Math.max(W(), H()));
+    const rs = Math.min(cap, STEPS.find(s => s >= zoom * devicePixelRatio) ?? 1);
     const key = `${W()}x${H()}@${rs}`;
     if (dirty || !cache || cache.key !== key) rebuild(rs, key);
     const c = cache!;
@@ -108,14 +112,20 @@ export function photo(host: PhotoHost, panel: HTMLElement, strip: HTMLElement) {
     }
     /* the chosen Brush shows where it is painted */
     const a = selected();
-    if (a?.kind === 'brush' && masks.has(a.id)) {
-      const m = maskAt(a, c.before.width, c.before.height)!, t = document.createElement('canvas');
-      t.width = c.before.width; t.height = c.before.height;
-      const tg = t.getContext('2d')!, id = tg.createImageData(t.width, t.height);
-      for (let i = 0; i < m.length; i++) { id.data[i * 4] = 43; id.data[i * 4 + 1] = 179; id.data[i * 4 + 2] = 170; id.data[i * 4 + 3] = m[i] * 0.35; }
-      tg.putImageData(id, 0, 0);
-      g.drawImage(t, 0, 0, W(), H());
-    }
+    if (a?.kind === 'brush' && masks.has(a.id)) g.drawImage(tint(a, c.before.width, c.before.height), 0, 0, W(), H());
+  }
+  /* the Brush's painted area as a see-through tint, made again only when the mask or its size changes */
+  let tinted: { key: string; c: HTMLCanvasElement } | null = null;
+  function tint(a: Adj, w: number, h: number): HTMLCanvasElement {
+    const key = `${a.id}:${w}x${h}#${maskVer.get(a.id) ?? 0}`;
+    if (tinted?.key === key) return tinted.c;
+    const m = maskAt(a, w, h)!, t = document.createElement('canvas');
+    t.width = w; t.height = h;
+    const tg = t.getContext('2d')!, id = tg.createImageData(w, h);
+    for (let i = 0; i < m.length; i++) { id.data[i * 4] = 43; id.data[i * 4 + 1] = 179; id.data[i * 4 + 2] = 170; id.data[i * 4 + 3] = m[i] * 0.35; }
+    tg.putImageData(id, 0, 0);
+    tinted = { key, c: t };
+    return t;
   }
 
   /* ---------- pointer: the Before/after divider, and painting a Brush ---------- */

@@ -28,7 +28,7 @@ export async function tutorial(main: HTMLElement, arg: string): Promise<void> {
   const included = () => items.filter(i => !t.skip.includes(i.file));
 
   const render = () => {
-    const n = included().length;
+    const use = included(), n = use.length;
     main.innerHTML = `<div class="page tu">
       <div class="row tu-head"><input class="tu-title" type="text" value="${esc(t.title)}" aria-label="Tutorial title">
         <span class="spacer"></span>
@@ -43,7 +43,7 @@ export async function tutorial(main: HTMLElement, arg: string): Promise<void> {
         const [title, note] = split(it.caption);
         const skip = t.skip.includes(it.file);
         return `<li class="tu-step ${skip ? 'skip' : ''}" data-f="${esc(it.file)}">
-          <span class="tu-n" aria-hidden="true">${skip ? '–' : included().indexOf(it) + 1}</span>
+          <span class="tu-n" aria-hidden="true">${skip ? '–' : use.indexOf(it) + 1}</span>
           <canvas class="tu-pic" width="320" height="200" aria-hidden="true"></canvas>
           <div class="tu-text">
             <input type="text" data-k="title" value="${esc(title)}" placeholder="Step title, e.g. Open Settings" aria-label="Title of step ${i + 1}">
@@ -62,8 +62,12 @@ export async function tutorial(main: HTMLElement, arg: string): Promise<void> {
     items.forEach((it, i) => void thumb(it, main.querySelectorAll<HTMLCanvasElement>('.tu-pic')[i]));
   };
 
+  /* each thumbnail is read and drawn once; a toggle or a move redraws the page from these */
+  const thumbs = new Map<string, HTMLCanvasElement>();
   async function thumb(it: Item, cv: HTMLCanvasElement | undefined): Promise<void> {
     if (!cv) return;
+    const done = thumbs.get(it.file);
+    if (done) { cv.getContext('2d')!.drawImage(done, 0, 0); return; }
     try {
       const b = await createImageBitmap(new Blob([await api.read(coll, it.file, true) as BlobPart]));
       const g = cv.getContext('2d')!, k = Math.min(cv.width / b.width, cv.height / b.height);
@@ -73,6 +77,9 @@ export async function tutorial(main: HTMLElement, arg: string): Promise<void> {
       /* the thumbnail is smaller than the picture: the click is scaled the same way */
       if (it.cursor && it.w) { const s = (b.width / it.w) * k; drawCursorRing(g as unknown as OffscreenCanvasRenderingContext2D, dx + it.cursor[0] * s, dy + it.cursor[1] * s, 3); }
       b.close();
+      const keep = document.createElement('canvas'); keep.width = cv.width; keep.height = cv.height;
+      keep.getContext('2d')!.drawImage(cv, 0, 0);
+      thumbs.set(it.file, keep);
     } catch { /* a picture that cannot be read keeps a blank thumbnail */ }
   }
 

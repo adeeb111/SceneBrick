@@ -146,8 +146,10 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     return { x: (e.clientX - r.left - panX) / zoom, y: (e.clientY - r.top - panY) / zoom };
   };
 
+  let accent = accentColor();
   function fit(): void {
     panelBg = getComputedStyle(document.documentElement).getPropertyValue('--panel2') || '#eee';
+    accent = accentColor();
     cv.width = stage.clientWidth * devicePixelRatio; cv.height = stage.clientHeight * devicePixelRatio;
     cv.style.width = `${stage.clientWidth}px`; cv.style.height = `${stage.clientHeight}px`;
   }
@@ -231,12 +233,13 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
       g.setLineDash([]); g.lineDashOffset = 0;
     }
     if (penPts.length) drawPen();
-    if (persp.length) { g.fillStyle = accentColor(); g.strokeStyle = accentColor(); g.lineWidth = 2 / zoom; g.beginPath(); persp.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.stroke(); persp.forEach(([x, y]) => { g.beginPath(); g.arc(x, y, 5 / zoom, 0, Math.PI * 2); g.fill(); }); }
+    if (persp.length) { g.fillStyle = accent; g.strokeStyle = accent; g.lineWidth = 2 / zoom; g.beginPath(); persp.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.stroke(); persp.forEach(([x, y]) => { g.beginPath(); g.arc(x, y, 5 / zoom, 0, Math.PI * 2); g.fill(); }); }
     if (cloneSrc && (tool === 'clone' || tool === 'heal')) {
-      g.strokeStyle = accentColor(); g.lineWidth = 1.5 / zoom;
+      g.strokeStyle = accent; g.lineWidth = 1.5 / zoom;
       g.beginPath(); g.arc(cloneSrc.x, cloneSrc.y, size / 2, 0, Math.PI * 2); g.stroke();
     }
-    info.textContent = `${W} × ${H} · ${Math.round(zoom * 100)}%`;
+    const label = `${W} × ${H} · ${Math.round(zoom * 100)}%`;
+    if (info.textContent !== label) info.textContent = label;
   }
 
   /* the photo edits: Auto, Tune, Curves, Brush, Frame and Looks, drawn over the layers without changing them */
@@ -432,12 +435,12 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     return p;
   }
   function drawPen(): void {
-    g.strokeStyle = accentColor(); g.lineWidth = 1.5 / zoom;
+    g.strokeStyle = accent; g.lineWidth = 1.5 / zoom;
     g.stroke(penPath(false));
     for (const p of penPts) {
       g.beginPath(); g.moveTo(p.hx, p.hy); g.lineTo(p.x + (p.x - p.hx), p.y + (p.y - p.hy)); g.stroke();
       g.fillStyle = '#fff'; g.fillRect(p.x - 4 / zoom, p.y - 4 / zoom, 8 / zoom, 8 / zoom); g.strokeRect(p.x - 4 / zoom, p.y - 4 / zoom, 8 / zoom, 8 / zoom);
-      g.fillStyle = accentColor(); g.beginPath(); g.arc(p.hx, p.hy, 3 / zoom, 0, Math.PI * 2); g.fill();
+      g.fillStyle = accent; g.beginPath(); g.arc(p.hx, p.hy, 3 / zoom, 0, Math.PI * 2); g.fill();
     }
   }
   function closePen(): void {
@@ -449,6 +452,8 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
   /* ---------- pointer ---------- */
   let down: { x: number; y: number } | null = null, last: { x: number; y: number } | null = null;
   let lasso: [number, number][] = [];
+  /* a click with the lasso (no area drawn) keeps the selection there was */
+  let lassoWas: Path2D | null = null;
   let movePx: { c: HTMLCanvasElement; dx: number; dy: number } | null = null;
   let dragPen: number | null = null;
   let spacePan = false, panning = false;
@@ -528,7 +533,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
         strokeColor = col;
         paintPreview(); return;
       }
-      case 'lasso': lasso = [[p.x, p.y]]; return;
+      case 'lasso': lasso = [[p.x, p.y]]; lassoWas = selPath; selPath = new Path2D(); selPath.moveTo(p.x, p.y); return;
       case 'select': return;
       default:
         live = { t: tool === 'line' ? 'pen' : tool as Mark['t'], color: col, x: p.x, y: p.y, x2: p.x, y2: p.y, pts: tool === 'line' ? [[p.x, p.y], [p.x, p.y]] : undefined };
@@ -544,7 +549,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
       const pt = dragPen === -1 ? penPts[penPts.length - 1] : penPts[dragPen];
       if (dragPen === -1) { pt.hx = pt.x - (p.x - pt.x); pt.hy = pt.y - (p.y - pt.y); }
       else { const dx = p.x - pt.x, dy = p.y - pt.y; pt.x += dx; pt.y += dy; pt.hx += dx; pt.hy += dy; }
-      paint(); return;
+      paint(false); return;
     }
     if (scratch && (tool === 'clone' || tool === 'heal')) { cloneDab(p); last = p; paintPreview(); return; }
     if (scratch) {
@@ -557,8 +562,9 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
       return;
     }
     if (movePx && last) { movePx.dx += p.x - last.x; movePx.dy += p.y - last.y; last = p; paintMove(); return; }
-    if (tool === 'lasso') { lasso.push([p.x, p.y]); const pa = new Path2D(); lasso.forEach(([x, y], i) => i ? pa.lineTo(x, y) : pa.moveTo(x, y)); selPath = pa; paint(); return; }
-    if (tool === 'select') { const pa = new Path2D(); pa.rect(Math.min(down.x, p.x), Math.min(down.y, p.y), Math.abs(p.x - down.x), Math.abs(p.y - down.y)); selPath = pa; paint(); return; }
+    /* the outline grows point by point; the picture itself is unchanged, so its edits are not redone */
+    if (tool === 'lasso') { lasso.push([p.x, p.y]); selPath?.lineTo(p.x, p.y); paint(false); return; }
+    if (tool === 'select') { const pa = new Path2D(); pa.rect(Math.min(down.x, p.x), Math.min(down.y, p.y), Math.abs(p.x - down.x), Math.abs(p.y - down.y)); selPath = pa; paint(false); return; }
     if (live) {
       live.x2 = p.x; live.y2 = p.y;
       if (live.pts) live.pts = e.shiftKey ? [[live.x, live.y], snap45(live, p)] : [[live.x, live.y], [p.x, p.y]];
@@ -608,6 +614,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     if (scratch) commitPaint();
     finishMove();
     if (tool === 'lasso' && lasso.length > 2) { const pa = new Path2D(); lasso.forEach(([x, y], i) => i ? pa.lineTo(x, y) : pa.moveTo(x, y)); pa.closePath(); setSelection(pa); lasso = []; }
+    else if (tool === 'lasso' && lasso.length) { selPath = lassoWas; lasso = []; paint(false); }
     if (tool === 'select' && down) {
       if (Math.hypot(p.x - down.x, p.y - down.y) < 2) setSelection(null);
       else { const pa = new Path2D(); pa.rect(Math.min(down.x, p.x), Math.min(down.y, p.y), Math.abs(p.x - down.x), Math.abs(p.y - down.y)); setSelection(pa); }

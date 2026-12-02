@@ -6,11 +6,6 @@ import type { Word } from './ocr';
 export type Kind = 'ip' | 'mac' | 'email' | 'phone' | 'card' | 'token' | 'serial' | 'secret' | 'url';
 export interface Finding { kind: Kind; text: string; words: Word[]; x: number; y: number; w: number; h: number }
 
-export const KIND_NAMES: Record<Kind, string> = {
-  ip: 'IP address', mac: 'MAC address', email: 'Email', phone: 'Phone number', card: 'Card number', token: 'Token or key',
-  serial: 'Serial number', secret: 'Password or secret', url: 'Link with a key',
-};
-
 const IPV4 = /^\(?\d{1,3}(\.\d{1,3}){3}(\/\d{1,2})?(:\d+)?[),.;]?$/;
 const IPV6 = /^\[?([0-9a-f]{0,4}:){2,7}[0-9a-f]{0,4}\]?(\/\d{1,3})?[,.;]?$/i;
 const MAC = /^([0-9a-f]{2}[:-]){5}[0-9a-f]{2}[,.;]?$/i;
