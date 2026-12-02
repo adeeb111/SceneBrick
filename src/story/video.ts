@@ -8,7 +8,7 @@ export interface VideoResult { bytes: Uint8Array; ext: 'mp4' | 'webm' | 'gif' }
 async function pickCodec(W: number, H: number, bitrate: number) {
   const tries = [{ codec: 'avc1.640028', ext: 'mp4' as const }, { codec: 'avc1.4d0028', ext: 'mp4' as const }, { codec: 'avc1.42001f', ext: 'mp4' as const },
     { codec: 'vp09.00.40.08', ext: 'webm' as const }, { codec: 'vp8', ext: 'webm' as const }];
-  if (typeof VideoEncoder === 'undefined') throw new Error('This PC cannot make videos here. Update Microsoft Edge WebView2.');
+  if (typeof VideoEncoder === 'undefined') throw new Error('This PC cannot make videos here. Run Windows Update, then try again.');
   for (const t of tries) {
     const config: VideoEncoderConfig = { codec: t.codec, width: W, height: H, bitrate, framerate: FPS, ...(t.ext === 'mp4' ? { avc: { format: 'avc' as const } } : {}) };
     try { if ((await VideoEncoder.isConfigSupported(config)).supported) return { config, ext: t.ext }; } catch { /* try the next */ }

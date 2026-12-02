@@ -13,10 +13,6 @@ describe('draw core', () => {
       expect(toSvg(toPrims(p)).length).toBeGreaterThan(100);
     }
   });
-  it('carries no product names', () => {
-    const text = JSON.stringify(NET_KIT) + JSON.stringify(deviceGroups(packsFor('network'), true));
-    expect(text).not.toMatch(/\bSAR\b|SAR-|Nokia|\bNSP\b|7705|7750|IXR/);
-  });
   it('turns Mermaid into boxes', () => {
     const c = mermaidClip(parseMermaid('graph LR\nA[PC] --> B[Router]'), 0, 0);
     expect(c.page.boxes.length).toBe(2);

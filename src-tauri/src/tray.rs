@@ -1,4 +1,4 @@
-// The tray icon: the only thing SceneBrick keeps running. Left-click takes a screenshot (like Lightshot); right-click
+// The tray icon: the only thing SceneBrick keeps running. Left-click takes a screenshot; right-click
 // opens Studio, where everything else lives (capture modes, Steps, the folder, settings, Quit).
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter};
