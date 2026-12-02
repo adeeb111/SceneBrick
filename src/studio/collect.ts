@@ -35,6 +35,8 @@ export async function collect(main: HTMLElement, arg: string): Promise<void> {
       <button class="btn" data-a="export" ${meta.items.length ? '' : 'disabled'}>${icons.doc} Export${selected.size ? ` ${selected.size}` : ''}</button>
       <button class="btn" data-a="compare" ${selected.size === 2 ? '' : 'disabled'} title="Select two pictures to compare">${icons.grid} Compare</button>
       <button class="btn" data-a="stitch" ${selected.size >= 2 ? '' : 'disabled'} title="Join overlapping screenshots top to bottom">${icons.steps} Stitch</button>
+      <button class="btn" data-a="phone" ${meta.items.length ? '' : 'disabled'} title="Send to phone: Nearby sharing, Phone Link, Mail and other apps">${icons.phone} Send${selected.size ? ` ${selected.size}` : ''}</button>
+      <button class="btn" data-a="add" title="Add pictures from this PC, such as photos your phone sent">${icons.import} Add</button>
       <button class="btn" data-a="pack" title="One file with every picture, drawing and story, to move to another PC">${icons.save} Project</button>
       <button class="btn" data-a="folder">${icons.folder} Open folder</button>
       <button class="btn" data-a="evidence">${icons.lock} ${meta.evidence ? 'Evidence' : 'Creative'}</button>
@@ -66,7 +68,7 @@ function cloudWarning(info: LibInfo): string {
 const card = (meta: Meta) => (it: Item) => `<div class="card ${selected.has(it.file) ? 'sel' : ''}" draggable="true" data-f="${esc(it.file)}">
   <div class="ph"></div>
   <div class="strip">${meta.evidence ? `<span class="lock" title="Evidence">${icons.lock}</span>` : ''}<span class="lbl" title="${esc(it.label)}">${esc(it.label)}</span><span class="dt">${esc(when(it.created))}</span></div>
-  <div class="acts"><button data-c="copy" title="Copy">${icons.copy}</button><button data-c="ocr" title="Copy the text in it">${icons.ocr}</button><button data-c="table" title="Copy a table in it (for Excel)">${icons.grid}</button><button data-c="pin" title="Pin on screen">${icons.pin}</button>
+  <div class="acts"><button data-c="copy" title="Copy">${icons.copy}</button><button data-c="ocr" title="Copy the text in it">${icons.ocr}</button><button data-c="table" title="Copy a table in it (for Excel)">${icons.grid}</button><button data-c="pin" title="Pin on screen">${icons.pin}</button><button data-c="phone" title="Send to phone">${icons.phone}</button>
   <button data-c="edit" title="Edit">${icons.edit}</button><button data-c="rename" title="Rename">${icons.text}</button><button data-c="delete" title="Delete">${icons.trash}</button></div></div>`;
 
 function loadThumbs(main: HTMLElement, name: string, items: Item[]): void {
@@ -114,6 +116,16 @@ function wire(main: HTMLElement, name: string, meta: Meta, info: LibInfo): void 
       if (a === 'readall') return void readAll(name, meta);
       if (a === 'stitch') { const files = meta.items.filter(i => selected.has(i.file)).map(i => i.file); const it = await api.stitch(name, files); toast(`Joined into ${it.label}`); selected.clear(); return rerender(); }
       if (a === 'pack') return void packProject(name, meta);
+      if (a === 'phone') return void sendToPhone(name, (selected.size ? meta.items.filter(i => selected.has(i.file)) : meta.items).map(i => i.file));
+      if (a === 'add') {
+        const { open } = await import('@tauri-apps/plugin-dialog');
+        const picked = await open({ multiple: true, title: 'Add pictures', filters: [{ name: 'Pictures', extensions: ['png', 'jpg', 'jpeg', 'bmp', 'gif', 'webp'] }] });
+        const paths = Array.isArray(picked) ? picked : typeof picked === 'string' ? [picked] : [];
+        if (!paths.length) return;
+        const added = await api.importFiles(name, paths);
+        toast(`${added.length} added`);
+        return rerender();
+      }
       if (a === 'recycle') return go('recycle');
       if (a === 'neat' || a === 'scatter') { await saveSettings({ scatter: a === 'scatter' }); return rerender(); }
       if (a === 'evidence') {
@@ -162,6 +174,7 @@ function wire(main: HTMLElement, name: string, meta: Meta, info: LibInfo): void 
         return toast('Table copied. Paste it into Excel.');
       }
       if (c === 'pin') return void api.pinBytes(await api.read(name, f));
+      if (c === 'phone') return void sendToPhone(name, selected.has(f) ? [...selected] : [f]);
       if (c === 'edit') {
         const scene = await api.sceneRead(name, it.label).catch(() => null);
         if (!scene) return go('edit', `${name}/${f}`);
@@ -186,6 +199,8 @@ function wire(main: HTMLElement, name: string, meta: Meta, info: LibInfo): void 
     main.querySelectorAll<HTMLElement>('.card').forEach(x => x.classList.toggle('sel', selected.has(x.dataset.f!)));
     const ex = main.querySelector<HTMLElement>('[data-a="export"]');
     if (ex) ex.innerHTML = `${icons.doc} Export${selected.size ? ` ${selected.size}` : ''}`;
+    const ph = main.querySelector<HTMLElement>('[data-a="phone"]');
+    if (ph) ph.innerHTML = `${icons.phone} Send${selected.size ? ` ${selected.size}` : ''}`;
     const cmpBtn = main.querySelector<HTMLButtonElement>('[data-a="compare"]');
     if (cmpBtn) cmpBtn.disabled = selected.size !== 2;
     const stBtn = main.querySelector<HTMLButtonElement>('[data-a="stitch"]');
@@ -218,6 +233,19 @@ function wire(main: HTMLElement, name: string, meta: Meta, info: LibInfo): void 
     if (ev.ctrlKey && ev.key.toLowerCase() === 'a') { ev.preventDefault(); meta.items.forEach(i => selected.add(i.file)); rerender(); }
   });
   void info;
+}
+
+/** Windows' Share panel with the pictures: Nearby sharing, Phone Link, Mail. Evidence pictures are the originals, so
+ *  the person confirms first. */
+async function sendToPhone(name: string, files: string[]): Promise<void> {
+  const meta = await api.items(name);
+  if (meta.evidence) {
+    const ok = await dialog('Send originals?', `<p style="margin:0">These are Evidence originals, not redacted copies. Export a redacted copy first if needed.</p>`,
+      [['', 'Cancel'], ['ok', 'Send', 'primary']]);
+    if (ok?.value !== 'ok') return;
+  }
+  try { await api.share(name, files.slice(0, 100)); }
+  catch (err) { toast(errText(err), true); }
 }
 
 /** The whole collection in one file (pictures, captions, drawings and stories) to open on another PC. It carries the

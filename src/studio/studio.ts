@@ -157,7 +157,7 @@ const JOBS: [string, string][] = [['network', 'Network'], ['it', 'IT and office'
 
 async function firstRun(): Promise<void> {
   const r = await dialog('What do you do?', `<p class="sub" style="margin:0">Draw shows the icons for your work first. You can change it in Settings.</p>
-    <div class="row">${JOBS.map(([v, l]) => `<button class="chip" data-v="${v}">${esc(l)}</button>`).join('')}</div>`, [['everyday', 'Skip']]);
+    <div class="row" style="margin-top:10px">${JOBS.map(([v, l]) => `<button class="chip" data-v="${v}">${esc(l)}</button>`).join('')}</div>`, [['everyday', 'Skip']]);
   await saveSettings({ job: r?.value || 'everyday' });
 }
 

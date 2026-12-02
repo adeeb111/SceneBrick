@@ -84,6 +84,8 @@ body.pin:hover .pin-bar { display: flex; }
 .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .spacer { flex: 1; }
 .chip { padding: 5px 11px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); cursor: pointer; font-size: 13px; }
+.chip { display: inline-flex; align-items: center; gap: 5px; }
+.chip svg { width: 14px; height: 14px; }
 .chip.on { background: var(--accentl); border-color: var(--accent2); color: var(--accent); }
 .warn { background: #fff6e5; color: #7a4b00; border: 1px solid #f3d9a4; padding: 9px 12px; border-radius: 10px; display: flex; gap: 10px; align-items: center; }
 :root[data-theme="dark"] .warn { background: #3a2e14; color: #f3d9a4; border-color: #5a4720; }
@@ -100,7 +102,7 @@ body.pin:hover .pin-bar { display: flex; }
 .card .dt { font-size: 11px; color: #7a7f91; white-space: nowrap; }
 .card .lock { color: #6b70e0; display: inline-flex; }
 .card .lock svg { width: 13px; height: 13px; }
-.card .acts { position: absolute; top: 14px; right: 14px; display: none; gap: 4px; }
+.card .acts { position: absolute; top: 14px; left: 14px; right: 14px; display: none; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
 .card:hover .acts { display: flex; }
 .card .acts button { width: 28px; height: 28px; border: 0; border-radius: 7px; background: rgba(20, 22, 36, .78); color: #fff; cursor: pointer;
   display: grid; place-items: center; }
@@ -117,5 +119,6 @@ body.pin:hover .pin-bar { display: flex; }
 .dlg-back { position: fixed; inset: 0; background: rgba(10, 12, 20, .45); display: grid; place-items: center; z-index: 900; }
 .dlg { background: var(--panel); border-radius: 14px; padding: 20px; width: min(520px, 92vw); box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 12px; }
 .dlg h2 { margin: 0; font-size: 17px; font-weight: 600; }
-.viewer { position: fixed; inset: 0; background: rgba(10, 12, 20, .88); z-index: 800; display: grid; place-items: center; }
-.viewer img { max-width: 92vw; max-height: 86vh; box-shadow: 0 10px 40px rgba(0, 0, 0, .5); }
+.viewer { position: fixed; inset: 0; background: rgba(10, 12, 20, .88); z-index: 800; display: grid; place-items: center; overflow: auto; padding: 12px 0; }
+.viewer .info { max-height: 22vh; overflow: auto; }
+.viewer img { max-width: 92vw; max-height: calc(100vh - 200px); object-fit: contain; box-shadow: 0 10px 40px rgba(0, 0, 0, .5); }

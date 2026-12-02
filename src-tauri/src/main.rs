@@ -7,6 +7,7 @@ mod scroll;
 mod hotkey;
 mod library;
 mod settings;
+mod share;
 mod studio;
 mod tray;
 
@@ -80,6 +81,8 @@ fn main() {
             library::lib_open_folder,
             library::lib_set_root,
             library::lib_save_named,
+            share::share_items,
+            share::lib_import,
             library::lib_scene_write,
             library::lib_scene_read,
             capture::capture_info,

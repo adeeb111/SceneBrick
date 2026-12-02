@@ -25,6 +25,9 @@ time = { version = "0.3", features = ["local-offset"] }
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.55"
+# the Windows Share panel (Send to phone)
+windows = { version = "0.61", features = ["ApplicationModel_DataTransfer", "Foundation", "Foundation_Collections", "Storage", "Storage_Streams", "Win32_Foundation", "Win32_UI_Shell"] }
+windows-collections = "0.2"
 
 [profile.release]
 lto = true
