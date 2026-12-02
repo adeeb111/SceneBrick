@@ -1,0 +1,30 @@
+[package]
+name = "scenebrick"
+version = "1.0.0"
+description = "SceneBrick: Capture. Create. Animate. Offline, on your own computer."
+license = "Apache-2.0"
+edition = "2021"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri-plugin-global-shortcut = "2"
+tauri-plugin-single-instance = "2"
+tauri-plugin-dialog = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# screen and window capture (Windows Graphics Capture / GDI; no admin, no hooks)
+xcap = "0.7"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+arboard = { version = "3", default-features = false, features = ["image-data"] }
+sha2 = "0.10"
+dirs = "6"
+time = { version = "0.3", features = ["local-offset"] }
+
+[profile.release]
+lto = true
+opt-level = "s"
+codegen-units = 1
+strip = true

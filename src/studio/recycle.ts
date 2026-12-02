@@ -1,0 +1,43 @@
+// The Recycle bin: deleted pictures wait here for 30 days, then go for good.
+import { api, toast, errText } from '../api';
+import { icons } from '../ui/icons';
+import { esc, when, dialog, blobUrl } from '../ui/dom';
+import { go } from './studio';
+
+export async function recycleBin(main: HTMLElement): Promise<void> {
+  const list = await api.recycle();
+  const days = (ms: number) => Math.max(0, 30 - Math.floor((Date.now() - ms) / 86_400_000));
+  main.innerHTML = `<div class="page"><div class="row"><h1 style="margin:0">Recycle bin</h1><span class="spacer"></span>
+    <button class="btn" data-a="back">${icons.collect} Back</button>
+    <button class="btn danger" data-a="empty" ${list.length ? '' : 'disabled'}>${icons.trash} Empty</button></div>
+    <p class="sub">Pictures stay here for 30 days.</p>
+    <div class="surface">${list.length ? `<div class="cards">${list.map(r => `<div class="card" data-id="${esc(r.id)}"><div class="ph"></div>
+      <div class="strip"><span class="lbl">${esc(r.item.label)}</span><span class="dt">${days(r.deleted)} d left</span></div>
+      <div class="acts" style="display:flex"><button data-c="restore" title="Restore">${icons.restore}</button><button data-c="purge" title="Delete for good">${icons.trash}</button></div></div>`).join('')}</div>`
+      : `<div class="empty">${icons.trash}<p>Empty.</p></div>`}</div></div>`;
+  for (const r of list) {
+    api.recycleRead(r.id).then(b => {
+      const el = main.querySelector<HTMLElement>(`.card[data-id="${CSS.escape(r.id)}"] .ph`);
+      if (el) el.style.backgroundImage = `url("${blobUrl(b)}")`;
+    }).catch(() => undefined);
+  }
+  main.querySelector('.page')!.addEventListener('click', async e => {
+    const t = e.target as HTMLElement;
+    const a = t.closest<HTMLElement>('[data-a]')?.dataset.a;
+    try {
+      if (a === 'back') return go('collect');
+      if (a === 'empty') {
+        const ok = await dialog('Empty the Recycle bin?', `<p style="margin:0">${list.length} picture${list.length === 1 ? '' : 's'} will be deleted for good.</p>`, [['', 'Cancel'], ['ok', 'Empty', 'primary']]);
+        if (ok?.value === 'ok') { await api.purge([], true); go('recycle'); }
+        return;
+      }
+      const id = t.closest<HTMLElement>('.card')?.dataset.id;
+      const c = t.closest<HTMLElement>('[data-c]')?.dataset.c;
+      if (!id || !c) return;
+      if (c === 'restore') { await api.restore(id); toast('Restored'); }
+      if (c === 'purge') await api.purge([id]);
+      go('recycle');
+    } catch (err) { toast(errText(err), true); }
+  });
+  void when;
+}

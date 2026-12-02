@@ -1,0 +1,364 @@
+// Taking a screenshot. On the hotkey every monitor is grabbed at once (so the overlay shows a frozen screen), then one
+// borderless overlay window per monitor opens over it at that monitor's own pixel size, which keeps mixed-DPI setups
+// sharp. The person drags a region (or clicks a window) in the overlay; the page then sends back the finished PNG with
+// what to do with it. Nothing runs between captures: the frames are dropped as soon as the overlays close.
+use serde::Serialize;
+use std::sync::Mutex;
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindowBuilder};
+
+use crate::library;
+
+#[derive(Serialize, Clone)]
+pub struct WinRect {
+    pub x: i32,
+    pub y: i32,
+    pub w: u32,
+    pub h: u32,
+    pub title: String,
+    pub app: String,
+}
+
+#[derive(Serialize, Clone)]
+pub struct FrameInfo {
+    pub index: usize,
+    pub x: i32,
+    pub y: i32,
+    pub w: u32,
+    pub h: u32,
+    pub scale: f32,
+    pub primary: bool,
+    /// Windows on this monitor, front to back, in this monitor's pixels.
+    pub windows: Vec<WinRect>,
+    /// The mouse, in this monitor's pixels, if it is on this monitor.
+    pub cursor: Option<(i32, i32)>,
+    pub mode: String,
+    pub steps: bool,
+    /// The last region taken on this monitor (for "repeat last region").
+    pub last: Option<(i32, i32, u32, u32)>,
+}
+
+struct Frame {
+    info: FrameInfo,
+    rgba: Vec<u8>,
+}
+
+#[derive(Default)]
+pub struct CaptureState {
+    frames: Vec<Frame>,
+    busy: bool,
+    last: Option<(usize, i32, i32, u32, u32)>,
+    pins: Vec<(u32, Vec<u8>)>,
+    next_pin: u32,
+}
+
+pub type State = Mutex<CaptureState>;
+
+/// Grabs every monitor and opens the overlays. `mode` is "region", "window" or "screen".
+pub fn start(app: &AppHandle, mode: &str) {
+    let st = app.state::<State>();
+    {
+        let mut s = st.lock().unwrap();
+        if s.busy {
+            return;
+        }
+        s.busy = true;
+    }
+    let steps = crate::settings::load(app).steps;
+    let cursor = app.cursor_position().ok().map(|p| (p.x as i32, p.y as i32));
+    let monitors = match xcap::Monitor::all() {
+        Ok(m) => m,
+        Err(e) => {
+            st.lock().unwrap().busy = false;
+            let _ = app.emit("toast", format!("Can't take a screenshot: {e}"));
+            return;
+        }
+    };
+    let wins = window_list();
+    let last = st.lock().unwrap().last;
+    let mut frames = vec![];
+    for (index, m) in monitors.iter().enumerate() {
+        let (Ok(x), Ok(y), Ok(w), Ok(h)) = (m.x(), m.y(), m.width(), m.height()) else { continue };
+        let scale = m.scale_factor().unwrap_or(1.0);
+        let Ok(img) = m.capture_image() else { continue };
+        // the image can come back at a different size than the monitor reports (scaling); use the image's own size
+        let (iw, ih) = (img.width(), img.height());
+        let kx = iw as f32 / w.max(1) as f32;
+        let ky = ih as f32 / h.max(1) as f32;
+        let local = |px: i32, py: i32| (((px - x) as f32 * kx) as i32, ((py - y) as f32 * ky) as i32);
+        let on = |px: i32, py: i32| px >= x && py >= y && px < x + w as i32 && py < y + h as i32;
+        let windows = wins
+            .iter()
+            .filter(|r| r.x < x + w as i32 && r.y < y + h as i32 && r.x + r.w as i32 > x && r.y + r.h as i32 > y)
+            .map(|r| {
+                let (lx, ly) = local(r.x, r.y);
+                WinRect { x: lx, y: ly, w: (r.w as f32 * kx) as u32, h: (r.h as f32 * ky) as u32, title: r.title.clone(), app: r.app.clone() }
+            })
+            .collect();
+        let info = FrameInfo {
+            index,
+            x,
+            y,
+            w: iw,
+            h: ih,
+            scale,
+            primary: m.is_primary().unwrap_or(false),
+            windows,
+            cursor: cursor.filter(|c| on(c.0, c.1)).map(|c| local(c.0, c.1)),
+            mode: mode.to_string(),
+            steps,
+            last: last.filter(|l| l.0 == index).map(|l| (l.1, l.2, l.3, l.4)),
+        };
+        frames.push((info, img.into_raw(), (x, y, w, h)));
+    }
+    if frames.is_empty() {
+        st.lock().unwrap().busy = false;
+        let _ = app.emit("toast", "Can't take a screenshot: no monitor answered.");
+        return;
+    }
+    let geo: Vec<_> = frames.iter().map(|f| (f.0.index, f.2)).collect();
+    st.lock().unwrap().frames = frames.into_iter().map(|(info, rgba, _)| Frame { info, rgba }).collect();
+    for (index, (x, y, w, h)) in geo {
+        let label = format!("overlay-{index}");
+        let url = WebviewUrl::App(format!("index.html?view=overlay&m={index}").into());
+        let Ok(win) = WebviewWindowBuilder::new(app, &label, url)
+            .title("SceneBrick capture")
+            .decorations(false)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .resizable(false)
+            .shadow(false)
+            .visible(false)
+            .focused(true)
+            .build()
+        else {
+            continue;
+        };
+        let _ = win.set_position(PhysicalPosition::new(x, y));
+        let _ = win.set_size(PhysicalSize::new(w, h));
+    }
+}
+
+/// Windows that can be picked, front to back (screen pixels).
+fn window_list() -> Vec<WinRect> {
+    let Ok(all) = xcap::Window::all() else { return vec![] };
+    all.iter()
+        .filter(|w| !w.is_minimized().unwrap_or(true))
+        .filter_map(|w| {
+            let title = w.title().unwrap_or_default();
+            let app = w.app_name().unwrap_or_default();
+            let (x, y, ww, hh) = (w.x().ok()?, w.y().ok()?, w.width().ok()?, w.height().ok()?);
+            if ww < 40 || hh < 30 || title == "SceneBrick capture" {
+                return None;
+            }
+            Some(WinRect { x, y, w: ww, h: hh, title, app })
+        })
+        .collect()
+}
+
+#[tauri::command]
+pub fn capture_info(state: tauri::State<State>, m: usize) -> Result<FrameInfo, String> {
+    let s = state.lock().unwrap();
+    s.frames.iter().find(|f| f.info.index == m).map(|f| f.info.clone()).ok_or("This capture is over.".into())
+}
+
+/// The frozen picture of one monitor: 8 bytes (width, height, little-endian) then RGBA.
+#[tauri::command]
+pub fn capture_frame(state: tauri::State<State>, m: usize) -> Result<tauri::ipc::Response, String> {
+    let s = state.lock().unwrap();
+    let f = s.frames.iter().find(|f| f.info.index == m).ok_or("This capture is over.")?;
+    let mut out = Vec::with_capacity(8 + f.rgba.len());
+    out.extend_from_slice(&f.info.w.to_le_bytes());
+    out.extend_from_slice(&f.info.h.to_le_bytes());
+    out.extend_from_slice(&f.rgba);
+    Ok(tauri::ipc::Response::new(out))
+}
+
+/// The overlay has drawn its picture: show it (so the person never sees a blank window).
+#[tauri::command]
+pub fn capture_ready(app: AppHandle, m: usize) {
+    if let Some(w) = app.get_webview_window(&format!("overlay-{m}")) {
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
+}
+
+fn close_overlays(app: &AppHandle) {
+    for (label, w) in app.webview_windows() {
+        if label.starts_with("overlay-") {
+            let _ = w.destroy();
+        }
+    }
+    let st = app.state::<State>();
+    let mut s = st.lock().unwrap();
+    s.frames.clear();
+    s.frames.shrink_to_fit();
+    s.busy = false;
+}
+
+#[tauri::command]
+pub fn capture_cancel(app: AppHandle) {
+    close_overlays(&app);
+}
+
+/// The finished picture comes back as the raw PNG body. Headers: x-action (copy, save, saveas, tray, pin, edit),
+/// x-monitor, x-region "x,y,w,h" (to remember for "repeat last region") and x-cursor "x,y" (in the picture).
+#[tauri::command]
+pub async fn capture_finish(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<String, String> {
+    let h = request.headers();
+    let get = |k: &str| h.get(k).and_then(|v| v.to_str().ok()).map(|s| s.to_string()).unwrap_or_default();
+    let action = get("x-action");
+    let nums = |s: String| s.split(',').filter_map(|v| v.trim().parse::<i32>().ok()).collect::<Vec<_>>();
+    let region = nums(get("x-region"));
+    let cursor = nums(get("x-cursor"));
+    let monitor: usize = get("x-monitor").parse().unwrap_or(0);
+    let tauri::ipc::InvokeBody::Raw(png) = request.body() else { return Err("No picture.".into()) };
+    let png = png.clone();
+    if region.len() == 4 {
+        app.state::<State>().lock().unwrap().last = Some((monitor, region[0], region[1], region[2].max(1) as u32, region[3].max(1) as u32));
+    }
+    close_overlays(&app);
+    let cursor = if cursor.len() == 2 { Some((cursor[0], cursor[1])) } else { None };
+    deliver(&app, &action, png, cursor)
+}
+
+/// Does what the person picked with a finished picture. Returns a short line for the toast.
+pub fn deliver(app: &AppHandle, action: &str, png: Vec<u8>, cursor: Option<(i32, i32)>) -> Result<String, String> {
+    let collection = library::active_name(app);
+    match action {
+        "copy" => {
+            copy_png(&png)?;
+            Ok("Copied".into())
+        }
+        "saveas" => {
+            use tauri_plugin_dialog::DialogExt;
+            let path = app
+                .dialog()
+                .file()
+                .set_file_name("screenshot.png")
+                .add_filter("PNG picture", &["png"])
+                .add_filter("JPEG picture", &["jpg", "jpeg"])
+                .blocking_save_file();
+            let Some(path) = path.and_then(|p| p.into_path().ok()) else { return Ok(String::new()) };
+            let lower = path.to_string_lossy().to_lowercase();
+            if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
+                let img = image::load_from_memory(&png).map_err(|e| e.to_string())?.to_rgb8();
+                img.save_with_format(&path, image::ImageFormat::Jpeg).map_err(|e| e.to_string())?;
+            } else {
+                std::fs::write(&path, &png).map_err(|e| e.to_string())?;
+            }
+            Ok("Saved".into())
+        }
+        "pin" => {
+            pin(app, png);
+            Ok(String::new())
+        }
+        "edit" => {
+            let item = library::save_png(app, &collection, &png, cursor)?;
+            crate::studio::open(app, Some(format!("edit/{collection}/{}", item.file)));
+            Ok(String::new())
+        }
+        _ => {
+            // "tray" and "save": into the active collection, and on the clipboard too, the way people expect
+            let item = library::save_png(app, &collection, &png, cursor)?;
+            let _ = copy_png(&png);
+            let _ = app.emit("library-changed", &collection);
+            Ok(format!("{} saved in {collection} and copied", item.label))
+        }
+    }
+}
+
+pub fn copy_png(png: &[u8]) -> Result<(), String> {
+    let img = image::load_from_memory(png).map_err(|e| e.to_string())?.to_rgba8();
+    let (w, h) = (img.width() as usize, img.height() as usize);
+    let mut cb = arboard::Clipboard::new().map_err(|e| e.to_string())?;
+    cb.set_image(arboard::ImageData { width: w, height: h, bytes: img.into_raw().into() }).map_err(|e| e.to_string())
+}
+
+/// Takes the last region again without the overlay, straight into the active collection.
+pub fn repeat_last(app: &AppHandle) {
+    let last = app.state::<State>().lock().unwrap().last;
+    let Some((m, x, y, w, h)) = last else {
+        start(app, "region");
+        return;
+    };
+    let Ok(monitors) = xcap::Monitor::all() else { return };
+    let Some(mon) = monitors.get(m) else { return };
+    let Ok(img) = mon.capture_image() else { return };
+    let x = x.clamp(0, img.width() as i32 - 1) as u32;
+    let y = y.clamp(0, img.height() as i32 - 1) as u32;
+    let w = w.min(img.width() - x);
+    let h = h.min(img.height() - y);
+    let part = image::imageops::crop_imm(&img, x, y, w, h).to_image();
+    let mut png = vec![];
+    if image::DynamicImage::ImageRgba8(part).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).is_ok() {
+        let msg = deliver(app, "tray", png, None).unwrap_or_else(|e| e);
+        let _ = app.emit("toast", msg);
+    }
+}
+
+/// A picture floating above every window, as a reference while you work.
+pub fn pin(app: &AppHandle, png: Vec<u8>) {
+    let (w, h) = image::load_from_memory(&png).map(|i| (i.width(), i.height())).unwrap_or((400, 300));
+    let st = app.state::<State>();
+    let id = {
+        let mut s = st.lock().unwrap();
+        s.next_pin += 1;
+        let id = s.next_pin;
+        s.pins.push((id, png));
+        id
+    };
+    let label = format!("pin-{id}");
+    let url = WebviewUrl::App(format!("index.html?view=pin&id={id}").into());
+    let scale = app.primary_monitor().ok().flatten().map(|m| m.scale_factor()).unwrap_or(1.0);
+    let (lw, lh) = ((w as f64 / scale).min(900.0), (h as f64 / scale).min(700.0));
+    let k = (lw / (w as f64 / scale)).min(lh / (h as f64 / scale));
+    let _ = WebviewWindowBuilder::new(app, &label, url)
+        .title("SceneBrick pin")
+        .decorations(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .shadow(true)
+        .inner_size((w as f64 / scale) * k, (h as f64 / scale) * k)
+        .build();
+}
+
+#[tauri::command]
+pub fn pin_image(state: tauri::State<State>, id: u32) -> Result<tauri::ipc::Response, String> {
+    let s = state.lock().unwrap();
+    s.pins.iter().find(|p| p.0 == id).map(|p| tauri::ipc::Response::new(p.1.clone())).ok_or("Gone.".into())
+}
+
+#[tauri::command]
+pub fn pin_close(app: AppHandle, id: u32) {
+    app.state::<State>().lock().unwrap().pins.retain(|p| p.0 != id);
+    if let Some(w) = app.get_webview_window(&format!("pin-{id}")) {
+        let _ = w.destroy();
+    }
+}
+
+/// Pins a picture that is already in the screenshots folder.
+#[tauri::command]
+pub fn pin_bytes(app: AppHandle, request: tauri::ipc::Request) -> Result<(), String> {
+    let tauri::ipc::InvokeBody::Raw(png) = request.body() else { return Err("No picture.".into()) };
+    pin(&app, png.clone());
+    Ok(())
+}
+
+/// The page sends a finished picture to the clipboard (Studio's Copy).
+#[tauri::command]
+pub fn copy_bytes(request: tauri::ipc::Request) -> Result<(), String> {
+    let tauri::ipc::InvokeBody::Raw(png) = request.body() else { return Err("No picture.".into()) };
+    copy_png(png)
+}
+
+/// The page asks for a capture (Studio's buttons). A short wait lets Studio get out of the way first.
+#[tauri::command]
+pub async fn capture_start(app: AppHandle, mode: String, delay: u64) {
+    let wait = if delay > 0 { delay * 1000 } else { 250 };
+    if let Some(w) = app.get_webview_window("studio") {
+        let _ = w.minimize();
+    }
+    std::thread::sleep(std::time::Duration::from_millis(wait.min(30_000)));
+    let a = app.clone();
+    let _ = app.run_on_main_thread(move || start(&a, &mode));
+}
