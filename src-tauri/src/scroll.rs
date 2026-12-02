@@ -70,17 +70,26 @@ pub fn start(app: &AppHandle, monitor: usize, x: i32, y: i32, w: u32, h: u32) {
         s.active = true;
         s.frames.clear();
     }
-    let _ = WebviewWindowBuilder::new(app, "scroll", WebviewUrl::App("index.html?view=scroll".into()))
+    /* the little Done window sits outside the region being grabbed, so it never ends up in the picture */
+    let (mx, my) = xcap::Monitor::all().ok().and_then(|v| v.into_iter().nth(monitor)).map(|m| (m.x().unwrap_or(0), m.y().unwrap_or(0))).unwrap_or((0, 0));
+    let wy = if y > 140 { my + 20 } else { my + y + h as i32 + 20 };
+    if let Ok(win) = WebviewWindowBuilder::new(app, "scroll", WebviewUrl::App("index.html?view=scroll".into()))
         .title("SceneBrick scrolling capture")
         .inner_size(330.0, 64.0)
         .decorations(false)
         .always_on_top(true)
         .skip_taskbar(true)
         .resizable(false)
-        .position(20.0, 20.0)
-        .build();
+        .visible(false)
+        .build()
+    {
+        let _ = win.set_position(tauri::PhysicalPosition::new(mx + 20, wy));
+        let _ = win.show();
+    }
     let a = app.clone();
     std::thread::spawn(move || {
+        /* the overlays have just been closed: give the screen a moment to show the page again */
+        std::thread::sleep(std::time::Duration::from_millis(350));
         let started = std::time::Instant::now();
         loop {
             let st = a.state::<State>();

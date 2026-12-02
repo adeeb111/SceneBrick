@@ -176,6 +176,18 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
     render();
   }
   const centre = () => ({ x: vb.x + vb.w / 2, y: vb.y + vb.h / 2 });
+  /** Where something new goes: the middle of the view if it is empty there, otherwise below everything already drawn
+   *  (the view follows), so a kit piece or a paste never lands on top of existing work. */
+  function freeSpot(h = 300): { x: number; y: number } {
+    const c = centre();
+    const b = itemsG.getBBox();
+    if (!b.width) return c;
+    const hits = (y: number) => !(c.x + 200 < b.x || c.x - 200 > b.x + b.width || y + h / 2 < b.y || y - h / 2 > b.y + b.height);
+    if (!hits(c.y)) return c;
+    const spot = { x: b.x + b.width / 2, y: b.y + b.height + 80 + h / 2 };
+    vb.x = spot.x - vb.w / 2; vb.y = spot.y - vb.h / 2; applyView();
+    return spot;
+  }
 
   /* ---------- handles: resize the one selected box or picture ---------- */
   function single() {
@@ -420,7 +432,7 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
     if (b.dataset.shape) { shape = b.dataset.shape as Shape; showPop('shapes'); }
     if (b.dataset.lt !== undefined) { linkType = b.dataset.lt; showPop('links'); }
     if (b.dataset.dev) { device = b.dataset.dev; showPop('devices'); toast('Click the drawing to place it'); }
-    if (b.dataset.kit) { const k = NET_KIT.find(x => x.id === b.dataset.kit)!; const c = centre(); addClip(kitClip(k, c.x, c.y, vb.w * 0.8, vb.h * 0.8)); pop.hidden = true; }
+    if (b.dataset.kit) { const k = NET_KIT.find(x => x.id === b.dataset.kit)!; const c = freeSpot(vb.h * 0.6); addClip(kitClip(k, c.x, c.y, vb.w * 0.8, vb.h * 0.6)); pop.hidden = true; }
   });
   main.querySelector('.dw-tools')!.addEventListener('click', async e => {
     const b = (e.target as HTMLElement).closest<HTMLElement>('button');
@@ -511,7 +523,7 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
     const c = new OffscreenCanvas(bmp.width, bmp.height); c.getContext('2d')!.drawImage(bmp, 0, 0);
     const blob = await c.convertToBlob({ type: 'image/png' });
     const src = await new Promise<string>(r => { const fr = new FileReader(); fr.onload = () => r(String(fr.result)); fr.readAsDataURL(blob); });
-    const ctr = centre();
+    const ctr = freeSpot(bmp.height * k);
     snap();
     const id = uid('DP:');
     page.pics.push({ id, x: ctr.x - (bmp.width * k) / 2, y: ctr.y - (bmp.height * k) / 2, w: bmp.width * k, h: bmp.height * k, src });
@@ -519,7 +531,7 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
   }
   /** CLI output keeps its columns (monospace); a tab-separated paste becomes a table; Mermaid becomes boxes and lines. */
   async function pasteText(text: string): Promise<void> {
-    const c = centre();
+    const c = freeSpot(Math.min(600, text.split('\n').length * 18 + 40));
     if (looksLikeMermaid(text)) { try { addClip(mermaidClip(parseMermaid(text), c.x, c.y, color)); return; } catch { /* not Mermaid after all: fall through */ } }
     if (text.includes('\t') && text.includes('\n')) {
       const { rows, cut } = parseTsv(text);
@@ -668,7 +680,7 @@ function ensureStyle(): void {
   .dw-sep{width:24px;height:1px;background:var(--line);margin:4px 0}.dw-sw{width:16px;height:16px;border-radius:50%;display:block}
   .dw-stage{position:relative;min-width:0;background:var(--panel)}.dw-svg{width:100%;height:100%;display:block;touch-action:none;user-select:none}
   .dw-svg .sel{stroke:#868cec!important;stroke-width:2.5}
-  .dw-pop{position:absolute;left:58px;top:8px;width:300px;max-height:calc(100% - 16px);overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);padding:10px 12px}
+  .dw-pop{position:absolute;right:8px;top:8px;width:300px;max-height:calc(100% - 16px);overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);padding:10px 12px}
   .dw-pop[hidden]{display:none}.dw-pop h3{font-size:12px;color:var(--mute);margin:8px 0 6px;font-weight:600}
   .dw-grid{display:flex;flex-wrap:wrap;gap:5px}.dw-grid .chip{font-size:12px;padding:4px 9px}
   .dw-icons{display:grid;grid-template-columns:repeat(4,1fr);gap:4px}
