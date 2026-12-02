@@ -31,6 +31,8 @@ pub struct Settings {
     pub ocr_lang: String,
     /// Automate's recipes, as the page wrote them. None until the person changes them: the page shows its starters.
     pub recipes: Option<Vec<serde_json::Value>>,
+    /// Looks the person saved in Edit (each a name and an edit list).
+    pub looks: Option<Vec<serde_json::Value>>,
     /// Closing Studio hides it instead of closing it, so it opens at once next time (uses more memory).
     pub keep_warm: bool,
     pub autostart: bool,
@@ -52,6 +54,7 @@ impl Default for Settings {
             accent: "teal".into(),
             ocr_lang: "eng".into(),
             recipes: None,
+            looks: None,
             keep_warm: false,
             autostart: false,
         }

@@ -1,0 +1,144 @@
+// One picture open in Edit, Draw and Story at once. Switching hands the picture across and keeps each side's work as
+// it was (tools, zoom, undo, edits, scenes): the sides not shown are parked off the page, not closed. Edit holds the
+// picture and its photo edits; Draw holds shapes, arrows and text on top of it; Story makes scenes from the result.
+// Saving the picture from Edit or Draw saves edits and drawing together.
+import { guardLeave } from './studio';
+
+export type Kind = 'edit' | 'draw' | 'story';
+export interface Base { src: string; w: number; h: number }
+export interface EditSide {
+  /** The picture with its photo edits (and frame), as Draw's background. */
+  base(): Promise<Base>;
+  /** The finished picture (edits and Draw's shapes), for Story. */
+  full(): Promise<ImageBitmap>;
+  /** Draw's shapes as a picture of the same size, shown on top in Edit and saved with it; null for none. */
+  setOverlay(c: HTMLCanvasElement | null, changed: boolean): void;
+  dirty(): boolean;
+  save(): Promise<void>;
+  /** Saves the picture into a collection (if it is not in one yet) and says where, so a story can point at it. */
+  saveForStory(): Promise<{ collection: string; file: string }>;
+  left(): void;
+}
+export interface DrawSide {
+  setBase(src: string, w: number, h: number): void;
+  overlay(): Promise<HTMLCanvasElement | null>;
+  dirty(): boolean;
+  markSaved(): void;
+}
+export interface StorySide {
+  setPicture(b: ImageBitmap): void;
+  dirty(): boolean;
+}
+export interface Openers {
+  draw(host: HTMLElement, base: Base): Promise<void>;
+  story(host: HTMLElement, pic: ImageBitmap): Promise<void>;
+}
+
+type Side<T> = { host: HTMLElement; api: T };
+let session: { main: HTMLElement; edit: Side<EditSide>; draw: Side<DrawSide> | null; story: Side<StorySide> | null; showing: Kind; open: Openers } | null = null;
+/* pages parked while another side is shown: they stay alive (their listeners check isLive) */
+const parked = new Set<Element>();
+let busy = false;
+
+/** True while a page is shown, or parked in the session; false once it has been closed. */
+export const isLive = (el: Element) => el.isConnected || [...parked].some(p => p.contains(el));
+/** True only while it is the page being shown (keys of a parked page wait). */
+export const isShown = (el: Element) => el.isConnected;
+
+/** Edit opened a picture: it can now switch to Draw and Story. */
+export function startEdit(main: HTMLElement, host: HTMLElement, api: EditSide, open: Openers): void {
+  endSession();
+  session = { main, edit: { host, api }, draw: null, story: null, showing: 'edit', open };
+  guard();
+}
+
+/** Draw or Story, opened from Edit, tells the session how to talk to it. */
+export function registerDraw(api: DrawSide): void { if (session?.draw) session.draw.api = api; }
+export function registerStory(api: StorySide): void { if (session?.story) session.story.api = api; }
+
+/** Unsaved work on any side asks before leaving; leaving ends the session. */
+function guard(): void {
+  guardLeave(() => !!session && (session.edit.api.dirty() || !!session.draw?.api.dirty() || !!session.story?.api.dirty()),
+    () => { session?.edit.api.left(); endSession(); });
+}
+
+export async function switchTo(kind: Kind): Promise<void> {
+  const s = session;
+  if (!s || s.showing === kind || busy) return;
+  busy = true;
+  try {
+    /* Draw's shapes always go back to Edit first: Edit holds the picture */
+    if (s.showing === 'draw' && s.draw) s.edit.api.setOverlay(await s.draw.api.overlay(), s.draw.api.dirty());
+    const from = s.showing === 'edit' ? s.edit.host : s.showing === 'draw' ? s.draw!.host : s.story!.host;
+    if (kind === 'edit') { park(from); unpark(s.main, s.edit.host); }
+    if (kind === 'draw') {
+      const base = await s.edit.api.base();
+      park(from);
+      if (s.draw) { unpark(s.main, s.draw.host); s.draw.api.setBase(base.src, base.w, base.h); }
+      else {
+        const host = fresh(s.main);
+        s.draw = { host, api: { setBase: () => undefined, overlay: async () => null, dirty: () => false, markSaved: () => undefined } };
+        await s.open.draw(host, base);
+      }
+    }
+    if (kind === 'story') {
+      const pic = await s.edit.api.full();
+      park(from);
+      if (s.story) { unpark(s.main, s.story.host); s.story.api.setPicture(pic); }
+      else {
+        const host = fresh(s.main);
+        s.story = { host, api: { setPicture: () => undefined, dirty: () => false } };
+        await s.open.story(host, pic);
+      }
+    }
+    s.showing = kind;
+    document.querySelectorAll<HTMLButtonElement>('.side button[data-p]').forEach(b => b.classList.toggle('on', b.dataset.p === kind));
+    guard();
+  } finally { busy = false; }
+}
+
+/** Save from Draw: its shapes go to Edit first, and Edit saves the picture with both. */
+export async function saveFromDraw(): Promise<void> {
+  const s = session;
+  if (!s?.draw) return;
+  s.edit.api.setOverlay(await s.draw.api.overlay(), s.draw.api.dirty());
+  await s.edit.api.save();
+}
+
+/** Story is saving: the picture is saved first, so the story can point at it. */
+export async function pictureForStory(): Promise<{ collection: string; file: string }> {
+  const s = session;
+  if (!s) throw new Error('The picture is closed.');
+  if (s.draw) s.edit.api.setOverlay(await s.draw.api.overlay(), s.draw.api.dirty());
+  return s.edit.api.saveForStory();
+}
+
+/** Edit saved the picture: Draw's shapes went with it, so Draw has nothing unsaved either. */
+export function savedBoth(): void { session?.draw?.api.markSaved(); }
+
+/** The mode switch (Edit | Draw | Story) shown in each side's top bar. */
+export function modeSwitch(on: Kind): string {
+  const ic = (d: string) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+  const b = (k: Kind, label: string, icon: string) => `<button data-mode="${k}" aria-pressed="${k === on}">${ic(icon)} ${label}</button>`;
+  return `<div class="seg" role="group" aria-label="Mode">${b('edit', 'Edit', '<path d="M4 20l1-5L16 4l4 4L9 19z"/>')}${b('draw', 'Draw', '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><path d="M10 6.5h4a2 2 0 012 2V14"/>')}${b('story', 'Story', '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9l5 3-5 3z"/>')}</div>`;
+}
+/** Wires a mode switch: a click on another mode switches to it. */
+export function wireModeSwitch(root: HTMLElement): void {
+  root.addEventListener('click', e => {
+    const k = (e.target as HTMLElement).closest<HTMLElement>('[data-mode]')?.dataset.mode as Kind | undefined;
+    if (k) void switchTo(k);
+  });
+}
+
+function fresh(main: HTMLElement): HTMLElement {
+  const host = document.createElement('div'); host.className = 'host';
+  main.replaceChildren(host);
+  return host;
+}
+function park(el: HTMLElement): void { parked.add(el); el.remove(); }
+function unpark(main: HTMLElement, el: HTMLElement): void { parked.delete(el); main.replaceChildren(el); }
+
+export function endSession(): void {
+  session = null;
+  parked.clear();
+}

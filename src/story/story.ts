@@ -5,6 +5,7 @@ import { api, toast, errText, type Item } from '../api';
 import { icons } from '../ui/icons';
 import { esc, ask, blobUrl, dialog, accentColor } from '../ui/dom';
 import { guardLeave } from '../studio/studio';
+import { isLive, isShown, registerStory, pictureForStory, modeSwitch, wireModeSwitch } from '../studio/workspace';
 import { COLORS, drawMarks, weight, type Mark } from '../core/marks';
 import { FULL, newStory, sid, drawScene, toSrt, totalSeconds, sanitizeStory, type Scene, type Story, type View, type Ease, type Transition } from './model';
 import { makeVideo, makeGif, makeFrames, makeHtml, drawAt } from './video';
@@ -12,7 +13,11 @@ import { toSheet } from '../core/export';
 
 type Mode = 'from' | 'to' | 'arrow' | 'box' | 'marker' | 'pen' | 'num';
 
-export async function story(main: HTMLElement, arg: string): Promise<void> {
+/** Story opened from Edit on one picture: it starts as one scene, and follows the picture as it changes. */
+export interface StoryOnPicture { pic: ImageBitmap; name: string; back: () => void }
+const LIVE = '@live';
+
+export async function story(main: HTMLElement, arg: string, onPic?: StoryOnPicture): Promise<void> {
   let st = newStory();
   let where: { collection: string; label: string } | null = null;
   if (arg === 'recover') {
@@ -24,11 +29,17 @@ export async function story(main: HTMLElement, arg: string): Promise<void> {
     const json = await api.sceneRead(collection, label);
     if (json) { try { const d = JSON.parse(json); if (d.kind === 'story' && Array.isArray(d.scenes)) { st = sanitizeStory(d); where = { collection, label }; } } catch { toast('That story could not be read.', true); } }
   }
-  run(main, st, where, arg === 'recover');
+  if (onPic) {
+    st.title = `${onPic.name.replace(/\.\w+$/, '') || 'Picture'} story`;
+    st.scenes.push({ id: sid(), kind: 'picture', ref: { collection: '', file: LIVE }, title: '', caption: '', seconds: 4, ease: 'ease', from: { ...FULL }, to: { ...FULL }, marks: [] });
+  }
+  run(main, st, where, arg === 'recover', onPic);
 }
 
-function run(main: HTMLElement, st: Story, startWhere: { collection: string; label: string } | null, recovered: boolean): void {
+function run(main: HTMLElement, st: Story, startWhere: { collection: string; label: string } | null, recovered: boolean, onPic?: StoryOnPicture): void {
   let where = startWhere;
+  /* the picture open in Edit: scenes of it show it as it is now, also after the story points at its saved file */
+  let livePic = onPic?.pic ?? null, liveKey = `/${LIVE}`;
   /* unsaved means different from what was last saved (or opened) */
   let savedJson = recovered ? '' : JSON.stringify(st);
   const dirty = () => JSON.stringify(st) !== savedJson;
@@ -37,13 +48,14 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
   const pic = async (s: Scene | undefined): Promise<ImageBitmap | null> => {
     if (!s?.ref) return null;
     const key = `${s.ref.collection}/${s.ref.file}`;
+    if (livePic && key === liveKey) return livePic;
     if (!cache.has(key)) cache.set(key, await api.read(s.ref.collection, s.ref.file).then(b => createImageBitmap(new Blob([b as BlobPart]))).catch(() => null));
     return cache.get(key)!;
   };
   const picAt = (i: number) => pic(st.scenes[i]);
 
   main.innerHTML = `<div class="sy">
-    <div class="sy-top row"><b class="sy-title">${esc(st.title)}</b><button class="btn ghost" data-a="rename" title="Rename" aria-label="Rename">${icons.text}</button><span class="spacer"></span>
+    <div class="sy-top row">${onPic ? `<button class="btn ghost" data-a="back" title="Back" aria-label="Back"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>${modeSwitch('story')}` : ''}<b class="sy-title">${esc(st.title)}</b><button class="btn ghost" data-a="rename" title="Rename" aria-label="Rename">${icons.text}</button><span class="spacer"></span>
       <select data-a="size" aria-label="Video size"><option value="1080p" ${st.size === '1080p' ? 'selected' : ''}>1080p</option><option value="720p" ${st.size === '720p' ? 'selected' : ''}>720p</option></select>
       <select data-a="theme" aria-label="Theme"><option value="dark" ${st.theme === 'dark' ? 'selected' : ''}>Dark</option><option value="light" ${st.theme === 'light' ? 'selected' : ''}>Light</option></select>
       <button class="btn" data-a="play">${icons.story} Play</button>
@@ -160,7 +172,7 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
   /* ---------- scene list and properties ---------- */
   function renderList(): void {
     list.innerHTML = st.scenes.map((s, i) => `<div class="sy-item ${i === cur ? 'on' : ''}" data-i="${i}" draggable="true" tabindex="0" role="button" aria-current="${i === cur}" aria-label="Scene ${i + 1}">
-      <canvas width="160" height="90"></canvas><span>${i + 1}. ${esc(s.kind === 'text' ? s.title || 'Text' : s.caption || s.ref?.file || '')}</span><em>${s.seconds}s</em></div>`).join('')
+      <canvas width="160" height="90"></canvas><span>${i + 1}. ${esc(s.kind === 'text' ? s.title || 'Text' : s.caption || (s.ref?.file === LIVE ? 'This picture' : s.ref?.file) || '')}</span><em>${s.seconds}s</em></div>`).join('')
       || '<p class="sub" style="padding:10px">No scenes yet.</p>';
     st.scenes.forEach((s, i) => {
       const c = list.querySelector<HTMLCanvasElement>(`[data-i="${i}"] canvas`)!;
@@ -376,6 +388,12 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
     if (saving) return;
     saving = true;
     try {
+      /* a scene of the picture open in Edit points at its saved file, so the picture is saved first */
+      if (onPic && st.scenes.some(x => x.ref?.file === LIVE || `${x.ref?.collection}/${x.ref?.file}` === liveKey)) {
+        const at = await pictureForStory();
+        for (const x of st.scenes) if (x.ref && (x.ref.file === LIVE || `${x.ref.collection}/${x.ref.file}` === liveKey)) x.ref = { ...at };
+        liveKey = `${at.collection}/${at.file}`;
+      }
       let to = where;
       if (!to) {
         /* a first save takes a name not used yet in the collection: "Story", then "Story 2" … */
@@ -425,6 +443,7 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
     if (a === 'undomark') { st.scenes[cur]?.marks.pop(); void paint(); renderProps(); }
     if (a === 'play') await play();
     if (a === 'save') await save();
+    if (a === 'back') onPic?.back();
     if (a === 'rename') { const t = await ask('Story name', 'Name', st.title); if (t) { st.title = t; main.querySelector('.sy-title')!.textContent = t; } }
   });
   main.querySelector('.sy-top')!.addEventListener('change', e => {
@@ -440,14 +459,20 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
     const now = JSON.stringify(st);
     if (now !== lastKept && now !== savedJson && st.scenes.length) { lastKept = now; void api.recoveryWrite('story', JSON.stringify({ where, st })).catch(() => { lastKept = ''; }); }
   };
-  const keep = setInterval(() => { if (!document.body.contains(cv)) return clearInterval(keep); keepNow(); }, 30_000);
-  const onHide = () => { if (!document.body.contains(cv)) return removeEventListener('visibilitychange', onHide); if (document.hidden) keepNow(); };
+  const keep = setInterval(() => { if (!isLive(cv)) return clearInterval(keep); keepNow(); }, 30_000);
+  const onHide = () => { if (!isLive(cv)) return removeEventListener('visibilitychange', onHide); if (document.hidden) keepNow(); };
   addEventListener('visibilitychange', onHide);
-  guardLeave(() => document.body.contains(cv) && dirty(), () => void api.recoveryClear('story'));
+  if (onPic) {
+    wireModeSwitch(main.querySelector<HTMLElement>('.sy-top')!);
+    registerStory({
+      setPicture: b => { livePic?.close(); livePic = b; renderList(); void paint(); },
+      dirty: () => dirty(),
+    });
+  } else guardLeave(() => isLive(cv) && dirty(), () => void api.recoveryClear('story'));
   /* when the story closes, its decoded pictures are freed */
   const ro = new ResizeObserver(() => {
-    if (!document.body.contains(cv)) { ro.disconnect(); playing = false; cache.forEach(b => b?.close()); cache.clear(); return; }
-    void paint();
+    if (!isLive(cv)) { ro.disconnect(); playing = false; cache.forEach(b => b?.close()); cache.clear(); livePic?.close(); return; }
+    if (isShown(cv)) void paint();
   });
   ro.observe(stage);
   main.querySelector<HTMLElement>('[data-m="from"]')!.classList.add('on');

@@ -4,12 +4,15 @@
 import { api, toast, errText, type Item } from '../api';
 import { icons } from '../ui/icons';
 import { esc, dialog, accentColor } from '../ui/dom';
-import { COLORS, drawMarks, weight, type Mark } from '../core/marks';
-import { guardLeave } from '../studio/studio';
+import { COLORS, FONTS, drawMarks, weight, type Mark } from '../core/marks';
 import { I } from './icons';
 import { canvas, pngOf, inside, region, maskBounds, goodQuad } from './pixels';
 import { History } from './history';
 import { sideHtml } from './side';
+import { photo } from './photo';
+import { AI } from './adjust';
+import { go } from '../studio/studio';
+import { startEdit, isLive, isShown, savedBoth, modeSwitch, wireModeSwitch } from '../studio/workspace';
 
 type T = 'persp' | 'select' | 'lasso' | 'magic' | 'pen' | 'move' | 'pencil' | 'brush' | 'eraser' | 'fill' | 'line' | 'arrow' | 'box' | 'ellipse' | 'text' | 'pick' | 'clone' | 'heal' | 'maskpaint';
 interface Layer { id: number; name: string; c: HTMLCanvasElement; visible: boolean; opacity: number; blend: GlobalCompositeOperation; mask: HTMLCanvasElement | null; marks: Mark[] }
@@ -19,10 +22,12 @@ export async function editor(main: HTMLElement, arg: string): Promise<void> {
   /* arg: "<collection>/<file>" from Collect, "file:<path>" from Open with, or empty for a blank canvas */
   let src: Src;
   let bmp: ImageBitmap | null = null;
+  let kept: { list?: unknown; masks?: Record<string, string> } | undefined;
   if (arg === 'recover') {
-    const r = JSON.parse(await api.recoveryRead('edit')) as { src: Src; png: string };
+    const r = JSON.parse(await api.recoveryRead('edit')) as { src: Src; png: string; photo?: { list?: unknown; masks?: Record<string, string> } };
     bmp = await createImageBitmap(await (await fetch(r.png)).blob());
     src = { ...r.src, recovered: true };
+    kept = r.photo;
   } else if (arg.startsWith('file:')) {
     const path = arg.slice(5);
     bmp = await createImageBitmap(new Blob([await api.readStartFile(path) as BlobPart]));
@@ -38,11 +43,11 @@ export async function editor(main: HTMLElement, arg: string): Promise<void> {
     src = { collection: '', file: '', evidence: false, name: 'Untitled' };
   }
   const W0 = bmp?.width ?? 1280, H0 = bmp?.height ?? 800;
-  start(main, src, W0, H0, bmp);
+  start(main, src, W0, H0, bmp, kept);
   bmp?.close();
 }
 
-function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBitmap | null): void {
+function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBitmap | null, keptPhoto?: { list?: unknown; masks?: Record<string, string> }): void {
   let W = W0, H = H0;
   let nextId = 1;
   const layers: Layer[] = [];
@@ -70,11 +75,15 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
 
   main.innerHTML = `<div class="ed">
     <div class="ed-top row">
+      <button class="btn ghost" data-a="back" title="Back" aria-label="Back">${AI.back}</button>
+      ${modeSwitch('edit')}
       <b class="ed-name" title="${esc(src.name)}">${esc(src.name)}</b>${src.evidence ? `<span class="chip on" title="Saving keeps the original">${icons.lock} Evidence</span>` : ''}
       <span class="spacer"></span>
       <button class="btn ghost" data-a="undo" title="Undo (Ctrl+Z)" aria-label="Undo (Ctrl+Z)">${icons.undo}</button><button class="btn ghost" data-a="redo" title="Redo (Ctrl+Y)" aria-label="Redo (Ctrl+Y)">${I.redo}</button>
       <button class="btn ghost" data-a="crop" title="Crop to selection" aria-label="Crop to selection">${I.crop}</button>
       <select data-a="transform" title="Rotate, flip, resize"><option value="">Rotate and size</option><option value="rl">Rotate left</option><option value="rr">Rotate right</option><option value="fh">Flip across</option><option value="fv">Flip down</option><option value="resize">Resize…</option><option value="canvas">Canvas size…</option></select>
+      <button class="btn auto" data-a="auto" title="One click: light and colour for a photo, a clean frame for a screenshot. Change anything after.">${AI.auto} Auto</button>
+      <button class="btn" data-a="split" aria-pressed="false" title="Before and after (hold \\ to see before)">${AI.split} Before / after</button>
       <button class="btn" data-a="more">${I.more} More</button>
       <button class="btn" data-a="copy">${icons.copy} Copy</button>
       <button class="btn primary" data-a="save">${icons.save} Save</button>
@@ -92,11 +101,14 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
         </div>
         <span class="ed-sw" title="Colour (right-click: second colour)"><input type="color" value="${color}" data-a="color" aria-label="Colour"><input type="color" value="${color2}" data-a="color2" aria-label="Second colour"></span>
       </div>
-      <div class="ed-stage"><canvas class="ed-cv"></canvas><input class="ed-text" hidden></div>
-      <aside class="ed-side" hidden></aside>
+      <div class="ed-mid"><div class="ed-stage"><canvas class="ed-cv"></canvas><input class="ed-text" hidden></div>
+        <div class="ed-looks" role="group" aria-label="Looks"></div></div>
+      <aside class="ed-side"><div class="ad-tabs" role="tablist"><button role="tab" data-tab="adjust" aria-selected="true">Adjust</button><button role="tab" data-tab="layers" aria-selected="false">Layers</button></div>
+        <div class="ad-panel"></div><div class="ly-panel" hidden></div></aside>
     </div>
     <div class="ed-bottom row">
       <label class="row">Size <input type="range" min="1" max="200" value="${size}" data-a="size"> <span data-v="size">${size}</span></label>
+      <div class="row" data-textstyle hidden role="group" aria-label="Text style"><select data-a="font" aria-label="Font" title="Font">${FONTS.map(([v, l]) => `<option value="${v}" style="font-family:'${v}'">${l}</option>`).join('')}</select><button class="btn ghost fmt" data-a="bold" aria-pressed="false" title="Bold (Ctrl+B)" aria-label="Bold"><b>B</b></button><button class="btn ghost fmt" data-a="italic" aria-pressed="false" title="Italic (Ctrl+I)" aria-label="Italic"><i>I</i></button></div>
       <label class="row" data-tol>Tolerance <input type="range" min="0" max="128" value="${tolerance}" data-a="tol"></label>
       <span class="spacer"></span><span data-v="info" class="sub" style="margin:0"></span>
       <button class="btn ghost" data-a="zoomfit" title="Fit">Fit</button><button class="btn ghost" data-a="zoom100" title="Actual size">100%</button>
@@ -105,6 +117,8 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
   const cv = main.querySelector<HTMLCanvasElement>('.ed-cv')!;
   const g = cv.getContext('2d')!;
   const side = main.querySelector<HTMLElement>('.ed-side')!;
+  const layersPanel = main.querySelector<HTMLElement>('.ly-panel')!;
+  const adjPanel = main.querySelector<HTMLElement>('.ad-panel')!;
   const textInput = main.querySelector<HTMLInputElement>('.ed-text')!;
   const info = main.querySelector<HTMLElement>('[data-v="info"]')!;
   /* one W × H work canvas, reused for every layer drawn with marks or a mask, instead of a new one each frame */
@@ -128,14 +142,17 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     cv.style.width = `${stage.clientWidth}px`; cv.style.height = `${stage.clientHeight}px`;
   }
   function zoomFit(): void {
-    zoom = Math.min(1, (stage.clientWidth - 40) / W, (stage.clientHeight - 40) / H);
-    panX = (stage.clientWidth - W * zoom) / 2; panY = (stage.clientHeight - H * zoom) / 2;
-    paint();
+    const b = ph?.bounds() ?? { x: 0, y: 0, w: W, h: H };
+    zoom = Math.min(1, (stage.clientWidth - 40) / b.w, (stage.clientHeight - 40) / b.h);
+    panX = (stage.clientWidth - b.w * zoom) / 2 - b.x * zoom; panY = (stage.clientHeight - b.h * zoom) / 2 - b.y * zoom;
+    paint(false);
   }
 
   /* only one composite per frame, and only when something changed */
   let queued = false;
-  function paint(): void {
+  /** Draws again on the next frame. `pixels` false: only the view moved (pan, zoom), the picture is the same. */
+  function paint(pixels = true): void {
+    if (pixels) ph?.invalidate();
     if (queued) return;
     queued = true;
     requestAnimationFrame(() => { queued = false; composite(); });
@@ -167,6 +184,16 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
   }
   /* while a stroke or a move is in progress, the active layer is drawn from this preview instead */
   let preview: HTMLCanvasElement | null = null;
+  /* shapes, arrows and text made in Draw on this picture */
+  let overlay: HTMLCanvasElement | null = null;
+  function drawLayers(c: CanvasRenderingContext2D): void {
+    for (const l of layers) {
+      if (!l.visible) continue;
+      c.globalAlpha = l.opacity; c.globalCompositeOperation = l.blend;
+      c.drawImage(layerImage(l, l === active && preview ? preview : l.c), 0, 0);
+    }
+    c.globalAlpha = 1; c.globalCompositeOperation = 'source-over';
+  }
   function composite(): void {
     const d = devicePixelRatio;
     g.setTransform(1, 0, 0, 1, 0, 0);
@@ -176,12 +203,14 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     g.setTransform(d * zoom, 0, 0, d * zoom, d * panX, d * panY);
     g.fillStyle = checker; g.fillRect(0, 0, W, H);
     g.imageSmoothingEnabled = zoom < 2;
-    for (const l of layers) {
-      if (!l.visible) continue;
-      g.globalAlpha = l.opacity; g.globalCompositeOperation = l.blend;
-      g.drawImage(layerImage(l, l === active && preview ? preview : l.c), 0, 0);
-    }
+    if (ph.active()) ph.draw(g, zoom);
+    else drawLayers(g);
     g.globalAlpha = 1; g.globalCompositeOperation = 'source-over';
+    /* Draw's shapes, over the picture and its frame */
+    const fb = ph.bounds();
+    if (overlay) g.drawImage(overlay, fb.x, fb.y, fb.w, fb.h);
+    /* a thin edge shows where a frame ends, whatever its colour */
+    if (fb.x) { g.strokeStyle = 'rgba(20,22,36,.18)'; g.lineWidth = 1 / zoom; g.strokeRect(fb.x, fb.y, fb.w, fb.h); }
     if (selPath) {
       g.lineWidth = 1 / zoom; g.setLineDash([5 / zoom, 4 / zoom]);
       g.strokeStyle = '#000'; g.stroke(selPath); g.lineDashOffset = 5 / zoom; g.strokeStyle = '#fff'; g.stroke(selPath);
@@ -196,6 +225,18 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     info.textContent = `${W} × ${H} · ${Math.round(zoom * 100)}%`;
   }
 
+  /* the photo edits: Auto, Tune, Curves, Brush, Frame and Looks, drawn over the layers without changing them */
+  const ph = photo({
+    W: () => W, H: () => H,
+    drawLayers: c => drawLayers(c),
+    small: max => { const f = flat(), k = Math.min(1, max / Math.max(W, H)), c = canvas(Math.max(1, Math.round(W * k)), Math.max(1, Math.round(H * k))); c.getContext('2d')!.drawImage(f, 0, 0, c.width, c.height); return c; },
+    repaint: () => paint(false),
+    snap: () => { const st = ph.state(); hist.push(hist.listStep(st.list, st.masks)); dirty = true; },
+    changed: () => { hist.changes++; dirty = true; },
+    brushSize: () => size,
+    refit: () => zoomFit(),
+  }, adjPanel, main.querySelector<HTMLElement>('.ed-looks')!);
+
   /* ---------- history ---------- */
   /** Keeps the active layer (pixels, mask, marks) before a change. */
   function snap(l = active): void { hist.push(hist.layerStep(l, W, H)); dirty = true; }
@@ -205,7 +246,11 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     const from = back ? hist.undo : hist.redo, to = back ? hist.redo : hist.undo;
     const s = from.pop();
     if (!s) return;
-    if (s.kind === 'layer') {
+    if (s.kind === 'list') {
+      const now = ph.state();
+      to.push(hist.listStep(now.list, now.masks));
+      ph.restore(s.list, s.masks);
+    } else if (s.kind === 'layer') {
       to.push(hist.layerStep(s.layer, W, H));
       s.layer.c.getContext('2d')!.putImageData(s.data, 0, 0);
       if (s.mask) { s.layer.mask ??= canvas(W, H); s.layer.mask.getContext('2d')!.putImageData(s.mask, 0, 0); } else s.layer.mask = null;
@@ -219,7 +264,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
       active = layers.includes(s.active) ? s.active : layers[0];
       selMask = null; selPath = null;
       if (sized) zoomFit();
-      if (!side.hidden) renderSide();
+      renderSide();
     }
     hist.changes++; dirty = true;
     paint();
@@ -400,6 +445,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     if (down || panning) return;
     cv.setPointerCapture(e.pointerId);
     const p = toImg(e);
+    if (e.button !== 1 && !spacePan && ph.down(p, e, zoom)) return;
     down = p; last = p;
     if (e.button === 1 || spacePan) { panning = true; down = { x: e.clientX, y: e.clientY }; return; }
     const col = e.button === 2 ? color2 : color;
@@ -477,8 +523,9 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
   let strokeColor = color;
   cv.addEventListener('pointermove', e => {
     const p = toImg(e);
+    if (ph.move(p)) return;
     if (!down) return;
-    if (panning) { panX += e.clientX - down.x; panY += e.clientY - down.y; down = { x: e.clientX, y: e.clientY }; paint(); return; }
+    if (panning) { panX += e.clientX - down.x; panY += e.clientY - down.y; down = { x: e.clientX, y: e.clientY }; paint(false); return; }
     if (tool === 'pen' && dragPen !== null) {
       const pt = dragPen === -1 ? penPts[penPts.length - 1] : penPts[dragPen];
       if (dragPen === -1) { pt.hx = pt.x - (p.x - pt.x); pt.hy = pt.y - (p.y - pt.y); }
@@ -539,6 +586,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     movePx = null; moveStep = null; preview = null; paint();
   }
   const end = (e: PointerEvent) => {
+    if (ph.up()) return;
     if (panning) { panning = false; down = null; return; }
     if (!down && !scratch && !movePx && !live) return;
     const p = toImg(e);
@@ -567,22 +615,53 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
       const f = e.deltaY < 0 ? 1.15 : 1 / 1.15, nz = Math.max(0.05, Math.min(32, zoom * f));
       panX = mx - (mx - panX) * (nz / zoom); panY = my - (my - panY) * (nz / zoom); zoom = nz;
     } else panX -= e.deltaY;
-    paint();
+    paint(false);
   }, { passive: false });
 
+  /* bold and italic for new text: the B and I buttons, or Ctrl+B and Ctrl+I while typing */
+  let bold = false, italic = false, font = 'Segoe UI';
+  main.querySelector('[data-a="font"]')!.addEventListener('blur', () => { if (!textInput.hidden) textInput.focus(); });
+  main.querySelector('[data-a="font"]')!.addEventListener('change', e => {
+    font = (e.target as HTMLSelectElement).value;
+    textStyle(bold, italic);
+    if (!textInput.hidden) textInput.focus();
+  });
+  function textStyle(b: boolean, i: boolean): void {
+    bold = b; italic = i;
+    textInput.style.fontFamily = `"${font}", "Segoe UI", sans-serif`;
+    main.querySelector('[data-a="bold"]')!.setAttribute('aria-pressed', String(b));
+    main.querySelector('[data-a="italic"]')!.setAttribute('aria-pressed', String(i));
+    textInput.style.fontWeight = b ? '800' : '500'; textInput.style.fontStyle = i ? 'italic' : 'normal';
+  }
+  main.querySelector('[data-textstyle]')!.addEventListener('click', e => {
+    const a = (e.target as HTMLElement).closest<HTMLElement>('[data-a]')?.dataset.a;
+    if (a === 'bold') textStyle(!bold, italic);
+    if (a === 'italic') textStyle(bold, !italic);
+    if (!textInput.hidden) textInput.focus();
+  });
+  /* a click on B or I while typing keeps the text box open */
+  main.querySelector('[data-textstyle]')!.addEventListener('pointerdown', e => { if ((e.target as HTMLElement).closest('button')) e.preventDefault(); });
   function textAt(p: { x: number; y: number }): void {
     const r = cv.getBoundingClientRect(), sr = stage.getBoundingClientRect();
     textInput.hidden = false; textInput.value = '';
+    textStyle(bold, italic);
     textInput.style.left = `${r.left - sr.left + panX + p.x * zoom}px`; textInput.style.top = `${r.top - sr.top + panY + p.y * zoom}px`;
     textInput.style.color = color;
     /* focused after the click has finished, so the click itself does not take the focus away again */
     requestAnimationFrame(() => textInput.focus());
     const done = (keep: boolean) => {
       textInput.onkeydown = null; textInput.onblur = null; textInput.hidden = true;
-      if (keep && textInput.value.trim()) { snap(); active.marks.push({ t: 'text', color, x: p.x, y: p.y, x2: p.x, y2: p.y, text: textInput.value }); paint(); }
+      if (keep && textInput.value.trim()) { snap(); active.marks.push({ t: 'text', color, x: p.x, y: p.y, x2: p.x, y2: p.y, text: textInput.value, b: bold, i: italic, f: font }); paint(); }
     };
-    textInput.onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter') done(true); if (e.key === 'Escape') done(false); };
-    textInput.onblur = () => done(true);
+    textInput.onkeydown = e => {
+      e.stopPropagation();
+      if (e.ctrlKey && e.key.toLowerCase() === 'b') { e.preventDefault(); textStyle(!bold, italic); }
+      if (e.ctrlKey && e.key.toLowerCase() === 'i') { e.preventDefault(); textStyle(bold, !italic); }
+      if (e.key === 'Enter') done(true);
+      if (e.key === 'Escape') done(false);
+    };
+    /* picking a font while typing keeps the text open; it takes the new font */
+    textInput.onblur = () => setTimeout(() => { if (document.activeElement?.matches('[data-a="font"]')) return; if (!textInput.hidden && document.activeElement !== textInput) done(true); }, 0);
   }
 
   /* ---------- whole-picture changes ---------- */
@@ -657,7 +736,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
   }
 
   /* ---------- More panel: layers, selection, masks, cutouts, adjustments ---------- */
-  function renderSide(): void { side.innerHTML = sideHtml(layers, active); }
+  function renderSide(): void { layersPanel.innerHTML = sideHtml(layers, active); }
   side.addEventListener('click', async e => {
     const t = e.target as HTMLElement;
     const hx = t.closest<HTMLElement>('[data-hex]')?.dataset.hex;
@@ -776,6 +855,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     if (t !== 'persp' && persp.length) { persp = []; paint(); }
     main.querySelectorAll<HTMLElement>('[data-t]').forEach(b => { b.classList.toggle('on', b.dataset.t === t); b.setAttribute('aria-pressed', String(b.dataset.t === t)); });
     main.querySelector<HTMLElement>('[data-tol]')!.hidden = !(t === 'fill' || t === 'magic');
+    main.querySelector<HTMLElement>('[data-textstyle]')!.hidden = t !== 'text';
     cv.style.cursor = t === 'move' ? 'move' : t === 'text' ? 'text' : 'crosshair';
   }
   function syncColors(): void {
@@ -815,20 +895,43 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     if (a === 'redo') restore(false);
     if (a === 'crop') crop();
     if (a === 'more') {
-      side.hidden = !side.hidden;
-      main.querySelector<HTMLElement>('.ed-more-tools')!.hidden = side.hidden;
-      renderSide(); void showContrast(); fit(); paint();
+      const tools = main.querySelector<HTMLElement>('.ed-more-tools')!;
+      tools.hidden = !tools.hidden;
+      if (!tools.hidden) showTab('layers');
     }
-    if (a === 'copy') { try { await api.copy(await pngOf(flat())); toast('Copied'); } catch (err) { toast(errText(err), true); } }
+    if (a === 'back') back();
+    if (a === 'auto') { showTab('adjust'); ph.auto(); }
+    if (a === 'split') { const on = ph.toggleSplit(); main.querySelector('[data-a="split"]')!.setAttribute('aria-pressed', String(on)); }
+    if (a === 'copy') { try { await api.copy(await outputPng()); toast('Copied'); } catch (err) { toast(errText(err), true); } }
     if (a === 'save') await save();
   });
+  /** The picture with every edit at full size, as PNG bytes. */
+  async function outputPng(): Promise<Uint8Array> {
+    const out = output();
+    if (out instanceof HTMLCanvasElement) return pngOf(out);
+    return new Uint8Array(await (await out.convertToBlob({ type: 'image/png' })).arrayBuffer());
+  }
+  /** The finished picture: layers, photo edits and frame, then Draw's shapes on top. */
+  function output(withOverlay = true): HTMLCanvasElement | OffscreenCanvas {
+    const out = ph.output(flat());
+    if (!withOverlay || !overlay) return out;
+    const c = new OffscreenCanvas(out.width, out.height), cg = c.getContext('2d')!;
+    cg.drawImage(out, 0, 0); cg.drawImage(overlay, 0, 0, out.width, out.height);
+    return c;
+  }
+  function showTab(t: 'adjust' | 'layers'): void {
+    side.querySelectorAll<HTMLElement>('[data-tab]').forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === t)));
+    adjPanel.hidden = t !== 'adjust'; layersPanel.hidden = t !== 'layers';
+    if (t === 'layers') { renderSide(); void showContrast(); ph.deselectBrush(); }
+  }
+  side.querySelector('.ad-tabs')!.addEventListener('click', e => { const t = (e.target as HTMLElement).closest<HTMLElement>('[data-tab]')?.dataset.tab; if (t) showTab(t as 'adjust' | 'layers'); });
   let saving = false;
   async function save(): Promise<void> {
     if (saving) return;
     saving = true;
     const at = hist.changes;
     try {
-      const png = await pngOf(flat());
+      const png = await outputPng();
       if (src.collection) {
         const it = await api.replace(src.collection, src.file, png);
         if (src.evidence) toast(`Saved as ${it.label}. The original is unchanged.`);
@@ -850,7 +953,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
       }
       /* a change made while saving still counts as unsaved */
       dirty = hist.changes !== at;
-      if (!dirty) void api.recoveryClear('edit');
+      if (!dirty) { void api.recoveryClear('edit'); savedBoth(); }
     } catch (e) { toast(errText(e), true); }
     finally { saving = false; }
   }
@@ -860,7 +963,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     main.querySelector('[data-v="size"]')!.textContent = String(size);
   }
   const onKey = (e: KeyboardEvent) => {
-    if (!document.body.contains(cv)) { removeEventListener('keydown', onKey); removeEventListener('keyup', onUp); return; }
+    if (!isShown(cv)) { if (!isLive(cv)) { removeEventListener('keydown', onKey); removeEventListener('keyup', onUp); } return; }
     if ((e.target as HTMLElement).closest('input,textarea,select,.dlg') || document.querySelector('.dlg-back')) return;
     const k = e.key.toLowerCase();
     if (e.ctrlKey && k === 'z' && e.shiftKey) { e.preventDefault(); restore(false); return; }
@@ -875,6 +978,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     if (k === 'escape') { penPts = []; persp = []; setSelection(null); return; }
     /* Space pans while held; on a focused button it still presses the button */
     if (k === ' ') { if ((e.target as HTMLElement).closest('button')) return; e.preventDefault(); spacePan = true; cv.style.cursor = 'grab'; return; }
+    if (k === '\\') { e.preventDefault(); ph.hold(true); return; }
     if (e.ctrlKey && (k === '=' || k === '+' || k === '-' || k === '0')) {
       e.preventDefault();
       if (k === '0') return zoomFit();
@@ -889,7 +993,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     /* the move tool's arrow keys nudge the selection (or the layer) by a pixel, Shift by ten */
     if (tool === 'move' && k.startsWith('arrow')) { e.preventDefault(); nudge(k, e.shiftKey ? 10 : 1); }
   };
-  const onUp = (e: KeyboardEvent) => { if (e.key === ' ' && spacePan) { spacePan = false; setTool(tool); } };
+  const onUp = (e: KeyboardEvent) => { if (e.key === ' ' && spacePan) { spacePan = false; setTool(tool); } if (e.key === '\\') ph.hold(false); };
   function nudge(k: string, n: number): void {
     const dx = k === 'arrowleft' ? -n : k === 'arrowright' ? n : 0, dy = k === 'arrowup' ? -n : k === 'arrowdown' ? n : 0;
     snap();
@@ -908,7 +1012,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
   addEventListener('keydown', onKey);
   addEventListener('keyup', onUp);
   /* stops watching once the editor is closed, so its layers can be freed */
-  const ro = new ResizeObserver(() => { if (!document.body.contains(cv)) return ro.disconnect(); fit(); paint(); });
+  const ro = new ResizeObserver(() => { if (!isLive(cv)) return ro.disconnect(); if (!isShown(cv)) return; fit(); paint(false); });
   ro.observe(stage);
   /* unsaved work is kept every 30 seconds (only when something changed), so a crash or power cut loses at most that */
   let kept = -1;
@@ -918,14 +1022,50 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     try {
       const b = await new Promise<Blob>((res, rej) => flat().toBlob(x => (x ? res(x) : rej(new Error('too big'))), 'image/png'));
       const url = await new Promise<string>(res => { const f = new FileReader(); f.onload = () => res(String(f.result)); f.readAsDataURL(b); });
-      await api.recoveryWrite('edit', JSON.stringify({ src: { ...src, item: undefined, recovered: undefined }, png: url, at: Date.now() }));
+      await api.recoveryWrite('edit', JSON.stringify({ src: { ...src, item: undefined, recovered: undefined }, png: url, photo: await ph.save(), at: Date.now() }));
     } catch { kept = -1; }
   };
-  const keep = setInterval(() => { if (!document.body.contains(cv)) return clearInterval(keep); void keepNow(); }, 30_000);
+  const keep = setInterval(() => { if (!isLive(cv)) return clearInterval(keep); void keepNow(); }, 30_000);
   /* the window hidden or closing: keep the work at once */
-  const onHide = () => { if (!document.body.contains(cv)) return removeEventListener('visibilitychange', onHide); if (document.hidden) void keepNow(); };
+  const onHide = () => { if (!isLive(cv)) return removeEventListener('visibilitychange', onHide); if (document.hidden) void keepNow(); };
   addEventListener('visibilitychange', onHide);
-  guardLeave(() => document.body.contains(cv) && dirty, () => void api.recoveryClear('edit'));
+  /* this picture can switch to Draw and back; leaving asks if either side has unsaved work */
+  startEdit(main.parentElement ?? main, main, {
+    base: async () => {
+      const out = output(false);
+      const blob = out instanceof HTMLCanvasElement ? await new Promise<Blob>((res, rej) => out.toBlob(b => (b ? res(b) : rej(new Error('The picture is too big.'))), 'image/png')) : await out.convertToBlob({ type: 'image/png' });
+      const src = await new Promise<string>(res => { const f = new FileReader(); f.onload = () => res(String(f.result)); f.readAsDataURL(blob); });
+      return { src, w: out.width, h: out.height };
+    },
+    setOverlay: (c, changed) => { overlay = c; if (changed) { hist.changes++; dirty = true; } paint(false); },
+    dirty: () => dirty,
+    save: () => save(),
+    full: async () => createImageBitmap(output()),
+    saveForStory: async () => {
+      /* a picture from outside the collections goes into the active one, so the story has something to point at */
+      if (!src.collection) {
+        const info = await api.info();
+        const it = await api.saveNamed(info.active, `${src.name.replace(/\.\w+$/, '') || 'Picture'} ${new Date().toTimeString().slice(0, 8).replace(/:/g, '-')}`, await outputPng());
+        return { collection: info.active, file: it.file };
+      }
+      if (dirty || !src.file) { await save(); if (dirty) throw new Error('The picture could not be saved.'); }
+      return { collection: src.collection, file: src.file };
+    },
+    left: () => void api.recoveryClear('edit'),
+  }, {
+    draw: async (host, base) => {
+      const { draw } = await import('../draw/draw');
+      await draw(host, '', { base, name: src.name, back });
+    },
+    story: async (host, pic) => {
+      const { story } = await import('../story/story');
+      await story(host, '', { pic, name: src.name, back });
+    },
+  });
+  wireModeSwitch(main.querySelector<HTMLElement>('.ed-top')!);
+  function back(): void { void go(src.collection ? 'collect' : 'home', src.collection); }
   setTool('brush');
   fit(); zoomFit();
+  renderSide();
+  void ph.load(keptPhoto).then(() => { ph.renderPanel(); ph.renderStrip(true); paint(); });
 }

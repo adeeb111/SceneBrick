@@ -3,6 +3,7 @@ import { listen } from '@tauri-apps/api/event';
 import { api, toast, errText, type Settings } from '../api';
 import { icons } from '../ui/icons';
 import { el, esc, dialog, applyLook } from '../ui/dom';
+import { endSession } from './workspace';
 
 export type Page = 'home' | 'collect' | 'edit' | 'draw' | 'story' | 'automate' | 'settings' | 'recycle';
 const NAV: [Page, string, string][] = [
@@ -42,6 +43,7 @@ export async function go(page: Page, arg = ''): Promise<void> {
     onLeave?.();
   }
   leaveCheck = null; onLeave = null;
+  if (!same) endSession();
   current = page; routeArg = arg;
   /* each part is encoded, so a name with % or # can't break the address */
   history.replaceState(null, '', `#${page}${arg ? `/${arg.split('/').map(encodeURIComponent).join('/')}` : ''}`);
