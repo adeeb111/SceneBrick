@@ -16,7 +16,7 @@ function files(dir: string): string[] {
 
 describe('names', () => {
   it('carries no company or product names', () => {
-    const hits = ['src', 'src-tauri/src', 'src-tauri/windows', 'tests', 'index.html', 'README.md', 'AGENTS.md']
+    const hits = ['src', 'src-tauri/src', 'src-tauri/windows', 'tests', 'index.html', 'README.md', 'AGENTS.md', 'site']
       .flatMap(d => statSync(d).isDirectory() ? files(d) : [d])
       .filter(f => BANNED.test(readFileSync(f, 'utf8')));
     expect(hits).toEqual([]);
