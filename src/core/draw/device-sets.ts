@@ -59,4 +59,3 @@ export function deviceGroups(p: Pick<Prefs, 'packNetwork' | 'packDev'>, all = fa
  *  Person elsewhere), so a placed item is labelled with the name that was picked. */
 export const deviceName = (id: string, p: Pick<Prefs, 'packNetwork' | 'packDev'>) => deviceGroups(p, true).flatMap(g => g[1]).find(d => d[0] === id)?.[1] ?? id;
 /** Whether "this view" shows fewer icons than all of them (if not, the picker needs no switch). */
-export const viewHasFewer = (p: Pick<Prefs, 'packNetwork' | 'packDev'>) => deviceGroups(p).reduce((n, g) => n + g[1].length, 0) < deviceGroups(p, true).reduce((n, g) => n + g[1].length, 0);

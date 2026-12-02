@@ -1,6 +1,6 @@
 // One page, three kinds of window: the capture overlay, a pinned picture, and Studio.
 // Each window loads only its own code: the capture overlay opens on Print Screen, so it must not wait for Studio.
-import { toast, errText } from './api';
+import { api, toast, errText } from './api';
 import { applyLook } from './ui/dom';
 
 applyLook();
@@ -14,5 +14,5 @@ const run = view === 'scroll' ? import('./overlay/scroll').then(m => m.scrollWin
 run.catch(e => {
   toast(errText(e), true);
   /* a capture overlay that failed to start must not keep the hotkey busy */
-  if (view === 'overlay') void import('./api').then(m => m.api.captureCancel());
+  if (view === 'overlay') void api.captureCancel();
 });

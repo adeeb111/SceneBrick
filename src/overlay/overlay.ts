@@ -79,13 +79,16 @@ export async function overlay(m: number): Promise<void> {
     return '#' + [d[0], d[1], d[2]].map(v => v.toString(16).padStart(2, '0')).join('');
   };
 
-  /* at most one repaint per screen refresh, however fast the mouse sends moves */
-  let queued = false;
-  function draw(): void {
+  /* at most one repaint per screen refresh, however fast the mouse sends moves; when only the magnifier follows the
+     mouse, the screen itself is not drawn again */
+  let queued = false, loupeOnly = true;
+  function draw(onlyLoupe = false): void {
+    if (!onlyLoupe) loupeOnly = false;
     if (queued) return;
     queued = true;
-    requestAnimationFrame(() => { queued = false; paint(); });
+    requestAnimationFrame(() => { queued = false; if (loupeOnly) drawLoupe(); else paint(); loupeOnly = true; });
   }
+  const accent = accentColor();
 
   function paint(): void {
     if ((devicePixelRatio || 1) !== dpr) fit();
@@ -103,10 +106,10 @@ export async function overlay(m: number): Promise<void> {
       const all = drag?.mark ? [...marks, drag.mark] : marks;
       drawMarks(g, all, weight(r.w, r.h), shot);
       g.restore();
-      g.strokeStyle = accentColor(); g.lineWidth = 1.5; g.setLineDash(sel ? [] : [5, 4]);
+      g.strokeStyle = accent; g.lineWidth = 1.5; g.setLineDash(sel ? [] : [5, 4]);
       g.strokeRect(s.x + 0.5, s.y + 0.5, s.w - 1, s.h - 1); g.setLineDash([]);
       if (sel && stage === 'edit') {
-        g.fillStyle = accentColor();
+        g.fillStyle = accent;
         for (const [hx, hy] of handlePts(s)) g.fillRect(hx - 4, hy - 4, 8, 8);
       }
       sizeEl.hidden = false;
@@ -320,7 +323,8 @@ export async function overlay(m: number): Promise<void> {
       if (ruler) { ruler.x2 = mouse.x; ruler.y2 = mouse.y; }
       else if (drag.mark) {
         drag.mark.x2 = mouse.x; drag.mark.y2 = mouse.y;
-        if (drag.mark.pts) drag.mark.pts.push([mouse.x, mouse.y]);
+        const lp = drag.mark.pts?.at(-1);
+        if (drag.mark.pts && (!lp || Math.abs(lp[0] - mouse.x) + Math.abs(lp[1] - mouse.y) >= 1)) drag.mark.pts.push([mouse.x, mouse.y]);
       } else if (drag.h && drag.start && sel) {
         const dx = mouse.x - drag.from.x, dy = mouse.y - drag.from.y, s = drag.start;
         let { x, y, w, h } = s;
@@ -333,7 +337,9 @@ export async function overlay(m: number): Promise<void> {
         place();
       }
     } else if (stage === 'pick') {
+      const was = hoverWin;
       hoverWin = winAt(mouse);
+      if (hoverWin === was || (hoverWin && was && hoverWin.x === was.x && hoverWin.y === was.y && hoverWin.w === was.w && hoverWin.h === was.h)) return draw(true);
     } else {
       const h = tool ? null : handleAt(e.clientX, e.clientY);
       cv.style.cursor = tool ? 'crosshair' : h === 'move' ? 'move' : h ? `${h}-resize` : 'crosshair';
@@ -398,8 +404,7 @@ export async function overlay(m: number): Promise<void> {
   addEventListener('contextmenu', e => { e.preventDefault(); void api.captureCancel(); });
 
   paint();
-  if (info.mode === 'screen') choose({ x: 0, y: 0, w: pw, h: ph });
+  if (info.mode === 'screen') { choose({ x: 0, y: 0, w: pw, h: ph }); paint(); }
   /* painted before the window is shown, so it never flashes blank */
-  if (queued) { queued = false; paint(); }
   await api.captureReady(m);
 }

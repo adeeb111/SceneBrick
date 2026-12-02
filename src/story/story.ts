@@ -86,11 +86,10 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
   let fit = { k: 1, dx: 0, dy: 0 };
   let live: Mark | null = null, dragView: { a: [number, number] } | null = null, tempView: View | null = null;
   /* many moves in one frame make one paint */
-  let painting = false;
+  /* callers that wait for a paint get the one already on its way, not a promise that is done before it is drawn */
+  let painting: Promise<void> | null = null;
   function paint(): Promise<void> {
-    if (painting) return Promise.resolve();
-    painting = true;
-    return new Promise(res => requestAnimationFrame(() => { painting = false; void paintNow().finally(res); }));
+    return painting ??= new Promise(res => requestAnimationFrame(() => { painting = null; void paintNow().finally(res); }));
   }
   async function paintNow(): Promise<void> {
     const r = stage.getBoundingClientRect();

@@ -434,6 +434,13 @@ fn civil(z: i64) -> (i64, u32, u32) {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn reorder_keeps_unlisted_pictures_in_place() {
+        let mut items: Vec<super::Item> = ["a", "gone", "b", "c"].iter().map(|f| super::Item { file: f.to_string(), ..Default::default() }).collect();
+        super::items::reorder_items(&mut items, &["c".into(), "a".into(), "b".into()]);
+        let order: Vec<&str> = items.iter().map(|i| i.file.as_str()).collect();
+        assert_eq!(order, ["c", "gone", "a", "b"]);
+    }
+    #[test]
     fn history_chain_shows_a_changed_line() {
         let d = std::env::temp_dir().join(format!("sb-chain-{}", now_ms()));
         std::fs::create_dir_all(&d).unwrap();

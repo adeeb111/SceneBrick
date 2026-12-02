@@ -106,6 +106,8 @@ function wire(main: HTMLElement, name: string, meta: Meta): void {
     if (dropped) updateSel(main);
   });
   main.querySelector<HTMLSelectElement>('.pick')!.addEventListener('change', e => go('collect', (e.target as HTMLSelectElement).value));
+  /* the pictures an action is for: the selected ones, else the ones the search shows; a missing original is left out */
+  const chosen = () => meta.items.filter(i => !i.missing && (selected.size ? selected.has(i.file) : matches(i)));
   main.querySelector('.page')!.addEventListener('click', async e => {
     const t = e.target as HTMLElement;
     const a = t.closest<HTMLElement>('[data-a]')?.dataset.a;
@@ -129,7 +131,7 @@ function wire(main: HTMLElement, name: string, meta: Meta): void {
       if (a === 'tutorial') return go('tutorial', name);
       if (a === 'stitch') { toast('Joining…'); const files = meta.items.filter(i => selected.has(i.file)).map(i => i.file); const it = await api.stitch(name, files); toast(`Joined into ${it.label}`); selected.clear(); return rerender(); }
       if (a === 'pack') return await packProject(name, meta);
-      if (a === 'phone') return void sendToPhone(name, (selected.size ? meta.items.filter(i => selected.has(i.file)) : meta.items).map(i => i.file));
+      if (a === 'phone') return void sendToPhone(name, chosen().map(i => i.file));
       if (a === 'add') {
         const paths = await api.pick('picture', true);
         if (!paths.length) return;
@@ -148,7 +150,8 @@ function wire(main: HTMLElement, name: string, meta: Meta): void {
         return rerender();
       }
       if (a === 'export') {
-        const files = selected.size ? meta.items.filter(i => selected.has(i.file)) : meta.items;
+        const files = chosen();
+        if (!files.length) return toast('Nothing to export here.');
         return void exportDialog(name, files);
       }
       if (a === 'pickroot') {

@@ -315,7 +315,13 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
     }
     if (drag.kind === 'ink') {
       drag.pts!.push([p.x, p.y, drag.pts![0][2]]);
-      liveG.innerHTML = `<polyline points="${drag.pts!.map(q => `${q[0]},${q[1]}`).join(' ')}" fill="none" stroke="${color}" stroke-width="${drag.pts![0][2]}" stroke-linecap="round" stroke-linejoin="round" ${tool === 'hl' ? 'stroke-opacity=".35"' : ''}/>`;
+      /* one line, made once, that grows point by point */
+      let line = liveG.firstElementChild;
+      if (!line) {
+        liveG.innerHTML = `<polyline points="${drag.pts![0][0]},${drag.pts![0][1]}" fill="none" stroke="${color}" stroke-width="${drag.pts![0][2]}" stroke-linecap="round" stroke-linejoin="round" ${tool === 'hl' ? 'stroke-opacity=".35"' : ''}/>`;
+        line = liveG.firstElementChild!;
+      }
+      line.setAttribute('points', `${line.getAttribute('points')} ${p.x},${p.y}`);
       return;
     }
     if (drag.kind === 'link') {
@@ -385,6 +391,7 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
   }
 
   /* ---------- the properties strip for what is selected ---------- */
+  let propsHtml = '';
   function renderProps(): void {
     const boxes = page.boxes.filter(b => sel.has(b.id)), links = page.links.filter(l => sel.has(l.id));
     let h = '';
@@ -401,7 +408,8 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
     const pics = page.pics.filter(x => sel.has(x.id));
     if (pics.length === 1) h += `<button class="btn ghost" data-p="editable" title="Read the screenshot and suggest editable boxes">Make editable</button>`;
     if (sel.size) h += `<button class="btn ghost" data-p="del" title="Delete" aria-label="Delete">${icons.trash}</button>`;
-    props.innerHTML = h;
+    /* rewritten only when it changes: a drag redraws every frame, and an open list would close under the mouse */
+    if (h !== propsHtml) { props.innerHTML = h; propsHtml = h; }
   }
   props.addEventListener('change', e => {
     const t = e.target as HTMLInputElement | HTMLSelectElement;

@@ -211,8 +211,19 @@ pub fn lib_reorder(app: AppHandle, collection: String, files: Vec<String>) -> Re
     let _g = lock();
     let dir = existing_dir(&app, &collection)?;
     let mut m = read_meta(&dir)?;
-    m.items.sort_by_key(|i| files.iter().position(|f| f == &i.file).unwrap_or(usize::MAX));
+    reorder_items(&mut m.items, &files);
     write_meta(&dir, &m)
+}
+
+/// The listed pictures take each other's places in the order given; pictures not in the list (a missing original
+/// hidden from the page that asked) stay exactly where they were.
+pub(crate) fn reorder_items(items: &mut [Item], files: &[String]) {
+    let slots: Vec<usize> = (0..items.len()).filter(|&i| files.contains(&items[i].file)).collect();
+    let mut moved: Vec<Item> = slots.iter().map(|&i| items[i].clone()).collect();
+    moved.sort_by_key(|it| files.iter().position(|f| f == &it.file).unwrap_or(usize::MAX));
+    for (slot, it) in slots.into_iter().zip(moved) {
+        items[slot] = it;
+    }
 }
 
 /// Saves an edited picture. Creative: over the item (a non-PNG original gets a new PNG beside it instead). Evidence:

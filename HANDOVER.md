@@ -1,0 +1,157 @@
+# Handover: run and check SceneBrick on Windows
+
+For Claude Code on Adeeb's Windows PC. Read `AGENTS.md` first: its hard rules (offline, no admin, Evidence never
+changes an original, no `//` after code, no company or product names) apply to everything below.
+
+Branch: `dev-1.0`. Never push `main`. Don't tag or release unless Adeeb says so.
+Commit as `git -c user.name=Adeeb -c user.email=orkoadeeb@gmail.com commit`.
+Put a timeout on anything long. If something can't finish, stop it and report rather than let it run.
+
+## Where things stand
+
+- Version in the files is still 0.1.0. The work for 0.2 is on `dev-1.0`:
+  - Tutorial Studio
+  - Evidence hardening (protected originals, chained history, Verify)
+  - Edit: restyle text, re-edit after save
+  - Drawings reopen as shapes
+  - Chinese, Japanese and Korean text in PDFs
+- Last checked in a Linux cloud session:
+  - typecheck, 34 unit tests, 138 UI checks, 7 Rust tests, Linux clippy: all pass.
+  - UI line coverage is about 55% of app code. Unit tests cover the shared engines on top of that.
+- **Never checked on Windows:**
+  - The Windows clippy target.
+  - The real capture path: hotkey, overlays, DPI, protected windows, scroll capture, tray.
+  - PDF text with the real Windows fonts.
+
+## 1. Tools (no admin)
+
+| Tool | How |
+| --- | --- |
+| Git, Node 22 | user installs (`winget install --scope user …` or the zip builds) |
+| Rust stable, MSVC | `rustup` per-user installer; MSVC build tools are needed by Tauri |
+| Python 3.11+ | user install from python.org (tick "Add to PATH") |
+| Playwright | `python -m pip install --user playwright` then `python -m playwright install chromium` |
+
+If the MSVC build tools can't be installed without admin on the work PC, run sections 2 and 3 there and do
+sections 4 and 5 on a PC where they can be installed. Say which PC each result came from.
+
+## 2. Get the code
+
+```powershell
+cd $HOME
+git clone https://github.com/adeeb111/SceneBrick.git
+cd SceneBrick
+git checkout dev-1.0
+git pull origin dev-1.0
+npm ci
+```
+
+## 3. Automatic checks (all must pass)
+
+```powershell
+npm run typecheck
+npm test
+npm run check:comments
+npm run test:ui
+cd src-tauri
+cargo test
+cargo clippy --all-targets -- -D warnings
+cd ..
+```
+
+- `npm run test:ui` builds the app, starts a preview server on port 4173 by itself, and runs every UI check in
+  Chrome. Chrome comes from `$env:CHROME`, else the installed Chrome, else Playwright's Chromium.
+- One section only: `python tests/ui/run.py photo` (sections: home, collect, export, edit, draw, story, overlay,
+  automate, settings, more, video, keys, photo, tutorial).
+- Coverage:
+
+  ```powershell
+  $env:COVERAGE = 1; python tests/ui/run.py; Remove-Item Env:COVERAGE; npm run coverage:ui
+  ```
+
+**Windows clippy has never run.** Fix what it reports, keeping the style rules. CI now also runs it on every push
+(`windows-lint` job), so a red CI run usually means this.
+
+## 4. Run the real app
+
+```powershell
+npm run tauri dev
+```
+
+Check each item by hand. Note anything that fails with the steps to reproduce it.
+
+**Capture**
+- [ ] Print Screen opens the overlay on every monitor, at once, with no blank flash.
+- [ ] With two monitors at different scales (100% and 150%), the region you drag is the region you get.
+- [ ] The magnifier follows the mouse smoothly. Moving inside one window should not stutter on a 4K screen.
+- [ ] Esc, right-click and Enter (tray) work; Ctrl+C copies; Ctrl+S saves as.
+- [ ] L takes the last region again.
+- [ ] A protected window (a DRM video, for example) warns "This looks black".
+- [ ] Scrolling capture joins the pictures. Stopping it frees the memory (watch Task Manager).
+
+**Idle cost**
+- [ ] With only the tray running, CPU is 0% and memory stays flat for 10 minutes.
+- [ ] After closing Studio, its WebView process exits.
+
+**Studio**
+- [ ] Edit, Draw and Story switch on the same picture without losing work.
+- [ ] Save, close, reopen: the edits list comes back, and Draw shows the shapes as shapes.
+- [ ] Zooming in Edit with Auto on stays smooth (preview sizes are fixed steps, so it re-renders only between steps).
+- [ ] Tutorial Studio:
+  - Suggest titles never puts a password or token in a title.
+  - Export to PDF, Word, video, web page and Markdown all open in their apps.
+- [ ] A PDF with Chinese (打开设置), Japanese (設定を開く) and Korean (설정 열기) captions shows the real letters, not "?".
+- [ ] In an Evidence collection, Verify reports the history chain as intact.
+  - Edit `.history.jsonl` by hand: Verify reports the changed line.
+  - Undo your change afterwards.
+
+**Install (no admin)**
+- [ ] `npm run tauri build` makes the setup .exe under `src-tauri\target\release\bundle\nsis`.
+- [ ] Installing it as a normal user asks for no admin and starts from the Start menu.
+- [ ] "Start with Windows" puts it in the tray at sign-in.
+
+## 5. Fix, commit, push
+
+- Fix only real problems. Keep text short, keep the restrained palette (one accent, teal by default), and add no
+  animation.
+- Add a test for each bug fixed where one fits: `tests/*.test.ts`, `tests/ui/run.py` or a Rust `#[test]`.
+- Run section 3 again, then commit and push:
+
+```powershell
+git add -A
+git -c user.name=Adeeb -c user.email=orkoadeeb@gmail.com commit -m "Windows checks: <what was fixed>"
+git push origin dev-1.0
+```
+
+## 6. Release 0.2 (only when Adeeb says)
+
+1. Bump the version to 0.2.0 in `package.json`, `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml`.
+2. Commit and push to `dev-1.0`.
+3. Tag:
+
+```powershell
+git tag -a v0.2.0 -m "SceneBrick 0.2"
+git push origin v0.2.0
+```
+
+CI builds the installer and publishes the release. For a hidden test build first, use the tag `v0.2.0-beta.1`.
+
+## Map of the code
+
+- `src/overlay/overlay.ts`: capture overlay.
+  - Paints at most once per frame.
+  - Hovering inside one window redraws only the magnifier.
+- `src/edit/editor.ts`, `src/edit/photo.ts`: Edit.
+  - Photo edits render at fixed preview sizes, with a cache.
+  - Panning and selections don't redo the edits.
+- `src/draw/draw.ts`: Draw. Each item is its own `<g>`, rewritten only when its markup changes.
+- `src/story/`: Story and video export.
+- `src/tutorial/tutorial.ts`: Tutorial Studio.
+- `src/studio/workspace.ts`: switching between Edit, Draw and Story on one picture.
+- `src/core/`: shared engines (export, PDF text, private-info finder, looks, zip, OCR).
+- `src-tauri/src/library/`: the screenshots folder.
+  - Collections and items.
+  - Evidence history chain.
+  - Recycle bin.
+  - Kept edits (`.edits/`).
+- `tests/ui/mock.js` stands in for the Rust side in the UI suite. When a command is added in Rust, add it there too.

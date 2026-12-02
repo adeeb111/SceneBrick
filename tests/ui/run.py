@@ -1,8 +1,21 @@
-import asyncio, sys, json, zipfile, io, base64
+import asyncio, sys, json, zipfile, io, base64, os, socket, subprocess, tempfile, time
+# Runs on Linux and Windows: builds nothing itself, but starts `vite preview` on port 4173 if it is not already up.
+# Browser: $CHROME, else the system Chrome, else Playwright's own Chromium (`python -m playwright install chromium`).
+TMP = os.path.join(tempfile.gettempdir(), '')
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from playwright.async_api import async_playwright
 URL = 'http://localhost:4173/index.html'
 MOCK = open(__import__('os').path.join(__import__('os').path.dirname(__file__), 'mock.js')).read()
 results = []
+COVER = bool(__import__('os').environ.get('COVERAGE'))
+sessions = []
+
+async def take_coverage():
+    out = []
+    for c in sessions:
+        try: out += (await c.send('Profiler.takePreciseCoverage'))['result']
+        except Exception: pass
+    json.dump([r for r in out if '/assets/' in r['url']], open(TMP + 'scenebrick-cov.json', 'w'))
 def ok(name, cond, info=''):
     results.append((name, bool(cond), info)); print(('PASS ' if cond else 'FAIL ') + name + (f'  [{info}]' if info else ''), flush=True)
 
@@ -13,6 +26,10 @@ async def page_for(b, view='studio', hash=''):
     p.on('pageerror', lambda e: errs.append(str(e)))
     p.on('console', lambda m: errs.append('console: ' + m.text) if m.type == 'error' else None)
     await p.add_init_script(MOCK)
+    if COVER:
+        cdp = await ctx.new_cdp_session(p)
+        await cdp.send('Profiler.enable'); await cdp.send('Profiler.startPreciseCoverage', {'callCount': True, 'detailed': True})
+        sessions.append(cdp)
     await p.goto(f'{URL}?view={view}{hash}')
     await p.wait_for_timeout(900)
     return p, errs
@@ -20,15 +37,32 @@ async def page_for(b, view='studio', hash=''):
 async def saved(p):
     return await p.evaluate("window.__saved.map(s => ({name: s.name, n: s.bytes.length, head: Array.from(s.bytes.slice(0,4)), headers: s.headers || null}))")
 
+def preview_up():
+    with socket.socket() as k:
+        k.settimeout(0.5)
+        return k.connect_ex(('127.0.0.1', 4173)) == 0
+
+def ensure_preview():
+    if preview_up(): return None
+    if not os.path.exists(os.path.join(ROOT, 'dist', 'index.html')):
+        sys.exit('Build first: npm run build')
+    srv = subprocess.Popen('npx vite preview --port 4173 --strictPort', cwd=ROOT, shell=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=os.name != 'nt')
+    for _ in range(60):
+        if preview_up(): return srv
+        time.sleep(0.5)
+    sys.exit('vite preview did not start on port 4173')
+
 async def main():
+    srv = ensure_preview()
     async with async_playwright() as pw:
-        b = await pw.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox', '--enable-unsafe-swiftshader'])
+        chrome = os.environ.get('CHROME') or next((c for c in ['/usr/bin/google-chrome', r'C:\Program Files\Google\Chrome\Application\chrome.exe'] if os.path.exists(c)), None)
+        b = await pw.chromium.launch(executable_path=chrome, args=['--no-sandbox', '--enable-unsafe-swiftshader'])
         which = sys.argv[1:] or ['home', 'collect', 'export', 'edit', 'draw', 'story', 'overlay', 'automate', 'settings', 'more', 'video', 'keys', 'photo', 'tutorial']
         if 'home' in which:
             p, errs = await page_for(b)
             ok('home renders tiles', await p.locator('.tile').count() >= 10)
             ok('home no errors', not errs, '; '.join(errs)[:300])
-            await p.screenshot(path='/tmp/scenebrick-ui-home.png')
+            await p.screenshot(path=TMP + 'scenebrick-ui-home.png')
         if 'collect' in which:
             p, errs = await page_for(b, hash='#collect')
             await p.wait_for_timeout(600)
@@ -41,8 +75,13 @@ async def main():
             await p.fill('.find', 'ss2'); await p.wait_for_timeout(200)
             vis = await p.evaluate("[...document.querySelectorAll('.card')].filter(c=>!c.hidden).length")
             ok('search filters by name', vis == 1, str(vis))
+            await p.locator('[data-a="export"]').click(); await p.wait_for_timeout(300)
+            await p.select_option('select[name="fmt"]', 'md'); await p.locator('.dlg button[data-v="ok"]').click(); await p.wait_for_timeout(3000)
+            z = await p.evaluate("Array.from(window.__saved.at(-1).bytes)")
+            names = zipfile.ZipFile(io.BytesIO(bytes(z))).namelist()
+            ok('export takes only what the search shows', len([n for n in names if n.startswith('images/')]) == 1, str(names))
             await p.fill('.find', '')
-            await p.screenshot(path='/tmp/scenebrick-ui-collect.png')
+            await p.screenshot(path=TMP + 'scenebrick-ui-collect.png')
             ok('collect no errors', not errs, '; '.join(errs)[:400])
         if 'export' in which:
             for fmt, check in [('docx', 'zip'), ('pdf', 'pdf'), ('pptx', 'zip'), ('md', 'zip'), ('vstrip', 'png'), ('sheet', 'png'), ('pretty', 'zip'), ('manifest', 'json')]:
@@ -65,10 +104,10 @@ async def main():
             data = await p.evaluate("Array.from(window.__saved[0].bytes)")
             z = zipfile.ZipFile(io.BytesIO(bytes(data)))
             ok('docx has document + 3 images', 'word/document.xml' in z.namelist() and len([n for n in z.namelist() if n.startswith('word/media/')]) == 3, ','.join(z.namelist()))
-            open('/tmp/scenebrick-ui-out.docx', 'wb').write(bytes(data))
+            open(TMP + 'scenebrick-ui-out.docx', 'wb').write(bytes(data))
             p, errs = await page_for(b, hash='#collect'); await p.wait_for_timeout(500)
             await p.locator('[data-a="export"]').click(); await p.select_option('select[name="fmt"]', 'pptx'); await p.locator('.dlg button[data-v="ok"]').click(); await p.wait_for_timeout(4000)
-            open('/tmp/scenebrick-ui-out.pptx', 'wb').write(bytes(await p.evaluate("Array.from(window.__saved[0].bytes)")))
+            open(TMP + 'scenebrick-ui-out.pptx', 'wb').write(bytes(await p.evaluate("Array.from(window.__saved[0].bytes)")))
         if 'edit' in which:
             p, errs = await page_for(b, hash='#edit/Case%201/ss1.png')
             await p.wait_for_timeout(1200)
@@ -86,7 +125,30 @@ async def main():
             await p.locator('[data-a="save"]').click(); await p.wait_for_timeout(1200)
             calls = await p.evaluate("window.__calls")
             ok('edit save calls lib_replace', 'lib_replace' in calls)
-            await p.screenshot(path='/tmp/scenebrick-ui-edit.png')
+            # tools change the picture, and undo takes it back
+            p, errs = await page_for(b, hash='#edit/Case%201/ss2.png'); await p.wait_for_timeout(1200)
+            bb = await p.locator('.ed-cv').bounding_box(); cx, cy = bb['x'] + bb['width'] / 2, bb['y'] + bb['height'] / 2
+            px = lambda: p.evaluate(f"(() => {{ const c = document.querySelector('.ed-cv'), r = c.getBoundingClientRect(), d = devicePixelRatio; return Array.from(c.getContext('2d').getImageData(({cx} - r.left) * d, ({cy} - r.top) * d, 1, 1).data); }})()")
+            before = await px()
+            await p.evaluate("(() => { const i = document.querySelector('[data-a=\"color\"]'); i.value = '#ff00ff'; i.dispatchEvent(new Event('input', {bubbles: true})); i.dispatchEvent(new Event('change', {bubbles: true})); })()")
+            await p.keyboard.press('g'); await p.mouse.click(cx, cy); await p.wait_for_timeout(300)
+            filled = await px()
+            ok('fill paints the area clicked', filled != before and filled[0] > 200 and filled[1] < 60, f'{before}->{filled}')
+            await p.keyboard.press('Control+z'); await p.wait_for_timeout(300)
+            ok('undo takes the fill back', await px() == before, str(await px()))
+            # a selection, then a click with the lasso: the selection stays, and Delete still clears inside it
+            await p.keyboard.press('m'); await p.mouse.move(cx - 60, cy - 60); await p.mouse.down(); await p.mouse.move(cx + 60, cy + 60, steps=4); await p.mouse.up()
+            await p.keyboard.press('l'); await p.mouse.click(cx + 200, cy + 150); await p.wait_for_timeout(200)
+            await p.keyboard.press('Delete'); await p.wait_for_timeout(300)
+            ok('lasso click keeps the selection', await px() != before, str(await px()))
+            # a lasso drawn by hand selects its area
+            await p.keyboard.press('Control+z'); await p.keyboard.press('Control+d'); await p.wait_for_timeout(200)
+            await p.keyboard.press('l'); await p.mouse.move(cx - 50, cy - 50); await p.mouse.down()
+            for x, y in [(cx + 50, cy - 50), (cx + 50, cy + 50), (cx - 50, cy + 50)]: await p.mouse.move(x, y, steps=3)
+            await p.mouse.up(); await p.keyboard.press('Delete'); await p.wait_for_timeout(300)
+            ok('lasso selects what it went round', await px() != before)
+            ok('edit tools no errors', not errs, '; '.join(errs)[:300])
+            await p.screenshot(path=TMP + 'scenebrick-ui-edit.png')
             ok('edit no errors', not errs, '; '.join(errs)[:400])
         if 'draw' in which:
             p, errs = await page_for(b, hash='#draw')
@@ -110,7 +172,7 @@ async def main():
             ok('draw export svg + look png', len(s) >= 2, ','.join(x['name'] for x in s))
             await p.locator('[data-a="save"]').click(); await p.wait_for_timeout(300); await p.keyboard.type('Net'); await p.keyboard.press('Enter'); await p.wait_for_timeout(1500)
             ok('draw saved with scene', await p.evaluate("!!window.__lib['Case 1'].scenes['Net']"))
-            await p.screenshot(path='/tmp/scenebrick-ui-draw.png')
+            await p.screenshot(path=TMP + 'scenebrick-ui-draw.png')
             ok('draw no errors', not errs, '; '.join(errs)[:400])
         if 'story' in which:
             p, errs = await page_for(b, hash='#story')
@@ -130,17 +192,26 @@ async def main():
                     await p.wait_for_timeout(1000)
             s = await saved(p)
             ok('story exports', len(s) >= 5, ', '.join(f"{x['name']}:{x['n']}" for x in s) + ' ' + '; '.join(errs)[:300])
-            await p.screenshot(path='/tmp/scenebrick-ui-story.png')
+            await p.screenshot(path=TMP + 'scenebrick-ui-story.png')
             ok('story no errors', not errs, '; '.join(errs)[:400])
         if 'overlay' in which:
             p, errs = await page_for(b, view='overlay&m=0')
             await p.wait_for_timeout(800)
+            # moving inside one window redraws only the magnifier, not the whole screen
+            await p.mouse.move(400, 300); await p.wait_for_timeout(100)
+            await p.evaluate("(() => { window.__fullPaints = 0; const g = document.querySelector('.ov-canvas').getContext('2d'), d = g.drawImage; g.drawImage = function (...a) { window.__fullPaints++; return d.apply(this, a); }; })()")
+            at0 = await p.locator('.ov-loupe').text_content()
+            for i in range(10): await p.mouse.move(400 + i * 20, 300 + i * 10); await p.wait_for_timeout(20)
+            ok('hover in one window does not redraw the screen', await p.evaluate('window.__fullPaints') == 0, str(await p.evaluate('window.__fullPaints')))
+            ok('magnifier follows the mouse', (await p.locator('.ov-loupe').text_content()) != at0, at0)
+            await p.mouse.move(1200, 700); await p.wait_for_timeout(100)
+            ok('leaving the window redraws once', await p.evaluate('window.__fullPaints') >= 1)
             await p.mouse.move(150, 120); await p.mouse.down(); await p.mouse.move(900, 600, steps=8); await p.mouse.up()
             ok('overlay toolbar shows', await p.locator('.ov-tools').is_visible())
             await p.keyboard.press('a'); await p.mouse.move(300, 400); await p.mouse.down(); await p.mouse.move(500, 300, steps=4); await p.mouse.up()
             await p.keyboard.press('n'); await p.mouse.click(600, 450)
             await p.locator('[data-act="private"]').click(); await p.wait_for_timeout(20000)
-            await p.screenshot(path='/tmp/scenebrick-ui-overlay.png')
+            await p.screenshot(path=TMP + 'scenebrick-ui-overlay.png')
             await p.keyboard.press('Enter'); await p.wait_for_timeout(1500)
             s = await saved(p)
             ok('overlay finish sends png with steps cursor', bool(s) and s[-1]['name'] == 'capture-tray' and bytes(s[-1]['head'])[1:4] == b'PNG', json.dumps(s[-1]['headers']) if s else 'none')
@@ -201,7 +272,7 @@ async def main():
             await p.locator('.card').nth(0).hover(); await p.locator('.card').nth(0).locator('[data-c="delete"]').click(); await p.wait_for_timeout(300)
             if await p.locator('.dlg').count(): await p.locator('.dlg button.primary').click(); await p.wait_for_timeout(500)
             ok('delete card', 'lib_delete' in await p.evaluate("window.__calls"))
-            await p.screenshot(path='/tmp/scenebrick-ui-collect2.png')
+            await p.screenshot(path=TMP + 'scenebrick-ui-collect2.png')
             ok('collect actions no errors', not [e for e in errs if 'clipboard' not in e.lower()], '; '.join(errs)[:400])
             # Home tiles
             p, errs = await page_for(b)
@@ -224,7 +295,7 @@ async def main():
             p, errs = await page_for(b, hash='#settings'); await p.wait_for_timeout(400)
             await p.select_option('select[name="theme"]', 'dark'); await p.wait_for_timeout(400)
             ok('settings theme saved', 'set_settings' in await p.evaluate("window.__calls"))
-            await p.screenshot(path='/tmp/scenebrick-ui-settings-dark.png')
+            await p.screenshot(path=TMP + 'scenebrick-ui-settings-dark.png')
             ok('settings change no errors', not errs, '; '.join(errs)[:300])
             # Pin window
             p, errs = await page_for(b, view='pin&id=1'); await p.wait_for_timeout(600)
@@ -235,7 +306,9 @@ async def main():
                 p, errs = await page_for(b, view='overlay&m=0'); await p.wait_for_timeout(800)
                 await p.mouse.move(150, 120); await p.mouse.down(); await p.mouse.move(700, 500, steps=6); await p.mouse.up()
                 await p.keyboard.press('x'); await p.mouse.move(240, 230); await p.mouse.down(); await p.mouse.move(600, 280, steps=4); await p.mouse.up()
-                await p.keyboard.press(key); await p.wait_for_timeout(1200)
+                await p.keyboard.press(key)
+                try: await p.wait_for_function('window.__saved.length > 0', timeout=6000)
+                except Exception: pass
                 s = await saved(p)
                 ok(f'overlay {act}', bool(s) and s[-1]['name'] == f'capture-{act}', s[-1]['name'] if s else 'none')
             p, errs = await page_for(b, view='overlay&m=0'); await p.wait_for_timeout(800)
@@ -317,7 +390,7 @@ async def main():
             await p.locator('[data-accent="blue"]').focus(); await p.keyboard.press('Enter'); await p.wait_for_timeout(300)
             acc = await p.evaluate("[document.documentElement.dataset.accent, getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()]")
             ok('accent changes to blue', acc == ['blue', '#1f63d6'], str(acc))
-            await p.screenshot(path='/tmp/scenebrick-ui-accent.png')
+            await p.screenshot(path=TMP + 'scenebrick-ui-accent.png')
             ok('accent no errors', not errs, '; '.join(errs)[:300])
         if 'photo' in which:
             p, errs = await page_for(b, hash='#edit/Case%201/ss1.png'); await p.wait_for_timeout(1200)
@@ -412,7 +485,7 @@ async def main():
                     if len(await saved(p)) > n0: break
             s = await saved(p)
             ok('tutorial exports all formats', len(s) >= 5, ', '.join(f"{x['name']}:{x['n']}" for x in s))
-            await p.screenshot(path='/tmp/scenebrick-ui-tutorial.png')
+            await p.screenshot(path=TMP + 'scenebrick-ui-tutorial.png')
             ok('tutorial no errors', not errs, '; '.join(errs)[:300])
         if 'video' in which:
             p, errs = await page_for(b)
@@ -423,7 +496,7 @@ async def main():
             await p.locator('.tile[data-a="clip"]').click(); await p.wait_for_timeout(800)
             ok('video picker opens', await p.locator('.clip-pick').count() == 1)
             await p.locator('.clip-pick [data-f="reel"]').click(); await p.wait_for_timeout(200)
-            await p.screenshot(path='/tmp/scenebrick-ui-video-pick.png')
+            await p.screenshot(path=TMP + 'scenebrick-ui-video-pick.png')
             cv = await p.locator('.clip-pick canvas').bounding_box()
             await p.mouse.move(cv['x'] + 300, cv['y'] + 40); await p.mouse.down(); await p.mouse.move(cv['x'] + 500, cv['y'] + 400, steps=6); await p.mouse.up()
             await p.locator('.clip-pick [data-v="ok"]').click(); await p.wait_for_timeout(800)
@@ -433,7 +506,7 @@ async def main():
             await p.wait_for_timeout(2000)
             await p.locator('.recbar [data-r="pause"]').click(); await p.wait_for_timeout(1200)
             ok('pause marks bar', await p.locator('.recbar.paused').count() == 1)
-            await p.screenshot(path='/tmp/scenebrick-ui-video-rec.png')
+            await p.screenshot(path=TMP + 'scenebrick-ui-video-rec.png')
             await p.locator('.recbar [data-r="pause"]').click(); await p.wait_for_timeout(1500)
             await p.locator('.recbar [data-r="stop"]').click(); await p.wait_for_timeout(2500)
             info = await p.evaluate('''async () => { const c = window.__clip; if (!c) return null;
@@ -448,7 +521,13 @@ async def main():
             ok('video has moving frames for the time recorded', bool(info) and info['moving'] and 2.5 < info['dur'] < 6, json.dumps(info))
             ok('video is reel shaped', bool(info) and info['h'] > 0 and abs(info['w'] / info['h'] - 9 / 16) < 0.03, json.dumps(info))
             ok('video no errors', not errs, '; '.join(errs)[:300])
+        if COVER: await take_coverage()
         await b.close()
+    if srv:
+        if os.name == 'nt': subprocess.run(f'taskkill /F /T /PID {srv.pid}', shell=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        else:
+            import signal; os.killpg(srv.pid, signal.SIGTERM)
     bad = [r for r in results if not r[1]]
     print(f'\n{len(results) - len(bad)}/{len(results)} passed')
+    sys.exit(1 if bad else 0)
 asyncio.run(main())
