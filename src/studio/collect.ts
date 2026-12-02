@@ -8,6 +8,8 @@ import { exportDialog } from './exporter';
 import { drawCursorRing, weight } from '../core/marks';
 
 let urls: string[] = [];
+let query = '';
+const matches = (it: Item) => !query || [it.label, it.caption, it.text ?? ''].join('\n').toLowerCase().includes(query.toLowerCase());
 const selected = new Set<string>();
 
 export async function collect(main: HTMLElement, arg: string): Promise<void> {
@@ -31,6 +33,7 @@ export async function collect(main: HTMLElement, arg: string): Promise<void> {
       ${name === info.active ? '' : `<button class="btn" data-a="active">${icons.check} Capture into this</button>`}
       <button class="btn ${settings.steps ? 'primary' : ''}" data-a="steps">${icons.steps} Steps ${settings.steps ? 'on' : 'off'}</button>
       <button class="btn" data-a="export" ${meta.items.length ? '' : 'disabled'}>${icons.doc} Export${selected.size ? ` ${selected.size}` : ''}</button>
+      <button class="btn" data-a="compare" ${selected.size === 2 ? '' : 'disabled'} title="Select two pictures to compare">${icons.grid} Compare</button>
       <button class="btn" data-a="folder">${icons.folder} Open folder</button>
       <button class="btn" data-a="evidence">${icons.lock} ${meta.evidence ? 'Evidence' : 'Creative'}</button>
       <span class="spacer"></span>
@@ -38,12 +41,14 @@ export async function collect(main: HTMLElement, arg: string): Promise<void> {
       <button class="btn ghost ${settings.scatter ? 'on' : ''}" data-a="scatter" title="Scatter">${icons.scatter}</button>
       <button class="btn ghost" data-a="recycle" title="Recycle bin">${icons.trash} ${info.recycled || ''}</button>
     </div>
+    <div class="row" style="margin-top:12px"><input type="search" class="find" placeholder="Search names, captions and the text in pictures" style="flex:1;max-width:460px" value="${esc(query)}">
+      <button class="btn ghost" data-a="readall" title="Read the text in every picture so search finds it">${icons.ocr} Read all</button></div>
     <div class="row" style="margin-top:10px;gap:10px" title="Space used by the screenshots folder">
       <div class="bar" style="width:160px"><i style="width:${Math.min(100, ((coll?.bytes ?? 0) / total) * 100).toFixed(1)}%"></i></div>
       <span class="sub" style="margin:0;font-size:12px">${size(coll?.bytes ?? 0)} of ${size(info.bytes)}</span>
     </div>
     <div class="surface ${settings.scatter ? 'scatter' : ''}">
-      ${meta.items.length ? `<div class="cards">${meta.items.map(card(meta)).join('')}</div>`
+      ${meta.items.length ? `<div class="cards">${meta.items.filter(matches).map(card(meta)).join('')}</div>`
         : `<div class="empty">${icons.collect}<p>No pictures yet. Press ${esc(settings.hotkey || 'Print Screen')} and choose Add to tray.</p></div>`}
     </div></div>`;
   wire(main, name, meta, info);
@@ -59,7 +64,7 @@ function cloudWarning(info: LibInfo): string {
 const card = (meta: Meta) => (it: Item) => `<div class="card ${selected.has(it.file) ? 'sel' : ''}" draggable="true" data-f="${esc(it.file)}">
   <div class="ph"></div>
   <div class="strip">${meta.evidence ? `<span class="lock" title="Evidence">${icons.lock}</span>` : ''}<span class="lbl" title="${esc(it.label)}">${esc(it.label)}</span><span class="dt">${esc(when(it.created))}</span></div>
-  <div class="acts"><button data-c="copy" title="Copy">${icons.copy}</button><button data-c="ocr" title="Copy the text in it">${icons.ocr}</button><button data-c="pin" title="Pin on screen">${icons.pin}</button>
+  <div class="acts"><button data-c="copy" title="Copy">${icons.copy}</button><button data-c="ocr" title="Copy the text in it">${icons.ocr}</button><button data-c="table" title="Copy a table in it (for Excel)">${icons.grid}</button><button data-c="pin" title="Pin on screen">${icons.pin}</button>
   <button data-c="edit" title="Edit">${icons.edit}</button><button data-c="rename" title="Rename">${icons.text}</button><button data-c="delete" title="Delete">${icons.trash}</button></div></div>`;
 
 function loadThumbs(main: HTMLElement, name: string, items: Item[]): void {
@@ -80,6 +85,12 @@ function loadThumbs(main: HTMLElement, name: string, items: Item[]): void {
 
 function wire(main: HTMLElement, name: string, meta: Meta, info: LibInfo): void {
   const rerender = () => go('collect', name);
+  const find = main.querySelector<HTMLInputElement>('.find')!;
+  find.addEventListener('input', () => {
+    query = find.value;
+    const shown = new Set(meta.items.filter(matches).map(i => i.file));
+    main.querySelectorAll<HTMLElement>('.card').forEach(c => { c.hidden = !shown.has(c.dataset.f!); });
+  });
   main.querySelector<HTMLSelectElement>('.pick')!.addEventListener('change', e => go('collect', (e.target as HTMLSelectElement).value));
   main.querySelector('.page')!.addEventListener('click', async e => {
     const t = e.target as HTMLElement;
@@ -97,6 +108,8 @@ function wire(main: HTMLElement, name: string, meta: Meta, info: LibInfo): void 
       if (a === 'active') { await api.setActive(name); toast(`New captures go into ${name}`); return rerender(); }
       if (a === 'steps') { await api.setSteps(!settings.steps); settings.steps = !settings.steps; return rerender(); }
       if (a === 'folder') return void api.openFolder(name);
+      if (a === 'compare') return void compare(name, meta.items.filter(i => selected.has(i.file)));
+      if (a === 'readall') return void readAll(name, meta);
       if (a === 'recycle') return go('recycle');
       if (a === 'neat' || a === 'scatter') { await saveSettings({ scatter: a === 'scatter' }); return rerender(); }
       if (a === 'evidence') {
@@ -135,10 +148,22 @@ function wire(main: HTMLElement, name: string, meta: Meta, info: LibInfo): void 
         await navigator.clipboard.writeText(text);
         return toast(`Text of ${it.label} copied`);
       }
+      if (c === 'table') {
+        toast('Reading…');
+        const { readWords } = await import('../core/ocr');
+        const { wordsToTsv } = await import('../core/extras');
+        const tsv = wordsToTsv(await readWords(new Blob([await api.read(name, f) as BlobPart]), settings.ocr_lang || 'eng'));
+        if (!tsv.trim()) return toast('No table found.');
+        await navigator.clipboard.writeText(tsv);
+        return toast('Table copied. Paste it into Excel.');
+      }
       if (c === 'pin') return void api.pinBytes(await api.read(name, f));
       if (c === 'edit') {
         const scene = await api.sceneRead(name, it.label).catch(() => null);
-        return scene ? go('draw', `${name}/${it.label}`) : go('edit', `${name}/${f}`);
+        if (!scene) return go('edit', `${name}/${f}`);
+        let kind = '';
+        try { kind = JSON.parse(scene).kind ?? ''; } catch { /* an unreadable .scene opens as a picture */ }
+        return go(kind === 'story' ? 'story' : 'draw', `${name}/${it.label}`);
       }
       if (c === 'rename') {
         const n = await ask('Rename', 'Name', it.label);
@@ -157,6 +182,8 @@ function wire(main: HTMLElement, name: string, meta: Meta, info: LibInfo): void 
     main.querySelectorAll<HTMLElement>('.card').forEach(x => x.classList.toggle('sel', selected.has(x.dataset.f!)));
     const ex = main.querySelector<HTMLElement>('[data-a="export"]');
     if (ex) ex.innerHTML = `${icons.doc} Export${selected.size ? ` ${selected.size}` : ''}`;
+    const cmpBtn = main.querySelector<HTMLButtonElement>('[data-a="compare"]');
+    if (cmpBtn) cmpBtn.disabled = selected.size !== 2;
   });
   main.querySelector('.page')!.addEventListener('dblclick', e => {
     const f = (e.target as HTMLElement).closest<HTMLElement>('.card')?.dataset.f;
@@ -185,6 +212,58 @@ function wire(main: HTMLElement, name: string, meta: Meta, info: LibInfo): void 
     if (ev.ctrlKey && ev.key.toLowerCase() === 'a') { ev.preventDefault(); meta.items.forEach(i => selected.add(i.file)); rerender(); }
   });
   void info;
+}
+
+/** Reads the text in every picture that has not been read yet, so search can find words inside screenshots. */
+async function readAll(name: string, meta: Meta): Promise<void> {
+  const todo = meta.items.filter(i => i.text == null);
+  if (!todo.length) return toast('Every picture is already searchable.');
+  const { readWords, wordsToText } = await import('../core/ocr');
+  let done = 0;
+  for (const it of todo) {
+    toast(`Reading ${++done} of ${todo.length}…`);
+    try { await api.setText(name, it.file, wordsToText(await readWords(new Blob([await api.read(name, it.file) as BlobPart]), settings.ocr_lang || 'eng'))); }
+    catch { /* a picture that cannot be read stays unsearchable */ }
+  }
+  toast(`${todo.length} picture${todo.length === 1 ? '' : 's'} now searchable`);
+  go('collect', name);
+}
+
+/** Two pictures side by side with a slider, the changed pixels in red, and the lines of text that differ. */
+async function compare(name: string, two: Item[]): Promise<void> {
+  if (two.length !== 2) return;
+  const [a, b] = two.sort((x, y) => x.created - y.created);
+  const [ba, bb] = [await api.read(name, a.file), await api.read(name, b.file)];
+  const { pixelDiff, textDiff } = await import('../core/extras');
+  const d = await pixelDiff(ba, bb);
+  const ua = blobUrl(ba), ub = blobUrl(bb), ud = blobUrl(d.png);
+  const pct = (100 * d.changed / d.total);
+  const v = document.createElement('div');
+  v.className = 'viewer';
+  v.innerHTML = `<div style="display:flex;flex-direction:column;align-items:center;gap:10px;color:#fff;max-width:94vw">
+    <div class="row"><b>${esc(a.label)}</b> → <b>${esc(b.label)}</b><span style="opacity:.75">${pct.toFixed(2)}% of pixels changed</span>
+      <div class="bar" style="width:120px"><i style="width:${Math.min(100, pct)}%;background:#e5484d"></i></div>
+      <button class="btn" data-v="slider">Slider</button><button class="btn" data-v="diff">Changes</button><button class="btn" data-v="text">Text</button><button class="btn" data-v="close">Close</button></div>
+    <div class="cmp" style="position:relative;max-height:78vh"><img src="${ua}" style="display:block;max-height:78vh;max-width:90vw"><div class="cmp-b" style="position:absolute;inset:0;overflow:hidden;width:50%"><img src="${ub}" style="display:block;max-height:78vh;max-width:90vw"></div>
+      <input type="range" min="0" max="100" value="50" style="position:absolute;left:0;right:0;bottom:-26px;width:100%"></div>
+    <img class="cmp-d" src="${ud}" hidden style="max-height:78vh;max-width:90vw"><pre class="cmp-t" hidden style="background:var(--panel);color:var(--ink);padding:12px;border-radius:10px;max-height:70vh;overflow:auto;min-width:420px"></pre></div>`;
+  document.body.append(v);
+  const cmp = v.querySelector<HTMLElement>('.cmp')!, dimg = v.querySelector<HTMLElement>('.cmp-d')!, pre = v.querySelector<HTMLElement>('.cmp-t')!;
+  v.querySelector('input')!.addEventListener('input', e => { v.querySelector<HTMLElement>('.cmp-b')!.style.width = `${(e.target as HTMLInputElement).value}%`; });
+  v.addEventListener('click', async e => {
+    const k = (e.target as HTMLElement).closest<HTMLElement>('[data-v]')?.dataset.v;
+    if (e.target === v || k === 'close') { [ua, ub, ud].forEach(URL.revokeObjectURL); v.remove(); return; }
+    if (!k) return;
+    cmp.hidden = k !== 'slider'; dimg.hidden = k !== 'diff'; pre.hidden = k !== 'text';
+    if (k === 'text' && !pre.textContent) {
+      pre.textContent = 'Reading…';
+      const { readWords, wordsToText } = await import('../core/ocr');
+      const ta = a.text ?? wordsToText(await readWords(new Blob([ba as BlobPart]), settings.ocr_lang || 'eng'));
+      const tb = b.text ?? wordsToText(await readWords(new Blob([bb as BlobPart]), settings.ocr_lang || 'eng'));
+      const t = textDiff(ta, tb);
+      pre.textContent = [...t.gone.map(l => `- ${l}`), ...t.added.map(l => `+ ${l}`)].join('\n') || 'The text is the same.';
+    }
+  });
 }
 
 async function remove(name: string, meta: Meta, files: string[]): Promise<void> {

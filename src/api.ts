@@ -3,11 +3,11 @@ import { invoke } from '@tauri-apps/api/core';
 
 export interface Settings {
   root: string; active: string; steps: boolean; autoclean_days: number; hotkey: string; job: string;
-  default_mode: 'creative' | 'evidence'; scatter: boolean; cloud_ok: boolean; theme: 'system' | 'light' | 'dark'; ocr_lang: string;
+  default_mode: 'creative' | 'evidence'; scatter: boolean; cloud_ok: boolean; theme: 'system' | 'light' | 'dark'; ocr_lang: string; recipes: unknown[];
 }
 export interface Item {
   file: string; label: string; num: number; renamed: boolean; created: number; sha256: string; w: number; h: number;
-  caption: string; cursor: [number, number] | null;
+  caption: string; cursor: [number, number] | null; text?: string | null;
 }
 export interface Meta { next: number; evidence: boolean; created: number; items: Item[] }
 export interface CollectionInfo { name: string; count: number; bytes: number; evidence: boolean; created: number }
@@ -32,6 +32,7 @@ export const api = {
   setEvidence: (collection: string, evidence: boolean) => invoke<void>('lib_set_evidence', { collection, evidence }),
   rename: (collection: string, file: string, label: string) => invoke<Item>('lib_rename', { collection, file, label }),
   caption: (collection: string, file: string, caption: string) => invoke<void>('lib_caption', { collection, file, caption }),
+  setText: (collection: string, file: string, text: string) => invoke<void>('lib_set_text', { collection, file, text }),
   reorder: (collection: string, files: string[]) => invoke<void>('lib_reorder', { collection, files }),
   replace: (collection: string, file: string, png: Uint8Array) =>
     invoke<Item>('lib_replace', png, { headers: { 'x-collection': collection, 'x-file': file } }),

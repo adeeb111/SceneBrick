@@ -48,6 +48,7 @@ fn main() {
             library::lib_rename,
             library::lib_caption,
             library::lib_reorder,
+            library::lib_set_text,
             library::lib_replace,
             library::lib_delete,
             library::lib_recycle,
