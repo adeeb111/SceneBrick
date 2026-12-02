@@ -1,7 +1,7 @@
 // Turning a collection into one file: a Word document, a PDF, a Markdown folder (zipped), one long picture or a contact
 // sheet. Pictures are re-drawn through a canvas, so the exported files carry no metadata from the originals.
 import { strToU8 } from 'fflate';
-import { zipAsync } from './zip';
+import { zipWriter } from './zip';
 import { textKit, type FontLoader } from './pdftext';
 import { drawCursorRing, weight } from './marks';
 
@@ -107,23 +107,26 @@ function picXml(rid: string, id: number, w: number, h: number): string {
 }
 
 export async function toDocx(shots: Shot[], o: Options): Promise<Uint8Array> {
-  const pics = await prepared(shots, o.rings);
   const ol = outline(o, shots.length);
   const sec = (s: Section) => s.kind === 'h1' ? para(run(s.text), 'Title') : s.kind === 'h2' ? para(run(s.text), 'Heading1')
     : s.kind === 'hint' ? para(run(s.text, '<w:i/><w:color w:val="8A8FA3"/>')) : para(run(s.text, '<w:sz w:val="18"/><w:color w:val="8A8FA3"/>'));
   let body = ol.before.map(sec).join('');
   const rels: string[] = [];
   const files: Record<string, Uint8Array> = {};
-  pics.forEach(({ s, png, w, h }, i) => {
+  /* each picture goes straight into the zip once cleaned, then is let go */
+  const zip = zipWriter(6);
+  for (const [i, s] of shots.entries()) {
+    onProgress?.(i + 1, shots.length);
+    const { png, w, h } = await cleanPng(s.bytes, s.cursor, o.rings);
     const rid = `rIdImg${i + 1}`;
     rels.push(`<Relationship Id="${rid}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image${i + 1}.png"/>`);
-    files[`word/media/image${i + 1}.png`] = png;
+    await zip.add(`word/media/image${i + 1}.png`, png);
     body += para(run(ol.heading(i, s)), 'Heading2');
     body += picXml(rid, i + 1, w, h);
     const rest = s.caption.trim().split('\n').slice(1).join(' ').trim();
     if (o.captions && rest) body += para(run(rest));
     if (ol.meta) body += sec({ kind: 'meta', text: `${s.label} · ${stamp(s.created)}${s.sha256 ? ` · original SHA-256 ${s.sha256}` : ''}` });
-  });
+  }
   body += ol.after.map(sec).join('');
   const doc = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" `
     + `xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing">`
@@ -144,7 +147,8 @@ export async function toDocx(shots: Shot[], o: Options): Promise<Uint8Array> {
     + `<Relationship Id="rIdStyles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>${rels.join('')}</Relationships>`);
   files['word/document.xml'] = strToU8(doc);
   files['word/styles.xml'] = strToU8(styles);
-  return zipAsync(files, 6);
+  for (const [name, bytes] of Object.entries(files)) await zip.add(name, bytes);
+  return zip.finish();
 }
 
 // ------------------------------------------------------------------ PDF
@@ -202,22 +206,23 @@ export async function toPdf(shots: Shot[], o: Options, fonts?: FontLoader): Prom
 
 // ------------------------------------------------------------------ Markdown (a zip with the pictures beside it)
 export async function toMarkdownZip(shots: Shot[], o: Options): Promise<Uint8Array> {
-  const pics = await prepared(shots, o.rings);
   const ol = outline(o, shots.length);
   const sec = (s: Section) => s.kind === 'h1' ? `# ${s.text}\n` : s.kind === 'h2' ? `\n## ${s.text}\n` : s.kind === 'hint' ? `\n_${s.text}_\n` : `\n<sub>${s.text}</sub>\n`;
   let md = ol.before.map(sec).join('');
-  const files: Record<string, Uint8Array> = {};
-  pics.forEach(({ s, png }, i) => {
+  const zip = zipWriter(6);
+  for (const [i, s] of shots.entries()) {
+    onProgress?.(i + 1, shots.length);
+    const { png } = await cleanPng(s.bytes, s.cursor, o.rings);
     const name = `images/${String(i + 1).padStart(2, '0')}-${s.label.replace(/[^\w-]+/g, '_')}.png`;
-    files[name] = png;
+    await zip.add(name, png);
     md += `\n### ${ol.heading(i, s)}\n\n![${s.label}](${name})\n`;
     const rest = s.caption.trim().split('\n').slice(1).join(' ').trim();
     if (o.captions && rest) md += `\n${rest}\n`;
     if (ol.meta) md += `\n<sub>${s.label} · ${stamp(s.created)}${s.sha256 ? ` · original SHA-256 ${s.sha256}` : ''}</sub>\n`;
-  });
+  }
   md += ol.after.map(sec).join('');
-  files['README.md'] = strToU8(md);
-  return zipAsync(files, 6);
+  await zip.add('README.md', strToU8(md));
+  return zip.finish();
 }
 
 // ------------------------------------------------------------------ pictures

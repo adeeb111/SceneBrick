@@ -13,6 +13,8 @@ export interface EditSide {
   full(): Promise<ImageBitmap>;
   /** Draw's shapes as a picture of the same size, shown on top in Edit and saved with it; null for none. */
   setOverlay(c: HTMLCanvasElement | null, changed: boolean): void;
+  /** Draw's shapes as they are (not a picture), kept beside the saved picture so they open again as shapes. */
+  setShapes(json: string | null): void;
   dirty(): boolean;
   save(): Promise<void>;
   /** Saves the picture into a collection (if it is not in one yet) and says where, so a story can point at it. */
@@ -22,6 +24,7 @@ export interface EditSide {
 export interface DrawSide {
   setBase(src: string, w: number, h: number): void;
   overlay(): Promise<HTMLCanvasElement | null>;
+  shapes(): string | null;
   dirty(): boolean;
   markSaved(): void;
 }
@@ -30,12 +33,17 @@ export interface StorySide {
   dirty(): boolean;
 }
 export interface Openers {
-  draw(host: HTMLElement, base: Base): Promise<void>;
+  draw(host: HTMLElement, base: Base, shapes: string | null): Promise<void>;
   story(host: HTMLElement, pic: ImageBitmap): Promise<void>;
 }
 
 type Side<T> = { host: HTMLElement; api: T };
-let session: { main: HTMLElement; edit: Side<EditSide>; draw: Side<DrawSide> | null; story: Side<StorySide> | null; showing: Kind; open: Openers } | null = null;
+/** Draw's shapes and their picture go to Edit together. */
+async function handOver(edit: EditSide, draw: DrawSide): Promise<void> {
+  edit.setShapes(draw.shapes());
+  edit.setOverlay(await draw.overlay(), draw.dirty());
+}
+let session: { main: HTMLElement; edit: Side<EditSide>; draw: Side<DrawSide> | null; story: Side<StorySide> | null; showing: Kind; open: Openers; shapes: string | null } | null = null;
 /* pages parked while another side is shown: they stay alive (their listeners check isLive) */
 const parked = new Set<Element>();
 let busy = false;
@@ -46,9 +54,9 @@ export const isLive = (el: Element) => el.isConnected || [...parked].some(p => p
 export const isShown = (el: Element) => el.isConnected;
 
 /** Edit opened a picture: it can now switch to Draw and Story. */
-export function startEdit(main: HTMLElement, host: HTMLElement, api: EditSide, open: Openers): void {
+export function startEdit(main: HTMLElement, host: HTMLElement, api: EditSide, open: Openers, shapes: string | null = null): void {
   endSession();
-  session = { main, edit: { host, api }, draw: null, story: null, showing: 'edit', open };
+  session = { main, edit: { host, api }, draw: null, story: null, showing: 'edit', open, shapes };
   guard();
 }
 
@@ -68,7 +76,7 @@ export async function switchTo(kind: Kind): Promise<void> {
   busy = true;
   try {
     /* Draw's shapes always go back to Edit first: Edit holds the picture */
-    if (s.showing === 'draw' && s.draw) s.edit.api.setOverlay(await s.draw.api.overlay(), s.draw.api.dirty());
+    if (s.showing === 'draw' && s.draw) await handOver(s.edit.api, s.draw.api);
     const from = s.showing === 'edit' ? s.edit.host : s.showing === 'draw' ? s.draw!.host : s.story!.host;
     if (kind === 'edit') { park(from); unpark(s.main, s.edit.host); }
     if (kind === 'draw') {
@@ -77,8 +85,8 @@ export async function switchTo(kind: Kind): Promise<void> {
       if (s.draw) { unpark(s.main, s.draw.host); s.draw.api.setBase(base.src, base.w, base.h); }
       else {
         const host = fresh(s.main);
-        s.draw = { host, api: { setBase: () => undefined, overlay: async () => null, dirty: () => false, markSaved: () => undefined } };
-        await s.open.draw(host, base);
+        s.draw = { host, api: { setBase: () => undefined, overlay: async () => null, shapes: () => null, dirty: () => false, markSaved: () => undefined } };
+        await s.open.draw(host, base, s.shapes);
       }
     }
     if (kind === 'story') {
@@ -101,7 +109,7 @@ export async function switchTo(kind: Kind): Promise<void> {
 export async function saveFromDraw(): Promise<void> {
   const s = session;
   if (!s?.draw) return;
-  s.edit.api.setOverlay(await s.draw.api.overlay(), s.draw.api.dirty());
+  await handOver(s.edit.api, s.draw.api);
   await s.edit.api.save();
 }
 
@@ -109,7 +117,7 @@ export async function saveFromDraw(): Promise<void> {
 export async function pictureForStory(): Promise<{ collection: string; file: string }> {
   const s = session;
   if (!s) throw new Error('The picture is closed.');
-  if (s.draw) s.edit.api.setOverlay(await s.draw.api.overlay(), s.draw.api.dirty());
+  if (s.draw) await handOver(s.edit.api, s.draw.api);
   return s.edit.api.saveForStory();
 }
 
