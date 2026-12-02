@@ -111,23 +111,27 @@ function editStart(): void {
 }
 
 function home(): void {
-  const tile = (a: string, ic: string, title: string, sub: string) =>
-    `<button class="tile" data-a="${a}">${ic}<b>${esc(title)}</b><span>${esc(sub)}</span></button>`;
+  const tile = (a: string, ic: string, title: string, sub: string, cls = '') =>
+    `<button class="tile ${cls}" data-a="${a}">${ic}<b>${esc(title)}</b><span>${esc(sub)}</span></button>`;
   main.innerHTML = `<div class="page"><h1>SceneBrick</h1><p class="sub">Capture. Create. Animate.</p>
+    <h3 class="group">Capture</h3>
     <div class="tiles">
-      ${tile('region', icons.region, 'Region', settings.hotkey || 'Print Screen')}
+      ${tile('region', icons.region, 'Region', (settings.hotkey || 'PrintScreen').replace('PrintScreen', 'Print Screen'), 'lead')}
       ${tile('window', icons.window, 'Window', 'Click a window')}
       ${tile('screen', icons.screen, 'Screen', 'The whole monitor')}
       ${tile('delay', icons.timer, 'In 3 seconds', 'Open a menu first')}
       ${tile('repeat', icons.repeat, 'Last region', 'Same spot again')}
+      ${tile('clip', icons.record, 'Record a clip', 'Up to 10 minutes')}
+    </div>
+    <h3 class="group">Create</h3>
+    <div class="tiles">
       ${tile('steps', icons.steps, settings.steps ? 'Steps mode is on' : 'Create a guide', settings.steps ? 'Every capture is a step' : 'Number every capture')}
-      ${tile('clip', icons.story, 'Record a clip', 'Screen or window, up to 10 min')}
-      ${tile('cli', icons.doc, 'CLI to picture', 'Paste terminal output')}
-      ${tile('project', icons.folder, 'Open project', '.scenebrick file')}
-      ${tile('collect', icons.collect, 'Collection', 'Your screenshots')}
       ${tile('draw', icons.draw, 'New drawing', 'Diagrams and notes')}
       ${tile('story', icons.story, 'New story', 'Scenes to a video')}
-    </div><h3 style="margin:26px 0 10px;font-size:15px">Recent</h3><div class="row recent"></div></div>`;
+      ${tile('cli', icons.doc, 'CLI to picture', 'Paste terminal output')}
+      ${tile('collect', icons.collect, 'Collection', 'Your screenshots')}
+      ${tile('project', icons.folder, 'Open project', '.scenebrick file')}
+    </div><h3 class="group">Recent</h3><div class="row recent"></div></div>`;
   void api.info().then(info => {
     const el = main.querySelector('.recent');
     if (el) el.innerHTML = info.collections.slice(0, 8).map(c => `<button class="chip" data-a="recent" data-c="${esc(c.name)}">${c.evidence ? icons.lock.replace('<svg', '<svg width="12" height="12"') : ''} ${esc(c.name)} · ${c.count}</button>`).join('') || '<span class="sub">Nothing yet.</span>';

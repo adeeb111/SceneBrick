@@ -92,7 +92,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     <div class="ed-top row">
       <b class="ed-name" title="${esc(src.name)}">${esc(src.name)}</b>${src.evidence ? `<span class="chip on" title="Saving keeps the original">${icons.lock} Evidence</span>` : ''}
       <span class="spacer"></span>
-      <button class="btn ghost" data-a="undo" title="Undo (Ctrl+Z)">${icons.undo}</button><button class="btn ghost" data-a="redo" title="Redo (Ctrl+Y)">${I.redo}</button>
+      <button class="btn ghost" data-a="undo" title="Undo (Ctrl+Z)" aria-label="Undo (Ctrl+Z)">${icons.undo}</button><button class="btn ghost" data-a="redo" title="Redo (Ctrl+Y)">${I.redo}</button>
       <button class="btn ghost" data-a="crop" title="Crop to selection">${I.crop}</button>
       <select data-a="transform" title="Rotate, flip, resize"><option value="">Rotate and size</option><option value="rl">Rotate left</option><option value="rr">Rotate right</option><option value="fh">Flip across</option><option value="fv">Flip down</option><option value="resize">Resize…</option><option value="canvas">Canvas size…</option></select>
       <button class="btn" data-a="more">${I.more} More</button>
@@ -107,8 +107,8 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
         ['text', icons.text, 'Text (T)'], ['pick', I.pick, 'Colour picker (I)'],
       ] as [T, string, string][]).map(([t, ic, tip]) => `<button data-t="${t}" title="${tip}">${ic}</button>`).join('')}
         <div class="ed-more-tools" hidden>
-          <button data-t="pen" title="Bézier pen (P)">${icons.pen}</button><button data-t="clone" title="Clone (Alt+click sets the source)">${I.clone}</button>
-          <button data-t="heal" title="Heal">${I.heal}</button><button data-t="persp" title="Straighten: click the four corners">${I.crop}</button><button data-t="maskpaint" title="Paint the layer mask">${icons.redact}</button>
+          <button data-t="pen" title="Bézier pen (P)" aria-label="Bézier pen (P)">${icons.pen}</button><button data-t="clone" title="Clone (Alt+click sets the source)">${I.clone}</button>
+          <button data-t="heal" title="Heal">${I.heal}</button><button data-t="persp" title="Straighten: click the four corners">${I.crop}</button><button data-t="maskpaint" title="Paint the layer mask" aria-label="Paint the layer mask">${icons.redact}</button>
         </div>
         <span class="ed-sw" title="Colour (right-click: second colour)"><input type="color" value="${color}" data-a="color"><input type="color" value="${color2}" data-a="color2"></span>
       </div>

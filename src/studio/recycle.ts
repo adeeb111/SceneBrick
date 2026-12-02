@@ -13,7 +13,7 @@ export async function recycleBin(main: HTMLElement): Promise<void> {
     <p class="sub">Pictures stay here for 30 days.</p>
     <div class="surface">${list.length ? `<div class="cards">${list.map(r => `<div class="card" data-id="${esc(r.id)}"><div class="ph"></div>
       <div class="strip"><span class="lbl">${esc(r.item.label)}</span><span class="dt">${days(r.deleted)} d left</span></div>
-      <div class="acts" style="display:flex"><button data-c="restore" title="Restore">${icons.restore}</button><button data-c="purge" title="Delete for good">${icons.trash}</button></div></div>`).join('')}</div>`
+      <div class="acts" style="display:flex"><button data-c="restore" title="Restore" aria-label="Restore">${icons.restore}</button><button data-c="purge" title="Delete for good" aria-label="Delete for good">${icons.trash}</button></div></div>`).join('')}</div>`
       : `<div class="empty">${icons.trash}<p>Empty.</p></div>`}</div></div>`;
   for (const r of list) {
     api.recycleRead(r.id).then(b => {

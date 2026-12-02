@@ -41,8 +41,8 @@ export async function collect(main: HTMLElement, arg: string): Promise<void> {
       <button class="btn" data-a="folder">${icons.folder} Open folder</button>
       <button class="btn" data-a="evidence">${icons.lock} ${meta.evidence ? 'Evidence' : 'Creative'}</button>
       <span class="spacer"></span>
-      <button class="btn ghost ${settings.scatter ? '' : 'on'}" data-a="neat" title="Neat">${icons.grid}</button>
-      <button class="btn ghost ${settings.scatter ? 'on' : ''}" data-a="scatter" title="Scatter">${icons.scatter}</button>
+      <button class="btn ghost ${settings.scatter ? '' : 'on'}" data-a="neat" title="Neat" aria-label="Neat">${icons.grid}</button>
+      <button class="btn ghost ${settings.scatter ? 'on' : ''}" data-a="scatter" title="Scatter" aria-label="Scatter">${icons.scatter}</button>
       <button class="btn ghost" data-a="recycle" title="Recycle bin">${icons.trash} ${info.recycled || ''}</button>
     </div>
     <div class="row" style="margin-top:12px"><input type="search" class="find" placeholder="Search names, captions and the text in pictures" style="flex:1;max-width:460px" value="${esc(query)}">
@@ -53,7 +53,7 @@ export async function collect(main: HTMLElement, arg: string): Promise<void> {
     </div>
     <div class="surface ${settings.scatter ? 'scatter' : ''}">
       ${meta.items.length ? `<div class="cards">${meta.items.filter(matches).map(card(meta)).join('')}</div>`
-        : `<div class="empty">${icons.collect}<p>No pictures yet. Press ${esc(settings.hotkey || 'Print Screen')} and choose Add to tray.</p></div>`}
+        : `<div class="empty">${icons.collect}<p>No pictures yet. Press ${esc((settings.hotkey || 'PrintScreen').replace('PrintScreen', 'Print Screen'))} and choose Add to tray.</p></div>`}
     </div></div>`;
   wire(main, name, meta, info);
   loadThumbs(main, name, meta.items);
@@ -65,11 +65,11 @@ function cloudWarning(info: LibInfo): string {
     <span class="spacer"></span><button class="btn" data-a="pickroot">Pick another folder</button><button class="btn ghost" data-a="keepcloud">Keep it here</button></div>`;
 }
 
-const card = (meta: Meta) => (it: Item) => `<div class="card ${selected.has(it.file) ? 'sel' : ''}" draggable="true" data-f="${esc(it.file)}">
+const card = (meta: Meta) => (it: Item) => `<div class="card ${selected.has(it.file) ? 'sel' : ''}" draggable="true" tabindex="0" aria-label="${esc(it.label)}" data-f="${esc(it.file)}">
   <div class="ph"></div>
   <div class="strip">${meta.evidence ? `<span class="lock" title="Evidence">${icons.lock}</span>` : ''}<span class="lbl" title="${esc(it.label)}">${esc(it.label)}</span><span class="dt">${esc(when(it.created))}</span></div>
-  <div class="acts"><button data-c="copy" title="Copy">${icons.copy}</button><button data-c="ocr" title="Copy the text in it">${icons.ocr}</button><button data-c="table" title="Copy a table in it (for Excel)">${icons.grid}</button><button data-c="pin" title="Pin on screen">${icons.pin}</button><button data-c="phone" title="Send to phone">${icons.phone}</button>
-  <button data-c="edit" title="Edit">${icons.edit}</button><button data-c="rename" title="Rename">${icons.text}</button><button data-c="delete" title="Delete">${icons.trash}</button></div></div>`;
+  <div class="acts"><button data-c="copy" title="Copy" aria-label="Copy">${icons.copy}</button><button data-c="ocr" title="Copy the text in it" aria-label="Copy the text in it">${icons.ocr}</button><button data-c="table" title="Copy a table in it (for Excel)" aria-label="Copy a table in it (for Excel)">${icons.grid}</button><button data-c="pin" title="Pin on screen" aria-label="Pin on screen">${icons.pin}</button><button data-c="phone" title="Send to phone" aria-label="Send to phone">${icons.phone}</button>
+  <button data-c="edit" title="Edit" aria-label="Edit">${icons.edit}</button><button data-c="rename" title="Rename" aria-label="Rename">${icons.text}</button><button data-c="delete" title="Delete" aria-label="Delete">${icons.trash}</button></div></div>`;
 
 function loadThumbs(main: HTMLElement, name: string, items: Item[]): void {
   const io = new IntersectionObserver(async entries => {
@@ -229,6 +229,15 @@ function wire(main: HTMLElement, name: string, meta: Meta, info: LibInfo): void 
   addEventListener('keydown', function onKey(ev) {
     if (!document.body.contains(main) || location.hash.slice(1).split('/')[0] !== 'collect') return removeEventListener('keydown', onKey);
     if ((ev.target as HTMLElement).closest('input,textarea,select,.dlg')) return;
+    const focused = (ev.target as HTMLElement).closest<HTMLElement>('.card');
+    if (focused && ev.target === focused && (ev.key === 'Enter' || ev.key === ' ')) {
+      ev.preventDefault();
+      const f = focused.dataset.f!;
+      if (ev.key === 'Enter') return void viewer(name, meta, f, rerender);
+      if (selected.has(f)) selected.delete(f); else selected.add(f);
+      focused.classList.toggle('sel', selected.has(f));
+      return;
+    }
     if (ev.key === 'Delete' && selected.size) void remove(name, meta, [...selected]);
     if (ev.ctrlKey && ev.key.toLowerCase() === 'a') { ev.preventDefault(); meta.items.forEach(i => selected.add(i.file)); rerender(); }
   });

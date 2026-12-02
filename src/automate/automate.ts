@@ -28,7 +28,7 @@ export async function automate(main: HTMLElement): Promise<void> {
       <span class="spacer"></span><button class="btn" data-a="new">${icons.plus} New recipe</button></div>
     <div class="tiles" style="grid-template-columns:repeat(auto-fill,minmax(300px,1fr))">${list.map(r => `<div class="tile" style="cursor:default" data-id="${esc(r.id)}">
       ${icons.automate}<b>${esc(r.name)}</b><span>${esc(line(r))}</span>
-      <div class="row"><button class="btn primary" data-a="run">Run</button><button class="btn" data-a="edit">Change</button><button class="btn ghost" data-a="del" title="Delete">${icons.trash}</button></div></div>`).join('')}</div></div>`;
+      <div class="row"><button class="btn primary" data-a="run">Run</button><button class="btn" data-a="edit">Change</button><button class="btn ghost" data-a="del" title="Delete" aria-label="Delete">${icons.trash}</button></div></div>`).join('')}</div></div>`;
   main.querySelector('.page')!.addEventListener('click', async e => {
     const a = (e.target as HTMLElement).closest<HTMLElement>('[data-a]')?.dataset.a;
     const id = (e.target as HTMLElement).closest<HTMLElement>('[data-id]')?.dataset.id;
