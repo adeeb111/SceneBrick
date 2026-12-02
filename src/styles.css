@@ -154,6 +154,9 @@ body.pin:hover .pin-bar { display: flex; }
   display: flex; flex-direction: column; gap: 12px; transition: opacity 180ms var(--ease-out), transform 200ms var(--ease-out); }
 @starting-style { .dlg-back { opacity: 0; } .dlg { opacity: 0; transform: scale(.97); } }
 .dlg h2 { margin: 0; font-size: 17px; font-weight: 600; }
+/* icons placed straight in a dialog's text are text-sized (an svg with no size fills the whole width) */
+.dlg .row > svg, .dlg p > svg { width: 18px; height: 18px; flex: none; }
+.dlg code { font-size: 12.5px; }
 .viewer { position: fixed; inset: 0; background: rgba(10, 12, 20, .88); z-index: 800; display: grid; place-items: center; overflow: auto; padding: 12px 0; }
 .viewer .info { max-height: 22vh; overflow: auto; }
 .viewer img { max-width: 92vw; max-height: calc(100vh - 200px); object-fit: contain; box-shadow: 0 10px 40px rgba(0, 0, 0, .5); }

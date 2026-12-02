@@ -228,13 +228,19 @@ pub(crate) fn reorder_items(items: &mut [Item], files: &[String]) {
 
 /// Saves an edited picture. Creative: over the item (a non-PNG original gets a new PNG beside it instead). Evidence:
 /// the original is never touched; the first save makes an edited copy and later saves update that copy.
+/// Whether a save may write over this picture: never a protected original, and in an Evidence collection only an
+/// edited copy. Anything else is saved as a new picture beside it.
+pub(crate) fn may_overwrite(m: &Meta, it: &Item) -> bool {
+    !it.protected && (!m.evidence || it.edited)
+}
+
 fn replace_locked(app: &AppHandle, collection: &str, file: &str, png: &[u8]) -> Result<Item, String> {
     let dir = existing_dir(app, collection)?;
     let mut m = read_meta(&dir)?;
     let pos = m.items.iter().position(|i| i.file == file);
     let is_png = file.to_lowercase().ends_with(".png");
     /* an Evidence original is never written, whatever the collection's mode is now */
-    let editable = pos.map(|p| !m.items[p].protected && (!m.evidence || m.items[p].edited)).unwrap_or(false);
+    let editable = pos.map(|p| may_overwrite(&m, &m.items[p])).unwrap_or(false);
     if !editable || !is_png {
         let before = pos.map(|p| m.items[p].sha256.clone()).unwrap_or_default();
         let protected = pos.map(|p| m.items[p].protected).unwrap_or(false);
@@ -299,7 +305,8 @@ pub async fn lib_save_named(app: AppHandle, request: tauri::ipc::Request<'_>) ->
         return Err("Give it a name.".into());
     }
     let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else { return Err("No picture.".into()) };
-    let png = as_png(bytes)?;
+    /* a picture with its own date comes from a project file: checked in full like any picture from outside */
+    let png = if created.is_some() { as_png_checked(bytes)? } else { as_png(bytes)? };
     let _g = lock();
     let dir = collection_dir(&app, &collection)?;
     let mut m = read_meta(&dir)?;
@@ -388,6 +395,9 @@ pub struct Verify {
     pub broken_at: usize,
     pub unreadable: usize,
     pub lines: usize,
+    /// SHA-256 of the history's last line. Written down somewhere else (an email to yourself), it shows later whether
+    /// the whole history, file hashes included, was rewritten since: a chain alone can't, as it can be rebuilt.
+    pub fingerprint: String,
 }
 
 #[tauri::command(async)]
@@ -409,6 +419,7 @@ pub fn lib_verify(app: AppHandle, collection: String) -> Result<Verify, String> 
     }
     let text = std::fs::read_to_string(dir.join(HISTORY)).unwrap_or_default();
     (v.broken_at, v.unreadable, v.lines) = check_chain(&text);
+    v.fingerprint = text.lines().rfind(|l| !l.trim().is_empty()).map(|l| sha(l.as_bytes())).unwrap_or_default();
     Ok(v)
 }
 

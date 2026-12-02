@@ -103,6 +103,8 @@ pub struct LibInfo {
 /// The largest picture SceneBrick opens: 16,000 pixels a side and 512 MB decoded. A bigger or broken file (a
 /// "decompression bomb") is refused instead of freezing the app.
 pub const MAX_SIDE: u32 = 16_000;
+/// The most pixels in one picture (about 480 MB once opened), so a long-but-legal picture can't run the PC out of memory.
+pub const MAX_PIXELS: u64 = 120_000_000;
 
 fn limits() -> image::Limits {
     let mut l = image::Limits::default();
@@ -116,8 +118,8 @@ fn limits() -> image::Limits {
 pub fn dims(bytes: &[u8]) -> Result<(u32, u32), String> {
     let r = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().map_err(|_| "That is not a picture.")?;
     let (w, h) = r.into_dimensions().map_err(|_| "That is not a picture.")?;
-    if w == 0 || h == 0 || w > MAX_SIDE || h > MAX_SIDE {
-        return Err(format!("That picture is too big ({w} × {h}). The most is {MAX_SIDE} pixels a side."));
+    if w == 0 || h == 0 || w > MAX_SIDE || h > MAX_SIDE || u64::from(w) * u64::from(h) > MAX_PIXELS {
+        return Err(format!("That picture is too big ({w} × {h}). The most is {MAX_SIDE} pixels a side and {} million in all.", MAX_PIXELS / 1_000_000));
     }
     Ok((w, h))
 }
@@ -136,6 +138,24 @@ pub fn as_png(bytes: &[u8]) -> Result<Vec<u8>, String> {
         dims(bytes)?;
         return Ok(bytes.to_vec());
     }
+    let img = decode(bytes)?;
+    let mut out = vec![];
+    img.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png).map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
+/// A picture from outside the app (a file, a phone, a project): fully decoded once, so a damaged file is turned away
+/// now rather than failing later in a thumbnail, an export or a video.
+pub fn as_png_checked(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    if image::guess_format(bytes).ok() == Some(image::ImageFormat::Png) {
+        decode(bytes)?;
+        return Ok(bytes.to_vec());
+    }
+    as_png(bytes)
+}
+
+/// The picture's pixels only, as a fresh PNG: no text, dates, places or other notes a file can carry.
+pub fn pixels_only(bytes: &[u8]) -> Result<Vec<u8>, String> {
     let img = decode(bytes)?;
     let mut out = vec![];
     img.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png).map_err(|e| e.to_string())?;
@@ -433,6 +453,91 @@ fn civil(z: i64) -> (i64, u32, u32) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn evidence_originals_are_never_overwritten_or_cleaned_up() {
+        let it = |protected: bool, edited: bool| super::Item { file: "ss1.png".into(), num: 1, sha256: "x".into(), created: 1, protected, edited, ..Default::default() };
+        let plain = super::Meta { next: 2, evidence: false, created: 1, items: vec![] };
+        let evidence = super::Meta { evidence: true, ..plain.clone() };
+        assert!(super::items::may_overwrite(&plain, &it(false, false)));
+        assert!(!super::items::may_overwrite(&plain, &it(true, false)));
+        assert!(!super::items::may_overwrite(&evidence, &it(false, false)));
+        assert!(super::items::may_overwrite(&evidence, &it(false, true)));
+        assert!(!super::items::may_overwrite(&evidence, &it(true, true)));
+        let with = |m: &super::Meta, i| super::Meta { items: vec![i], ..m.clone() };
+        assert_eq!(super::recycle::auto_clean(&with(&plain, it(false, false)), 10), ["ss1.png"]);
+        assert!(super::recycle::auto_clean(&with(&plain, it(false, false)), 0).is_empty());
+        assert!(super::recycle::auto_clean(&with(&plain, it(true, false)), 10).is_empty());
+        assert!(super::recycle::auto_clean(&with(&evidence, it(false, false)), 10).is_empty());
+    }
+
+    #[test]
+    fn damaged_or_huge_pictures_are_turned_away() {
+        let mut png = vec![];
+        image::RgbaImage::from_pixel(40, 30, image::Rgba([9, 9, 9, 255])).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        assert_eq!(super::dims(&png), Ok((40, 30)));
+        assert!(super::as_png_checked(&png).is_ok());
+        let cut = &png[..png.len() - 30];
+        assert!(super::as_png(cut).is_ok(), "the quick path only reads the header");
+        assert!(super::as_png_checked(cut).is_err());
+        assert!(super::as_png_checked(b"not a picture").is_err());
+        /* a header claiming 15000 × 15000: inside the side limit, over the pixel limit */
+        let mut big = png.clone();
+        big[16..20].copy_from_slice(&15_000u32.to_be_bytes());
+        big[20..24].copy_from_slice(&15_000u32.to_be_bytes());
+        let crc = crc32(&big[12..29]);
+        big[29..33].copy_from_slice(&crc.to_be_bytes());
+        assert!(super::dims(&big).unwrap_err().contains("too big"));
+    }
+
+    #[test]
+    fn shared_copies_carry_no_notes() {
+        let mut png = vec![];
+        image::RgbaImage::from_pixel(4, 4, image::Rgba([1, 2, 3, 255])).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        /* a tEXt chunk saying where the picture was taken, put in after the header */
+        let body = b"Location\0Lakeside, 45.3N 75.9W";
+        let mut chunk = (body.len() as u32).to_be_bytes().to_vec();
+        chunk.extend_from_slice(b"tEXt");
+        chunk.extend_from_slice(body);
+        let mut crc = crc32(b"tEXt");
+        crc = crc32_more(crc, body);
+        chunk.extend_from_slice(&crc.to_be_bytes());
+        let mut with = png[..33].to_vec();
+        with.extend_from_slice(&chunk);
+        with.extend_from_slice(&png[33..]);
+        assert!(super::as_png_checked(&with).is_ok());
+        assert!(with.windows(8).any(|w| w == b"Location"));
+        let clean = super::pixels_only(&with).unwrap();
+        assert!(!clean.windows(8).any(|w| w == b"Location"));
+        assert_eq!(image::load_from_memory(&clean).unwrap().to_rgba8().get_pixel(1, 1).0, [1, 2, 3, 255]);
+    }
+    fn crc32(b: &[u8]) -> u32 {
+        crc32_more(0, b)
+    }
+    fn crc32_more(start: u32, b: &[u8]) -> u32 {
+        let mut c = !start;
+        for &x in b {
+            c ^= u32::from(x);
+            for _ in 0..8 {
+                c = if c & 1 != 0 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 };
+            }
+        }
+        !c
+    }
+
+    #[test]
+    fn half_written_files_are_swept_only_when_old() {
+        let d = std::env::temp_dir().join(format!("sb-tmp-{}", now_ms()));
+        std::fs::create_dir_all(d.join(THUMBS)).unwrap();
+        let (old, new, keep) = (d.join(".ss1.png.tmp"), d.join(THUMBS).join(".ss2.png.jpg.tmp"), d.join("ss1.png"));
+        for p in [&old, &new, &keep] {
+            std::fs::write(p, b"x").unwrap();
+        }
+        std::fs::File::options().write(true).open(&old).unwrap().set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(7200)).unwrap();
+        super::recycle::sweep_tmp(&d);
+        assert!(!old.exists() && new.exists() && keep.exists());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn reorder_keeps_unlisted_pictures_in_place() {
         let mut items: Vec<super::Item> = ["a", "gone", "b", "c"].iter().map(|f| super::Item { file: f.to_string(), ..Default::default() }).collect();

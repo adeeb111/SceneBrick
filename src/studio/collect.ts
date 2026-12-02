@@ -155,9 +155,8 @@ function wire(main: HTMLElement, name: string, meta: Meta): void {
         return void exportDialog(name, files);
       }
       if (a === 'pickroot') {
-        const { open } = await import('@tauri-apps/plugin-dialog');
-        const dir = await open({ directory: true, title: 'Where should screenshots go?' });
-        if (typeof dir === 'string') { await api.setRoot(dir); return go('collect'); }
+        const [dir] = await api.pick('folder');
+        if (dir) { await api.setRoot(dir); return go('collect'); }
         return;
       }
       if (a === 'keepcloud') { await saveSettings({ cloud_ok: true }); return rerender(); }
@@ -294,12 +293,16 @@ async function verify(name: string): Promise<void> {
   const v = await api.verify(name);
   const ok = !v.changed.length && !v.missing.length && !v.broken_at;
   const list = (t: string, xs: string[]) => (xs.length ? `<p style="margin:6px 0 0">${t}: ${xs.map(esc).join(', ')}</p>` : '');
-  await dialog(ok ? 'All originals match' : 'Something changed', `<div class="row">${ok ? icons.check : icons.lock}<b>${v.checked - v.changed.length} of ${v.checked} match</b></div>
+  const shown = dialog(ok ? 'All originals match' : 'Something changed', `<div class="row">${ok ? icons.check : icons.lock}<b>${v.checked - v.changed.length} of ${v.checked} match</b></div>
     <div class="bar" style="width:100%;margin-top:6px"><i style="width:${v.checked ? ((v.checked - v.changed.length) / v.checked) * 100 : 100}%"></i></div>
     ${list('Changed since taken', v.changed)}${list('Missing from the folder', v.missing)}
     <p style="margin:8px 0 0">History: ${v.lines} line${v.lines === 1 ? '' : 's'}, ${v.broken_at ? `changed at line ${v.broken_at}` : 'unbroken'}${v.unreadable ? `, ${v.unreadable} unreadable` : ''}.</p>
+    ${v.fingerprint ? `<div class="row" style="margin-top:8px">${icons.lock}<span>Fingerprint <code title="${v.fingerprint}">${v.fingerprint.slice(0, 16)}</code></span><button class="btn ghost" data-copyfp title="Copy the whole fingerprint">${icons.copy} Copy</button></div>
+    <p class="sub" style="margin:4px 0 0">Keep it outside this PC. If it later differs for the same history, the history was rewritten.</p>` : ''}
     <p class="sub" style="margin:8px 0 0">This shows whether files or history changed after they were recorded. It does not prove who took them or when.</p>`,
     [['ok', 'OK', 'primary']]);
+  document.querySelector('.dlg [data-copyfp]')?.addEventListener('click', () => void navigator.clipboard.writeText(v.fingerprint).then(() => toast('Fingerprint copied')));
+  await shown;
 }
 
 /** Windows' Share panel with the pictures: Nearby sharing, Phone Link, Mail. Evidence pictures are the originals, so

@@ -9,8 +9,6 @@
     "core:default",
     "core:window:allow-close",
     "core:window:allow-destroy",
-    "dialog:allow-open",
-    "dialog:allow-save",
     "allow-generate-handler",
     "allow-get-settings",
     "allow-set-settings",
@@ -77,7 +75,6 @@
     "allow-write-start-file",
     "allow-read-audio",
     "allow-pick",
-    "allow-take-notices",
-    "allow-reveal"
+    "allow-take-notices"
   ]
 }

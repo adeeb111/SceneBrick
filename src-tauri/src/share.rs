@@ -14,8 +14,27 @@ fn item_paths(app: &AppHandle, collection: &str, files: &[String]) -> Result<Vec
 
 #[tauri::command]
 pub async fn share_items(app: AppHandle, window: WebviewWindow, collection: String, files: Vec<String>) -> Result<(), String> {
-    let paths = item_paths(&app, &collection, &files)?;
+    let paths = clean_copies(&app, &item_paths(&app, &collection, &files)?)?;
     show(&window, &collection, paths)
+}
+
+/// What is shared is a copy with the pixels only: a picture brought in from elsewhere can carry where and when it was
+/// taken, and that must not leave with it. The copies live in the app's own temporary folder, cleared each time.
+fn clean_copies(app: &AppHandle, paths: &[std::path::PathBuf]) -> Result<Vec<std::path::PathBuf>, String> {
+    use tauri::Manager;
+    let dir = app.path().app_cache_dir().map_err(|e| e.to_string())?.join("share");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    paths
+        .iter()
+        .map(|p| {
+            let png = library::pixels_only(&std::fs::read(p).map_err(|e| e.to_string())?)?;
+            let name = p.with_extension("png").file_name().map(|n| n.to_os_string()).unwrap_or_default();
+            let out = dir.join(name);
+            std::fs::write(&out, png).map_err(|e| e.to_string())?;
+            Ok(out)
+        })
+        .collect()
 }
 
 #[cfg(windows)]
@@ -110,7 +129,7 @@ pub async fn lib_import(app: AppHandle, collection: String, paths: Vec<String>) 
             return Err(format!("{path} is too big."));
         }
         let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-        let png = library::as_png(&bytes)?;
+        let png = library::as_png_checked(&bytes)?;
         let it = library::save_png(&app, &collection, &png, None)?;
         let name = std::path::Path::new(path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         library::lib_caption(app.clone(), collection.clone(), it.file.clone(), format!("From {name}"))?;

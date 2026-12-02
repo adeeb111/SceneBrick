@@ -58,7 +58,7 @@
     lib_caption: a => { lib[a.collection].items.find(i => i.file === a.file).caption = a.caption; },
     lib_set_text: a => { lib[a.collection].items.find(i => i.file === a.file).text = a.text; },
     lib_reorder: () => {}, lib_history: () => [],
-    lib_verify: a => ({ checked: lib[a.collection].items.length, changed: [], missing: [], broken_at: 0, unreadable: 0, lines: 3 }),
+    lib_verify: a => ({ checked: lib[a.collection].items.length, changed: [], missing: [], broken_at: 0, unreadable: 0, lines: 3, fingerprint: 'ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12' }),
     system_font: () => { throw 'not on this PC'; },
     lib_edits_base: (body, h) => { (window.__edits ??= {})[h['x-sha'] + '.png'] = new Uint8Array(body); },
     lib_edits_write: a => { (window.__edits ??= {})[a.sha + '.json'] = a.json; },

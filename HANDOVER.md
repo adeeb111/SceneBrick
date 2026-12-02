@@ -92,6 +92,8 @@ Check each item by hand. Note anything that fails with the steps to reproduce it
 **Idle cost**
 - [ ] With only the tray running, CPU is 0% and memory stays flat for 10 minutes.
 - [ ] After closing Studio, its WebView process exits.
+- [ ] With "Keep Studio ready" on, note the memory of the SceneBrick processes after 10 minutes idle (Task Manager,
+      Details tab, Memory column). Report the number; it goes in the README if it is reasonable.
 
 **Studio**
 - [ ] Edit, Draw and Story switch on the same picture without losing work.
@@ -101,11 +103,16 @@ Check each item by hand. Note anything that fails with the steps to reproduce it
   - Suggest titles never puts a password or token in a title.
   - Export to PDF, Word, video, web page and Markdown all open in their apps.
 - [ ] A PDF with Chinese (打开设置), Japanese (設定を開く) and Korean (설정 열기) captions shows the real letters, not "?".
+- [ ] Send to phone: the shared file is a copy from the app's own temporary folder. Add a JPEG with GPS data first;
+      the shared copy must have no GPS (right-click the copy, Properties, Details).
+- [ ] Add a damaged picture (a PNG cut short with any editor): it is turned away with a message.
+- [ ] Verify shows a fingerprint; Copy puts all 64 characters on the clipboard.
 - [ ] In an Evidence collection, Verify reports the history chain as intact.
   - Edit `.history.jsonl` by hand: Verify reports the changed line.
   - Undo your change afterwards.
 
 **Install (no admin)**
+- [ ] On a PC without internet, the installer still installs when WebView2 is already there (Windows 11 always has it).
 - [ ] `npm run tauri build` makes the setup .exe under `src-tauri\target\release\bundle\nsis`.
 - [ ] Installing it as a normal user asks for no admin and starts from the Start menu.
 - [ ] "Start with Windows" puts it in the tray at sign-in.

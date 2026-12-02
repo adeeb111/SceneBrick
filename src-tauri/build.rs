@@ -68,7 +68,6 @@ const COMMANDS: &[&str] = &[
     "read_audio",
     "pick",
     "take_notices",
-    "reveal",
 ];
 
 fn main() {

@@ -226,6 +226,10 @@ async def main():
         if 'settings' in which:
             p, errs = await page_for(b, hash='#settings')
             ok('settings renders', await p.locator('select').count() >= 8)
+            # the screenshots folder comes from the app's own folder dialog
+            await p.evaluate("window.__pick = ['/home/test/New place']")
+            await p.locator('[data-a="root"]').click(); await p.wait_for_timeout(500)
+            ok('folder picked in the app is used', await p.evaluate("window.__calls.includes('pick') && window.__calls.includes('lib_set_root')"))
             ok('settings no errors', not errs, '; '.join(errs)[:300])
         if 'more' in which:
             # Collect: send to phone, add pictures, card actions, stitch, project, evidence, viewer
@@ -268,6 +272,11 @@ async def main():
             ok('evidence sends after yes', bool(await p.evaluate("window.__shared")))
             await p.locator('[data-a="verify"]').click(); await p.wait_for_timeout(500)
             ok('verify shows all originals match', 'All originals match' in (await p.locator('.dlg').text_content()))
+            ok('verify shows the history fingerprint', 'ab12cd34ef56ab12' in (await p.locator('.dlg').text_content()))
+            await p.screenshot(path=TMP + 'scenebrick-ui-verify.png')
+            ok('verify dialog fits the window', (await p.locator('.dlg').bounding_box())['height'] < 500, str((await p.locator('.dlg').bounding_box())['height']))
+            await p.locator('.dlg [data-copyfp]').click(timeout=3000); await p.wait_for_timeout(200)
+            ok('fingerprint copy leaves the dialog open', await p.locator('.dlg').count() == 1)
             await p.keyboard.press('Escape'); await p.wait_for_timeout(200)
             await p.locator('.card').nth(0).hover(); await p.locator('.card').nth(0).locator('[data-c="delete"]').click(); await p.wait_for_timeout(300)
             if await p.locator('.dlg').count(): await p.locator('.dlg button.primary').click(); await p.wait_for_timeout(500)
@@ -305,12 +314,22 @@ async def main():
             for key, act in [('Control+c', 'copy'), ('Control+s', 'saveas')]:
                 p, errs = await page_for(b, view='overlay&m=0'); await p.wait_for_timeout(800)
                 await p.mouse.move(150, 120); await p.mouse.down(); await p.mouse.move(700, 500, steps=6); await p.mouse.up()
-                await p.keyboard.press('x'); await p.mouse.move(240, 230); await p.mouse.down(); await p.mouse.move(600, 280, steps=4); await p.mouse.up()
+                # the redaction goes over the line of text with the token in it
+                await p.keyboard.press('x'); await p.mouse.move(200, 200); await p.mouse.down(); await p.mouse.move(700, 250, steps=4); await p.mouse.up()
                 await p.keyboard.press(key)
                 try: await p.wait_for_function('window.__saved.length > 0', timeout=6000)
                 except Exception: pass
                 s = await saved(p)
                 ok(f'overlay {act}', bool(s) and s[-1]['name'] == f'capture-{act}', s[-1]['name'] if s else 'none')
+                if s and act == 'copy':
+                    # the hidden area is one flat colour in the file: nothing of what was under it is left
+                    from PIL import Image
+                    im = Image.open(io.BytesIO(bytes(await p.evaluate("Array.from(window.__saved.at(-1).bytes)")))).convert('RGB')
+                    k = im.width / 550
+                    box = im.crop((int(60 * k), int(84 * k), int(540 * k), int(126 * k)))
+                    im.save(TMP + 'scenebrick-ui-redact.png')
+                    ok('hidden area keeps nothing of the picture', len(box.getcolors(1 << 16) or []) == 1, f'{len(box.getcolors(1 << 16) or [])} colours')
+                    ok('saved picture carries no notes', not any(c in im.info for c in ('exif', 'Location', 'Comment')) and len(im.info.get('text', {}) if hasattr(im, 'text') else {}) == 0, str(im.info)[:80])
             p, errs = await page_for(b, view='overlay&m=0'); await p.wait_for_timeout(800)
             await p.keyboard.press('Escape'); await p.wait_for_timeout(400)
             ok('overlay esc cancels', 'capture_cancel' in await p.evaluate("window.__calls"))
@@ -320,6 +339,15 @@ async def main():
                 await p.locator(f'[data-act="{act}"]').click(); await p.wait_for_timeout(1200)
                 s = await saved(p)
                 ok(f'overlay {act}', bool(s) and s[-1]['name'] == f'capture-{act}', s[-1]['name'] if s else 'none')
+                if s and act == 'copy':
+                    # the hidden area is one flat colour in the file: nothing of what was under it is left
+                    from PIL import Image
+                    im = Image.open(io.BytesIO(bytes(await p.evaluate("Array.from(window.__saved.at(-1).bytes)")))).convert('RGB')
+                    k = im.width / 550
+                    box = im.crop((int(60 * k), int(84 * k), int(540 * k), int(126 * k)))
+                    im.save(TMP + 'scenebrick-ui-redact.png')
+                    ok('hidden area keeps nothing of the picture', len(box.getcolors(1 << 16) or []) == 1, f'{len(box.getcolors(1 << 16) or [])} colours')
+                    ok('saved picture carries no notes', not any(c in im.info for c in ('exif', 'Location', 'Comment')) and len(im.info.get('text', {}) if hasattr(im, 'text') else {}) == 0, str(im.info)[:80])
                 ok(f'overlay {act} no errors', not [e for e in errs if 'clipboard' not in e], '; '.join(errs)[:300])
             # Automate: every default recipe
             p, errs = await page_for(b, hash='#automate'); await p.wait_for_timeout(600)
@@ -457,7 +485,9 @@ async def main():
             await p.locator('[data-look="warm"]').click(); await p.wait_for_timeout(300)
             await p.locator('.ed-top [data-a="save"]').click(); await p.wait_for_timeout(1200)
             f = await p.evaluate("window.__lib['Case 1'].items.at(-1).file")
-            await p.locator('.side button[data-p="collect"]').click(); await p.wait_for_timeout(600)
+            await p.locator('.side button[data-p="collect"]').click()
+            try: await p.wait_for_selector('.ed-cv', state='detached', timeout=5000)
+            except Exception: pass
             ok('reopen check really left the editor', await p.locator('.ed-cv').count() == 0)
             await p.evaluate("f => document.querySelector(`.card[data-f='${f}'] [data-c='edit']`).click()", f); await p.wait_for_timeout(1500)
             ok('saved edits come back on reopening', await p.locator('.ad-item').count() >= 1 and 'warm' in (await p.locator('.ad-item').first.text_content()), str(await p.locator('.ad-item').count()))

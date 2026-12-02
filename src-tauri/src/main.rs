@@ -133,7 +133,6 @@ fn main() {
             studio::read_audio,
             studio::pick,
             studio::take_notices,
-            studio::reveal,
         ])
         .build(tauri::generate_context!())
         .expect("SceneBrick could not start")
