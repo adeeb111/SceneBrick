@@ -23,7 +23,7 @@ async def saved(p):
 async def main():
     async with async_playwright() as pw:
         b = await pw.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox', '--enable-unsafe-swiftshader'])
-        which = sys.argv[1:] or ['home', 'collect', 'export', 'edit', 'draw', 'story', 'overlay', 'automate', 'settings', 'more']
+        which = sys.argv[1:] or ['home', 'collect', 'export', 'edit', 'draw', 'story', 'overlay', 'automate', 'settings', 'more', 'video']
         if 'home' in which:
             p, errs = await page_for(b)
             ok('home renders tiles', await p.locator('.tile').count() >= 10)
@@ -261,6 +261,40 @@ async def main():
             n = await p.evaluate("document.querySelectorAll('.dw-items [data-item]').length")
             ok('draw mermaid paste', n >= 5, str(n))
             ok('draw mermaid no errors', not errs, '; '.join(errs)[:300])
+        if 'video' in which:
+            p, errs = await page_for(b)
+            await p.evaluate('''navigator.mediaDevices.getDisplayMedia = async () => {
+              const c = document.createElement('canvas'); c.width = 1600; c.height = 900; const g = c.getContext('2d'); let t = 0;
+              setInterval(() => { t++; g.fillStyle = `hsl(${(t * 6) % 360},45%,85%)`; g.fillRect(0, 0, 1600, 900); g.fillStyle = '#5257c9'; g.fillRect((t * 8) % 1500, 300, 100, 100); g.fillStyle = '#111'; g.font = '40px Arial'; g.fillText('frame ' + t, 60, 80); }, 33);
+              return c.captureStream(30); }''')
+            await p.locator('.tile[data-a="clip"]').click(); await p.wait_for_timeout(800)
+            ok('video picker opens', await p.locator('.clip-pick').count() == 1)
+            await p.locator('.clip-pick [data-f="reel"]').click(); await p.wait_for_timeout(200)
+            await p.screenshot(path='/tmp/scenebrick-ui-video-pick.png')
+            cv = await p.locator('.clip-pick canvas').bounding_box()
+            await p.mouse.move(cv['x'] + 300, cv['y'] + 40); await p.mouse.down(); await p.mouse.move(cv['x'] + 500, cv['y'] + 400, steps=6); await p.mouse.up()
+            await p.locator('.clip-pick [data-v="ok"]').click(); await p.wait_for_timeout(800)
+            ok('countdown shows', await p.locator('.countdown').count() == 1)
+            await p.wait_for_timeout(3200)
+            ok('recording bar shows', await p.locator('.recbar').count() == 1)
+            await p.wait_for_timeout(2000)
+            await p.locator('.recbar [data-r="pause"]').click(); await p.wait_for_timeout(1200)
+            ok('pause marks bar', await p.locator('.recbar.paused').count() == 1)
+            await p.screenshot(path='/tmp/scenebrick-ui-video-rec.png')
+            await p.locator('.recbar [data-r="pause"]').click(); await p.wait_for_timeout(1500)
+            await p.locator('.recbar [data-r="stop"]').click(); await p.wait_for_timeout(2500)
+            info = await p.evaluate('''async () => { const c = window.__clip; if (!c) return null;
+              const blob = new Blob(c.parts, { type: c.ext === 'mp4' ? 'video/mp4' : 'video/webm' });
+              const v = document.createElement('video'); v.muted = true; v.src = URL.createObjectURL(blob);
+              await new Promise(r => { v.onloadedmetadata = r; v.onerror = r; setTimeout(r, 4000); });
+              const grab = async t => { v.currentTime = t; await new Promise(r => { v.onseeked = r; setTimeout(r, 2000); }); const cc = document.createElement('canvas'); cc.width = v.videoWidth; cc.height = v.videoHeight; cc.getContext('2d').drawImage(v, 0, 0); return cc.toDataURL(); };
+              let dur = v.duration; if (!isFinite(dur)) { v.currentTime = 1e6; await new Promise(r => { v.ondurationchange = r; setTimeout(r, 2000); }); dur = v.duration; }
+              const a = await grab(0.3), b2 = await grab(Math.max(0.6, dur - 0.3));
+              return { done: c.done, parts: c.parts.length, bytes: blob.size, w: v.videoWidth, h: v.videoHeight, ext: c.ext, dur, moving: a !== b2 }; }''')
+            ok('video written in pieces and saved', bool(info) and info['done'] and info['parts'] >= 2 and info['bytes'] > 1000, json.dumps(info))
+            ok('video has moving frames for the time recorded', bool(info) and info['moving'] and 2.5 < info['dur'] < 6, json.dumps(info))
+            ok('video is reel shaped', bool(info) and info['h'] > 0 and abs(info['w'] / info['h'] - 9 / 16) < 0.03, json.dumps(info))
+            ok('video no errors', not errs, '; '.join(errs)[:300])
         await b.close()
     bad = [r for r in results if not r[1]]
     print(f'\n{len(results) - len(bad)}/{len(results)} passed')

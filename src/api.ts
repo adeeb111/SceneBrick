@@ -77,6 +77,10 @@ export const api = {
   readAudio: async (path: string) => bytes(await invoke('read_audio', { path })),
   share: (collection: string, files: string[]) => invoke<void>('share_items', { collection, files }),
   importFiles: (collection: string, paths: string[]) => invoke<Item[]>('lib_import', { collection, paths }),
+  clipBegin: (ext: string) => invoke<void>('clip_begin', { ext }),
+  clipAppend: (bytes: Uint8Array) => invoke<void>('clip_append', bytes),
+  clipFinish: (name: string) => invoke<string>('clip_finish', { name }),
+  clipAbort: () => invoke<void>('clip_abort'),
   readStartFile: async (path: string) => bytes(await invoke('read_start_file', { path })),
 };
 
