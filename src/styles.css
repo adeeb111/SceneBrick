@@ -15,6 +15,7 @@ button { font: inherit; color: inherit; }
 .btn { display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border-radius: 8px; border: 1px solid var(--line);
   background: var(--panel); cursor: pointer; white-space: nowrap; }
 .btn:hover { border-color: var(--accent2); }
+.btn:disabled { opacity: .45; cursor: default; border-color: var(--line); }
 .btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
 .btn.ghost { background: transparent; border-color: transparent; }
 .btn.danger { color: var(--danger); }

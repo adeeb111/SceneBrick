@@ -1,0 +1,93 @@
+// A stand-in for SceneBrick's Rust side, so the real pages run in Chromium. In memory; every call is logged.
+(() => {
+  const log = (window.__calls = []);
+  const saved = (window.__saved = []);
+  let settings = { root: '/home/test/Pictures/SceneBrick', active: 'Case 1', steps: false, autoclean_days: 0, hotkey: 'PrintScreen', job: 'network', default_mode: 'creative', scatter: false, cloud_ok: false, theme: 'light', ocr_lang: 'eng', recipes: [], keep_warm: false, autostart: false };
+  const lib = (window.__lib = { 'Case 1': { next: 1, evidence: false, created: Date.now(), items: [], files: {}, scenes: {} } });
+  const recovery = {};
+  let cbId = 1;
+  const callbacks = (window.__cb = {});
+  const pngOf = async (w, h, hue, text) => {
+    const c = new OffscreenCanvas(w, h), g = c.getContext('2d');
+    g.fillStyle = `hsl(${hue},40%,92%)`; g.fillRect(0, 0, w, h);
+    g.fillStyle = '#16181d'; g.font = '28px Arial';
+    (text || '').split('\n').forEach((l, i) => g.fillText(l, 40, 60 + i * 40));
+    g.fillStyle = `hsl(${hue},60%,50%)`; g.fillRect(w - 260, h - 200, 200, 140);
+    return new Uint8Array(await (await c.convertToBlob({ type: 'image/png' })).arrayBuffer());
+  };
+  const sha = async b => [...new Uint8Array(await crypto.subtle.digest('SHA-256', b))].map(x => x.toString(16).padStart(2, '0')).join('');
+  const add = async (coll, png, label) => {
+    const c = lib[coll] ??= { next: 1, evidence: false, created: Date.now(), items: [], files: {}, scenes: {} };
+    const num = c.next++;
+    const file = label ? `${label}.png` : `ss${num}.png`;
+    const bmp = await createImageBitmap(new Blob([png]));
+    const old = c.items.find(i => i.file === file);
+    const it = { file, label: label || `ss${num}`, num, renamed: !!label, created: Date.now(), sha256: await sha(png), w: bmp.width, h: bmp.height, caption: '', cursor: num === 1 ? [200, 150] : null, text: null };
+    if (old) Object.assign(old, it); else c.items.push(it);
+    c.files[file] = png;
+    return it;
+  };
+  window.__seed = async () => {
+    await add('Case 1', await pngOf(1280, 800, 220, 'Router config\ninterface 192.168.10.1/24\npassword: hunter22\nadmin@example.com'), '');
+    await add('Case 1', await pngOf(1280, 800, 140, 'Port  Admin  Oper\n1/1/1  Up  Up\n1/1/2  Up  Down'), '');
+    await add('Case 1', await pngOf(1280, 800, 20, 'Step three'), '');
+  };
+  const frame = { w: 1600, h: 900 };
+  const raw = (async () => {
+    const c = new OffscreenCanvas(frame.w, frame.h), g = c.getContext('2d');
+    g.fillStyle = '#dfe6f5'; g.fillRect(0, 0, frame.w, frame.h);
+    g.fillStyle = '#fff'; g.fillRect(200, 150, 900, 500);
+    g.fillStyle = '#111'; g.font = '30px Arial'; g.fillText('Server 10.20.30.40 token abcdEFGH1234ijklMNOP5678', 240, 260);
+    const d = g.getImageData(0, 0, frame.w, frame.h).data;
+    const out = new Uint8Array(8 + d.length);
+    new DataView(out.buffer).setUint32(0, frame.w, true); new DataView(out.buffer).setUint32(4, frame.h, true);
+    out.set(d, 8);
+    return out.buffer;
+  })();
+  const H = {
+    get_settings: () => ({ ...settings }),
+    set_settings: a => { settings = a.settings; },
+    lib_info: () => ({ root: settings.root, cloud: false, cloud_ok: false, active: settings.active, recycled: 0, bytes: 12345678,
+      collections: Object.entries(lib).map(([name, c]) => ({ name, count: c.items.length, bytes: 4000000, evidence: c.evidence, created: c.created })) }),
+    lib_items: a => { const c = lib[a.collection] ??= { next: 1, evidence: false, created: Date.now(), items: [], files: {}, scenes: {} }; return { next: c.next, evidence: c.evidence, created: c.created, items: c.items }; },
+    lib_read: a => { const b = lib[a.collection]?.files[a.file]; if (!b) throw 'That picture is gone.'; return b.buffer.slice(0); },
+    lib_new_collection: a => { lib[a.name] ??= { next: 1, evidence: a.evidence, created: Date.now(), items: [], files: {}, scenes: {} }; return a.name; },
+    lib_set_active: a => { settings.active = a.name; },
+    lib_set_evidence: a => { lib[a.collection].evidence = a.evidence; },
+    lib_rename: a => { const it = lib[a.collection].items.find(i => i.file === a.file); it.label = a.label; return it; },
+    lib_caption: a => { lib[a.collection].items.find(i => i.file === a.file).caption = a.caption; },
+    lib_set_text: a => { lib[a.collection].items.find(i => i.file === a.file).text = a.text; },
+    lib_reorder: () => {}, lib_history: () => [],
+    lib_replace: async (body, h) => add(h['x-collection'], new Uint8Array(body), ''),
+    lib_save_named: async (body, h) => add(h['x-collection'], new Uint8Array(body), decodeURIComponent(h['x-label'])),
+    lib_scene_write: a => { lib[a.collection].scenes[a.label] = a.json; },
+    lib_scene_read: a => lib[a.collection]?.scenes[a.label] ?? null,
+    lib_delete: a => { const c = lib[a.collection]; c.items = c.items.filter(i => !a.files.includes(i.file)); },
+    lib_recycle: () => [], lib_open_folder: () => {}, lib_stitch: async a => add(a.collection, lib[a.collection].files[a.files[0]], ''),
+    save_file: (body, h) => { saved.push({ name: decodeURIComponent(h['x-name']), bytes: new Uint8Array(body) }); return `/tmp/${h['x-name']}`; },
+    copy_bytes: () => {}, pin_bytes: () => {}, set_steps: () => {}, capture_start: () => {}, repeat_last: () => {},
+    recovery_write: a => { recovery[a.key] = a.json; }, recovery_list: () => [], recovery_read: a => recovery[a.key], recovery_clear: a => { delete recovery[a.key]; },
+    start_files: () => [], open_in_pdfbrick: () => { throw "PDFBrick isn't installed on this PC."; },
+    capture_info: () => ({ index: 0, x: 0, y: 0, w: frame.w, h: frame.h, scale: 1, primary: true, windows: [{ x: 200, y: 150, w: 900, h: 500, title: 'Notepad', app: 'notepad' }], cursor: [400, 300], mode: 'region', steps: true, ocr_lang: 'eng', last: null }),
+    capture_frame: () => raw, capture_ready: () => {}, capture_cancel: () => {},
+    capture_finish: (body, h) => { saved.push({ name: `capture-${h['x-action']}`, bytes: new Uint8Array(body), headers: h }); return 'ok'; },
+    'plugin:event|listen': a => cbId++, 'plugin:event|unlisten': () => {},
+    'plugin:dialog|open': () => null,
+  };
+  window.__TAURI_INTERNALS__ = {
+    metadata: { currentWindow: { label: 'studio' }, currentWebview: { windowLabel: 'studio', label: 'studio' } },
+    transformCallback: (cb, once) => { const id = cbId++; callbacks[id] = cb; return id; },
+    unregisterCallback: id => { delete callbacks[id]; },
+    convertFileSrc: p => p,
+    invoke: async (cmd, args, opts) => {
+      await window.__ready;
+      log.push(cmd);
+      const f = H[cmd];
+      if (!f) throw `mock: no command ${cmd}`;
+      const isRaw = args instanceof Uint8Array || args instanceof ArrayBuffer;
+      return isRaw ? f(args, opts?.headers ?? {}) : f(args ?? {}, opts?.headers ?? {});
+    },
+  };
+  window.__ready = window.__seed();
+  window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };
+})();

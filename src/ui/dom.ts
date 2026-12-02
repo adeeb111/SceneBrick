@@ -38,8 +38,19 @@ export function dialog(title: string, body: string, buttons: [string, string, st
       const b = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-v]');
       if (b) { const root = back; resolve({ value: b.dataset.v!, root }); root.remove(); }
     });
-    back.addEventListener('keydown', e => { if (e.key === 'Escape') done(null); });
-    setTimeout(() => back.querySelector<HTMLElement>('input,select,textarea,button.primary')?.focus(), 0);
+    back.addEventListener('keydown', e => {
+      if (e.key === 'Escape') done(null);
+      /* Enter in a one-line field presses the main button, as in any Windows dialog */
+      if (e.key === 'Enter' && (e.target as HTMLElement).matches('input[type=text],input:not([type]),select')) {
+        e.preventDefault();
+        back.querySelector<HTMLButtonElement>('button.primary')?.click();
+      }
+    });
+    setTimeout(() => {
+      const f = back.querySelector<HTMLElement>('input,select,textarea,button.primary');
+      f?.focus();
+      if (f instanceof HTMLInputElement && f.type === 'text') f.select();
+    }, 0);
   });
 }
 

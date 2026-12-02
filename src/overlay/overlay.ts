@@ -33,7 +33,8 @@ export async function overlay(m: number): Promise<void> {
   let stage: 'pick' | 'edit' = 'pick';
   let sel: Rect | null = null;
   let hoverWin: Rect | null = null;
-  let mouse = { x: 0, y: 0 };
+  /* the magnifier starts where the mouse is (or stays hidden until it moves) */
+  let mouse = info.cursor ? { x: info.cursor[0], y: info.cursor[1] } : { x: -1, y: -1 };
   let drag: { from: { x: number; y: number }; h?: Handle; start?: Rect; mark?: Mark; moved: boolean } | null = null;
   const marks: Mark[] = [];
   let tool: Tool | 'ruler' | null = null;
@@ -110,7 +111,7 @@ export async function overlay(m: number): Promise<void> {
   }
 
   function drawLoupe(): void {
-    const show = stage === 'pick' || tool === 'ruler';
+    const show = (stage === 'pick' || tool === 'ruler') && mouse.x >= 0;
     loupe.hidden = !show;
     if (!show) return;
     const lg = lc.getContext('2d')!;
@@ -160,12 +161,12 @@ export async function overlay(m: number): Promise<void> {
     const t: [Tool | 'ruler', string, string][] = [
       ['arrow', icons.arrow, 'Arrow (A)'], ['box', icons.box, 'Box (B)'], ['ellipse', icons.ellipse, 'Circle (O)'], ['num', icons.num, 'Numbered step (N)'],
       ['text', icons.text, 'Text (T)'], ['marker', icons.marker, 'Highlight (H)'], ['redact', icons.redact, 'Black out, for good (X)'],
-      ['pen', icons.pen, 'Pen (P)'], ['magnify', icons.ocr, 'Magnify (Z)'], ['ruler', icons.ruler, 'Measure (M)'],
+      ['pen', icons.pen, 'Pen (P)'], ['magnify', icons.magnify, 'Magnify (Z)'], ['ruler', icons.ruler, 'Measure (M)'],
     ];
     const acts: [string, string, string][] = [
       ['ocr', icons.ocr, 'Copy the text in it'], ['private', icons.lock, 'Find private info to black out'],
       ['undo', icons.undo, 'Undo (Ctrl+Z)'], ['copy', icons.copy, 'Copy (Ctrl+C)'], ['saveas', icons.save, 'Save as… (Ctrl+S)'],
-      ['tray', icons.tray, 'Add to tray (Enter)'], ['scroll', icons.steps, 'Scrolling capture: scroll the page, it joins the pictures'], ['pin', icons.pin, 'Pin on screen'], ['edit', icons.edit, 'Open in Studio'],
+      ['tray', icons.tray, 'Add to tray (Enter)'], ['scroll', icons.scrolldown, 'Scrolling capture: scroll the page, it joins the pictures'], ['pin', icons.pin, 'Pin on screen'], ['edit', icons.edit, 'Open in Studio'],
       ['cancel', icons.close, 'Cancel (Esc)'],
     ];
     tools.innerHTML = t.map(([id, ic, tip]) => `<button data-tool="${id}" title="${tip}" class="${tool === id ? 'on' : ''}">${ic}</button>`).join('')
