@@ -113,6 +113,7 @@ fn main() {
             clip::clip_finish,
             clip::clip_abort,
             share::lib_import,
+            share::lib_import_bytes,
             library::lib_scene_write,
             library::lib_scene_read,
             capture::capture_info,

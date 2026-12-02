@@ -17,6 +17,7 @@ import { looksLikeMermaid, parseMermaid, mermaidClip, type Clip } from '../core/
 import { LOOKS, drawLook } from '../core/draw/looks';
 import { smooth } from '../core/draw/geometry';
 import { svgShapes, wordsToBoxes } from './import';
+import { hasFiles } from '../studio/drop';
 
 type Tool = 'select' | 'box' | 'text' | 'link' | 'pen' | 'hl' | 'device' | 'erase' | 'note';
 const SHAPES: [Shape, string][] = [['box', 'Box'], ['circle', 'Circle'], ['diamond', 'Decision'], ['slant', 'Input / output'], ['cloud', 'Cloud'], ['router', 'Router'], ['switch', 'Switch'], ['server', 'Server'], ['stamp', 'Stamp']];
@@ -59,6 +60,8 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
   const undo: string[] = [], redo: string[] = [];
   let changes = 0, savedAt = 0;
   const dirty = () => changes !== savedAt;
+  /* the network kit and the link types (Packet, Mobile, TDM) are for network work only; everyone else gets plain lines */
+  const network = settings.job === 'network';
 
   main.innerHTML = `<div class="dw">
     <div class="dw-top row">
@@ -81,7 +84,7 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
       ] as [Tool, string, string][]).map(([t, ic, tip]) => `<button data-t="${t}" title="${tip}" aria-label="${tip}">${ic}</button>`).join('')}
         <span class="dw-sep"></span>
         <button data-x="pic" title="Picture or screenshot" aria-label="Picture or screenshot">${icons.collect}</button>
-        <button data-x="kit" title="Network kit pieces" aria-label="Network kit pieces">${icons.grid}</button>
+        ${network ? `<button data-x="kit" title="Network kit pieces" aria-label="Network kit pieces">${icons.grid}</button>` : ''}
         <button data-x="paste" title="Paste CLI, a table or Mermaid" aria-label="Paste CLI, a table or Mermaid">${icons.doc}</button>
         <span class="dw-sep"></span>
         ${COLS.map(c => `<button data-c="${c}" title="Colour" aria-label="Colour ${c}"><span class="dw-sw" style="background:${c}"></span></button>`).join('')}
@@ -465,7 +468,7 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
     tool = t;
     main.querySelectorAll<HTMLElement>('[data-t]').forEach(b => { b.classList.toggle('on', b.dataset.t === t); b.setAttribute('aria-pressed', String(b.dataset.t === t)); });
     svg.style.cursor = t === 'select' ? 'default' : 'crosshair';
-    if (t === 'box') showPop('shapes'); else if (t === 'device') showPop('devices'); else if (t === 'link') showPop('links'); else pop.hidden = true;
+    if (t === 'box') showPop('shapes'); else if (t === 'device') showPop('devices'); else if (t === 'link' && network) showPop('links'); else pop.hidden = true;
   }
   function showPop(kind: 'shapes' | 'devices' | 'links' | 'kit'): void {
     pop.hidden = false;
@@ -496,6 +499,19 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
     if (b.dataset.x === 'kit') showPop('kit');
     if (b.dataset.x === 'pic') await addPicture();
     if (b.dataset.x === 'paste') await pasteDialog();
+  });
+
+  /* a picture or SVG dropped from Explorer goes into the drawing, as with the Picture button */
+  const dw = main.querySelector<HTMLElement>('.dw')!;
+  dw.addEventListener('dragover', e => { if (hasFiles(e)) e.preventDefault(); });
+  dw.addEventListener('drop', async e => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    const files = [...(e.dataTransfer?.files ?? [])].filter(f => /\.(svg|png|jpe?g|bmp|gif|webp|ico)$/i.test(f.name));
+    if (!files.length) return toast('Drop pictures or SVG files.', true);
+    for (const f of files) {
+      try { if (/\.svg$/i.test(f.name)) importSvg(await f.text()); else await placeImage(f); } catch (err) { toast(errText(err), true); }
+    }
   });
 
   async function addPicture(): Promise<void> {

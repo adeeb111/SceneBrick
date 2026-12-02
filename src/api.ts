@@ -85,6 +85,7 @@ export const api = {
   hotkeyNote: () => invoke<string | null>('hotkey_note'),
   share: (collection: string, files: string[]) => invoke<void>('share_items', { collection, files }),
   importFiles: (collection: string, paths: string[]) => invoke<Item[]>('lib_import', { collection, paths }),
+  importBytes: (collection: string, name: string, data: Uint8Array) => invoke<Item>('lib_import_bytes', data, { headers: { 'x-collection': encodeURIComponent(collection), 'x-name': encodeURIComponent(name) } }),
   clipBegin: (ext: string) => invoke<void>('clip_begin', { ext }),
   clipAppend: (bytes: Uint8Array) => invoke<void>('clip_append', bytes),
   clipFinish: (name: string) => invoke<{ path: string; kept: boolean }>('clip_finish', { name }),

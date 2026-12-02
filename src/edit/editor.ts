@@ -13,13 +13,15 @@ import { photo } from './photo';
 import { AI } from './adjust';
 import { go } from '../studio/studio';
 import { startEdit, isLive, isShown, savedBoth, modeSwitch, wireModeSwitch, onClose } from '../studio/workspace';
+import { takeDropped } from '../studio/drop';
 
 type T = 'persp' | 'select' | 'lasso' | 'magic' | 'pen' | 'move' | 'pencil' | 'brush' | 'eraser' | 'fill' | 'line' | 'arrow' | 'box' | 'ellipse' | 'text' | 'pick' | 'clone' | 'heal' | 'maskpaint';
 interface Layer { id: number; name: string; c: HTMLCanvasElement; visible: boolean; opacity: number; blend: GlobalCompositeOperation; mask: HTMLCanvasElement | null; marks: Mark[] }
 interface Src { collection: string; file: string; item?: Item; evidence: boolean; name: string; path?: string; recovered?: boolean }
 
 export async function editor(main: HTMLElement, arg: string): Promise<void> {
-  /* arg: "<collection>/<file>" from Collect, "file:<path>" from Open with, or empty for a blank canvas */
+  /* arg: "<collection>/<file>" from Collect, "file:<path>" from Open with, "dropped:<n>" for a picture dropped on
+     Studio, or empty for a blank canvas */
   let src: Src;
   let bmp: ImageBitmap | null = null;
   let kept: { list?: unknown; masks?: Record<string, string> } | undefined;
@@ -29,6 +31,10 @@ export async function editor(main: HTMLElement, arg: string): Promise<void> {
     bmp = await createImageBitmap(await (await fetch(r.png)).blob());
     src = { ...r.src, recovered: true };
     kept = r.photo;
+  } else if (arg.startsWith('dropped:')) {
+    const f = takeDropped();
+    if (f) bmp = await createImageBitmap(f);
+    src = { collection: '', file: '', evidence: false, name: f ? f.name.replace(/\.\w+$/, '') : 'Untitled' };
   } else if (arg.startsWith('file:')) {
     const path = arg.slice(5);
     bmp = await createImageBitmap(new Blob([await api.readStartFile(path) as BlobPart]));

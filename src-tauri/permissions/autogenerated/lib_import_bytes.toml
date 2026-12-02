@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-lib-import-bytes"
+description = "Enables the lib_import_bytes command without any pre-configured scope."
+commands.allow = ["lib_import_bytes"]
+
+[[permission]]
+identifier = "deny-lib-import-bytes"
+description = "Denies the lib_import_bytes command without any pre-configured scope."
+commands.deny = ["lib_import_bytes"]

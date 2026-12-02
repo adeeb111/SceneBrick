@@ -76,6 +76,7 @@
     "allow-read-audio",
     "allow-pick",
     "allow-take-notices",
-    "allow-hotkey-note"
+    "allow-hotkey-note",
+    "allow-lib-import-bytes"
   ]
 }

@@ -78,6 +78,7 @@
     clip_append: body => { window.__clip.parts.push(new Uint8Array(body)); },
     clip_finish: a => { window.__clip.done = true; window.__clip.name = a.name; return { path: `/tmp/${a.name}.${window.__clip.ext}`, kept: !!a.cancel }; },
     clip_abort: () => { window.__clip = null; },
+    lib_import_bytes: async (body, h) => { const it = await add(decodeURIComponent(h['x-collection']), new Uint8Array(body), ''); it.caption = `From ${decodeURIComponent(h['x-name'])}`; return it; },
     lib_import: async a => { const out = []; for (const p of a.paths) { const it = await add(a.collection, lib['Case 1'].files['ss1.png'], ''); it.caption = `From ${p.split('/').pop()}`; out.push(it); } return out; },
     pin_image: () => lib['Case 1'].files['ss1.png'].buffer.slice(0), pin_close: () => {},
     lib_set_root: a => { settings.root = a.path; }, set_autostart: () => {}, open_default_apps: () => {}, quit_app: () => {}, open_studio: () => {},

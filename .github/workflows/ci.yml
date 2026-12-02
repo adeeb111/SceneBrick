@@ -33,7 +33,7 @@ jobs:
       - run: npm run check:comments
       - name: UI suite (the app in Chromium, against a stand-in for the Rust side)
         run: |
-          pip install playwright==1.* && python -m playwright install --with-deps chromium
+          pip install -r tests/ui/requirements.txt && python -m playwright install --with-deps chromium
           npm run test:ui
       - run: npm audit --omit=dev --audit-level=high
       - run: npm sbom --sbom-format cyclonedx --omit dev > sbom.cdx.json

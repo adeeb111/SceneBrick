@@ -43,7 +43,7 @@ Put a timeout on anything long. If something can't finish, stop it and report ra
 | Git, Node 22 | user installs (`winget install --scope user …` or the zip builds) |
 | Rust stable, MSVC | `rustup` per-user installer; MSVC build tools are needed by Tauri |
 | Python 3.11+ | user install from python.org (tick "Add to PATH") |
-| Playwright, Pillow | `python -m pip install --user playwright pillow` then `python -m playwright install chromium` |
+| Playwright, Pillow | `python -m pip install --user -r tests/ui/requirements.txt` then `python -m playwright install chromium` |
 
 If the MSVC build tools can't be installed without admin on the work PC, run sections 2 and 3 there and do
 sections 4 and 5 on a PC where they can be installed. Say which PC each result came from.
