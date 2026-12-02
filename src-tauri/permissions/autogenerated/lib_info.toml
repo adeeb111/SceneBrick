@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-lib-info"
+description = "Enables the lib_info command without any pre-configured scope."
+commands.allow = ["lib_info"]
+
+[[permission]]
+identifier = "deny-lib-info"
+description = "Denies the lib_info command without any pre-configured scope."
+commands.deny = ["lib_info"]

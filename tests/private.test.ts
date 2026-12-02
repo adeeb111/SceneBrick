@@ -25,6 +25,27 @@ describe('private things', () => {
     expect(f.map(x => x.kind)).toEqual(['secret', 'phone']);
     expect(f[0].text).toBe('hunter22');
   });
+  it('finds secrets the way they are written', () => {
+    const one = (s: string) => findPrivate([w(s, 0)]).map(x => x.kind);
+    expect(one('password=Winter2025')).toEqual(['secret']);
+    expect(one('psk=Summer2024!')).toEqual(['secret']);
+    expect(one('key:abc123')).toEqual(['secret']);
+    expect(one('613-555-1234')).toEqual(['phone']);
+    expect(one('+16135551234')).toEqual(['phone']);
+    expect(one('<john@x.com>')).toEqual(['email']);
+    expect(one("'10.0.0.1'")).toEqual(['ip']);
+    expect(one('ip=10.0.0.1')).toEqual(['ip']);
+    expect(classify('https://x.io/cb?access_token=abc')).toBe('url');
+    expect(classify('https://s3.aws/x?X-Amz-Signature=ff')).toBe('url');
+  });
+  it('leaves ordinary words and file names alone', () => {
+    const kinds = (ws: Word[]) => findPrivate(ws).map(x => x.kind);
+    expect(kinds([w('the', 0), w('key', 30), w('point', 60)])).toEqual([]);
+    expect(kinds([w('Pin', 0), w('on', 30), w('screen', 60)])).toEqual([]);
+    expect(classify('screenshot-2026-12-01-final.png')).toBe(null);
+    expect(classify('/home/user/projects/scene2')).toBe(null);
+    expect(kinds([w('PSK', 0), w('hunter22', 40)])).toEqual(['secret']);
+  });
   it('keeps columns when turning words back into text', () => {
     const t = wordsToText([w('Port', 0), w('Up', 200), w('1/1/1', 0, 1), w('Yes', 200, 1)]);
     expect(t.split('\n')[0]).toMatch(/^Port {3,}Up$/);

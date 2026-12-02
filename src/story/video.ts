@@ -80,13 +80,19 @@ export async function makeVideo(st: Story, pics: (i: number) => Promise<ImageBit
   let failed: Error | null = null;
   const enc = new VideoEncoder({ output: (c, meta) => muxer.addVideoChunk(c, meta), error: e => { failed = e as Error; } });
   enc.configure(config);
+  /* the encoder works behind the drawing; when it falls behind, drawing waits for it instead of piling frames up */
+  const room = () => new Promise<void>(res => {
+    if (enc.encodeQueueSize <= 4 || enc.state !== 'configured') return res();
+    const on = () => { if (enc.encodeQueueSize <= 4 || enc.state !== 'configured') { enc.removeEventListener('dequeue', on); res(); } };
+    enc.addEventListener('dequeue', on);
+  });
   try {
     await frames(st, W, H, FPS, pics, async (c, time, f) => {
       if (failed) throw failed;
       const vf = new VideoFrame(c, { timestamp: Math.round(time * 1e6), duration: Math.round(1e6 / FPS) });
       enc.encode(vf, { keyFrame: f % (FPS * 2) === 0 });
       vf.close();
-      if (enc.encodeQueueSize > 8) await new Promise(r => setTimeout(r, 0));
+      await room();
     }, progress, cancelled);
     await enc.flush();
     if (audio) await encodeAudio(audio, ext === 'mp4' ? 'mp4a.40.2' : 'opus', Math.min(audio.duration, frameSeconds(st)), (c, m) => muxer.addAudioChunk?.(c, m));
@@ -133,12 +139,24 @@ async function encodeAudio(buf: AudioBuffer, codec: string, seconds: number, out
   if (failed) throw failed;
 }
 
-/** Every frame as a PNG, at `fps`, in a zip. */
+/** Every frame as a PNG, at `fps`, in a zip. Each frame goes into the zip as it is made, so only the zip is held. */
 export async function makeFrames(st: Story, pics: (i: number) => Promise<ImageBitmap | null>, fps: number, progress: (f: number) => void, cancelled: () => boolean): Promise<Uint8Array> {
-  const { zipSync } = await import('fflate');
-  const files: Record<string, Uint8Array> = {};
-  await frames(st, 1280, 720, fps, pics, async (c, _t, f) => { files[`frame-${String(f + 1).padStart(5, '0')}.png`] = new Uint8Array(await (await c.convertToBlob({ type: 'image/png' })).arrayBuffer()); }, progress, cancelled);
-  return zipSync(files, { level: 0 });
+  const { Zip, ZipPassThrough } = await import('fflate');
+  const parts: Uint8Array[] = [];
+  let failed: Error | null = null;
+  const zip = new Zip((err, data) => { if (err) failed = err; else parts.push(data); });
+  await frames(st, 1280, 720, fps, pics, async (c, _t, f) => {
+    if (failed) throw failed;
+    const file = new ZipPassThrough(`frame-${String(f + 1).padStart(5, '0')}.png`);
+    zip.add(file);
+    file.push(new Uint8Array(await (await c.convertToBlob({ type: 'image/png' })).arrayBuffer()), true);
+  }, progress, cancelled);
+  zip.end();
+  if (failed) throw failed;
+  const out = new Uint8Array(parts.reduce((t, p) => t + p.length, 0));
+  let at = 0;
+  for (const p of parts) { out.set(p, at); at += p.length; }
+  return out;
 }
 
 /** A self-contained web page: each scene's last frame as a picture, with its caption, playing on its own. */

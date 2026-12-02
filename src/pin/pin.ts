@@ -1,6 +1,6 @@
 // A picture pinned above every window. Drag to move, scroll to resize, Ctrl+scroll to fade, double-click or Esc to close.
 import { getCurrentWindow, LogicalSize } from '@tauri-apps/api/window';
-import { api, toast } from '../api';
+import { api, toast, errText } from '../api';
 import { icons } from '../ui/icons';
 
 export async function pin(id: number): Promise<void> {
@@ -21,7 +21,7 @@ export async function pin(id: number): Promise<void> {
   bar.addEventListener('click', e => {
     const a = (e.target as HTMLElement).closest('button')?.dataset.a;
     if (a === 'close') close();
-    if (a === 'copy') void api.copy(bytes).then(() => toast('Copied'));
+    if (a === 'copy') void api.copy(bytes).then(() => toast('Copied'), err => toast(errText(err), true));
   });
   let opacity = 1;
   addEventListener('wheel', e => {

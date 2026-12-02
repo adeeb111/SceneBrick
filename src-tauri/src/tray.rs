@@ -46,7 +46,6 @@ pub fn quit_app(app: AppHandle) {
 /// Studio's "Repeat last region".
 #[tauri::command]
 pub fn repeat_last(app: AppHandle) {
-    let a = app.clone();
-    let _ = app.run_on_main_thread(move || crate::capture::repeat_last(&a));
+    crate::capture::repeat_last(&app);
 }
 

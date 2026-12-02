@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-lib-stitch"
+description = "Enables the lib_stitch command without any pre-configured scope."
+commands.allow = ["lib_stitch"]
+
+[[permission]]
+identifier = "deny-lib-stitch"
+description = "Denies the lib_stitch command without any pre-configured scope."
+commands.deny = ["lib_stitch"]

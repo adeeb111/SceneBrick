@@ -1,60 +1,78 @@
 // Screen video: the page sends the recording in one-second pieces and they go straight to a file, so a long take never
-// sits in memory. At the end the person picks where it goes; a cancelled save removes the file.
+// sits in memory. At the end the person picks where it goes. A recording is never thrown away by accident: Cancel in
+// the save dialog keeps it in Videos\SceneBrick.
+use serde::Serialize;
 use std::io::Write;
 use std::path::PathBuf;
 use tauri::{AppHandle, Manager};
 
-/// The recording being written: its temporary file and how many bytes it holds.
+/// The take being written: its temporary file and how many bytes it holds.
 static CURRENT: std::sync::Mutex<Option<(PathBuf, std::fs::File, u64)>> = std::sync::Mutex::new(None);
 
-/// 32 GB is several hours of 1080p; past it the recording stops rather than fill the disk.
+/// 32 GB is several hours of 1080p. Past it the page stops the recording and saves what it has.
 const MAX_BYTES: u64 = 32 * 1024 * 1024 * 1024;
 
-fn part_path(app: &AppHandle, ext: &str) -> Result<PathBuf, String> {
-    let dir = app.path().app_cache_dir().map_err(|e| e.to_string())?;
+fn part_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = app.path().app_cache_dir().map_err(|e| e.to_string())?.join("recordings");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    Ok(dir.join(format!("recording.{ext}.part")))
+    Ok(dir)
 }
 
-#[tauri::command]
+/// Removes takes left behind when Studio closed mid-recording (they can be gigabytes). Runs at start.
+pub fn cleanup(app: &AppHandle) {
+    if let Ok(rd) = part_dir(app).and_then(|d| std::fs::read_dir(d).map_err(|e| e.to_string())) {
+        for e in rd.flatten() {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+}
+
+/// Starts a take. Each take has its own file, so a new one never touches the last one's file.
+#[tauri::command(async)]
 pub fn clip_begin(app: AppHandle, ext: String) -> Result<(), String> {
     let ext = if ext == "mp4" { "mp4" } else { "webm" };
     let mut cur = CURRENT.lock().unwrap();
-    if let Some((p, _, _)) = cur.take() {
-        let _ = std::fs::remove_file(p);
+    if cur.is_some() {
+        return Err("A recording is already being saved.".into());
     }
-    cleanup(&app);
-    let path = part_path(&app, ext)?;
+    let path = part_dir(&app)?.join(format!("take-{}.{ext}.part", crate::library::now_ms()));
     let file = std::fs::File::create(&path).map_err(|e| e.to_string())?;
     *cur = Some((path, file, 0));
     Ok(())
 }
 
-/// Removes a recording left behind when Studio closed mid-take (it can be gigabytes). Runs at start and before a take.
-pub fn cleanup(app: &AppHandle) {
-    for ext in ["mp4", "webm"] {
-        if let Ok(p) = part_path(app, ext) {
-            let _ = std::fs::remove_file(p);
-        }
-    }
-}
-
-#[tauri::command]
+#[tauri::command(async)]
 pub fn clip_append(request: tauri::ipc::Request) -> Result<(), String> {
     let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else { return Err("No video data.".into()) };
     let mut cur = CURRENT.lock().unwrap();
     let Some((_, file, len)) = cur.as_mut() else { return Err("Nothing is recording.".into()) };
     if *len + bytes.len() as u64 > MAX_BYTES {
-        return Err("The recording is too big for this disk budget (32 GB).".into());
+        return Err("The recording reached 32 GB, so it was stopped and saved.".into());
     }
-    file.write_all(bytes).map_err(|e| format!("Could not write the video: {e}"))?;
+    file.write_all(bytes).map_err(|e| format!("The disk is full or not writable ({e}), so the recording was stopped and saved."))?;
     *len += bytes.len() as u64;
     Ok(())
 }
 
-/// Closes the file and asks where to keep it. Returns the saved path, or an empty string when the person cancels.
+#[derive(Serialize)]
+pub struct Saved {
+    path: String,
+    /// True when the person cancelled the save dialog and the video was kept in Videos\SceneBrick instead.
+    kept: bool,
+}
+
+fn move_file(from: &PathBuf, to: &PathBuf) -> Result<(), String> {
+    if std::fs::rename(from, to).is_err() {
+        /* another drive: copy, then remove the temporary file */
+        std::fs::copy(from, to).map_err(|e| e.to_string())?;
+        let _ = std::fs::remove_file(from);
+    }
+    Ok(())
+}
+
+/// Closes the file and asks where to keep it.
 #[tauri::command]
-pub async fn clip_finish(app: AppHandle, name: String) -> Result<String, String> {
+pub async fn clip_finish(app: AppHandle, name: String) -> Result<Saved, String> {
     use tauri_plugin_dialog::DialogExt;
     let Some((part, file, len)) = CURRENT.lock().unwrap().take() else { return Err("Nothing was recorded.".into()) };
     file.sync_all().map_err(|e| e.to_string())?;
@@ -65,28 +83,24 @@ pub async fn clip_finish(app: AppHandle, name: String) -> Result<String, String>
     }
     let ext = if part.to_string_lossy().contains(".mp4.") { "mp4" } else { "webm" };
     let name = crate::library::clean_name(&format!("{name}.{ext}"));
-    let pick = app
-        .dialog()
-        .file()
-        .set_file_name(&name)
-        .add_filter(ext.to_uppercase(), &[ext])
-        .blocking_save_file()
-        .and_then(|p| p.into_path().ok());
-    let Some(dest) = pick else {
-        let _ = std::fs::remove_file(&part);
-        return Ok(String::new());
-    };
-    if std::fs::rename(&part, &dest).is_err() {
-        /* another drive: copy, then remove the temporary file */
-        std::fs::copy(&part, &dest).map_err(|e| e.to_string())?;
-        let _ = std::fs::remove_file(&part);
+    let pick = app.dialog().file().set_file_name(&name).add_filter(ext.to_uppercase(), &[ext]).blocking_save_file().and_then(|p| p.into_path().ok());
+    if let Some(dest) = pick {
+        move_file(&part, &dest)?;
+        return Ok(Saved { path: dest.to_string_lossy().to_string(), kept: false });
     }
-    Ok(dest.to_string_lossy().to_string())
+    let dir = dirs::video_dir().or_else(|| dirs::home_dir().map(|h| h.join("Videos"))).ok_or("No Videos folder.")?.join("SceneBrick");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let dest = dir.join(&name);
+    move_file(&part, &dest)?;
+    Ok(Saved { path: dest.to_string_lossy().to_string(), kept: true })
 }
 
+/// A take that never started properly (sharing stopped before the first piece): nothing to keep.
 #[tauri::command]
 pub fn clip_abort() {
-    if let Some((p, _, _)) = CURRENT.lock().unwrap().take() {
-        let _ = std::fs::remove_file(p);
+    if let Some((p, _, len)) = CURRENT.lock().unwrap().take() {
+        if len == 0 {
+            let _ = std::fs::remove_file(p);
+        }
     }
 }

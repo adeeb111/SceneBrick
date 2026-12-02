@@ -52,6 +52,8 @@ pub struct CaptureState {
     next_pin: u32,
     /// Counts captures, so a window closing late from the previous one cannot end the next.
     gen: u32,
+    /// An overlay of this capture has shown itself (see the watchdog in `start`).
+    ready: bool,
 }
 
 pub type State = Mutex<CaptureState>;
@@ -66,6 +68,7 @@ pub fn start(app: &AppHandle, mode: &str) {
         }
         s.busy = true;
         s.gen = s.gen.wrapping_add(1);
+        s.ready = false;
     }
     let gen = st.lock().unwrap().gen;
     let set = crate::settings::load(app);
@@ -148,8 +151,23 @@ pub fn start(app: &AppHandle, mode: &str) {
     }
     if opened == 0 {
         close_overlays(app);
-        let _ = app.emit("toast", "Can't take a screenshot: the capture window did not open.");
+        crate::studio::notify(app, "Can't take a screenshot: the capture window did not open.".into());
+        return;
     }
+    /* watchdog: an overlay that never shows (its page failed) must not keep the hotkey busy for good */
+    let a = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(6));
+        let stuck = {
+            let st = a.state::<State>();
+            let s = st.lock().unwrap();
+            s.gen == gen && s.busy && !s.ready
+        };
+        if stuck {
+            close_overlays(&a);
+            crate::studio::notify(&a, "The capture screen did not open. Press Print Screen to try again.".into());
+        }
+    });
 }
 
 /// A window closed. When the last overlay goes, the capture is over (frames freed, hotkey free again); a pin's picture
@@ -210,7 +228,12 @@ pub fn capture_frame(state: tauri::State<State>, m: usize) -> Result<tauri::ipc:
 /// The overlay has drawn its picture: show it (so the person never sees a blank window).
 #[tauri::command]
 pub fn capture_ready(app: AppHandle, m: usize) {
-    let gen = app.state::<State>().lock().unwrap().gen;
+    let gen = {
+        let st = app.state::<State>();
+        let mut s = st.lock().unwrap();
+        s.ready = true;
+        s.gen
+    };
     if let Some(w) = app.get_webview_window(&format!("overlay-{gen}-{m}")) {
         let _ = w.show();
         let _ = w.set_focus();
@@ -257,7 +280,19 @@ pub async fn capture_finish(app: AppHandle, request: tauri::ipc::Request<'_>) ->
         return Ok(String::new());
     }
     let cursor = if cursor.len() == 2 { Some((cursor[0], cursor[1])) } else { None };
-    deliver(&app, &action, png, cursor)
+    /* the overlay is gone by now, so the result (or the error) is shown in Studio, never lost */
+    match deliver(&app, &action, png, cursor) {
+        Ok(msg) => {
+            if !msg.is_empty() {
+                let _ = app.emit("toast", &msg);
+            }
+            Ok(msg)
+        }
+        Err(e) => {
+            crate::studio::notify(&app, format!("The screenshot was not saved: {e}"));
+            Err(e)
+        }
+    }
 }
 
 /// Does what the person picked with a finished picture. Returns a short line for the toast.
@@ -294,15 +329,17 @@ pub fn deliver(app: &AppHandle, action: &str, png: Vec<u8>, cursor: Option<(i32,
         }
         "edit" => {
             let item = library::save_png(app, &collection, &png, cursor)?;
-            crate::studio::open(app, Some(format!("edit/{collection}/{}", item.file)));
+            crate::studio::open(app, Some(format!("edit/{}/{}", library::pct_encode(&collection), library::pct_encode(&item.file))));
             Ok(String::new())
         }
         _ => {
             // "tray" and "save": into the active collection, and on the clipboard too, the way people expect
             let item = library::save_png(app, &collection, &png, cursor)?;
-            let _ = copy_png(&png);
             let _ = app.emit("library-changed", &collection);
-            Ok(format!("{} saved in {collection} and copied", item.label))
+            Ok(match copy_png(&png) {
+                Ok(()) => format!("{} saved in {collection} and copied", item.label),
+                Err(e) => format!("{} saved in {collection} (not copied: {e})", item.label),
+            })
         }
     }
 }
@@ -314,11 +351,18 @@ pub fn copy_png(png: &[u8]) -> Result<(), String> {
     cb.set_image(arboard::ImageData { width: w, height: h, bytes: img.into_raw().into() }).map_err(|e| e.to_string())
 }
 
-/// Takes the last region again without the overlay, straight into the active collection.
+/// Takes the last region again without the overlay, straight into the active collection. Runs on its own thread, so
+/// grabbing and encoding never freeze the windows.
 pub fn repeat_last(app: &AppHandle) {
+    let a = app.clone();
+    std::thread::spawn(move || repeat_last_now(&a));
+}
+
+fn repeat_last_now(app: &AppHandle) {
     let last = app.state::<State>().lock().unwrap().last;
     let Some((m, x, y, w, h)) = last else {
-        start(app, "region");
+        let a = app.clone();
+        let _ = app.run_on_main_thread(move || start(&a, "region"));
         return;
     };
     let Ok(monitors) = xcap::Monitor::all() else { return };
@@ -331,8 +375,10 @@ pub fn repeat_last(app: &AppHandle) {
     let part = image::imageops::crop_imm(&img, x, y, w, h).to_image();
     let mut png = vec![];
     if image::DynamicImage::ImageRgba8(part).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).is_ok() {
-        let msg = deliver(app, "tray", png, None).unwrap_or_else(|e| e);
-        let _ = app.emit("toast", msg);
+        match deliver(app, "tray", png, None) {
+            Ok(msg) => { let _ = app.emit("toast", msg); }
+            Err(e) => crate::studio::notify(app, format!("The screenshot was not saved: {e}")),
+        }
     }
 }
 
@@ -377,7 +423,7 @@ pub fn pin_close(app: AppHandle, id: u32) {
 }
 
 /// Pins a picture that is already in the screenshots folder.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn pin_bytes(app: AppHandle, request: tauri::ipc::Request) -> Result<(), String> {
     let tauri::ipc::InvokeBody::Raw(png) = request.body() else { return Err("No picture.".into()) };
     pin(&app, png.clone());
@@ -385,7 +431,7 @@ pub fn pin_bytes(app: AppHandle, request: tauri::ipc::Request) -> Result<(), Str
 }
 
 /// The page sends a finished picture to the clipboard (Studio's Copy).
-#[tauri::command]
+#[tauri::command(async)]
 pub fn copy_bytes(request: tauri::ipc::Request) -> Result<(), String> {
     let tauri::ipc::InvokeBody::Raw(png) = request.body() else { return Err("No picture.".into()) };
     copy_png(png)
@@ -393,12 +439,14 @@ pub fn copy_bytes(request: tauri::ipc::Request) -> Result<(), String> {
 
 /// The page asks for a capture (Studio's buttons). A short wait lets Studio get out of the way first.
 #[tauri::command]
-pub async fn capture_start(app: AppHandle, mode: String, delay: u64) {
-    let wait = if delay > 0 { delay * 1000 } else { 250 };
+pub fn capture_start(app: AppHandle, mode: String, delay: u64) {
+    let wait = if delay > 0 { delay.saturating_mul(1000) } else { 250 }.min(30_000);
     if let Some(w) = app.get_webview_window("studio") {
         let _ = w.minimize();
     }
-    std::thread::sleep(std::time::Duration::from_millis(wait.min(30_000)));
-    let a = app.clone();
-    let _ = app.run_on_main_thread(move || start(&a, &mode));
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(wait));
+        let a = app.clone();
+        let _ = app.run_on_main_thread(move || start(&a, &mode));
+    });
 }

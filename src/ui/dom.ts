@@ -27,27 +27,41 @@ export function size(b: number): string {
 }
 
 /** A small dialog. Resolves with the button's value, or null when closed. */
+let dlgN = 0;
 export function dialog(title: string, body: string, buttons: [string, string, string?][]): Promise<{ value: string; root: HTMLElement } | null> {
   return new Promise(resolve => {
-    const back = el(`<div class="dlg-back"><div class="dlg"><h2>${esc(title)}</h2><div class="dlg-body">${body}</div>
+    const id = `dlg-${++dlgN}`;
+    const before = document.activeElement as HTMLElement | null;
+    const back = el(`<div class="dlg-back"><div class="dlg" role="dialog" aria-modal="true" aria-labelledby="${id}"><h2 id="${id}">${esc(title)}</h2><div class="dlg-body">${body}</div>
       <div class="row"><span class="spacer"></span>${buttons.map(([v, label, cls]) => `<button class="btn ${cls ?? ''}" data-v="${v}">${esc(label)}</button>`).join('')}</div></div></div>`);
     document.body.append(back);
-    const done = (v: string | null) => { back.remove(); resolve(v === null ? null : { value: v, root: back }); };
+    /* the focus goes back where it was, so a keyboard user carries on from the same place */
+    const done = (v: string | null) => { back.remove(); resolve(v === null ? null : { value: v, root: back }); if (before?.isConnected) before.focus(); };
     back.addEventListener('click', e => {
       if (e.target === back) return done(null);
       const b = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-v]');
-      if (b) { const root = back; resolve({ value: b.dataset.v!, root }); root.remove(); }
+      if (b) done(b.dataset.v!);
     });
     back.addEventListener('keydown', e => {
-      if (e.key === 'Escape') done(null);
+      /* keys pressed in a dialog stay in it: the page behind does not also act on them */
+      e.stopPropagation();
+      if (e.key === 'Escape') { e.preventDefault(); return done(null); }
       /* Enter in a one-line field presses the main button, as in any Windows dialog */
-      if (e.key === 'Enter' && (e.target as HTMLElement).matches('input[type=text],input:not([type]),select')) {
+      if (e.key === 'Enter' && (e.target as HTMLElement).matches('input[type=text],input[type=search],input:not([type]),select')) {
         e.preventDefault();
         back.querySelector<HTMLButtonElement>('button.primary')?.click();
       }
+      /* Tab stays inside the dialog */
+      if (e.key === 'Tab') {
+        const f = [...back.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled),select,textarea,[tabindex="0"]')].filter(x => x.offsetParent !== null);
+        if (!f.length) return;
+        const i = f.indexOf(document.activeElement as HTMLElement);
+        if (e.shiftKey && i <= 0) { e.preventDefault(); f[f.length - 1].focus(); }
+        else if (!e.shiftKey && i === f.length - 1) { e.preventDefault(); f[0].focus(); }
+      }
     });
     setTimeout(() => {
-      const f = back.querySelector<HTMLElement>('input,select,textarea,button.primary');
+      const f = back.querySelector<HTMLElement>('input,select,textarea,button.primary') ?? back.querySelector<HTMLElement>('button');
       f?.focus();
       if (f instanceof HTMLInputElement && f.type === 'text') f.select();
     }, 0);
@@ -70,4 +84,18 @@ export function download(bytes: Uint8Array | Blob, name: string, type = 'applica
   const a = document.createElement('a');
   a.href = URL.createObjectURL(b); a.download = name; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+
+/** The accent as a colour, for canvas drawing (guides, handles), which cannot use CSS variables. */
+export const accentColor = () => getComputedStyle(document.documentElement).getPropertyValue('--accent2').trim() || '#2bb3aa';
+
+/** Every window takes the look (light or dark, accent) saved by Studio, before it draws anything. */
+export function applyLook(theme?: string, accent?: string): void {
+  const root = document.documentElement;
+  try {
+    if (theme) localStorage.setItem('look.theme', theme); else theme = localStorage.getItem('look.theme') ?? 'system';
+    if (accent) localStorage.setItem('look.accent', accent); else accent = localStorage.getItem('look.accent') ?? 'teal';
+  } catch { /* storage unavailable: the defaults are used */ }
+  root.dataset.theme = theme === 'system' || !theme ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : theme;
+  if (accent && accent !== 'teal') root.dataset.accent = accent; else delete root.dataset.accent;
 }

@@ -10,18 +10,29 @@ const RATIO: Record<Frame, number> = { free: 0, reel: 9 / 16, square: 1, wide: 1
 const FRAMES: [Frame, string][] = [['free', 'Free'], ['reel', 'Reel 9:16'], ['square', 'Square 1:1'], ['wide', 'Wide 16:9']];
 
 let rec: MediaRecorder | null = null;
+/* from the click on Record until the video is saved: a second click can't start a second take */
+let busy = false;
 
 export async function recordClip(): Promise<void> {
-  if (rec) { rec.stop(); return; }
+  if (rec) { if (rec.state !== 'inactive') rec.stop(); return; }
+  if (busy) return;
   if (!navigator.mediaDevices?.getDisplayMedia) return toast('Screen recording is not available on this PC.', true);
+  busy = true;
+  try { await take(); } finally { busy = false; }
+}
+
+async function take(): Promise<void> {
   let stream: MediaStream;
   try { stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 60, cursor: 'always' } as MediaTrackConstraints, audio: false }); }
   catch { return; }
+  const src = stream.getVideoTracks()[0];
+  const stopAll = () => stream.getTracks().forEach(t => t.stop());
   const pick = await pickArea(stream);
-  if (!pick) { stream.getTracks().forEach(t => t.stop()); return; }
+  /* Windows' "Stop sharing" during the picker or the countdown ends the take before it starts */
+  if (!pick || src.readyState !== 'live') { stopAll(); return; }
   const cropped = crop(stream, pick.box, pick.fps);
-  if (!(await countdown())) { cropped.stop(); stream.getTracks().forEach(t => t.stop()); return; }
-  const s = stream.getVideoTracks()[0].getSettings();
+  if (!(await countdown(src)) || src.readyState !== 'live') { cropped.stop(); stopAll(); return; }
+  const s = src.getSettings();
   const size = pick.box ? { w: pick.box.w & ~1, h: pick.box.h & ~1 } : { w: s.width ?? 1920, h: s.height ?? 1080 };
   await record(stream, cropped, size);
 }
@@ -59,7 +70,7 @@ function crop(stream: MediaStream, box: Box | undefined, fps: number): { stream:
 }
 
 /** 3, 2, 1 in the middle of Studio, so the first second of the video is not the click on Record. Esc cancels. */
-function countdown(): Promise<boolean> {
+function countdown(src: MediaStreamTrack): Promise<boolean> {
   return new Promise(res => {
     const el = document.createElement('div');
     el.className = 'countdown';
@@ -69,64 +80,74 @@ function countdown(): Promise<boolean> {
     show();
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape') end(false); };
     const t = setInterval(() => { n--; if (n === 0) end(true); else show(); }, 1000);
-    const end = (go: boolean) => { clearInterval(t); el.remove(); removeEventListener('keydown', key); res(go); };
+    const end = (go: boolean) => { clearInterval(t); el.remove(); removeEventListener('keydown', key); src.removeEventListener('ended', stopped); res(go); };
+    const stopped = () => end(false);
+    src.addEventListener('ended', stopped);
     addEventListener('keydown', key);
   });
 }
 
+/** Records until Stop, the end of sharing, or a write failure. Whatever was written is always offered for saving. */
 async function record(source: MediaStream, cropped: { stream: MediaStream; stop: () => void }, size: { w: number; h: number }): Promise<void> {
   const type = ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'].find(t => MediaRecorder.isTypeSupported(t)) ?? 'video/webm';
   const ext = type.startsWith('video/mp4') ? 'mp4' : 'webm';
   const { w: width, h: height } = size;
   const bits = Math.min(16_000_000, Math.max(4_000_000, Math.round((width * height) / (1920 * 1080) * 10_000_000)));
-  try { await api.clipBegin(ext); } catch (e) { cropped.stop(); source.getTracks().forEach(t => t.stop()); return toast(errText(e), true); }
-  rec = new MediaRecorder(cropped.stream, { mimeType: type, videoBitsPerSecond: bits });
-  let writing: Promise<void> = Promise.resolve(), failed = '';
-  rec.ondataavailable = e => {
+  const stopAll = () => { cropped.stop(); source.getTracks().forEach(t => t.stop()); };
+  try { await api.clipBegin(ext); } catch (e) { stopAll(); return toast(errText(e), true); }
+  let r: MediaRecorder;
+  try { r = new MediaRecorder(cropped.stream, { mimeType: type, videoBitsPerSecond: bits }); r.start(1000); }
+  catch (e) { stopAll(); await api.clipAbort(); return toast(`Recording could not start: ${errText(e)}`, true); }
+  rec = r;
+  let writing: Promise<void> = Promise.resolve(), failed = '', wrote = 0;
+  r.ondataavailable = e => {
     if (!e.data.size) return;
     const piece = e.data;
     writing = writing.then(async () => {
       if (failed) return;
-      try { await api.clipAppend(new Uint8Array(await piece.arrayBuffer())); }
-      catch (err) { failed = errText(err); rec?.state !== 'inactive' && rec?.stop(); }
+      try { await api.clipAppend(new Uint8Array(await piece.arrayBuffer())); wrote++; }
+      catch (err) { failed = errText(err); if (r.state !== 'inactive') r.stop(); }
     });
   };
   const bar = document.createElement('div');
   bar.className = 'recbar';
-  bar.innerHTML = `<span class="dot"></span><b>0:00</b><span class="sz">${width} × ${height}</span>
+  bar.setAttribute('role', 'status');
+  bar.innerHTML = `<span class="dot"></span><b aria-live="off">0:00</b><span class="sz">${width} × ${height}</span>
     <button class="btn" data-r="pause" title="Pause" aria-label="Pause">${icons.pause}</button>
     <button class="btn primary" data-r="stop">${icons.stop} Stop</button>`;
   document.body.append(bar);
+  bar.querySelector<HTMLButtonElement>('[data-r="stop"]')!.focus();
   let shown = 0, last = Date.now();
   const tick = setInterval(() => {
-    if (rec?.state === 'recording') { shown += Date.now() - last; }
+    if (r.state === 'recording') shown += Date.now() - last;
     last = Date.now();
-    const s = Math.floor(shown / 1000), hh = Math.floor(s / 3600), mm = Math.floor(s / 60) % 60, ss = String(s % 60).padStart(2, '0');
+    const sec = Math.floor(shown / 1000), hh = Math.floor(sec / 3600), mm = Math.floor(sec / 60) % 60, ss = String(sec % 60).padStart(2, '0');
     bar.querySelector('b')!.textContent = hh ? `${hh}:${String(mm).padStart(2, '0')}:${ss}` : `${mm}:${ss}`;
   }, 250);
   bar.addEventListener('click', e => {
-    const r = (e.target as HTMLElement).closest<HTMLElement>('[data-r]')?.dataset.r;
-    if (!rec) return;
-    if (r === 'stop') rec.stop();
-    if (r === 'pause') {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('[data-r]')?.dataset.r;
+    if (b === 'stop' && r.state !== 'inactive') r.stop();
+    if (b === 'pause') {
       const pb = bar.querySelector<HTMLElement>('[data-r="pause"]')!;
-      if (rec.state === 'recording') { rec.pause(); bar.classList.add('paused'); pb.innerHTML = icons.play; pb.title = 'Resume'; pb.setAttribute('aria-label', 'Resume'); }
-      else if (rec.state === 'paused') { rec.resume(); bar.classList.remove('paused'); pb.innerHTML = icons.pause; pb.title = 'Pause'; pb.setAttribute('aria-label', 'Pause'); }
+      if (r.state === 'recording') { r.pause(); bar.classList.add('paused'); pb.innerHTML = icons.play; pb.title = 'Resume'; pb.setAttribute('aria-label', 'Resume'); }
+      else if (r.state === 'paused') { r.resume(); bar.classList.remove('paused'); pb.innerHTML = icons.pause; pb.title = 'Pause'; pb.setAttribute('aria-label', 'Pause'); }
     }
   });
-  source.getVideoTracks()[0].addEventListener('ended', () => rec && rec.state !== 'inactive' && rec.stop());
-  rec.onstop = async () => {
-    clearInterval(tick); bar.remove(); cropped.stop();
-    source.getTracks().forEach(t => t.stop());
-    rec = null;
-    await writing;
-    if (failed) { await api.clipAbort(); return toast(failed, true); }
-    try {
-      const p = await api.clipFinish(`video ${new Date().toISOString().slice(0, 16).replace(/[T:]/g, '-')}`);
-      if (p) toast('Video saved');
-    } catch (e) { toast(errText(e), true); }
-  };
-  rec.start(1000);
+  source.getVideoTracks()[0].addEventListener('ended', () => { if (r.state !== 'inactive') r.stop(); });
+  await new Promise<void>(done => {
+    r.onstop = async () => {
+      clearInterval(tick); bar.remove(); stopAll();
+      rec = null;
+      await writing;
+      if (failed) toast(failed, true);
+      if (!wrote) { await api.clipAbort(); done(); return; }
+      try {
+        const saved = await api.clipFinish(`video ${new Date().toISOString().slice(0, 16).replace(/[T:]/g, '-')}`);
+        toast(saved.kept ? `Kept in ${saved.path}` : 'Video saved');
+      } catch (e) { toast(errText(e), true); }
+      done();
+    };
+  });
 }
 
 /** The first frame, full window: choose a frame shape and drag the part to record. Resolves with the box (video
@@ -143,7 +164,7 @@ async function pickArea(stream: MediaStream): Promise<{ box: Box | undefined; fp
         <span class="spacer"></span>
         <select class="fps" aria-label="Frames per second"><option value="30">30 fps</option><option value="60">60 fps</option></select></div>
       <div style="position:relative"><canvas></canvas><div class="box"></div></div>
-      <div class="row"><span class="hint">Drag the part to record. No sound is recorded.</span><span class="spacer"></span>
+      <div class="row"><span class="hint">Drag the part to record, or use the arrows (Ctrl+arrows: size). No sound.</span><span class="spacer"></span>
         <button class="btn" data-v="cancel">Cancel</button><button class="btn primary" data-v="ok">${icons.record} Record</button></div></div>`;
     document.body.append(back);
     const c = back.querySelector('canvas')!; c.width = vw; c.height = vh; c.getContext('2d')!.drawImage(v, 0, 0);
@@ -171,20 +192,47 @@ async function pickArea(stream: MediaStream): Promise<{ box: Box | undefined; fp
     c.onpointermove = e => {
       if (!a) return;
       const r = c.getBoundingClientRect();
-      let bx = (e.clientX - r.left) * k(), by = (e.clientY - r.top) * k();
-      let w = Math.abs(bx - a[0]), h = Math.abs(by - a[1]);
+      /* the pointer is kept inside the picture first, so a drag past an edge stops at the edge */
+      const bx0 = Math.max(0, Math.min(vw, (e.clientX - r.left) * k())), by0 = Math.max(0, Math.min(vh, (e.clientY - r.top) * k()));
+      const sx = Math.sign(bx0 - a[0] || 1), sy = Math.sign(by0 - a[1] || 1);
+      let w = Math.abs(bx0 - a[0]), h = Math.abs(by0 - a[1]);
       const ratio = RATIO[frame];
-      if (ratio) { if (w / h > ratio) w = h * ratio; else h = w / ratio; bx = a[0] + Math.sign(bx - a[0] || 1) * w; by = a[1] + Math.sign(by - a[1] || 1) * h; }
-      const x = Math.max(0, Math.min(a[0], bx)), y = Math.max(0, Math.min(a[1], by));
-      w = Math.min(w, vw - x); h = Math.min(h, vh - y);
+      if (ratio) {
+        if (w / Math.max(h, 1) > ratio) w = h * ratio; else h = w / ratio;
+        /* still keep the shape if the room in that direction runs out */
+        const roomW = sx > 0 ? vw - a[0] : a[0], roomH = sy > 0 ? vh - a[1] : a[1];
+        const f = Math.min(1, roomW / Math.max(w, 1), roomH / Math.max(h, 1));
+        w *= f; h *= f;
+      }
+      const x = sx > 0 ? a[0] : a[0] - w, y = sy > 0 ? a[1] : a[1] - h;
       sel = w > 16 && h > 16 ? { x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.round(h) } : whole();
       draw(sel);
     };
     c.onpointerup = () => { a = null; };
     const fps = () => Number(back.querySelector<HTMLSelectElement>('.fps')!.value);
     const done = (go: boolean) => { back.remove(); removeEventListener('keydown', key); v.srcObject = null; res(go ? { box: sel, fps: fps() } : null); };
-    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') done(false); if (e.key === 'Enter') done(true); };
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') done(false);
+      /* Enter on a focused button or list presses that, not Record */
+      if (e.key === 'Enter' && !(e.target as HTMLElement).closest('button,select')) done(true);
+      /* without a mouse: arrows move the box, Ctrl+arrows resize it (the shape is kept), Shift goes faster */
+      if (e.key.startsWith('Arrow') && !(e.target as HTMLElement).closest('select')) {
+        e.preventDefault();
+        const step = e.shiftKey ? 64 : 16, ratio = RATIO[frame];
+        const b = sel ?? whole() ?? { x: Math.round(vw / 4), y: Math.round(vh / 4), w: Math.round(vw / 2), h: Math.round(vh / 2) };
+        const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0, dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0;
+        let { x, y, w, h } = b;
+        if (e.ctrlKey) {
+          w = Math.max(32, Math.min(vw - x, w + (dx || (ratio ? dy * ratio : 0))));
+          h = ratio ? Math.round(w / ratio) : Math.max(32, Math.min(vh - y, h + dy));
+          if (y + h > vh) { h = vh - y; if (ratio) w = Math.round(h * ratio); }
+        } else { x = Math.max(0, Math.min(vw - w, x + dx)); y = Math.max(0, Math.min(vh - h, y + dy)); }
+        sel = { x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.round(h) };
+        draw(sel);
+      }
+    };
     addEventListener('keydown', key);
+    back.querySelector<HTMLElement>('[data-v="ok"]')!.focus();
     back.addEventListener('click', e => {
       const t = e.target as HTMLElement;
       const f = t.closest<HTMLElement>('[data-f]')?.dataset.f as Frame | undefined;

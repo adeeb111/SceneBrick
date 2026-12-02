@@ -11,6 +11,7 @@ pub fn register(app: &AppHandle) {
     let _ = gs.unregister_all();
     let want = crate::settings::load(app).hotkey;
     let mut used = String::new();
+    let valid = want.parse::<Shortcut>().is_ok();
     for key in [want.as_str(), FALLBACK] {
         let Ok(sc) = key.parse::<Shortcut>() else { continue };
         let ok = gs
@@ -26,7 +27,9 @@ pub fn register(app: &AppHandle) {
         }
     }
     crate::tray::set_hotkey_label(app, &used);
-    if used.is_empty() {
+    if !valid {
+        let _ = app.emit("toast", format!("{want} can't be used as a key. Captures use {used} for now."));
+    } else if used.is_empty() {
         let _ = app.emit("toast", format!("{want} and {FALLBACK} are both taken. Click the tray icon to capture."));
     } else if used != want {
         let _ = app.emit("toast", format!("{want} is taken by another app. Captures use {used} for now."));

@@ -1,11 +1,13 @@
 // The capture overlay: the frozen screen of one monitor. Drag a region (or click a window), mark it up, then Copy,
 // Save, Add to tray, Pin or Edit. Keyboard: Enter adds to the tray, Ctrl+C copies, Ctrl+S saves as, Esc cancels,
 // Ctrl+Z undoes a mark, L takes the last region again, C copies the colour under the mouse.
+import { accentColor } from '../ui/dom';
 import { api, toast, errText, type FrameInfo } from '../api';
 import { icons } from '../ui/icons';
 import { COLORS, drawMarks, flatten, weight, type Mark, type Tool } from '../core/marks';
 
 type Rect = { x: number; y: number; w: number; h: number };
+const COLOR_NAMES = ['Red', 'Orange', 'Green', 'Blue', 'Black'];
 type Handle = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw' | 'move';
 
 export async function overlay(m: number): Promise<void> {
@@ -25,9 +27,11 @@ export async function overlay(m: number): Promise<void> {
   cv.className = 'ov-canvas';
   document.body.append(cv);
   const g = cv.getContext('2d')!;
-  const dpr = devicePixelRatio || 1;
+  /* read every time: the window is moved onto its monitor after loading, and that monitor's scale can differ */
+  let dpr = devicePixelRatio || 1;
   let k = 1;
   const fit = () => {
+    dpr = devicePixelRatio || 1;
     cv.width = Math.round(innerWidth * dpr); cv.height = Math.round(innerHeight * dpr);
     k = innerWidth / pw;
   };
@@ -38,7 +42,7 @@ export async function overlay(m: number): Promise<void> {
   let hoverWin: Rect | null = null;
   /* the magnifier starts where the mouse is (or stays hidden until it moves) */
   let mouse = info.cursor ? { x: info.cursor[0], y: info.cursor[1] } : { x: -1, y: -1 };
-  let drag: { from: { x: number; y: number }; h?: Handle; start?: Rect; mark?: Mark; moved: boolean } | null = null;
+  let drag: { from: { x: number; y: number }; h?: Handle; start?: Rect; mark?: Mark; moved: boolean; outside?: boolean } | null = null;
   const marks: Mark[] = [];
   let tool: Tool | 'ruler' | null = null;
   let color = COLORS[0];
@@ -63,9 +67,11 @@ export async function overlay(m: number): Promise<void> {
   loupe.append(lc, ltext);
   const hint = document.createElement('div'); hint.className = 'ov-hint';
   const tools = document.createElement('div'); tools.className = 'ov-tools'; tools.hidden = true;
+  /* a mouse click does not leave the focus on a toolbar button, so Enter still takes the picture; Tab still reaches them */
+  tools.addEventListener('pointerdown', e => { if ((e.target as HTMLElement).closest('button')) e.preventDefault(); });
   document.body.append(sizeEl, loupe, hint, tools);
   hint.textContent = info.mode === 'window' ? 'Click a window. Esc cancels.'
-    : `Drag a region or click a window.${info.last ? ' L takes the last region.' : ''} Esc cancels.`;
+    : `Drag a region or click a window. Enter takes the screen.${info.last ? ' L: last region.' : ''} Esc cancels.`;
   if (info.steps) hint.textContent += ' Steps mode is on.';
 
   const hex = (x: number, y: number) => {
@@ -82,6 +88,7 @@ export async function overlay(m: number): Promise<void> {
   }
 
   function paint(): void {
+    if ((devicePixelRatio || 1) !== dpr) fit();
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.imageSmoothingQuality = 'high';
     g.drawImage(shot, 0, 0, pw * k, ph * k);
@@ -96,10 +103,10 @@ export async function overlay(m: number): Promise<void> {
       const all = drag?.mark ? [...marks, drag.mark] : marks;
       drawMarks(g, all, weight(r.w, r.h), shot);
       g.restore();
-      g.strokeStyle = '#868cec'; g.lineWidth = 1.5; g.setLineDash(sel ? [] : [5, 4]);
+      g.strokeStyle = accentColor(); g.lineWidth = 1.5; g.setLineDash(sel ? [] : [5, 4]);
       g.strokeRect(s.x + 0.5, s.y + 0.5, s.w - 1, s.h - 1); g.setLineDash([]);
       if (sel && stage === 'edit') {
-        g.fillStyle = '#868cec';
+        g.fillStyle = accentColor();
         for (const [hx, hy] of handlePts(s)) g.fillRect(hx - 4, hy - 4, 8, 8);
       }
       sizeEl.hidden = false;
@@ -182,7 +189,7 @@ export async function overlay(m: number): Promise<void> {
     ];
     tools.innerHTML = t.map(([id, ic, tip]) => `<button data-tool="${id}" title="${tip}" aria-label="${tip}" class="${tool === id ? 'on' : ''}">${ic}</button>`).join('')
       + '<span class="sep"></span>'
-      + COLORS.slice(0, 5).map(c => `<button data-color="${c}" title="Colour" class="${c === color ? 'on' : ''}"><span class="sw" style="background:${c}"></span></button>`).join('')
+      + COLORS.slice(0, 5).map((c, i) => `<button data-color="${c}" title="${COLOR_NAMES[i]}" aria-label="${COLOR_NAMES[i]}" aria-pressed="${c === color}" class="${c === color ? 'on' : ''}"><span class="sw" style="background:${c}"></span></button>`).join('')
       + '<span class="sep"></span>'
       + acts.map(([id, ic, tip]) => `<button data-act="${id}" title="${tip}" aria-label="${tip}">${ic}</button>`).join('');
     tools.hidden = false;
@@ -210,10 +217,13 @@ export async function overlay(m: number): Promise<void> {
   });
 
   let finishing = false;
+  /* set while text is being read: saving now would leave out the black-outs that are about to be added */
+  let reading = false;
   async function act(a: string): Promise<void> {
     if (a === 'undo') { marks.pop(); draw(); return; }
     if (a === 'cancel') { await api.captureCancel(); return; }
-    if (a === 'ocr' || a === 'private') { if (sel) await readText(a); return; }
+    if (a === 'ocr' || a === 'private') { if (sel && !reading) await readText(a); return; }
+    if (reading) { toast('Still reading the text. Save again in a moment.', true); return; }
     if (!sel || finishing) return;
     finishing = true;
     try {
@@ -233,12 +243,16 @@ export async function overlay(m: number): Promise<void> {
   /** Reads the selection's text: copies it, or suggests black-outs for anything private (undo removes them). */
   async function readText(a: string): Promise<void> {
     if (!sel) return;
+    /* the area read is fixed now: black-outs land where the text was read, even if the selection moves meanwhile */
+    const r0 = { ...sel };
+    reading = true;
     toast('Reading…');
     try {
-      const c = new OffscreenCanvas(Math.round(sel.w), Math.round(sel.h));
-      c.getContext('2d')!.drawImage(pic, sel.x, sel.y, sel.w, sel.h, 0, 0, sel.w, sel.h);
+      const c = new OffscreenCanvas(Math.round(r0.w), Math.round(r0.h));
+      c.getContext('2d')!.drawImage(pic, r0.x, r0.y, r0.w, r0.h, 0, 0, r0.w, r0.h);
       const { readWords, wordsToText } = await import('../core/ocr');
-      const words = await readWords(c, info.ocr_lang || 'eng');
+      /* for private info every word counts: random passwords and keys are what OCR is least sure of */
+      const words = await readWords(c, info.ocr_lang || 'eng', a === 'private' ? 0 : 35);
       if (a === 'ocr') {
         const text = wordsToText(words);
         if (!text.trim()) return toast('No text found here.');
@@ -249,16 +263,18 @@ export async function overlay(m: number): Promise<void> {
       const { findQr } = await import('../core/qr');
       const found = [...findPrivate(words), ...await findQr(c)];
       if (!found.length) return toast('Nothing private found. Check by eye too.');
-      for (const f of found) marks.push({ t: 'redact', color: '#1d1f29', x: sel.x + f.x, y: sel.y + f.y, x2: sel.x + f.x + f.w, y2: sel.y + f.y + f.h });
+      for (const f of found) marks.push({ t: 'redact', color: '#1d1f29', x: r0.x + f.x, y: r0.y + f.y, x2: r0.x + f.x + f.w, y2: r0.y + f.y + f.h });
       draw();
       toast(`${found.length} blacked out. Ctrl+Z takes one back.`);
     } catch (e) { toast(errText(e), true); }
+    finally { reading = false; }
   }
 
   function textAt(p: { x: number; y: number }): void {
     const inp = document.createElement('div');
     inp.className = 'ov-text'; inp.contentEditable = 'true';
     inp.style.left = `${p.x * k}px`; inp.style.top = `${p.y * k}px`; inp.style.color = color;
+    if (sel) inp.style.fontSize = `${Math.max(10, weight(sel.w, sel.h) * 8 * k)}px`;
     document.body.append(inp);
     setTimeout(() => inp.focus(), 0);
     let ended = false;
@@ -292,15 +308,15 @@ export async function overlay(m: number): Promise<void> {
     }
     const h = handleAt(e.clientX, e.clientY);
     if (h && sel) { drag = { from: p, h, start: { ...sel }, moved: false }; return; }
-    /* a click outside the selection starts a new one */
-    stage = 'pick'; sel = null; tools.hidden = true; marks.length = 0;
-    drag = { from: p, moved: false };
+    /* outside the selection: a drag starts a new one; a stray click changes nothing (marks and black-outs stay) */
+    drag = { from: p, moved: false, outside: true };
   });
 
   addEventListener('mousemove', e => {
     mouse = toPic(e);
     if (drag) {
       if (Math.hypot(mouse.x - drag.from.x, mouse.y - drag.from.y) * k > 3) drag.moved = true;
+      if (drag.outside && drag.moved && stage === 'edit') { stage = 'pick'; sel = null; tools.hidden = true; marks.length = 0; hint.hidden = true; }
       if (ruler) { ruler.x2 = mouse.x; ruler.y2 = mouse.y; }
       else if (drag.mark) {
         drag.mark.x2 = mouse.x; drag.mark.y2 = mouse.y;
@@ -330,7 +346,9 @@ export async function overlay(m: number): Promise<void> {
   addEventListener('mouseup', () => {
     if (!drag) return;
     const d = drag; drag = null;
+    if (d.outside && !d.moved) return;
     if (stage === 'pick') {
+      hoverWin = winAt(mouse);
       if (d.moved && info.mode !== 'window') choose(norm(d.from, mouse));
       else if (hoverWin) choose(hoverWin);
       else if (info.mode !== 'window') choose({ x: 0, y: 0, w: pw, h: ph });
@@ -340,13 +358,33 @@ export async function overlay(m: number): Promise<void> {
     draw();
   });
 
+  /* Keyboard: everything basic works without a mouse. Enter takes the window under the mouse (or the whole screen),
+     arrows move the selection, Ctrl+arrows resize it (Shift: 10 pixels at a time), Tab walks the toolbar. */
   addEventListener('keydown', e => {
     const key = e.key.toLowerCase();
+    const onButton = (e.target as HTMLElement).closest('button');
     if (e.key === 'Escape') { if (tool) { tool = null; ruler = null; showTools(); draw(); } else void api.captureCancel(); return; }
     if (stage === 'pick') {
       if (key === 'l' && info.last) { const [x, y, w, h] = info.last; choose({ x, y, w, h }); }
-      if (key === 'c' && !e.ctrlKey) { void navigator.clipboard.writeText(hex(mouse.x, mouse.y)).then(() => toast(`${hex(mouse.x, mouse.y)} copied`)); }
-      if (e.key === 'Enter') choose(hoverWin ?? { x: 0, y: 0, w: pw, h: ph });
+      if (key === 'c' && !e.ctrlKey) {
+        const h = hex(mouse.x, mouse.y);
+        void navigator.clipboard.writeText(h).then(() => toast(`${h} copied`), err => toast(errText(err), true));
+      }
+      if (e.key === 'Enter') {
+        if (info.mode === 'window') { if (hoverWin) choose(hoverWin); }
+        else choose(hoverWin ?? { x: 0, y: 0, w: pw, h: ph });
+      }
+      return;
+    }
+    /* Enter or Space on a focused toolbar button presses that button, not "Add to tray" */
+    if (onButton && (e.key === 'Enter' || e.key === ' ')) return;
+    if (sel && key.startsWith('arrow')) {
+      e.preventDefault();
+      const d = e.shiftKey ? 10 : 1;
+      const dx = key === 'arrowleft' ? -d : key === 'arrowright' ? d : 0, dy = key === 'arrowup' ? -d : key === 'arrowdown' ? d : 0;
+      sel = e.ctrlKey ? clip({ x: sel.x, y: sel.y, w: Math.max(8, sel.w + dx), h: Math.max(8, sel.h + dy) })
+        : clip({ x: Math.max(0, Math.min(pw - sel.w, sel.x + dx)), y: Math.max(0, Math.min(ph - sel.h, sel.y + dy)), w: sel.w, h: sel.h });
+      place(); draw();
       return;
     }
     if (e.ctrlKey && key === 'z') { e.preventDefault(); void act('undo'); return; }

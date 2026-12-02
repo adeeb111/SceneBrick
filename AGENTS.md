@@ -11,7 +11,7 @@ Tauri 2 (Rust) + TypeScript + Vite, the same stack as PDFBrick. Apache-2.0. Wind
   Redaction is burned into pixels before any file is written.
 - **Paths.** Every file the app reads or writes is checked to stay inside the screenshots folder (`library.rs`).
 - **Numbers.** Capture numbers (ss1, ss2 …) are never reused in a collection.
-- **UI.** Short text, icons, the restrained palette (one purple accent). No extra animation.
+- **UI.** Short text, icons, the restrained palette (one accent: teal by default, changeable in Settings). No extra animation.
 - **No company, product or competitor names** in the code, the app or the website. `tests/names.test.ts` checks.
 
 ## Layout

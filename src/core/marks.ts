@@ -16,8 +16,23 @@ export function weight(w: number, h: number): number {
   return Math.max(2, Math.round(Math.sqrt(w * h) / 260));
 }
 
+/** Draws the marks. Black-outs go first and again last, and a magnifier reads from a copy that already has them, so a
+ *  secret can't show through an arrow, a highlight or an enlargement, and the screen shows what the file will. */
 export function drawMarks(g: Ctx, marks: Mark[], lw: number, src?: CanvasImageSource): void {
-  for (const m of marks) drawMark(g, m, lw, src);
+  const redacts = marks.filter(m => m.t === 'redact');
+  if (!redacts.length) { for (const m of marks) drawMark(g, m, lw, src); return; }
+  for (const m of redacts) drawMark(g, m, lw);
+  let safeSrc = src;
+  if (src && marks.some(m => m.t === 'magnify')) {
+    const s = src as { width: number; height: number };
+    const c = new OffscreenCanvas(Math.max(1, s.width), Math.max(1, s.height));
+    const cg = c.getContext('2d')!;
+    cg.drawImage(src, 0, 0);
+    for (const m of redacts) drawMark(cg, m, lw);
+    safeSrc = c;
+  }
+  for (const m of marks) if (m.t !== 'redact') drawMark(g, m, lw, safeSrc);
+  for (const m of redacts) drawMark(g, m, lw);
 }
 
 export function drawMark(g: Ctx, m: Mark, lw: number, src?: CanvasImageSource): void {
@@ -69,21 +84,12 @@ export function drawMark(g: Ctx, m: Mark, lw: number, src?: CanvasImageSource): 
       g.globalCompositeOperation = 'multiply';
       g.fillRect(x, y, w, h);
       break;
-    case 'redact': {
-      if (src && w > 1 && h > 1) {
-        const k = Math.max(6, Math.round(lw * 4));
-        const sw = Math.max(1, Math.round(w / k)), sh = Math.max(1, Math.round(h / k));
-        const tmp = new OffscreenCanvas(sw, sh);
-        const tg = tmp.getContext('2d')!;
-        tg.drawImage(src, x, y, w, h, 0, 0, sw, sh);
-        g.imageSmoothingEnabled = false;
-        g.drawImage(tmp, 0, 0, sw, sh, x, y, w, h);
-      }
-      g.globalAlpha = 0.92;
+    case 'redact':
+      /* solid: nothing of what was under it can be recovered from the saved picture */
+      g.globalAlpha = 1;
       g.fillStyle = '#1d1f29';
       g.fillRect(x, y, w, h);
       break;
-    }
     case 'magnify': {
       /* the dragged area, enlarged 2x in a round bubble beside it, with a line back to it */
       if (!src || w < 4 || h < 4) { g.strokeRect(x, y, w, h); break; }

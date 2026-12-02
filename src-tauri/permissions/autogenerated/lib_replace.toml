@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-lib-replace"
+description = "Enables the lib_replace command without any pre-configured scope."
+commands.allow = ["lib_replace"]
+
+[[permission]]
+identifier = "deny-lib-replace"
+description = "Denies the lib_replace command without any pre-configured scope."
+commands.deny = ["lib_replace"]

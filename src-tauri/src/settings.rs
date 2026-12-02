@@ -25,10 +25,12 @@ pub struct Settings {
     /// The person has been told the folder is synced to the cloud and chose to keep it there.
     pub cloud_ok: bool,
     pub theme: String,
+    /// The accent colour: teal, blue, green, amber, rose or graphite.
+    pub accent: String,
     /// The language OCR reads ("eng", or two joined: "ben+eng").
     pub ocr_lang: String,
-    /// Automate's recipes, as the page wrote them.
-    pub recipes: Vec<serde_json::Value>,
+    /// Automate's recipes, as the page wrote them. None until the person changes them: the page shows its starters.
+    pub recipes: Option<Vec<serde_json::Value>>,
     /// Closing Studio hides it instead of closing it, so it opens at once next time (uses more memory).
     pub keep_warm: bool,
     pub autostart: bool,
@@ -47,8 +49,9 @@ impl Default for Settings {
             scatter: false,
             cloud_ok: false,
             theme: "system".into(),
+            accent: "teal".into(),
             ocr_lang: "eng".into(),
-            recipes: vec![],
+            recipes: None,
             keep_warm: false,
             autostart: false,
         }

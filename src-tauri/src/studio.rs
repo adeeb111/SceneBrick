@@ -1,4 +1,5 @@
 // Studio is the full workspace. It is made only when opened and destroyed when closed, so the tray stays a penny app.
+use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 
 /// Opens Studio (or brings it forward) and sends it to a place: "collect", "edit/<collection>/<file>", "draw" …
@@ -22,46 +23,85 @@ pub fn open(app: &AppHandle, route: Option<String>) {
         .build();
 }
 
-#[tauri::command]
+/// Window creation from a command must not run on the main thread (WebView2 can deadlock), hence `async`.
+#[tauri::command(async)]
 pub fn open_studio(app: AppHandle, route: Option<String>) {
     open(&app, route);
 }
 
-/// Pictures opened from disk this session: only these may be saved back over themselves.
-pub static OPENED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+/// A message for the person when no page may be there to show it (the overlay just closed, Studio is shut): an open
+/// Studio shows it at once; a closed one is opened and shows it as it starts.
+static NOTICES: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
-/// Saves an edited picture over the file it was opened from (Edit's Save, like Paint). PNG stays PNG; JPEG is written
-/// as JPEG; other kinds are written as PNG beside the original.
-#[tauri::command]
-pub fn write_start_file(request: tauri::ipc::Request) -> Result<String, String> {
-    let path = crate::library::pct_decode(request.headers().get("x-path").and_then(|v| v.to_str().ok()).unwrap_or(""));
-    if !OPENED.lock().unwrap().contains(&path) {
-        return Err("That file was not opened here.".into());
+pub fn notify(app: &AppHandle, msg: String) {
+    if app.get_webview_window("studio").is_some() {
+        let _ = app.emit("toast", msg);
+        return;
     }
-    let tauri::ipc::InvokeBody::Raw(png) = request.body() else { return Err("Nothing to save.".into()) };
-    let lower = path.to_lowercase();
-    let (target, bytes) = if lower.ends_with(".png") {
-        (path.clone(), png.clone())
-    } else if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
-        let img = crate::library::decode(png)?.to_rgb8();
-        let mut out = vec![];
-        image::DynamicImage::ImageRgb8(img).write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Jpeg).map_err(|e| e.to_string())?;
-        (path.clone(), out)
-    } else {
-        let p = std::path::Path::new(&path).with_extension("png").to_string_lossy().to_string();
-        (p, png.clone())
-    };
-    let tmp = format!("{target}.scenebrick-tmp");
-    std::fs::write(&tmp, &bytes).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, &target).map_err(|e| e.to_string())?;
-    Ok(target)
+    NOTICES.lock().unwrap().push(msg);
+    let a = app.clone();
+    let _ = app.run_on_main_thread(move || open(&a, None));
 }
 
-/// Files the app was started with ("Edit with SceneBrick", Open with): their bytes, read once.
 #[tauri::command]
+pub fn take_notices() -> Vec<String> {
+    std::mem::take(&mut *NOTICES.lock().unwrap())
+}
+
+/// Files waiting for Studio: the ones SceneBrick was started with, then any a second launch hands over. Studio takes
+/// them once, so closing and reopening it never opens the same file again, and a file sent while Studio is still
+/// loading is not lost.
+pub static PENDING: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Paths the person chose (start files, a second launch, the Open dialog): only these may be read, and only those
+/// read may be saved over. A page can't make SceneBrick read or write any other file.
+static ALLOWED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static OPENED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+pub fn allow(paths: &[String]) {
+    ALLOWED.lock().unwrap().extend(paths.iter().cloned());
+}
+
+#[tauri::command]
+pub fn start_files() -> Vec<String> {
+    let files = std::mem::take(&mut *PENDING.lock().unwrap());
+    allow(&files);
+    files
+}
+
+pub fn allowed(path: &str) -> bool {
+    ALLOWED.lock().unwrap().iter().any(|p| p == path)
+}
+
+/// An Open dialog run here, so every path it gives back is one the person picked: only those may be read.
+/// `kind`: picture, drawing (pictures and SVG), project, audio.
+#[tauri::command]
+pub async fn pick(app: AppHandle, kind: String, multiple: bool) -> Vec<String> {
+    use tauri_plugin_dialog::DialogExt;
+    let (title, name, ext): (&str, &str, &[&str]) = match kind.as_str() {
+        "drawing" => ("Add a picture or an SVG", "Pictures and SVG", &["png", "jpg", "jpeg", "bmp", "gif", "webp", "svg"]),
+        "project" => ("Open a SceneBrick project", "SceneBrick project", &["scenebrick"]),
+        "audio" => ("Pick a voice recording", "Sound", &["mp3", "wav", "m4a", "aac", "ogg", "opus"]),
+        _ => ("Open a picture", "Pictures", &["png", "jpg", "jpeg", "bmp", "gif", "webp", "ico"]),
+    };
+    let d = app.dialog().file().set_title(title).add_filter(name, ext);
+    let paths: Vec<String> = if multiple {
+        d.blocking_pick_files().unwrap_or_default().into_iter().filter_map(|p| p.into_path().ok()).map(|p| p.to_string_lossy().to_string()).collect()
+    } else {
+        d.blocking_pick_file().and_then(|p| p.into_path().ok()).map(|p| vec![p.to_string_lossy().to_string()]).unwrap_or_default()
+    };
+    allow(&paths);
+    paths
+}
+
+/// Files the app was started with ("Edit with SceneBrick", Open with) or picked in a dialog: their bytes, read once.
+#[tauri::command(async)]
 pub fn read_start_file(path: String) -> Result<tauri::ipc::Response, String> {
+    if !allowed(&path) {
+        return Err("Open that file from Edit or with Windows' Open with.".into());
+    }
     let lower = path.to_lowercase();
-    let ok = [".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp", ".ico", ".scene", ".scenebrick"].iter().any(|e| lower.ends_with(e));
+    let ok = [".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp", ".ico", ".svg", ".scene", ".scenebrick"].iter().any(|e| lower.ends_with(e));
     if !ok {
         return Err("SceneBrick opens pictures and .scene projects.".into());
     }
@@ -71,11 +111,50 @@ pub fn read_start_file(path: String) -> Result<tauri::ipc::Response, String> {
         return Err("That file is too big to open.".into());
     }
     let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
-    if !lower.ends_with(".scene") && !lower.ends_with(".scenebrick") {
+    if ![".scene", ".scenebrick", ".svg"].iter().any(|e| lower.ends_with(e)) {
         crate::library::dims(&bytes)?;
         OPENED.lock().unwrap().push(path);
     }
     Ok(tauri::ipc::Response::new(bytes))
+}
+
+/// Saves an edited picture over the file it was opened from (Edit's Save, like Paint). A picture in a collection goes
+/// through the collection's rules (Evidence originals are never changed). PNG stays PNG; JPEG is written as JPEG;
+/// other kinds become a new PNG beside the original, never over an existing file. Returns where it went.
+#[tauri::command]
+pub async fn write_start_file(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<String, String> {
+    let path = crate::library::pct_decode(request.headers().get("x-path").and_then(|v| v.to_str().ok()).unwrap_or(""));
+    if !OPENED.lock().unwrap().contains(&path) {
+        return Err("That file was not opened here.".into());
+    }
+    let tauri::ipc::InvokeBody::Raw(png) = request.body() else { return Err("Nothing to save.".into()) };
+    let p = std::path::Path::new(&path);
+    if let Some(it) = crate::library::replace_by_path(&app, p, png)? {
+        let _ = app.emit("library-changed", ());
+        return Ok(p.with_file_name(&it.file).to_string_lossy().to_string());
+    }
+    let lower = path.to_lowercase();
+    let (target, bytes) = if lower.ends_with(".png") {
+        (p.to_path_buf(), crate::library::as_png(png)?)
+    } else if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
+        let img = crate::library::decode(png)?.to_rgb8();
+        let mut out = vec![];
+        image::DynamicImage::ImageRgb8(img).write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Jpeg).map_err(|e| e.to_string())?;
+        (p.to_path_buf(), out)
+    } else {
+        let stem = p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or("picture".into());
+        let mut t = p.with_file_name(format!("{stem}.png"));
+        let mut k = 2;
+        while t.exists() {
+            t = p.with_file_name(format!("{stem} ({k}).png"));
+            k += 1;
+        }
+        (t, crate::library::as_png(png)?)
+    };
+    crate::library::write_atomic(&target, &bytes)?;
+    let s = target.to_string_lossy().to_string();
+    OPENED.lock().unwrap().push(s.clone());
+    Ok(s)
 }
 
 /// Saves an export the page made (a Word file, a PDF, a long picture …) where the person picks. Returns the path, or
@@ -92,24 +171,22 @@ pub async fn save_file(app: AppHandle, request: tauri::ipc::Request<'_>) -> Resu
         d = d.add_filter(ext.to_uppercase(), &[ext.as_str()]);
     }
     let Some(path) = d.blocking_save_file().and_then(|p| p.into_path().ok()) else { return Ok(String::new()) };
-    let tmp = path.with_extension("scenebrick-tmp");
-    std::fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
+    crate::library::write_atomic(&path, bytes)?;
     Ok(path.to_string_lossy().to_string())
 }
 
 /// Shows a saved export in Explorer.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn reveal(path: String) -> Result<(), String> {
     let p = std::path::Path::new(&path);
     crate::library::open_path(p.parent().unwrap_or(p))
 }
 
-/// A sound file for Story's voiceover.
-#[tauri::command]
+/// A sound file for Story's voiceover, picked with `pick`.
+#[tauri::command(async)]
 pub fn read_audio(path: String) -> Result<tauri::ipc::Response, String> {
     let lower = path.to_lowercase();
-    if ![".mp3", ".wav", ".m4a", ".aac", ".ogg", ".opus"].iter().any(|e| lower.ends_with(e)) {
+    if !allowed(&path) || ![".mp3", ".wav", ".m4a", ".aac", ".ogg", ".opus"].iter().any(|e| lower.ends_with(e)) {
         return Err("Pick an MP3, WAV, M4A, AAC or OGG file.".into());
     }
     if std::fs::metadata(&path).map_err(|e| e.to_string())?.len() > 100 * 1024 * 1024 {
@@ -120,14 +197,4 @@ pub fn read_audio(path: String) -> Result<tauri::ipc::Response, String> {
 
 pub fn file_args(args: impl Iterator<Item = String>) -> Vec<String> {
     args.filter(|a| !a.starts_with("--") && std::path::Path::new(a).is_file()).collect()
-}
-
-/// Files waiting for Studio: the ones SceneBrick was started with, then any a second launch hands over. Studio takes
-/// them once, so closing and reopening it never opens the same file again, and a file sent while Studio is still
-/// loading is not lost.
-pub static PENDING: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
-
-#[tauri::command]
-pub fn start_files() -> Vec<String> {
-    std::mem::take(&mut *PENDING.lock().unwrap())
 }

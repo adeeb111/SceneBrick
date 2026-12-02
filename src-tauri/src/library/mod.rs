@@ -1,0 +1,453 @@
+// The screenshots folder. One subfolder per collection; each holds the pictures and a small `.scenebrick.json` with
+// their labels, order, captions and SHA-256. Numbers (ss1, ss2 …) are never reused, so a report that says "ss3" never
+// points at a different picture later. Deleting moves a picture into the app's Recycle bin (`.recycle`), which empties
+// itself after 30 days. Every path is checked to stay inside the screenshots folder.
+//
+// This file holds the shared parts (types, names, paths, the metadata file, pictures). The commands live in
+// `items.rs` (pictures and collections), `recycle.rs` (the Recycle bin and clean-up) and `folder.rs` (the folder).
+mod folder;
+mod items;
+mod recycle;
+
+pub use folder::*;
+pub use items::*;
+pub use recycle::*;
+
+use crate::settings;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+use tauri::AppHandle;
+
+const META: &str = ".scenebrick.json";
+const RECYCLE: &str = ".recycle";
+const THUMBS: &str = ".thumbs";
+const RECYCLE_DAYS: u64 = 30;
+
+/// One change to the folder at a time: a capture landing while Automate or Studio saves can't drop either one.
+static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+pub fn lock() -> std::sync::MutexGuard<'static, ()> {
+    LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct Item {
+    pub file: String,
+    pub label: String,
+    /// 1, 2, 3 … for pictures SceneBrick made; 0 for pictures dropped into the folder by hand.
+    pub num: u32,
+    pub renamed: bool,
+    pub created: u64,
+    pub sha256: String,
+    pub w: u32,
+    pub h: u32,
+    pub caption: String,
+    /// Where the mouse was when the picture was taken (pixels in the picture), for Steps mode's ring.
+    pub cursor: Option<(i32, i32)>,
+    /// The text OCR read in it, kept for search.
+    pub text: Option<String>,
+    /// An edited copy made in an Evidence collection: saving again updates the copy, never the original.
+    pub edited: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct Meta {
+    pub next: u32,
+    pub evidence: bool,
+    pub created: u64,
+    pub items: Vec<Item>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct Recycled {
+    pub id: String,
+    pub collection: String,
+    pub item: Item,
+    pub deleted: u64,
+    /// From an Evidence collection: never emptied automatically.
+    pub evidence: bool,
+}
+
+#[derive(Serialize)]
+pub struct CollectionInfo {
+    pub name: String,
+    pub count: usize,
+    pub bytes: u64,
+    pub evidence: bool,
+    pub created: u64,
+}
+
+#[derive(Serialize)]
+pub struct LibInfo {
+    pub root: String,
+    pub cloud: bool,
+    pub cloud_ok: bool,
+    pub active: String,
+    pub collections: Vec<CollectionInfo>,
+    pub recycled: usize,
+    pub bytes: u64,
+}
+
+// ------------------------------------------------------------------ pictures
+
+/// The largest picture SceneBrick opens: 16,000 pixels a side and 512 MB decoded. A bigger or broken file (a
+/// "decompression bomb") is refused instead of freezing the app.
+pub const MAX_SIDE: u32 = 16_000;
+
+fn limits() -> image::Limits {
+    let mut l = image::Limits::default();
+    l.max_image_width = Some(MAX_SIDE);
+    l.max_image_height = Some(MAX_SIDE);
+    l.max_alloc = Some(512 * 1024 * 1024);
+    l
+}
+
+/// Width and height from the file's header, without decoding it.
+pub fn dims(bytes: &[u8]) -> Result<(u32, u32), String> {
+    let r = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().map_err(|_| "That is not a picture.")?;
+    let (w, h) = r.into_dimensions().map_err(|_| "That is not a picture.")?;
+    if w == 0 || h == 0 || w > MAX_SIDE || h > MAX_SIDE {
+        return Err(format!("That picture is too big ({w} × {h}). The most is {MAX_SIDE} pixels a side."));
+    }
+    Ok((w, h))
+}
+
+/// Decodes a picture with the size limits on.
+pub fn decode(bytes: &[u8]) -> Result<image::DynamicImage, String> {
+    dims(bytes)?;
+    let mut r = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().map_err(|_| "That is not a picture.")?;
+    r.limits(limits());
+    r.decode().map_err(|e| format!("That picture can't be read: {e}"))
+}
+
+/// The bytes as PNG: PNG stays as it is, anything else is decoded (with the limits) and re-encoded.
+pub fn as_png(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    if image::guess_format(bytes).ok() == Some(image::ImageFormat::Png) {
+        dims(bytes)?;
+        return Ok(bytes.to_vec());
+    }
+    let img = decode(bytes)?;
+    let mut out = vec![];
+    img.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png).map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
+pub fn sha(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+fn make_thumb(dir: &Path, file: &str) -> Result<(), String> {
+    let img = decode(&std::fs::read(dir.join(file)).map_err(|e| e.to_string())?)?;
+    let t = img.thumbnail(480, 480).to_rgb8();
+    let td = dir.join(THUMBS);
+    std::fs::create_dir_all(&td).map_err(|e| e.to_string())?;
+    let tmp = td.join(format!(".{file}.jpg.tmp"));
+    t.save_with_format(&tmp, image::ImageFormat::Jpeg).map_err(|e| e.to_string())?;
+    std::fs::rename(tmp, td.join(format!("{file}.jpg"))).map_err(|e| e.to_string())
+}
+
+/// Writes a file so that a crash or a full disk never leaves half of it: a temporary file, then a rename.
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let tmp = path.with_file_name(format!(".{name}.tmp"));
+    std::fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, path).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        e.to_string()
+    })
+}
+
+// ------------------------------------------------------------------ names
+
+const RESERVED: [&str; 4] = ["CON", "PRN", "AUX", "NUL"];
+
+/// Windows device names (CON, COM1 … LPT9, also with an extension) can't be file names.
+fn reserved(stem: &str) -> bool {
+    let s = stem.split('.').next().unwrap_or("").trim().to_uppercase();
+    RESERVED.contains(&s.as_str())
+        || ((s.starts_with("COM") || s.starts_with("LPT")) && s.len() == 4 && s.as_bytes()[3].is_ascii_digit())
+}
+
+/// A name the person typed, made safe for a file or folder: no separators, no leading dot, no reserved characters.
+pub fn clean_name(s: &str) -> String {
+    let out: String = s
+        .chars()
+        .map(|c| if c.is_control() || "<>:\"/\\|?*".contains(c) { ' ' } else { c })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let out = out.trim_start_matches(['.', ' ']).trim_end_matches(['.', ' ']).to_string();
+    let out = if reserved(&out) { format!("{out}_") } else { out };
+    out.chars().take(80).collect()
+}
+
+/// An existing file's name as given (not changed, so hand-named files still open), refused if it could point anywhere
+/// else: no separators, no leading dot, not "..".
+pub fn check_file(name: &str) -> Result<&str, String> {
+    if name.is_empty() || name.starts_with('.') || name.contains(['/', '\\', ':']) || name.chars().any(|c| c.is_control()) {
+        return Err("That is not a picture in this collection.".into());
+    }
+    Ok(name)
+}
+
+/// Undoes encodeURIComponent (headers carry only ASCII, names may not).
+pub fn pct_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).to_string()
+}
+
+/// encodeURIComponent, for names that go into a page address (Studio's routes).
+pub fn pct_encode(s: &str) -> String {
+    s.bytes()
+        .map(|b| if b.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") })
+        .collect()
+}
+
+// ------------------------------------------------------------------ paths
+
+pub fn now_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+pub fn root(app: &AppHandle) -> PathBuf {
+    let s = settings::load(app);
+    if !s.root.trim().is_empty() {
+        return PathBuf::from(s.root.trim());
+    }
+    dirs::picture_dir()
+        .or_else(|| dirs::home_dir().map(|h| h.join("Pictures")))
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("SceneBrick")
+}
+
+pub fn inside(root: &Path, p: &Path) -> bool {
+    match (root.canonicalize(), p.canonicalize()) {
+        (Ok(r), Ok(q)) => q.starts_with(r),
+        _ => false,
+    }
+}
+
+/// A collection's folder, made if it isn't there yet (for saving).
+pub fn collection_dir(app: &AppHandle, name: &str) -> Result<PathBuf, String> {
+    let n = clean_name(name);
+    if n.is_empty() {
+        return Err("Give the collection a name.".into());
+    }
+    let r = root(app);
+    std::fs::create_dir_all(&r).map_err(|e| e.to_string())?;
+    let d = r.join(&n);
+    std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
+    if !inside(&r, &d) {
+        return Err("That folder is outside the screenshots folder.".into());
+    }
+    Ok(d)
+}
+
+/// A collection's folder for reading: never made, so a stale name does not bring an empty folder back.
+pub fn existing_dir(app: &AppHandle, name: &str) -> Result<PathBuf, String> {
+    let n = clean_name(name);
+    let r = root(app);
+    let d = r.join(&n);
+    if n.is_empty() || !d.is_dir() || !inside(&r, &d) {
+        return Err(format!("The collection {name} is not there any more."));
+    }
+    Ok(d)
+}
+
+/// A picture's path in a collection, checked to be inside the screenshots folder.
+pub fn item_path(app: &AppHandle, collection: &str, file: &str) -> Result<PathBuf, String> {
+    let dir = existing_dir(app, collection)?;
+    let p = dir.join(check_file(file)?);
+    if !p.is_file() || !inside(&root(app), &p) {
+        return Err("That picture is gone.".into());
+    }
+    Ok(p)
+}
+
+/// A picture's bytes, checked to be inside the screenshots folder.
+pub fn read_item(app: &AppHandle, collection: &str, file: &str) -> Result<Vec<u8>, String> {
+    std::fs::read(item_path(app, collection, file)?).map_err(|e| e.to_string())
+}
+
+// ------------------------------------------------------------------ the metadata file
+
+/// The collection's list. A damaged file is never written over: it is kept as `.scenebrick.json.bad-<time>` and the
+/// last good copy (`.bak`) is used, so an Evidence collection never quietly turns into a plain one.
+fn read_meta(dir: &Path) -> Result<Meta, String> {
+    let main = dir.join(META);
+    let mut m: Meta = match std::fs::read(&main) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Meta::default(),
+        Err(e) => return Err(format!("Can't read this collection's list ({e}). Close other apps using it and try again.")),
+        Ok(bytes) => match serde_json::from_slice(&bytes) {
+            Ok(m) => m,
+            Err(_) => {
+                let _ = std::fs::copy(&main, dir.join(format!("{META}.bad-{}", now_ms())));
+                let bak = std::fs::read(dir.join(format!("{META}.bak"))).ok().and_then(|b| serde_json::from_slice(&b).ok());
+                bak.ok_or("This collection's list is damaged and there is no good copy. A copy of it was kept beside it.")?
+            }
+        },
+    };
+    if m.next == 0 {
+        m.next = m.items.iter().map(|i| i.num).max().unwrap_or(0) + 1;
+    }
+    /* pictures dropped into the folder by hand show up too, after the known ones (number 0: not made here) */
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        let mut extra: Vec<String> = rd
+            .flatten()
+            .filter_map(|e| e.file_name().into_string().ok())
+            .filter(|f| !f.starts_with('.') && is_picture(f) && !m.items.iter().any(|i| i.file.eq_ignore_ascii_case(f)))
+            .collect();
+        extra.sort();
+        for f in extra {
+            let label = f.rsplit_once('.').map(|(a, _)| a.to_string()).unwrap_or(f.clone());
+            let created = std::fs::metadata(dir.join(&f))
+                .and_then(|md| md.modified())
+                .ok()
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_millis() as u64)
+                .unwrap_or(0);
+            m.items.push(Item { file: f, label, renamed: true, created, ..Default::default() });
+        }
+    }
+    m.items.retain(|i| dir.join(&i.file).exists());
+    Ok(m)
+}
+
+/// Saves the list (only when it changed), keeping the previous good version as `.bak`.
+fn write_meta(dir: &Path, m: &Meta) -> Result<(), String> {
+    let new = serde_json::to_vec_pretty(m).map_err(|e| e.to_string())?;
+    let main = dir.join(META);
+    match std::fs::read(&main) {
+        Ok(old) if old == new => return Ok(()),
+        Ok(old) if serde_json::from_slice::<Meta>(&old).is_ok() => {
+            let _ = write_atomic(&dir.join(format!("{META}.bak")), &old);
+        }
+        _ => {}
+    }
+    write_atomic(&main, &new)
+}
+
+fn is_picture(f: &str) -> bool {
+    let l = f.to_lowercase();
+    [".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp"].iter().any(|e| l.ends_with(e))
+}
+
+fn dir_bytes(d: &Path) -> u64 {
+    std::fs::read_dir(d)
+        .map(|rd| rd.flatten().filter_map(|e| e.metadata().ok()).filter(|m| m.is_file()).map(|m| m.len()).sum())
+        .unwrap_or(0)
+}
+
+/// Evidence collections keep a history: one JSON line per change (taken, edited, renamed, deleted, restored, Evidence
+/// turned on or off), with the picture's SHA-256 before and after. It is only ever appended to.
+fn log(dir: &Path, evidence: bool, action: &str, file: &str, sha: &str, before: &str) {
+    if !evidence {
+        return;
+    }
+    use std::io::Write;
+    let line = serde_json::json!({ "at": now_ms(), "action": action, "file": file, "sha256": sha, "before": before });
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join(".history.jsonl")) {
+        let _ = writeln!(f, "{line}");
+    }
+}
+
+// ------------------------------------------------------------------ dates
+
+/// The collection new captures go into: the chosen one, or today's.
+pub fn active_name(app: &AppHandle) -> String {
+    let s = settings::load(app);
+    if !s.active.trim().is_empty() {
+        return s.active;
+    }
+    today_name()
+}
+
+/// Today's date on this computer's clock, e.g. 2026-12-07.
+fn today_name() -> String {
+    if let Ok(t) = time::OffsetDateTime::now_local() {
+        return format!("{:04}-{:02}-{:02}", t.year(), u8::from(t.month()), t.day());
+    }
+    let (y, m, d) = civil((now_ms() / 86_400_000) as i64);
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+/// Days since 1970 to a calendar date (Howard Hinnant's algorithm), so no date library is needed.
+fn civil(z: i64) -> (i64, u32, u32) {
+    let z = z + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_are_made_safe() {
+        assert_eq!(clean_name("../..\\evil"), "evil");
+        assert_eq!(clean_name("  Case 123: login  "), "Case 123 login");
+        assert_eq!(clean_name("..."), "");
+        assert_eq!(clean_name("con"), "con_");
+        assert_eq!(clean_name("COM5"), "COM5_");
+        assert_eq!(clean_name("nul.backup"), "nul.backup_");
+        assert_eq!(clean_name("COM10"), "COM10");
+        assert_eq!(clean_name("a/b"), "a b");
+        assert_eq!(pct_decode("Case%20%E0%A6%95x"), "Case \u{0995}x");
+        assert_eq!(pct_decode(&pct_encode("Done 100% ক/x")), "Done 100% ক/x");
+    }
+
+    #[test]
+    fn existing_names_are_checked_not_changed() {
+        assert_eq!(check_file("Screenshot  2026 long name.png"), Ok("Screenshot  2026 long name.png"));
+        assert!(check_file("../x.png").is_err());
+        assert!(check_file(".scenebrick.json").is_err());
+        assert!(check_file("a\\b.png").is_err());
+    }
+
+    #[test]
+    fn dates() {
+        assert_eq!(civil(0), (1970, 1, 1));
+        assert_eq!(civil(20_788), (2026, 12, 1));
+    }
+
+    #[test]
+    fn damaged_list_uses_the_last_good_copy() {
+        let d = std::env::temp_dir().join(format!("sb-meta-{}", now_ms()));
+        std::fs::create_dir_all(&d).unwrap();
+        let m = Meta { next: 4, evidence: true, created: 1, items: vec![] };
+        write_meta(&d, &m).unwrap();
+        let m2 = Meta { next: 5, ..m.clone() };
+        write_meta(&d, &m2).unwrap();
+        std::fs::write(d.join(META), b"{ broken").unwrap();
+        let got = read_meta(&d).unwrap();
+        assert!(got.evidence);
+        assert_eq!(got.next, 4);
+        assert!(std::fs::read_dir(&d).unwrap().flatten().any(|e| e.file_name().to_string_lossy().contains(".bad-")));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}

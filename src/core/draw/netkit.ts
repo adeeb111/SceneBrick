@@ -5,7 +5,6 @@ import { uid, emptyPage, type DBox, type DLink } from './model';
 import type { Clip } from './mermaid';
 
 export { NET_KIT };
-export const kitPiece = (id: string) => NET_KIT.find(k => k.id === id);
 
 /** A piece laid out around (cx, cy), shrunk to fit within maxW by maxH if it is wider than that. */
 export function kitClip(piece: KitPiece, cx: number, cy: number, maxW: number, maxH: number): Clip {

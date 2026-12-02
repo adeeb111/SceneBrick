@@ -1,7 +1,7 @@
 // Smaller tools shared by Collect, Edit and Automate: presentation frames, PowerPoint, the evidence manifest,
 // before/after comparison, tables from a picture, colour palette and contrast, and plain-background removal.
 import { zipSync, strToU8 } from 'fflate';
-import type { Shot } from './export';
+import { cleanPng, xmlText, type Shot } from './export';
 import type { Word } from './ocr';
 
 const blobBytes = async (b: Blob) => new Uint8Array(await b.arrayBuffer());
@@ -62,10 +62,10 @@ async function deviceFrame(inner: OffscreenCanvas, kind: 'laptop' | 'phone', bg:
 }
 
 // ------------------------------------------------------------------ PowerPoint (.pptx), written by hand
-const x = (s: string) => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+const x = (s: string) => xmlText(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
 /** One slide per picture: a title (the step or caption) and the picture as large as fits. 16:9. */
-export async function toPptx(shots: Shot[], title: string, heading: (i: number, s: Shot) => string): Promise<Uint8Array> {
+export async function toPptx(shots: Shot[], title: string, heading: (i: number, s: Shot) => string, rings = false): Promise<Uint8Array> {
   const SW = 12192000, SH = 6858000, M = 457200, TH = 900000;
   const files: Record<string, Uint8Array> = {};
   const slides: string[] = [];
@@ -73,7 +73,8 @@ export async function toPptx(shots: Shot[], title: string, heading: (i: number, 
     `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="${name}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="${M}" y="${y}"/><a:ext cx="${SW - 2 * M}" cy="${h}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>`
     + `<p:txBody><a:bodyPr anchor="ctr"/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US" sz="${size}" b="${bold ? 1 : 0}"/><a:t>${x(text)}</a:t></a:r></a:p></p:txBody></p:sp>`;
   const all: { title: string; png?: Uint8Array; w?: number; h?: number }[] = [{ title }];
-  for (const [i, s] of shots.entries()) { const b = await bitmap(s.bytes); all.push({ title: heading(i, s), png: s.bytes, w: b.width, h: b.height }); }
+  /* re-drawn like every other export: no metadata from the originals, any format becomes a real PNG */
+  for (const [i, s] of shots.entries()) { const c = await cleanPng(s.bytes, s.cursor, rings); all.push({ title: heading(i, s), ...c }); }
   all.forEach((sl, i) => {
     const n = i + 1;
     let body = '';
@@ -113,11 +114,19 @@ export async function toPptx(shots: Shot[], title: string, heading: (i: number, 
 }
 
 // ------------------------------------------------------------------ evidence manifest
-export function manifest(collection: string, evidence: boolean, shots: Shot[], extra: { file: string }[]): Uint8Array {
-  return strToU8(JSON.stringify({
-    app: 'SceneBrick', made: new Date().toISOString(), collection, mode: evidence ? 'evidence' : 'creative',
-    pictures: shots.map((s, i) => ({ label: s.label, file: extra[i]?.file, taken: s.created ? new Date(s.created).toISOString() : null, width: s.w, height: s.h, sha256: s.sha256, caption: s.caption || undefined })),
-  }, null, 2));
+/** Each picture's recorded SHA-256 next to the hash of the file as it is now: a picture changed outside SceneBrick
+ *  shows `match: false`. The second value counts those. */
+export async function manifest(collection: string, evidence: boolean, shots: Shot[], extra: { file: string }[]): Promise<[Uint8Array, number]> {
+  const hex = async (b: Uint8Array) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', b as BufferSource))].map(v => v.toString(16).padStart(2, '0')).join('');
+  const pictures = [];
+  let bad = 0;
+  for (const [i, s] of shots.entries()) {
+    const now = await hex(s.bytes);
+    const match = !s.sha256 || s.sha256 === now;
+    if (!match) bad++;
+    pictures.push({ label: s.label, file: extra[i]?.file, taken: s.created ? new Date(s.created).toISOString() : null, width: s.w, height: s.h, sha256_recorded: s.sha256 || null, sha256_now: now, match, caption: s.caption || undefined });
+  }
+  return [strToU8(JSON.stringify({ app: 'SceneBrick', made: new Date().toISOString(), collection, mode: evidence ? 'evidence' : 'creative', pictures }, null, 2)), bad];
 }
 
 // ------------------------------------------------------------------ compare

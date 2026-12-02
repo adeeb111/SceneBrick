@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-lib-rename"
+description = "Enables the lib_rename command without any pre-configured scope."
+commands.allow = ["lib_rename"]
+
+[[permission]]
+identifier = "deny-lib-rename"
+description = "Denies the lib_rename command without any pre-configured scope."
+commands.deny = ["lib_rename"]

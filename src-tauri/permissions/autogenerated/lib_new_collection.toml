@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-lib-new-collection"
+description = "Enables the lib_new_collection command without any pre-configured scope."
+commands.allow = ["lib_new_collection"]
+
+[[permission]]
+identifier = "deny-lib-new-collection"
+description = "Denies the lib_new_collection command without any pre-configured scope."
+commands.deny = ["lib_new_collection"]

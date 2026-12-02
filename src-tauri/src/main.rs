@@ -57,6 +57,7 @@ fn main() {
             std::thread::spawn(move || {
                 library::housekeeping(&h2);
                 clip::cleanup(&h2);
+                extra::cleanup_temp();
             });
             studio::PENDING.lock().unwrap().extend(studio::file_args(std::env::args().skip(1)));
             // opened by hand (Start menu, a picture's Open with): show Studio; started with Windows: stay in the tray
@@ -124,6 +125,8 @@ fn main() {
             studio::save_file,
             studio::write_start_file,
             studio::read_audio,
+            studio::pick,
+            studio::take_notices,
             studio::reveal,
         ])
         .build(tauri::generate_context!())

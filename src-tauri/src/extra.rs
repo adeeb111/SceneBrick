@@ -8,7 +8,7 @@ fn recovery_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
 }
 
 /// Unsaved work, written every half minute by Edit, Draw and Story. `key` names the piece of work.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn recovery_write(app: AppHandle, key: String, json: String) -> Result<(), String> {
     let name = crate::library::clean_name(&key);
     if name.is_empty() || json.len() > 300 * 1024 * 1024 {
@@ -80,6 +80,20 @@ fn pdfbrick_exe() -> Option<std::path::PathBuf> {
         .iter()
         .map(|p| local.join(p))
         .find(|p| p.is_file())
+}
+
+/// Removes PDFs handed to PDFBrick more than a day ago (PDFBrick has saved its own copy by then). Runs at start.
+pub fn cleanup_temp() {
+    let cut = std::time::SystemTime::now() - std::time::Duration::from_secs(86_400);
+    if let Ok(rd) = std::fs::read_dir(std::env::temp_dir()) {
+        for e in rd.flatten() {
+            let n = e.file_name().to_string_lossy().to_string();
+            let old = e.metadata().and_then(|m| m.modified()).map(|t| t < cut).unwrap_or(false);
+            if n.starts_with("SceneBrick ") && n.ends_with(".pdf") && old {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+    }
 }
 
 /// Opens a PDF SceneBrick made in PDFBrick (a temporary copy; PDFBrick saves it wherever the person chooses).

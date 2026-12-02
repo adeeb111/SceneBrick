@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-lib-recycle"
+description = "Enables the lib_recycle command without any pre-configured scope."
+commands.allow = ["lib_recycle"]
+
+[[permission]]
+identifier = "deny-lib-recycle"
+description = "Denies the lib_recycle command without any pre-configured scope."
+commands.deny = ["lib_recycle"]

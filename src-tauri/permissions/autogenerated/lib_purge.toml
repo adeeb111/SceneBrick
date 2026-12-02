@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-lib-purge"
+description = "Enables the lib_purge command without any pre-configured scope."
+commands.allow = ["lib_purge"]
+
+[[permission]]
+identifier = "deny-lib-purge"
+description = "Denies the lib_purge command without any pre-configured scope."
+commands.deny = ["lib_purge"]

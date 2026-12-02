@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-clip-finish"
+description = "Enables the clip_finish command without any pre-configured scope."
+commands.allow = ["clip_finish"]
+
+[[permission]]
+identifier = "deny-clip-finish"
+description = "Denies the clip_finish command without any pre-configured scope."
+commands.deny = ["clip_finish"]

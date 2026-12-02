@@ -104,3 +104,43 @@ export function toSrt(st: Story): string {
   }
   return out.join('\n');
 }
+
+/** A story read from a file or from recovery, made safe: anything missing gets a default, numbers stay in range, and
+ *  the voiceover must be sound data. A damaged file then opens instead of breaking the page. */
+export function sanitizeStory(d: unknown): Story {
+  const o = (d && typeof d === 'object' ? d : {}) as Record<string, unknown>;
+  const num = (v: unknown, lo: number, hi: number, dflt: number) => (typeof v === 'number' && isFinite(v) ? Math.min(hi, Math.max(lo, v)) : dflt);
+  const str = (v: unknown, max = 2000) => (typeof v === 'string' ? v.slice(0, max) : '');
+  const view = (v: unknown): View => {
+    const x = (v && typeof v === 'object' ? v : {}) as Record<string, unknown>;
+    const w = num(x.w, 0.02, 1, 1), h = num(x.h, 0.02, 1, 1);
+    return { x: num(x.x, 0, 1 - w, 0), y: num(x.y, 0, 1 - h, 0), w, h };
+  };
+  const TOOLS: Mark['t'][] = ['arrow', 'box', 'ellipse', 'num', 'text', 'marker', 'redact', 'pen', 'magnify'];
+  const mark = (m: unknown): Mark | null => {
+    const x = (m && typeof m === 'object' ? m : {}) as Record<string, unknown>;
+    if (!TOOLS.includes(x.t as Mark['t'])) return null;
+    const pts = Array.isArray(x.pts) ? (x.pts as unknown[]).filter((p): p is [number, number] => Array.isArray(p) && p.length >= 2 && p.every(n => typeof n === 'number' && isFinite(n))).slice(0, 5000).map(p => [p[0], p[1]] as [number, number]) : undefined;
+    return { t: x.t as Mark['t'], color: /^#[0-9a-f]{3,8}$/i.test(str(x.color)) ? str(x.color) : '#e5484d', x: num(x.x, -1e6, 1e6, 0), y: num(x.y, -1e6, 1e6, 0), x2: num(x.x2, -1e6, 1e6, 0), y2: num(x.y2, -1e6, 1e6, 0),
+      ...(typeof x.n === 'number' ? { n: num(x.n, 0, 999, 1) } : {}), ...(typeof x.text === 'string' ? { text: str(x.text, 500) } : {}), ...(pts ? { pts } : {}) };
+  };
+  const scenes = (Array.isArray(o.scenes) ? o.scenes : []).slice(0, 500).map((v): Scene => {
+    const s = (v && typeof v === 'object' ? v : {}) as Record<string, unknown>;
+    const ref = s.ref as Record<string, unknown> | undefined;
+    const cursor = Array.isArray(s.cursor) && s.cursor.length === 2 && s.cursor.every(n => typeof n === 'number') ? s.cursor as [number, number] : s.cursor === null ? null : undefined;
+    return {
+      id: str(s.id, 40) || sid(), kind: s.kind === 'text' ? 'text' : 'picture',
+      ...(ref && typeof ref.collection === 'string' && typeof ref.file === 'string' ? { ref: { collection: ref.collection, file: ref.file } } : {}),
+      title: str(s.title, 300), caption: str(s.caption), seconds: num(s.seconds, 0.5, 60, 4),
+      ease: (['linear', 'ease', 'in', 'out'] as Ease[]).includes(s.ease as Ease) ? s.ease as Ease : 'ease',
+      from: view(s.from), to: view(s.to), marks: (Array.isArray(s.marks) ? s.marks : []).slice(0, 500).map(mark).filter((m): m is Mark => !!m),
+      ...(cursor !== undefined ? { cursor } : {}),
+      ...((['fade', 'cut', 'slide'] as Transition[]).includes(s.trans as Transition) ? { trans: s.trans as Transition } : {}),
+    };
+  });
+  const voice = o.voice as Record<string, unknown> | undefined;
+  return {
+    v: 1, kind: 'story', title: str(o.title, 200) || 'Story', size: o.size === '720p' ? '720p' : '1080p', theme: o.theme === 'light' ? 'light' : 'dark', scenes,
+    ...(voice && typeof voice.data === 'string' && /^data:audio\/[\w.+-]+;base64,/.test(voice.data) ? { voice: { name: str(voice.name, 200) || 'Voiceover', data: voice.data } } : {}),
+  };
+}

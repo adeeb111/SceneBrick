@@ -2,7 +2,7 @@
 (() => {
   const log = (window.__calls = []);
   const saved = (window.__saved = []);
-  let settings = { root: '/home/test/Pictures/SceneBrick', active: 'Case 1', steps: false, autoclean_days: 0, hotkey: 'PrintScreen', job: 'network', default_mode: 'creative', scatter: false, cloud_ok: false, theme: 'light', ocr_lang: 'eng', recipes: [], keep_warm: false, autostart: false };
+  let settings = { root: '/home/test/Pictures/SceneBrick', active: 'Case 1', steps: false, autoclean_days: 0, hotkey: 'PrintScreen', job: 'network', default_mode: 'creative', scatter: false, cloud_ok: false, theme: 'light', accent: 'teal', ocr_lang: 'eng', recipes: null, keep_warm: false, autostart: false };
   const lib = (window.__lib = { 'Case 1': { next: 1, evidence: false, created: Date.now(), items: [], files: {}, scenes: {} } });
   const recovery = {};
   let cbId = 1;
@@ -51,7 +51,7 @@
       collections: Object.entries(lib).map(([name, c]) => ({ name, count: c.items.length, bytes: 4000000, evidence: c.evidence, created: c.created })) }),
     lib_items: a => { const c = lib[a.collection] ??= { next: 1, evidence: false, created: Date.now(), items: [], files: {}, scenes: {} }; return { next: c.next, evidence: c.evidence, created: c.created, items: c.items }; },
     lib_read: a => { const b = lib[a.collection]?.files[a.file]; if (!b) throw 'That picture is gone.'; return b.buffer.slice(0); },
-    lib_new_collection: a => { lib[a.name] ??= { next: 1, evidence: a.evidence, created: Date.now(), items: [], files: {}, scenes: {} }; return a.name; },
+    lib_new_collection: a => { let n = a.name, k = 1; while (lib[n]) n = `${a.name} (${++k})`; lib[n] = { next: 1, evidence: a.evidence, created: Date.now(), items: [], files: {}, scenes: {} }; return n; },
     lib_set_active: a => { settings.active = a.name; },
     lib_set_evidence: a => { lib[a.collection].evidence = a.evidence; },
     lib_rename: a => { const it = lib[a.collection].items.find(i => i.file === a.file); it.label = a.label; return it; },
@@ -59,18 +59,18 @@
     lib_set_text: a => { lib[a.collection].items.find(i => i.file === a.file).text = a.text; },
     lib_reorder: () => {}, lib_history: () => [],
     lib_replace: async (body, h) => add(decodeURIComponent(h['x-collection']), new Uint8Array(body), ''),
-    lib_save_named: async (body, h) => add(decodeURIComponent(h['x-collection']), new Uint8Array(body), decodeURIComponent(h['x-label'])),
+    lib_save_named: async (body, h) => { const c = lib[decodeURIComponent(h['x-collection'])]; const l = decodeURIComponent(h['x-label']); if (c?.items.some(i => i.label.toLowerCase() === l.toLowerCase()) && !c.scenes[l]) throw `${l} is already in this collection.`; return add(decodeURIComponent(h['x-collection']), new Uint8Array(body), decodeURIComponent(h['x-label'])); },
     lib_scene_write: a => { lib[a.collection].scenes[a.label] = a.json; },
     lib_scene_read: a => lib[a.collection]?.scenes[a.label] ?? null,
     lib_delete: a => { const c = lib[a.collection]; c.items = c.items.filter(i => !a.files.includes(i.file)); },
-    lib_recycle: () => (window.__bin ??= [{ id: 'r1', collection: 'Case 1', item: { file: 'ss9.png', label: 'ss9', num: 9, renamed: false, created: Date.now() - 86400000, sha256: '', w: 10, h: 10, caption: '', cursor: null }, deleted: Date.now() - 3600000 }]),
+    lib_recycle: () => (window.__bin ??= [{ id: 'r1', collection: 'Case 1', item: { file: 'ss9.png', label: 'ss9', num: 9, renamed: false, created: Date.now() - 86400000, sha256: '', w: 10, h: 10, caption: '', cursor: null }, deleted: Date.now() - 3600000, evidence: false }]),
     lib_recycle_read: () => lib['Case 1'].files['ss1.png'].buffer.slice(0),
     lib_restore: a => { window.__bin = window.__bin.filter(r => r.id !== a.id); },
     lib_purge: a => { window.__bin = a.all ? [] : window.__bin.filter(r => !a.ids.includes(r.id)); },
     share_items: a => { window.__shared = a; },
     clip_begin: a => { window.__clip = { ext: a.ext, parts: [], done: false }; },
     clip_append: body => { window.__clip.parts.push(new Uint8Array(body)); },
-    clip_finish: a => { window.__clip.done = true; window.__clip.name = a.name; return `/tmp/${a.name}.${window.__clip.ext}`; },
+    clip_finish: a => { window.__clip.done = true; window.__clip.name = a.name; return { path: `/tmp/${a.name}.${window.__clip.ext}`, kept: !!a.cancel }; },
     clip_abort: () => { window.__clip = null; },
     lib_import: async a => { const out = []; for (const p of a.paths) { const it = await add(a.collection, lib['Case 1'].files['ss1.png'], ''); it.caption = `From ${p.split('/').pop()}`; out.push(it); } return out; },
     pin_image: () => lib['Case 1'].files['ss1.png'].buffer.slice(0), pin_close: () => {},
@@ -79,7 +79,7 @@
     save_file: (body, h) => { saved.push({ name: decodeURIComponent(h['x-name']), bytes: new Uint8Array(body) }); return `/tmp/${h['x-name']}`; },
     copy_bytes: () => {}, pin_bytes: () => {}, set_steps: () => {}, capture_start: () => {}, repeat_last: () => {},
     recovery_write: a => { recovery[a.key] = a.json; }, recovery_list: () => [], recovery_read: a => recovery[a.key], recovery_clear: a => { delete recovery[a.key]; },
-    start_files: () => [], open_in_pdfbrick: () => { throw "PDFBrick isn't installed on this PC."; },
+    start_files: () => [], take_notices: () => [], pick: a => (window.__pick ?? []).slice(0, a.multiple ? 99 : 1), open_in_pdfbrick: () => { throw "PDFBrick isn't installed on this PC."; },
     capture_info: () => ({ index: 0, x: 0, y: 0, w: frame.w, h: frame.h, scale: 1, primary: true, windows: [{ x: 200, y: 150, w: 900, h: 500, title: 'Text editor', app: 'editor' }], cursor: [400, 300], mode: 'region', steps: true, ocr_lang: 'eng', last: null }),
     capture_frame: () => raw, capture_ready: () => {}, capture_cancel: () => {},
     capture_finish: (body, h) => { saved.push({ name: `capture-${h['x-action']}`, bytes: new Uint8Array(body), headers: h }); return 'ok'; },

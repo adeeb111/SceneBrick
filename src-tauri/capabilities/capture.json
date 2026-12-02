@@ -1,0 +1,16 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "capture",
+  "description": "Capture overlays: only the frozen screen and finishing the capture.",
+  "windows": [
+    "overlay-*"
+  ],
+  "permissions": [
+    "core:default",
+    "allow-capture-info",
+    "allow-capture-frame",
+    "allow-capture-ready",
+    "allow-capture-cancel",
+    "allow-capture-finish"
+  ]
+}

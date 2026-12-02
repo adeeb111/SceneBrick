@@ -1,0 +1,12 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "scroll",
+  "description": "The scrolling-capture Done window.",
+  "windows": [
+    "scroll"
+  ],
+  "permissions": [
+    "core:default",
+    "allow-scroll-done"
+  ]
+}

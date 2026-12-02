@@ -5,10 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SceneBrick: Capture. Create. Animate.</title>
 <meta name="description" content="A free screenshot tool for Windows. One click to capture; a full studio to edit, draw and make videos. Offline, no account, no admin.">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%231b1d27'/%3E%3Crect x='14.5' y='16.4' width='15.6' height='14.4' rx='2.8' fill='%23fff'/%3E%3Crect x='14.5' y='33.2' width='15.6' height='14.4' rx='2.8' fill='%23fff'/%3E%3Crect x='32.6' y='16.4' width='15.6' height='14.4' rx='2.8' fill='%23868cec'/%3E%3Cpath d='M32.6 33.2h15.6L32.6 47.6z' fill='%23868cec'/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%231b1d27'/%3E%3Crect x='14.5' y='16.4' width='15.6' height='14.4' rx='2.8' fill='%23fff'/%3E%3Crect x='14.5' y='33.2' width='15.6' height='14.4' rx='2.8' fill='%23fff'/%3E%3Crect x='32.6' y='16.4' width='15.6' height='14.4' rx='2.8' fill='%232bb3aa'/%3E%3Cpath d='M32.6 33.2h15.6L32.6 47.6z' fill='%232bb3aa'/%3E%3C/svg%3E">
 <style>
-:root { --bg: #f5f6fa; --panel: #fff; --text: #16181d; --sub: #5d6273; --line: #e3e5ee; --accent: #5257c9; --on-accent: #fff; --accentl: #ecedfd; --shadow: 0 1px 2px rgba(20,22,40,.05), 0 12px 32px rgba(20,22,40,.08); --ease-out: cubic-bezier(.23, 1, .32, 1); }
-[data-theme="dark"] { --bg: #12131a; --panel: #1b1d27; --text: #eceef5; --sub: #a3a8bb; --line: #2a2d3a; --accent: #9a9ef2; --on-accent: #14151c; --accentl: #252744; --shadow: 0 1px 2px rgba(0,0,0,.3), 0 12px 32px rgba(0,0,0,.3); }
+:root { --bg: #f5f6fa; --panel: #fff; --text: #16181d; --sub: #5d6273; --line: #e3e5ee; --accent: #0b7a75; --on-accent: #fff; --accentl: #e0f3f1; --shadow: 0 1px 2px rgba(20,22,40,.05), 0 12px 32px rgba(20,22,40,.08); --ease-out: cubic-bezier(.23, 1, .32, 1); }
+[data-theme="dark"] { --bg: #12131a; --panel: #1b1d27; --text: #eceef5; --sub: #a3a8bb; --line: #2a2d3a; --accent: #4fd1c5; --on-accent: #0d1716; --accentl: #163330; --shadow: 0 1px 2px rgba(0,0,0,.3), 0 12px 32px rgba(0,0,0,.3); }
 * { box-sizing: border-box; }
 @media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
 ::selection { background: var(--accentl); color: var(--text); }
@@ -85,7 +85,7 @@ details summary { cursor: pointer; color: var(--text); font-weight: 600; }
 </head>
 <body>
 <header><div class="wrap">
-  <a class="brand" href="#"><svg viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#1b1d27"/><rect x="14.5" y="16.4" width="15.6" height="14.4" rx="2.8" fill="#fff"/><rect x="14.5" y="33.2" width="15.6" height="14.4" rx="2.8" fill="#fff"/><rect x="32.6" y="16.4" width="15.6" height="14.4" rx="2.8" fill="#868cec"/><path d="M32.6 33.2h15.6L32.6 47.6z" fill="#868cec"/></svg>SceneBrick</a>
+  <a class="brand" href="#"><svg viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#1b1d27"/><rect x="14.5" y="16.4" width="15.6" height="14.4" rx="2.8" fill="#fff"/><rect x="14.5" y="33.2" width="15.6" height="14.4" rx="2.8" fill="#fff"/><rect x="32.6" y="16.4" width="15.6" height="14.4" rx="2.8" fill="#2bb3aa"/><path d="M32.6 33.2h15.6L32.6 47.6z" fill="#2bb3aa"/></svg>SceneBrick</a>
   <span class="spacer"></span>
   <nav><a href="#how">How it works</a><a href="#studio">Studio</a><a href="#privacy">Privacy</a></nav>
   <button class="btn icon-btn" id="theme" aria-label="Light or dark" title="Light or dark"></button>

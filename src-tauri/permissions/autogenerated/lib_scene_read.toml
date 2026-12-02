@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-lib-scene-read"
+description = "Enables the lib_scene_read command without any pre-configured scope."
+commands.allow = ["lib_scene_read"]
+
+[[permission]]
+identifier = "deny-lib-scene-read"
+description = "Denies the lib_scene_read command without any pre-configured scope."
+commands.deny = ["lib_scene_read"]

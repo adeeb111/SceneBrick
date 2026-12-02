@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-read-start-file"
+description = "Enables the read_start_file command without any pre-configured scope."
+commands.allow = ["read_start_file"]
+
+[[permission]]
+identifier = "deny-read-start-file"
+description = "Denies the read_start_file command without any pre-configured scope."
+commands.deny = ["read_start_file"]

@@ -17,7 +17,8 @@ const DEFAULTS: Recipe[] = [
   { id: 'deck', name: 'Slides from screenshots', redact: false, width: 0, badge: true, frame: 'plain', output: 'pptx' },
 ];
 const OUT: [Recipe['output'], string][] = [['collection', 'A new collection'], ['docx', 'Word'], ['pdf', 'PDF'], ['pptx', 'PowerPoint'], ['zip', 'Zip of pictures']];
-const recipes = (): Recipe[] => (settings.recipes?.length ? settings.recipes as Recipe[] : DEFAULTS);
+/* the starters show until the person changes the list; deleting every recipe leaves it empty */
+const recipes = (): Recipe[] => (settings.recipes ? settings.recipes as Recipe[] : DEFAULTS);
 
 export async function automate(main: HTMLElement): Promise<void> {
   const info = await api.info();
@@ -26,7 +27,7 @@ export async function automate(main: HTMLElement): Promise<void> {
   main.innerHTML = `<div class="page"><h1>Automate</h1><p class="sub">Run the same steps over a whole collection.</p>
     <div class="row" style="margin-bottom:14px">Collection <select class="coll">${info.collections.map(c => `<option ${c.name === info.active ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
       <span class="spacer"></span><button class="btn" data-a="new">${icons.plus} New recipe</button></div>
-    <div class="tiles" style="grid-template-columns:repeat(auto-fill,minmax(300px,1fr))">${list.map(r => `<div class="tile" style="cursor:default" data-id="${esc(r.id)}">
+    ${list.length ? '' : `<div class="empty">${icons.automate}<p>No recipes. Make one with New recipe.</p></div>`}<div class="tiles" style="grid-template-columns:repeat(auto-fill,minmax(300px,1fr))">${list.map(r => `<div class="tile" style="cursor:default" data-id="${esc(r.id)}">
       ${icons.automate}<b>${esc(r.name)}</b><span>${esc(line(r))}</span>
       <div class="row"><button class="btn primary" data-a="run">Run</button><button class="btn" data-a="edit">Change</button><button class="btn ghost" data-a="del" title="Delete" aria-label="Delete">${icons.trash}</button></div></div>`).join('')}</div></div>`;
   main.querySelector('.page')!.addEventListener('click', async e => {
@@ -67,7 +68,7 @@ async function process(bytes: Uint8Array, r: Recipe, n: number): Promise<Uint8Ar
     const { readWords } = await import('../core/ocr');
     const { findPrivate } = await import('../core/private');
     const { findQr } = await import('../core/qr');
-    const found = [...findPrivate(await readWords(c, settings.ocr_lang || 'eng')), ...await findQr(c)];
+    const found = [...findPrivate(await readWords(c, settings.ocr_lang || 'eng', 0)), ...await findQr(c)];
     const marks: Mark[] = found.map(f => ({ t: 'redact', color: '#1d1f29', x: f.x, y: f.y, x2: f.x + f.w, y2: f.y + f.h }));
     drawMarks(g, marks, weight(c.width, c.height), c);
   }
@@ -82,6 +83,15 @@ async function process(bytes: Uint8Array, r: Recipe, n: number): Promise<Uint8Ar
   bmp.close(); bmp = null as never;
   return out;
 }
+
+/** A zip may not hold two files with one name: the second becomes "name (2).png". */
+function uniqueName(n: string): string {
+  let out = n, k = 1;
+  while (uniqueName.seen.has(out.toLowerCase())) out = n.replace(/(\.\w+)?$/, ` (${++k})$1`);
+  uniqueName.seen.add(out.toLowerCase());
+  return out;
+}
+uniqueName.seen = new Set<string>();
 
 let running = false;
 export async function runRecipe(r: Recipe, collection: string): Promise<void> {
@@ -103,7 +113,10 @@ async function run(r: Recipe, collection: string): Promise<void> {
   const base = `${collection} ${r.name}`.replace(/[^\w .-]+/g, '_');
   if (r.output === 'collection') {
     const target = await api.newCollection(`${collection} (${r.name})`, false);
-    for (const s of shots) await api.saveNamed(target, s.label, s.bytes);
+    for (const s of shots) {
+      const it = await api.saveNamed(target, s.label, s.bytes, s.created);
+      if (s.caption) await api.caption(target, it.file, s.caption);
+    }
     toast(`Done: ${shots.length} in ${target}`);
     return go('collect', target);
   }
@@ -112,7 +125,8 @@ async function run(r: Recipe, collection: string): Promise<void> {
   const [out, name] = r.output === 'docx' ? [await toDocx(shots, o), `${base}.docx`]
     : r.output === 'pdf' ? [await toPdf(shots, o), `${base}.pdf`]
     : r.output === 'pptx' ? [await toPptx(shots, collection, head), `${base}.pptx`]
-    : [zipSync(Object.fromEntries(shots.map(s => [`${s.label}.png`, s.bytes]))), `${base}.zip`];
+    : [zipSync(Object.fromEntries(shots.map(s => [uniqueName(`${s.label}.png`), s.bytes]))), `${base}.zip`];
+  uniqueName.seen.clear();
   const p = await api.saveFile(out, name);
   if (p) toast(`Saved ${p.split(/[\\/]/).pop()}`);
 }
