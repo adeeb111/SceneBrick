@@ -2,14 +2,7 @@
 import { listen } from '@tauri-apps/api/event';
 import { api, toast, errText, type Settings } from '../api';
 import { icons } from '../ui/icons';
-import { el, esc, dialog } from '../ui/dom';
-import { collect } from './collect';
-import { recycleBin } from './recycle';
-import { settingsPage } from './settings';
-import { editor } from '../edit/editor';
-import { draw } from '../draw/draw';
-import { story } from '../story/story';
-import { automate } from '../automate/automate';
+import { el, esc, dialog, applyLook } from '../ui/dom';
 
 export type Page = 'home' | 'collect' | 'edit' | 'draw' | 'story' | 'automate' | 'settings' | 'recycle';
 const NAV: [Page, string, string][] = [
@@ -23,8 +16,7 @@ let current: Page = 'home';
 let routeArg = '';
 
 export function applyTheme(): void {
-  const t = settings.theme === 'system' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : settings.theme;
-  document.documentElement.dataset.theme = t;
+  applyLook(settings.theme, settings.accent || 'teal');
 }
 
 export async function saveSettings(patch: Partial<Settings>): Promise<void> {
@@ -35,25 +27,63 @@ export async function saveSettings(patch: Partial<Settings>): Promise<void> {
   applyTheme();
 }
 
-export function go(page: Page, arg = ''): void {
+/* A page with unsaved work registers a check; leaving it then asks first. */
+let leaveCheck: (() => boolean) | null = null, onLeave: (() => void) | null = null;
+export function guardLeave(check: (() => boolean) | null, left?: () => void): void { leaveCheck = check; onLeave = left ?? null; }
+
+export async function go(page: Page, arg = ''): Promise<void> {
+  const same = page === current && arg === routeArg;
+  if (!same && leaveCheck?.()) {
+    const r = await dialog('Leave without saving?', '<p style="margin:0">Changes since the last save will be lost.</p>', [['', 'Stay'], ['leave', 'Leave', 'primary']]);
+    if (r?.value !== 'leave') {
+      document.querySelectorAll<HTMLButtonElement>('.side button[data-p]').forEach(b => b.classList.toggle('on', b.dataset.p === current));
+      return;
+    }
+    onLeave?.();
+  }
+  leaveCheck = null; onLeave = null;
   current = page; routeArg = arg;
-  history.replaceState(null, '', `#${page}${arg ? `/${arg}` : ''}`);
-  document.querySelectorAll<HTMLButtonElement>('.side button[data-p]').forEach(b => b.classList.toggle('on', b.dataset.p === page));
-  void render();
+  /* each part is encoded, so a name with % or # can't break the address */
+  history.replaceState(null, '', `#${page}${arg ? `/${arg.split('/').map(encodeURIComponent).join('/')}` : ''}`);
+  document.querySelectorAll<HTMLButtonElement>('.side button[data-p]').forEach(b => {
+    b.classList.toggle('on', b.dataset.p === page);
+    if (b.dataset.p === page) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+  });
+  return render(same);
 }
 
-export async function render(): Promise<void> {
-  main.scrollTop = 0;
+/* Each page's code loads the first time it is opened; a later navigation wins over a slower earlier one. */
+let renderSeq = 0;
+export async function render(keepScroll = false): Promise<void> {
+  const top = keepScroll ? main.scrollTop : 0;
+  const seq = ++renderSeq;
+  const stale = () => seq !== renderSeq;
+  /* each render gets its own host: a slow earlier page that finishes late writes into a host no longer shown */
+  const host = el('<div class="host"></div>');
   try {
-    if (current === 'home') return home();
-    if (current === 'collect') return await collect(main, routeArg);
-    if (current === 'recycle') return await recycleBin(main);
-    if (current === 'settings') return await settingsPage(main);
-    if (current === 'draw') return await draw(main, routeArg);
-    if (current === 'story') return await story(main, routeArg);
-    if (current === 'automate') return await automate(main);
-    if (current === 'edit') return routeArg ? await editor(main, routeArg) : editStart();
-    return home();
+    if (current === 'home') { main.replaceChildren(host); return home(host); }
+    if (current === 'edit' && !routeArg) { main.replaceChildren(host); return editStart(host); }
+    const page = current, arg = routeArg;
+    const run = page === 'collect' ? (await import('./collect')).collect
+      : page === 'recycle' ? (await import('./recycle')).recycleBin
+      : page === 'settings' ? (await import('./settings')).settingsPage
+      : page === 'draw' ? (await import('../draw/draw')).draw
+      : page === 'story' ? (await import('../story/story')).story
+      : page === 'automate' ? (await import('../automate/automate')).automate
+      : page === 'edit' ? (await import('../edit/editor')).editor
+      : null;
+    if (stale()) return;
+    if (!run) { main.replaceChildren(host); return home(host); }
+    /* the old page stays up until the new one is ready, so a refresh does not flash */
+    const old = [...main.children];
+    /* editors measure their canvas while starting, so they are shown at once */
+    const swap = page === 'collect' || page === 'recycle' || page === 'settings' || page === 'automate';
+    if (swap) { host.hidden = true; main.append(host); } else { main.replaceChildren(host); old.length = 0; }
+    await run(host, arg);
+    if (stale()) { host.remove(); return; }
+    old.forEach(o => o.remove());
+    host.hidden = false;
+    main.scrollTop = top;
   } catch (e) {
     toast(errText(e), true);
   }
@@ -85,6 +115,8 @@ export async function studio(): Promise<void> {
   });
   const files = await api.startFiles().catch(() => [] as string[]);
   if (files[0]) void openFile(files[0]); else routeFrom(location.hash.slice(1));
+  /* messages from while Studio was closed (a capture that could not be saved, …) */
+  for (const n of await api.takeNotices().catch(() => [] as string[])) toast(n, true);
   if (!settings.job) void firstRun();
   else void import('./tools').then(m => m.offerRecovery());
 }
@@ -99,27 +131,27 @@ async function openFile(path: string): Promise<void> {
 function routeFrom(r: string): void {
   const [p, ...rest] = r.split('/');
   const page = (['home', 'collect', 'edit', 'draw', 'story', 'automate', 'settings', 'recycle'].includes(p) ? p : 'home') as Page;
-  go(page, rest.map(decodeURIComponent).join('/'));
+  const dec = (s: string) => { try { return decodeURIComponent(s); } catch { return s; } };
+  go(page, rest.map(dec).join('/'));
 }
 
-function editStart(): void {
+function editStart(main: HTMLElement): void {
   main.innerHTML = `<div class="page"><h1>Edit</h1><p class="sub">Open a picture, start blank, or pick one in Collect.</p><div class="tiles">
     <button class="tile" data-a="open">${icons.open}<b>Open a picture</b><span>PNG, JPG, BMP, GIF, WebP</span></button>
     <button class="tile" data-a="blank">${icons.plus}<b>Blank canvas</b><span>1280 × 800</span></button>
     <button class="tile" data-a="collect">${icons.collect}<b>From Collect</b><span>Your screenshots</span></button></div></div>`;
   main.querySelector('.tiles')!.addEventListener('click', async e => {
     const a = (e.target as HTMLElement).closest<HTMLElement>('[data-a]')?.dataset.a;
-    if (a === 'blank') return void editor(main, '');
+    if (a === 'blank') return void import('../edit/editor').then(m => m.editor(main, ''));
     if (a === 'collect') return go('collect');
     if (a === 'open') {
-      const { open } = await import('@tauri-apps/plugin-dialog');
-      const f = await open({ title: 'Open a picture', filters: [{ name: 'Pictures', extensions: ['png', 'jpg', 'jpeg', 'bmp', 'gif', 'webp', 'ico'] }] });
-      if (typeof f === 'string') go('edit', `file:${f}`);
+      const [f] = await api.pick('picture');
+      if (f) go('edit', `file:${f}`);
     }
   });
 }
 
-function home(): void {
+function home(main: HTMLElement): void {
   const tile = (a: string, ic: string, title: string, sub: string, cls = '') =>
     `<button class="tile ${cls}" data-a="${a}">${ic}<b>${esc(title)}</b><span>${esc(sub)}</span></button>`;
   main.innerHTML = `<div class="page"><h1>SceneBrick</h1><p class="sub">Capture. Create. Animate.</p>

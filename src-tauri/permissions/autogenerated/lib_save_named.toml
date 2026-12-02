@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-lib-save-named"
+description = "Enables the lib_save_named command without any pre-configured scope."
+commands.allow = ["lib_save_named"]
+
+[[permission]]
+identifier = "deny-lib-save-named"
+description = "Denies the lib_save_named command without any pre-configured scope."
+commands.deny = ["lib_save_named"]

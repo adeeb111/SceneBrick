@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-lib-open-folder"
+description = "Enables the lib_open_folder command without any pre-configured scope."
+commands.allow = ["lib_open_folder"]
+
+[[permission]]
+identifier = "deny-lib-open-folder"
+description = "Denies the lib_open_folder command without any pre-configured scope."
+commands.deny = ["lib_open_folder"]

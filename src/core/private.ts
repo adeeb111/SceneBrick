@@ -16,8 +16,13 @@ const IPV6 = /^\[?([0-9a-f]{0,4}:){2,7}[0-9a-f]{0,4}\]?(\/\d{1,3})?[,.;]?$/i;
 const MAC = /^([0-9a-f]{2}[:-]){5}[0-9a-f]{2}[,.;]?$/i;
 const EMAIL = /^[\w.+-]+@[\w-]+(\.[\w-]+)+[,.;]?$/;
 const PHONE = /^\+?\(?\d[\d\s().-]{8,}\d$/;
-const URL_KEY = /[?&](token|key|sig|signature|code|auth|session|password|secret)=/i;
-const SECRET_WORD = /^(password|passwd|pwd|pass|secret|token|apikey|api[-_]?key|key|pin|community|psk)[:=]?$/i;
+/* a link parameter whose name holds a secret-ish word: token, access_token, api_key, client_secret, X-Amz-Signature … */
+const URL_KEY = /[?&#][^=&#]*(token|key|sig|signature|secret|auth|session|pass|code)[^=&#]*=/i;
+/* labels that are only private when they label a value ("password: x", "psk=x"); key, pass and pin need the ":" or "=" */
+const STRONG_LABEL = /^(password|passwd|pwd|secret|token|apikey|api[-_]?key|community|psk|passphrase|client[-_]?secret|access[-_]?key)$/i;
+const WEAK_LABEL = /^(key|pass|pin)$/i;
+/* brackets, quotes and trailing punctuation around a word, as OCR reads them in mail headers and code */
+const unwrap = (s: string) => s.replace(/^[<(\[{"'`]+/, '').replace(/[>)\]}"'`,.;]+$/, '');
 
 function luhn(d: string): boolean {
   let sum = 0;
@@ -36,21 +41,37 @@ function validIpv4(s: string): boolean {
 
 /** What kind of private thing a single word is, if any. */
 export function classify(raw: string): Kind | null {
-  const s = raw.trim();
+  /* "ip=10.0.0.1", "<john@x.com>", "'10.0.0.1'": judge the value, not its wrapping */
+  const s = unwrap(raw.trim().replace(/^[A-Za-z_-]{1,20}[:=](?=\S)(?!\/\/)/, ''));
   if (s.length < 4) return null;
   if (EMAIL.test(s)) return 'email';
   if (MAC.test(s)) return 'mac';
   if (IPV4.test(s) && validIpv4(s)) return 'ip';
   if (IPV6.test(s) && (s.match(/:/g)?.length ?? 0) >= 2 && /[0-9a-f]{2,}/i.test(s) && !/^\d+:\d+(:\d+)?$/.test(s)) return 'ip';
   if (/^https?:\/\//i.test(s) && URL_KEY.test(s)) return 'url';
-  const digits = s.replace(/[\s-]/g, '');
+  const digits = s.replace(/[\s()-]/g, '');
   if (/^\d{13,19}$/.test(digits) && luhn(digits)) return 'card';
+  /* a phone number written as one word: 613-555-1234, +16135551234, (613)555-1234 */
+  if (PHONE.test(s) && /^\+?\d{10,15}$/.test(digits) && /[-()+.]/.test(s)) return 'phone';
   /* long runs of letters and digits mixed (keys, hashes, JWTs) */
-  if (s.length >= 20 && /^[A-Za-z0-9+/=_.-]+$/.test(s) && /\d/.test(s) && /[A-Za-z]/.test(s)) return 'token';
+  if (s.length >= 20 && /^[A-Za-z0-9+/=_.-]+$/.test(s) && /\d/.test(s) && /[A-Za-z]/.test(s) && !looksLikePath(s)) return 'token';
   if (/^[0-9a-f]{24,}$/i.test(s)) return 'token';
   /* serial numbers: 8+ characters, letters and digits, mostly upper case */
   if (s.length >= 8 && s.length < 20 && /^[A-Z0-9-]+$/.test(s) && /\d/.test(s) && /[A-Z]/.test(s) && (s.match(/\d/g)?.length ?? 0) >= 3) return 'serial';
   return null;
+}
+
+/** File names and paths (screenshot-2026-12-01.png, /home/user/project2) are long and mixed but not secrets. */
+function looksLikePath(s: string): boolean {
+  return /\.(png|jpe?g|gif|bmp|webp|pdf|txt|log|docx?|xlsx?|pptx?|zip|json|ya?ml|csv|html?|js|ts|py|exe)$/i.test(s)
+    || (s.includes('/') && !/[+=]/.test(s) && s.split('/').every(p => /^[A-Za-z0-9._-]*$/.test(p) && !/^[A-Za-z0-9]{20,}$/.test(p)));
+}
+
+/** "password=hunter2" in one word: the label, and the value after it (3 characters or more), or null. */
+function labelled(word: string): { value: string } | null {
+  const m = word.match(/^["'`]?([A-Za-z_-]{2,24})["'`]?\s*[:=]\s*(.*)$/);
+  if (!m || !(STRONG_LABEL.test(m[1]) || WEAK_LABEL.test(m[1]))) return null;
+  return { value: unwrap(m[2]) };
 }
 
 /** Everything private on the page, each with the box to black out. */
@@ -66,14 +87,16 @@ export function findPrivate(words: Word[]): Finding[] {
   for (let i = 0; i < words.length; i++) {
     const w = words[i];
     if (used.has(w)) continue;
-    /* "password: hunter2" / "key abc123": the word after the label, on the same line */
-    if (SECRET_WORD.test(w.s.replace(/[:=]$/, '') + (w.s.endsWith(':') || w.s.endsWith('=') ? ':' : ''))) {
-      const inline = w.s.match(/^[^:=]+[:=](.+)$/);
-      const next = words[i + 1];
-      if (inline && inline[1].length >= 3) { out.push({ kind: 'secret', text: w.s, words: [w], ...box([w]) }); used.add(w); continue; }
-      if (next && next.line === w.line && next.s.length >= 3 && !SECRET_WORD.test(next.s)) {
-        out.push({ kind: 'secret', text: next.s, words: [next], ...box([next]) }); used.add(next); continue;
-      }
+    /* "password=hunter2" in one word: the whole word goes */
+    const lab = labelled(w.s);
+    if (lab && lab.value.length >= 3) { out.push({ kind: 'secret', text: w.s, words: [w], ...box([w]) }); used.add(w); continue; }
+    /* "password: hunter2" / "PSK hunter2": the word after the label, on the same line. Key, pass and pin count only
+       with a ":" or "=" ("the key point" is not a secret). */
+    const bare = unwrap(w.s).replace(/[:=]$/, '');
+    const strong = STRONG_LABEL.test(bare) || (WEAK_LABEL.test(bare) && /[:=]$/.test(w.s)) || (lab !== null && !lab.value);
+    const next = words[i + 1];
+    if (strong && next && next.line === w.line && unwrap(next.s).length >= 3 && !STRONG_LABEL.test(unwrap(next.s))) {
+      out.push({ kind: 'secret', text: next.s, words: [next], ...box([next]) }); used.add(next); continue;
     }
     const k = classify(w.s);
     if (k) { out.push({ kind: k, text: w.s, words: [w], ...box([w]) }); used.add(w); continue; }

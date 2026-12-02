@@ -1,0 +1,339 @@
+// Pictures and collections: listing, reading, naming, saving. Commands that touch files run off the main thread
+// (`async`), so a big folder never freezes the capture overlay or Studio.
+use super::*;
+
+/// Saves a PNG into a collection as the next number. Returns the new item.
+pub fn save_png(app: &AppHandle, collection: &str, png: &[u8], cursor: Option<(i32, i32)>) -> Result<Item, String> {
+    let _g = lock();
+    save_png_locked(app, collection, png, cursor, false)
+}
+
+fn save_png_locked(app: &AppHandle, collection: &str, png: &[u8], cursor: Option<(i32, i32)>, edited: bool) -> Result<Item, String> {
+    let dir = collection_dir(app, collection)?;
+    let mut m = read_meta(&dir)?;
+    if m.created == 0 {
+        m.created = now_ms();
+        m.evidence = settings::load(app).default_mode == "evidence";
+    }
+    let (w, h) = dims(png)?;
+    let mut num = m.next.max(1);
+    let file = loop {
+        let f = format!("ss{num}.png");
+        if !dir.join(&f).exists() {
+            break f;
+        }
+        num += 1;
+    };
+    write_atomic(&dir.join(&file), png)?;
+    let item = Item { file: file.clone(), label: format!("ss{num}"), num, created: now_ms(), sha256: sha(png), w, h, cursor, edited, ..Default::default() };
+    m.next = num + 1;
+    m.items.push(item.clone());
+    write_meta(&dir, &m)?;
+    log(&dir, m.evidence, if edited { "edited copy" } else { "taken" }, &item.file, &item.sha256, "");
+    let _ = make_thumb(&dir, &file);
+    Ok(item)
+}
+
+#[tauri::command(async)]
+pub fn lib_info(app: AppHandle) -> LibInfo {
+    let r = root(&app);
+    let _ = std::fs::create_dir_all(&r);
+    let mut collections = vec![];
+    let mut bytes = 0;
+    if let Ok(rd) = std::fs::read_dir(&r) {
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            if name.starts_with('.') || !e.path().is_dir() {
+                continue;
+            }
+            let m = read_meta(&e.path()).unwrap_or_default();
+            let b = dir_bytes(&e.path());
+            bytes += b;
+            collections.push(CollectionInfo { name, count: m.items.len(), bytes: b, evidence: m.evidence, created: m.created });
+        }
+    }
+    collections.sort_by(|a, b| b.created.cmp(&a.created).then(b.name.cmp(&a.name)));
+    let s = settings::load(&app);
+    LibInfo {
+        root: r.to_string_lossy().to_string(),
+        cloud: is_cloud(&r),
+        cloud_ok: s.cloud_ok,
+        active: active_name(&app),
+        collections,
+        recycled: recycle_index(&r).map(|v| v.len()).unwrap_or(0),
+        bytes: bytes + dir_bytes(&r.join(RECYCLE)),
+    }
+}
+
+#[tauri::command(async)]
+pub fn lib_items(app: AppHandle, collection: String) -> Result<Meta, String> {
+    let _g = lock();
+    let dir = collection_dir(&app, &collection)?;
+    let m = read_meta(&dir)?;
+    write_meta(&dir, &m)?;
+    Ok(m)
+}
+
+/// The picture (or its small thumbnail, made on first use) as raw bytes.
+#[tauri::command(async)]
+pub fn lib_read(app: AppHandle, collection: String, file: String, thumb: bool) -> Result<tauri::ipc::Response, String> {
+    let p = item_path(&app, &collection, &file)?;
+    if thumb {
+        let dir = p.parent().unwrap_or(&p).to_path_buf();
+        let t = dir.join(THUMBS).join(format!("{file}.jpg"));
+        if !t.exists() {
+            let _ = make_thumb(&dir, &file);
+        }
+        if let Ok(b) = std::fs::read(&t) {
+            return Ok(tauri::ipc::Response::new(b));
+        }
+    }
+    std::fs::read(&p).map(tauri::ipc::Response::new).map_err(|e| e.to_string())
+}
+
+/// A new collection. A name already in use gets " (2)", " (3)" …: an existing collection, and its Evidence setting,
+/// are never changed from here. Returns the name used.
+#[tauri::command(async)]
+pub fn lib_new_collection(app: AppHandle, name: String, evidence: bool) -> Result<String, String> {
+    let _g = lock();
+    let base = clean_name(&name);
+    if base.is_empty() {
+        return Err("Give the collection a name.".into());
+    }
+    let r = root(&app);
+    let mut n = base.clone();
+    let mut k = 2;
+    while r.join(&n).join(META).exists() || r.join(&n).read_dir().map(|mut d| d.next().is_some()).unwrap_or(false) {
+        n = format!("{base} ({k})");
+        k += 1;
+    }
+    let dir = collection_dir(&app, &n)?;
+    let m = Meta { next: 1, evidence, created: now_ms(), items: vec![] };
+    write_meta(&dir, &m)?;
+    log(&dir, evidence, "collection made (Evidence)", "", "", "");
+    Ok(dir.file_name().unwrap_or_default().to_string_lossy().to_string())
+}
+
+#[tauri::command(async)]
+pub fn lib_set_active(app: AppHandle, name: String) -> Result<(), String> {
+    let dir = collection_dir(&app, &name)?;
+    let mut s = settings::load(&app);
+    s.active = dir.file_name().unwrap_or_default().to_string_lossy().to_string();
+    settings::save(&app, &s)
+}
+
+#[tauri::command(async)]
+pub fn lib_set_evidence(app: AppHandle, collection: String, evidence: bool) -> Result<(), String> {
+    let _g = lock();
+    let dir = existing_dir(&app, &collection)?;
+    let mut m = read_meta(&dir)?;
+    if m.evidence == evidence {
+        return Ok(());
+    }
+    /* the switch itself is always in the history, so turning Evidence off and back on leaves a trace */
+    log(&dir, true, if evidence { "Evidence turned on" } else { "Evidence turned off" }, "", "", "");
+    m.evidence = evidence;
+    write_meta(&dir, &m)
+}
+
+/// Gives a picture a name of its own. The file is renamed to match, so Explorer shows the same name; a drawing or
+/// story keeps its editable file under the new name.
+#[tauri::command(async)]
+pub fn lib_rename(app: AppHandle, collection: String, file: String, label: String) -> Result<Item, String> {
+    let _g = lock();
+    let dir = existing_dir(&app, &collection)?;
+    let mut m = read_meta(&dir)?;
+    let label = clean_name(&label);
+    if label.is_empty() {
+        return Err("Type a name.".into());
+    }
+    let it = m.items.iter_mut().find(|i| i.file == file).ok_or("That picture is gone.")?;
+    let ext = it.file.rsplit_once('.').map(|(_, e)| e.to_string()).unwrap_or("png".into());
+    let new_file = format!("{label}.{ext}");
+    if new_file != it.file {
+        /* a change of capitals only is the same file to Windows, so it is not "already there" */
+        if !new_file.eq_ignore_ascii_case(&it.file) && dir.join(&new_file).exists() {
+            return Err(format!("{new_file} already exists here."));
+        }
+        std::fs::rename(dir.join(&it.file), dir.join(&new_file)).map_err(|e| e.to_string())?;
+        let _ = std::fs::rename(dir.join(THUMBS).join(format!("{}.jpg", it.file)), dir.join(THUMBS).join(format!("{new_file}.jpg")));
+        let old_scene = dir.join(format!("{}.scene", it.label));
+        if old_scene.exists() {
+            let _ = std::fs::rename(&old_scene, dir.join(format!("{label}.scene")));
+        }
+        it.file = new_file;
+    }
+    it.label = label;
+    it.renamed = true;
+    let out = it.clone();
+    write_meta(&dir, &m)?;
+    log(&dir, m.evidence, "renamed", &out.file, &out.sha256, &file);
+    Ok(out)
+}
+
+fn update_item(app: &AppHandle, collection: &str, file: &str, f: impl FnOnce(&mut Item)) -> Result<(), String> {
+    let _g = lock();
+    let dir = existing_dir(app, collection)?;
+    let mut m = read_meta(&dir)?;
+    f(m.items.iter_mut().find(|i| i.file == file).ok_or("That picture is gone.")?);
+    write_meta(&dir, &m)
+}
+
+#[tauri::command(async)]
+pub fn lib_caption(app: AppHandle, collection: String, file: String, caption: String) -> Result<(), String> {
+    update_item(&app, &collection, &file, |it| it.caption = caption.chars().take(2000).collect())
+}
+
+#[tauri::command(async)]
+pub fn lib_set_text(app: AppHandle, collection: String, file: String, text: String) -> Result<(), String> {
+    update_item(&app, &collection, &file, |it| it.text = Some(text.chars().take(200_000).collect()))
+}
+
+#[tauri::command(async)]
+pub fn lib_reorder(app: AppHandle, collection: String, files: Vec<String>) -> Result<(), String> {
+    let _g = lock();
+    let dir = existing_dir(&app, &collection)?;
+    let mut m = read_meta(&dir)?;
+    m.items.sort_by_key(|i| files.iter().position(|f| f == &i.file).unwrap_or(usize::MAX));
+    write_meta(&dir, &m)
+}
+
+/// Saves an edited picture. Creative: over the item (a non-PNG original gets a new PNG beside it instead). Evidence:
+/// the original is never touched; the first save makes an edited copy and later saves update that copy.
+fn replace_locked(app: &AppHandle, collection: &str, file: &str, png: &[u8]) -> Result<Item, String> {
+    let dir = existing_dir(app, collection)?;
+    let mut m = read_meta(&dir)?;
+    let pos = m.items.iter().position(|i| i.file == file);
+    let is_png = file.to_lowercase().ends_with(".png");
+    let editable = pos.map(|p| !m.evidence || m.items[p].edited).unwrap_or(false);
+    if !editable || !is_png {
+        let before = pos.map(|p| m.items[p].sha256.clone()).unwrap_or_default();
+        let it = save_png_locked(app, collection, png, None, true)?;
+        log(&dir, m.evidence, "edited copy of", file, &it.sha256, &before);
+        return Ok(it);
+    }
+    let it = &mut m.items[pos.unwrap_or(0)];
+    let (w, h) = dims(png)?;
+    let before = it.sha256.clone();
+    write_atomic(&dir.join(&it.file), png)?;
+    it.sha256 = sha(png);
+    it.w = w;
+    it.h = h;
+    let out = it.clone();
+    write_meta(&dir, &m)?;
+    log(&dir, m.evidence, "edited copy updated", &out.file, &out.sha256, &before);
+    let _ = make_thumb(&dir, &out.file);
+    Ok(out)
+}
+
+/// Headers: x-collection, x-file (both encodeURIComponent).
+#[tauri::command]
+pub async fn lib_replace(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<Item, String> {
+    let h = request.headers();
+    let get = |k: &str| pct_decode(h.get(k).and_then(|v| v.to_str().ok()).unwrap_or_default());
+    let (collection, file) = (get("x-collection"), get("x-file"));
+    let tauri::ipc::InvokeBody::Raw(png) = request.body() else { return Err("No picture.".into()) };
+    let png = as_png(png)?;
+    let _g = lock();
+    if file.is_empty() {
+        return save_png_locked(&app, &collection, &png, None, true);
+    }
+    replace_locked(&app, &collection, &file, &png)
+}
+
+/// Saves a picture opened from disk ("Edit with SceneBrick") that lives in the screenshots folder: it goes through the
+/// same rules as an edit made in Studio, so Evidence originals stay untouched and the list stays right. Returns None
+/// when the path is not a picture in a collection.
+pub fn replace_by_path(app: &AppHandle, path: &Path, png: &[u8]) -> Result<Option<Item>, String> {
+    let r = root(app);
+    let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else { return Ok(None) };
+    if !inside(&r, path) || !dir.join(META).exists() || dir.parent().map(|p| p.canonicalize().ok() != r.canonicalize().ok()).unwrap_or(true) {
+        return Ok(None);
+    }
+    let collection = dir.file_name().unwrap_or_default().to_string_lossy().to_string();
+    let _g = lock();
+    replace_locked(app, &collection, &name.to_string_lossy(), &as_png(png)?).map(Some)
+}
+
+/// Saves a drawing or story picture under its own name. A name taken by a capture or another picture is refused, so a
+/// screenshot can never be replaced this way; the same drawing (it has a `.scene` beside it) is updated. Headers:
+/// x-collection, x-label, and x-created (ms) for imported pictures.
+#[tauri::command]
+pub async fn lib_save_named(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<Item, String> {
+    let h = request.headers();
+    let get = |k: &str| pct_decode(h.get(k).and_then(|v| v.to_str().ok()).unwrap_or_default());
+    let collection = get("x-collection");
+    let label = clean_name(&get("x-label"));
+    let created = get("x-created").parse::<u64>().ok().filter(|t| *t > 0);
+    if label.is_empty() {
+        return Err("Give it a name.".into());
+    }
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else { return Err("No picture.".into()) };
+    let png = as_png(bytes)?;
+    let _g = lock();
+    let dir = collection_dir(&app, &collection)?;
+    let mut m = read_meta(&dir)?;
+    let file = format!("{label}.png");
+    let (w, hh) = dims(&png)?;
+    let existing = m.items.iter().position(|i| i.file.eq_ignore_ascii_case(&file));
+    if let Some(p) = existing {
+        if !dir.join(format!("{label}.scene")).exists() {
+            return Err(format!("A picture named {label} is already here. Pick another name."));
+        }
+        let before = m.items[p].sha256.clone();
+        write_atomic(&dir.join(&m.items[p].file), &png)?;
+        let it = &mut m.items[p];
+        it.sha256 = sha(&png);
+        it.w = w;
+        it.h = hh;
+        let out = it.clone();
+        write_meta(&dir, &m)?;
+        log(&dir, m.evidence, "drawing updated", &out.file, &out.sha256, &before);
+        let _ = make_thumb(&dir, &out.file);
+        return Ok(out);
+    }
+    if dir.join(&file).exists() {
+        return Err(format!("A file named {file} is already here. Pick another name."));
+    }
+    write_atomic(&dir.join(&file), &png)?;
+    let num = m.next.max(1);
+    m.next = num + 1;
+    let it = Item { file: file.clone(), label, num, renamed: true, created: created.unwrap_or_else(now_ms), sha256: sha(&png), w, h: hh, ..Default::default() };
+    m.items.push(it.clone());
+    write_meta(&dir, &m)?;
+    log(&dir, m.evidence, "added", &it.file, &it.sha256, "");
+    let _ = make_thumb(&dir, &file);
+    Ok(it)
+}
+
+/// A drawing or story's own file (`<label>.scene`, JSON) beside its picture, so it can be opened and edited again.
+#[tauri::command(async)]
+pub fn lib_scene_write(app: AppHandle, collection: String, label: String, json: String) -> Result<(), String> {
+    let _g = lock();
+    let dir = collection_dir(&app, &collection)?;
+    let label = clean_name(&label);
+    if label.is_empty() || json.len() > 200 * 1024 * 1024 {
+        return Err("Can't save that.".into());
+    }
+    write_atomic(&dir.join(format!("{label}.scene")), json.as_bytes())
+}
+
+#[tauri::command(async)]
+pub fn lib_scene_read(app: AppHandle, collection: String, label: String) -> Result<Option<String>, String> {
+    let Ok(dir) = existing_dir(&app, &collection) else { return Ok(None) };
+    let f = dir.join(format!("{}.scene", clean_name(&label)));
+    if !f.exists() {
+        return Ok(None);
+    }
+    std::fs::read_to_string(f).map(Some).map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+pub fn lib_history(app: AppHandle, collection: String) -> Result<Vec<serde_json::Value>, String> {
+    let Ok(dir) = existing_dir(&app, &collection) else { return Ok(vec![]) };
+    Ok(std::fs::read_to_string(dir.join(".history.jsonl"))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect())
+}

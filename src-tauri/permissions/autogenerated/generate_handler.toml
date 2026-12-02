@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-generate-handler"
+description = "Enables the generate_handler command without any pre-configured scope."
+commands.allow = ["generate_handler"]
+
+[[permission]]
+identifier = "deny-generate-handler"
+description = "Denies the generate_handler command without any pre-configured scope."
+commands.deny = ["generate_handler"]

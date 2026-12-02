@@ -3,7 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 
 export interface Settings {
   root: string; active: string; steps: boolean; autoclean_days: number; hotkey: string; job: string;
-  default_mode: 'creative' | 'evidence'; scatter: boolean; cloud_ok: boolean; theme: 'system' | 'light' | 'dark'; ocr_lang: string; recipes: unknown[]; keep_warm: boolean; autostart: boolean;
+  default_mode: 'creative' | 'evidence'; scatter: boolean; cloud_ok: boolean; theme: 'system' | 'light' | 'dark'; accent: string; ocr_lang: string; recipes: unknown[] | null; keep_warm: boolean; autostart: boolean;
 }
 export interface Item {
   file: string; label: string; num: number; renamed: boolean; created: number; sha256: string; w: number; h: number;
@@ -12,7 +12,7 @@ export interface Item {
 export interface Meta { next: number; evidence: boolean; created: number; items: Item[] }
 export interface CollectionInfo { name: string; count: number; bytes: number; evidence: boolean; created: number }
 export interface LibInfo { root: string; cloud: boolean; cloud_ok: boolean; active: string; collections: CollectionInfo[]; recycled: number; bytes: number }
-export interface Recycled { id: string; collection: string; item: Item; deleted: number }
+export interface Recycled { id: string; collection: string; item: Item; deleted: number; evidence?: boolean }
 export interface WinRect { x: number; y: number; w: number; h: number; title: string; app: string }
 export interface FrameInfo {
   index: number; x: number; y: number; w: number; h: number; scale: number; primary: boolean; windows: WinRect[];
@@ -47,7 +47,7 @@ export const api = {
   reorder: (collection: string, files: string[]) => invoke<void>('lib_reorder', { collection, files }),
   replace: (collection: string, file: string, png: Uint8Array) =>
     invoke<Item>('lib_replace', png, { headers: { 'x-collection': encodeURIComponent(collection), 'x-file': encodeURIComponent(file) } }),
-  saveNamed: (collection: string, label: string, png: Uint8Array) => invoke<Item>('lib_save_named', png, { headers: { 'x-collection': encodeURIComponent(collection), 'x-label': encodeURIComponent(label) } }),
+  saveNamed: (collection: string, label: string, png: Uint8Array, created = 0) => invoke<Item>('lib_save_named', png, { headers: { 'x-collection': encodeURIComponent(collection), 'x-label': encodeURIComponent(label), 'x-created': String(created) } }),
   sceneWrite: (collection: string, label: string, json: string) => invoke<void>('lib_scene_write', { collection, label, json }),
   sceneRead: (collection: string, label: string) => invoke<string | null>('lib_scene_read', { collection, label }),
   remove: (collection: string, files: string[]) => invoke<void>('lib_delete', { collection, files }),
@@ -75,18 +75,22 @@ export const api = {
   saveFile: (bytes: Uint8Array, name: string) => invoke<string>('save_file', bytes, { headers: { 'x-name': encodeURIComponent(name) } }),
   reveal: (path: string) => invoke<void>('reveal', { path }),
   readAudio: async (path: string) => bytes(await invoke('read_audio', { path })),
+  /** An Open dialog run by SceneBrick itself: only files picked here (or opened with Windows) can be read. */
+  pick: (kind: 'picture' | 'drawing' | 'project' | 'audio', multiple = false) => invoke<string[]>('pick', { kind, multiple }),
+  takeNotices: () => invoke<string[]>('take_notices'),
   share: (collection: string, files: string[]) => invoke<void>('share_items', { collection, files }),
   importFiles: (collection: string, paths: string[]) => invoke<Item[]>('lib_import', { collection, paths }),
   clipBegin: (ext: string) => invoke<void>('clip_begin', { ext }),
   clipAppend: (bytes: Uint8Array) => invoke<void>('clip_append', bytes),
-  clipFinish: (name: string) => invoke<string>('clip_finish', { name }),
+  clipFinish: (name: string) => invoke<{ path: string; kept: boolean }>('clip_finish', { name }),
   clipAbort: () => invoke<void>('clip_abort'),
   readStartFile: async (path: string) => bytes(await invoke('read_start_file', { path })),
 };
 
 export function toast(text: string, bad = false): void {
   if (!text) return;
-  document.querySelectorAll('.toast').forEach(t => t.remove());
+  /* a progress line (.keep) stays while ordinary messages come and go */
+  document.querySelectorAll('.toast:not(.keep)').forEach(t => t.remove());
   const t = document.createElement('div');
   t.className = `toast${bad ? ' bad' : ''}`;
   t.textContent = text;

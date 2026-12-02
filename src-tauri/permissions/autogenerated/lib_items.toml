@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-lib-items"
+description = "Enables the lib_items command without any pre-configured scope."
+commands.allow = ["lib_items"]
+
+[[permission]]
+identifier = "deny-lib-items"
+description = "Denies the lib_items command without any pre-configured scope."
+commands.deny = ["lib_items"]

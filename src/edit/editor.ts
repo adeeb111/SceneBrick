@@ -3,33 +3,17 @@
 // editable on their own layer. In an Evidence collection, saving writes a new picture and keeps the original.
 import { api, toast, errText, type Item } from '../api';
 import { icons } from '../ui/icons';
-import { esc, dialog } from '../ui/dom';
+import { esc, dialog, accentColor } from '../ui/dom';
 import { COLORS, drawMarks, weight, type Mark } from '../core/marks';
+import { guardLeave } from '../studio/studio';
+import { I } from './icons';
+import { canvas, pngOf, inside, region, maskBounds, goodQuad } from './pixels';
+import { History } from './history';
+import { sideHtml } from './side';
 
 type T = 'persp' | 'select' | 'lasso' | 'magic' | 'pen' | 'move' | 'pencil' | 'brush' | 'eraser' | 'fill' | 'line' | 'arrow' | 'box' | 'ellipse' | 'text' | 'pick' | 'clone' | 'heal' | 'maskpaint';
 interface Layer { id: number; name: string; c: HTMLCanvasElement; visible: boolean; opacity: number; blend: GlobalCompositeOperation; mask: HTMLCanvasElement | null; marks: Mark[] }
-interface Src { collection: string; file: string; item?: Item; evidence: boolean; name: string; path?: string }
-
-const BLENDS: GlobalCompositeOperation[] = ['source-over', 'multiply', 'screen', 'overlay', 'darken', 'lighten', 'color-dodge', 'color-burn', 'difference', 'luminosity'];
-const svgIcon = (d: string) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
-const I = {
-  select: svgIcon('<rect x="4" y="5" width="16" height="14" rx="1" stroke-dasharray="3 3"/>'),
-  lasso: svgIcon('<path d="M7 17c-3-2-3-7 2-9s11-1 11 3-6 6-10 5"/><path d="M7 17l-1 4"/>'),
-  magic: svgIcon('<path d="M4 20L15 9M14 4v2M18 6l-1 1M20 10h-2M17 14l-1-1"/>'),
-  move: svgIcon('<path d="M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3"/>'),
-  pencil: svgIcon('<path d="M4 20l1-5L16 4l4 4L9 19z"/>'),
-  brush: svgIcon('<path d="M14 4l6 6-8 8-6-6z"/><path d="M6 12c-2 0-3 2-3 4s-1 4-1 4 4 0 6-2 2-4 2-4"/>'),
-  eraser: svgIcon('<path d="M4 16l9-9 6 6-7 7H8z"/><path d="M12 20h8"/>'),
-  fill: svgIcon('<path d="M5 12l7-7 7 7-7 7z"/><path d="M19 15s2 2 2 3.5a2 2 0 01-4 0c0-1.5 2-3.5 2-3.5"/>'),
-  line: svgIcon('<path d="M5 19L19 5"/>'),
-  pick: svgIcon('<path d="M3 21l3-1 9-9-2-2-9 9zM14 6l4 4M13 4l1-1a2.8 2.8 0 014 4l-1 1"/>'),
-  clone: svgIcon('<circle cx="9" cy="9" r="5"/><circle cx="15" cy="15" r="5"/>'),
-  heal: svgIcon('<rect x="3" y="9" width="18" height="6" rx="3" transform="rotate(-45 12 12)"/><path d="M11 12h2M12 11v2"/>'),
-  crop: svgIcon('<path d="M6 2v16h16M2 6h16v16"/>'),
-  redo: svgIcon('<path d="M15 14l5-5-5-5"/><path d="M20 9H9a5 5 0 000 10h3"/>'),
-  layers: svgIcon('<path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/>'),
-  more: svgIcon('<circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/>'),
-};
+interface Src { collection: string; file: string; item?: Item; evidence: boolean; name: string; path?: string; recovered?: boolean }
 
 export async function editor(main: HTMLElement, arg: string): Promise<void> {
   /* arg: "<collection>/<file>" from Collect, "file:<path>" from Open with, or empty for a blank canvas */
@@ -38,7 +22,7 @@ export async function editor(main: HTMLElement, arg: string): Promise<void> {
   if (arg === 'recover') {
     const r = JSON.parse(await api.recoveryRead('edit')) as { src: Src; png: string };
     bmp = await createImageBitmap(await (await fetch(r.png)).blob());
-    src = r.src;
+    src = { ...r.src, recovered: true };
   } else if (arg.startsWith('file:')) {
     const path = arg.slice(5);
     bmp = await createImageBitmap(new Blob([await api.readStartFile(path) as BlobPart]));
@@ -55,10 +39,7 @@ export async function editor(main: HTMLElement, arg: string): Promise<void> {
   }
   const W0 = bmp?.width ?? 1280, H0 = bmp?.height ?? 800;
   start(main, src, W0, H0, bmp);
-}
-
-function canvas(w: number, h: number): HTMLCanvasElement {
-  const c = document.createElement('canvas'); c.width = w; c.height = h; return c;
+  bmp?.close();
 }
 
 function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBitmap | null): void {
@@ -84,16 +65,15 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
   let penPts: { x: number; y: number; hx: number; hy: number }[] = [];
   let cloneSrc: { x: number; y: number } | null = null;
   let cloneOff: { x: number; y: number } | null = null;
-  let dirty = false;
-  const undo: { layer: Layer; data: ImageData; marks: Mark[]; w: number; h: number }[] = [];
-  const redo: typeof undo = [];
+  let dirty = !!src.recovered;
+  const hist = new History<Layer>();
 
   main.innerHTML = `<div class="ed">
     <div class="ed-top row">
       <b class="ed-name" title="${esc(src.name)}">${esc(src.name)}</b>${src.evidence ? `<span class="chip on" title="Saving keeps the original">${icons.lock} Evidence</span>` : ''}
       <span class="spacer"></span>
-      <button class="btn ghost" data-a="undo" title="Undo (Ctrl+Z)" aria-label="Undo (Ctrl+Z)">${icons.undo}</button><button class="btn ghost" data-a="redo" title="Redo (Ctrl+Y)">${I.redo}</button>
-      <button class="btn ghost" data-a="crop" title="Crop to selection">${I.crop}</button>
+      <button class="btn ghost" data-a="undo" title="Undo (Ctrl+Z)" aria-label="Undo (Ctrl+Z)">${icons.undo}</button><button class="btn ghost" data-a="redo" title="Redo (Ctrl+Y)" aria-label="Redo (Ctrl+Y)">${I.redo}</button>
+      <button class="btn ghost" data-a="crop" title="Crop to selection" aria-label="Crop to selection">${I.crop}</button>
       <select data-a="transform" title="Rotate, flip, resize"><option value="">Rotate and size</option><option value="rl">Rotate left</option><option value="rr">Rotate right</option><option value="fh">Flip across</option><option value="fv">Flip down</option><option value="resize">Resize…</option><option value="canvas">Canvas size…</option></select>
       <button class="btn" data-a="more">${I.more} More</button>
       <button class="btn" data-a="copy">${icons.copy} Copy</button>
@@ -105,12 +85,12 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
         ['pencil', I.pencil, 'Pencil'], ['brush', I.brush, 'Brush (B)'], ['eraser', I.eraser, 'Eraser (E)'], ['fill', I.fill, 'Fill (G)'],
         ['line', I.line, 'Line'], ['arrow', icons.arrow, 'Arrow (A)'], ['box', icons.box, 'Box (R)'], ['ellipse', icons.ellipse, 'Circle (O)'],
         ['text', icons.text, 'Text (T)'], ['pick', I.pick, 'Colour picker (I)'],
-      ] as [T, string, string][]).map(([t, ic, tip]) => `<button data-t="${t}" title="${tip}">${ic}</button>`).join('')}
+      ] as [T, string, string][]).map(([t, ic, tip]) => `<button data-t="${t}" title="${tip}" aria-label="${tip}">${ic}</button>`).join('')}
         <div class="ed-more-tools" hidden>
-          <button data-t="pen" title="Bézier pen (P)" aria-label="Bézier pen (P)">${icons.pen}</button><button data-t="clone" title="Clone (Alt+click sets the source)">${I.clone}</button>
-          <button data-t="heal" title="Heal">${I.heal}</button><button data-t="persp" title="Straighten: click the four corners">${I.crop}</button><button data-t="maskpaint" title="Paint the layer mask" aria-label="Paint the layer mask">${icons.redact}</button>
+          <button data-t="pen" title="Bézier pen (P)" aria-label="Bézier pen (P)">${icons.pen}</button><button data-t="clone" title="Clone (Alt+click sets the source)" aria-label="Clone">${I.clone}</button>
+          <button data-t="heal" title="Heal" aria-label="Heal">${I.heal}</button><button data-t="persp" title="Straighten: click the four corners" aria-label="Straighten">${I.crop}</button><button data-t="maskpaint" title="Paint the layer mask" aria-label="Paint the layer mask">${icons.redact}</button>
         </div>
-        <span class="ed-sw" title="Colour (right-click: second colour)"><input type="color" value="${color}" data-a="color"><input type="color" value="${color2}" data-a="color2"></span>
+        <span class="ed-sw" title="Colour (right-click: second colour)"><input type="color" value="${color}" data-a="color" aria-label="Colour"><input type="color" value="${color2}" data-a="color2" aria-label="Second colour"></span>
       </div>
       <div class="ed-stage"><canvas class="ed-cv"></canvas><input class="ed-text" hidden></div>
       <aside class="ed-side" hidden></aside>
@@ -127,7 +107,15 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
   const side = main.querySelector<HTMLElement>('.ed-side')!;
   const textInput = main.querySelector<HTMLInputElement>('.ed-text')!;
   const info = main.querySelector<HTMLElement>('[data-v="info"]')!;
-  ensureStyle();
+  /* one W × H work canvas, reused for every layer drawn with marks or a mask, instead of a new one each frame */
+  let work = canvas(W, H);
+  const workCtx = () => {
+    if (work.width !== W || work.height !== H) work = canvas(W, H);
+    const wg = work.getContext('2d')!;
+    wg.setTransform(1, 0, 0, 1, 0, 0); wg.globalCompositeOperation = 'source-over'; wg.globalAlpha = 1; wg.clearRect(0, 0, W, H);
+    return wg;
+  };
+  let panelBg = '#eee';
 
   const toImg = (e: MouseEvent) => {
     const r = cv.getBoundingClientRect();
@@ -135,6 +123,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
   };
 
   function fit(): void {
+    panelBg = getComputedStyle(document.documentElement).getPropertyValue('--panel2') || '#eee';
     cv.width = stage.clientWidth * devicePixelRatio; cv.height = stage.clientHeight * devicePixelRatio;
     cv.style.width = `${stage.clientWidth}px`; cv.style.height = `${stage.clientHeight}px`;
   }
@@ -157,13 +146,15 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     return g.createPattern(p, 'repeat')!;
   })();
   let live: Mark | null = null;
-  function layerImage(l: Layer): CanvasImageSource {
-    if (!l.mask && !l.marks.length) return l.c;
-    const t = canvas(W, H), tg = t.getContext('2d')!;
-    tg.drawImage(l.c, 0, 0);
-    if (l.marks.length || (live && l === active)) drawMarks(tg, live && l === active ? [...l.marks, live] : l.marks, weight(W, H), l.c);
-    if (l.mask) { tg.globalCompositeOperation = 'destination-in'; tg.drawImage(l.mask, 0, 0); }
-    return t;
+  /** The layer as it shows: pixels, marks, mask. Uses the shared work canvas, so draw it before asking for another. */
+  function layerImage(l: Layer, pixels: HTMLCanvasElement = l.c): CanvasImageSource {
+    const withLive = live && l === active && ['arrow', 'box', 'ellipse', 'pen', 'text'].includes(live.t);
+    if (!l.mask && !l.marks.length && !withLive) return pixels;
+    const tg = workCtx();
+    tg.drawImage(pixels, 0, 0);
+    if (l.marks.length || withLive) drawMarks(tg, withLive ? [...l.marks, live!] : l.marks, weight(W, H), pixels);
+    if (l.mask) { tg.globalCompositeOperation = 'destination-in'; tg.drawImage(l.mask, 0, 0); tg.globalCompositeOperation = 'source-over'; }
+    return work;
   }
   function flat(): HTMLCanvasElement {
     const o = canvas(W, H), og = o.getContext('2d')!;
@@ -174,10 +165,13 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     }
     return o;
   }
+  /* while a stroke or a move is in progress, the active layer is drawn from this preview instead */
+  let preview: HTMLCanvasElement | null = null;
   function composite(): void {
     const d = devicePixelRatio;
     g.setTransform(1, 0, 0, 1, 0, 0);
-    g.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--panel2') || '#eee';
+    g.globalAlpha = 1; g.globalCompositeOperation = 'source-over';
+    g.fillStyle = panelBg;
     g.fillRect(0, 0, cv.width, cv.height);
     g.setTransform(d * zoom, 0, 0, d * zoom, d * panX, d * panY);
     g.fillStyle = checker; g.fillRect(0, 0, W, H);
@@ -185,38 +179,49 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     for (const l of layers) {
       if (!l.visible) continue;
       g.globalAlpha = l.opacity; g.globalCompositeOperation = l.blend;
-      g.drawImage(layerImage(l), 0, 0);
+      g.drawImage(layerImage(l, l === active && preview ? preview : l.c), 0, 0);
     }
     g.globalAlpha = 1; g.globalCompositeOperation = 'source-over';
-    if (live && !['arrow', 'box', 'ellipse', 'line', 'text'].includes(live.t)) drawMarks(g, [live], weight(W, H));
     if (selPath) {
       g.lineWidth = 1 / zoom; g.setLineDash([5 / zoom, 4 / zoom]);
       g.strokeStyle = '#000'; g.stroke(selPath); g.lineDashOffset = 5 / zoom; g.strokeStyle = '#fff'; g.stroke(selPath);
       g.setLineDash([]); g.lineDashOffset = 0;
     }
     if (penPts.length) drawPen();
-    if (persp.length) { g.fillStyle = '#868cec'; g.strokeStyle = '#868cec'; g.lineWidth = 2 / zoom; g.beginPath(); persp.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.stroke(); persp.forEach(([x, y]) => { g.beginPath(); g.arc(x, y, 5 / zoom, 0, Math.PI * 2); g.fill(); }); }
+    if (persp.length) { g.fillStyle = accentColor(); g.strokeStyle = accentColor(); g.lineWidth = 2 / zoom; g.beginPath(); persp.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.stroke(); persp.forEach(([x, y]) => { g.beginPath(); g.arc(x, y, 5 / zoom, 0, Math.PI * 2); g.fill(); }); }
     if (cloneSrc && (tool === 'clone' || tool === 'heal')) {
-      g.strokeStyle = '#868cec'; g.lineWidth = 1.5 / zoom;
+      g.strokeStyle = accentColor(); g.lineWidth = 1.5 / zoom;
       g.beginPath(); g.arc(cloneSrc.x, cloneSrc.y, size / 2, 0, Math.PI * 2); g.stroke();
     }
     info.textContent = `${W} × ${H} · ${Math.round(zoom * 100)}%`;
   }
 
   /* ---------- history ---------- */
-  function snap(l = active): void {
-    undo.push({ layer: l, data: l.c.getContext('2d')!.getImageData(0, 0, W, H), marks: [...l.marks], w: W, h: H });
-    if (undo.length > 30) undo.shift();
-    redo.length = 0;
-    dirty = true;
-  }
-  function restore(from: typeof undo, to: typeof undo): void {
+  /** Keeps the active layer (pixels, mask, marks) before a change. */
+  function snap(l = active): void { hist.push(hist.layerStep(l, W, H)); dirty = true; }
+  /** Keeps every layer and the size, before a change to the whole picture or to the list of layers. */
+  function snapDoc(): void { hist.push(hist.docStep(layers, W, H, active)); dirty = true; }
+  function restore(back: boolean): void {
+    const from = back ? hist.undo : hist.redo, to = back ? hist.redo : hist.undo;
     const s = from.pop();
     if (!s) return;
-    to.push({ layer: s.layer, data: s.layer.c.getContext('2d')!.getImageData(0, 0, W, H), marks: [...s.layer.marks], w: W, h: H });
-    if (s.w !== W || s.h !== H) resizeAll(s.w, s.h, false);
-    s.layer.c.getContext('2d')!.putImageData(s.data, 0, 0);
-    s.layer.marks = s.marks;
+    if (s.kind === 'layer') {
+      to.push(hist.layerStep(s.layer, W, H));
+      s.layer.c.getContext('2d')!.putImageData(s.data, 0, 0);
+      if (s.mask) { s.layer.mask ??= canvas(W, H); s.layer.mask.getContext('2d')!.putImageData(s.mask, 0, 0); } else s.layer.mask = null;
+      s.layer.marks = s.marks as Mark[];
+    } else {
+      to.push(hist.docStep(layers, W, H, active));
+      layers.length = 0;
+      for (const x of s.layers) { x.layer.c = x.c; x.layer.mask = x.mask; x.layer.marks = x.marks as Mark[]; layers.push(x.layer); }
+      const sized = s.w !== W || s.h !== H;
+      W = s.w; H = s.h;
+      active = layers.includes(s.active) ? s.active : layers[0];
+      selMask = null; selPath = null;
+      if (sized) zoomFit();
+      if (!side.hidden) renderSide();
+    }
+    hist.changes++; dirty = true;
     paint();
   }
 
@@ -230,21 +235,15 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     paint();
   }
   function setSelectionMask(m: HTMLCanvasElement): void {
-    selMask = m;
-    /* outline of a pixel mask: its bounding box is a fair outline for marching ants */
-    const d = m.getContext('2d')!.getImageData(0, 0, W, H).data;
-    let x0 = W, y0 = H, x1 = 0, y1 = 0;
-    for (let y = 0; y < H; y += 2) for (let x = 0; x < W; x += 2) if (d[(y * W + x) * 4 + 3] > 0) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
-    selPath = new Path2D();
-    if (x1 >= x0) selPath.rect(x0, y0, x1 - x0 + 1, y1 - y0 + 1);
+    /* a pixel mask is outlined by its bounding box: a fair outline for marching ants */
+    const b = maskBounds(m.getContext('2d')!.getImageData(0, 0, W, H).data, W, H);
+    selMask = b ? m : null;
+    selPath = b ? new Path2D() : null;
+    if (b) selPath!.rect(b.x, b.y, b.w, b.h);
     paint();
   }
   function selBounds(): { x: number; y: number; w: number; h: number } | null {
-    if (!selMask) return null;
-    const d = selMask.getContext('2d')!.getImageData(0, 0, W, H).data;
-    let x0 = W, y0 = H, x1 = -1, y1 = -1;
-    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (d[(y * W + x) * 4 + 3] > 0) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
-    return x1 < 0 ? null : { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 };
+    return selMask ? maskBounds(selMask.getContext('2d')!.getImageData(0, 0, W, H).data, W, H) : null;
   }
   /** The active layer's pixels inside the selection, on a canvas of the full size. */
   function selectedPixels(): HTMLCanvasElement {
@@ -275,28 +274,13 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     setSelectionMask(m);
   }
   function magic(x: number, y: number, add: boolean): void {
-    const f = flat(), d = f.getContext('2d')!.getImageData(0, 0, W, H).data;
-    const i0 = (Math.floor(y) * W + Math.floor(x)) * 4;
-    const r = d[i0], gg = d[i0 + 1], b = d[i0 + 2], a = d[i0 + 3];
-    const m = add && selMask ? selMask : canvas(W, H);
-    const mid = m.getContext('2d')!.getImageData(0, 0, W, H);
-    const md = mid.data, seen = new Uint8Array(W * H), stack = [Math.floor(y) * W + Math.floor(x)];
-    const tol = tolerance * tolerance * 3;
-    while (stack.length) {
-      const p = stack.pop()!;
-      if (seen[p]) continue;
-      seen[p] = 1;
-      const k = p * 4;
-      const dr = d[k] - r, dg = d[k + 1] - gg, db = d[k + 2] - b, da = d[k + 3] - a;
-      if (dr * dr + dg * dg + db * db + da * da > tol) continue;
-      md[k + 3] = 255;
-      const px = p % W, py = (p - px) / W;
-      if (px > 0) stack.push(p - 1);
-      if (px < W - 1) stack.push(p + 1);
-      if (py > 0) stack.push(p - W);
-      if (py < H - 1) stack.push(p + W);
-    }
-    m.getContext('2d')!.putImageData(mid, 0, 0);
+    if (!inside(x, y, W, H)) return;
+    const hit = region(flat().getContext('2d')!.getImageData(0, 0, W, H).data, W, H, x, y, tolerance);
+    const m = canvas(W, H), mg = m.getContext('2d')!;
+    if (add && selMask) mg.drawImage(selMask, 0, 0);
+    const mid = mg.getImageData(0, 0, W, H), md = mid.data;
+    for (let p = 0; p < hit.length; p++) if (hit[p]) { md[p * 4] = md[p * 4 + 1] = md[p * 4 + 2] = 0; md[p * 4 + 3] = 255; }
+    mg.putImageData(mid, 0, 0);
     setSelectionMask(m);
   }
 
@@ -305,69 +289,67 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     lg.save();
     lg.lineCap = lg.lineJoin = 'round';
     lg.lineWidth = tool === 'pencil' ? Math.max(1, size / 4) : size;
-    lg.strokeStyle = color;
-    if (tool === 'eraser') lg.globalCompositeOperation = 'destination-out';
+    /* the stroke is drawn opaque on the scratch canvas; the eraser and the mask brush use only its shape */
+    lg.strokeStyle = tool === 'eraser' || tool === 'maskpaint' ? '#000' : color;
     if (tool === 'brush') { lg.shadowColor = color; lg.shadowBlur = size / 4; }
     lg.beginPath(); lg.moveTo(a.x, a.y); lg.lineTo(b.x, b.y); lg.stroke();
     lg.restore();
   }
   /** Paint goes through a scratch canvas so a selection limits it, as in any editor. */
   let scratch: HTMLCanvasElement | null = null;
+  /* mask brush: hide (right button or Alt) or show again */
+  let maskHide = false;
+  /* clone and heal copy from the picture as it was when the stroke began, not from what they just painted */
+  let cloneFrom: HTMLCanvasElement | null = null;
   function beginPaint(): CanvasRenderingContext2D {
+    if (tool === 'maskpaint') ensureMask();
     snap();
     scratch = canvas(W, H);
+    if (tool === 'clone' || tool === 'heal') cloneFrom = flat();
     return scratch.getContext('2d')!;
+  }
+  /** The stroke so far, limited to the selection. */
+  function clipped(): HTMLCanvasElement {
+    if (selMask) { const sg = scratch!.getContext('2d')!; sg.globalCompositeOperation = 'destination-in'; sg.drawImage(selMask, 0, 0); sg.globalCompositeOperation = 'source-over'; }
+    return scratch!;
+  }
+  function applyStroke(target: HTMLCanvasElement, stroke: HTMLCanvasElement): void {
+    const tg = target.getContext('2d')!;
+    tg.globalCompositeOperation = tool === 'eraser' || (tool === 'maskpaint' && maskHide) ? 'destination-out' : 'source-over';
+    tg.drawImage(stroke, 0, 0);
+    tg.globalCompositeOperation = 'source-over';
   }
   function commitPaint(): void {
     if (!scratch) return;
-    const target = tool === 'maskpaint' ? ensureMask() : active.c;
-    const tg = target.getContext('2d')!;
-    if (selMask) { const sg = scratch.getContext('2d')!; sg.globalCompositeOperation = 'destination-in'; sg.drawImage(selMask, 0, 0); }
-    if (tool === 'eraser') { tg.globalCompositeOperation = 'destination-out'; tg.drawImage(recolor(scratch, '#000'), 0, 0); }
-    else tg.drawImage(scratch, 0, 0);
-    tg.globalCompositeOperation = 'source-over';
-    scratch = null;
+    applyStroke(tool === 'maskpaint' ? ensureMask() : active.c, clipped());
+    scratch = null; cloneFrom = null; preview = null;
     paint();
-  }
-  function recolor(c: HTMLCanvasElement, col: string): HTMLCanvasElement {
-    const t = canvas(W, H), tg = t.getContext('2d')!;
-    tg.drawImage(c, 0, 0); tg.globalCompositeOperation = 'source-in'; tg.fillStyle = col; tg.fillRect(0, 0, W, H);
-    return t;
   }
   function ensureMask(): HTMLCanvasElement {
     if (!active.mask) { active.mask = canvas(W, H); const mg = active.mask.getContext('2d')!; mg.fillStyle = '#000'; mg.fillRect(0, 0, W, H); }
     return active.mask;
   }
-  function floodFill(x: number, y: number): void {
-    snap();
+  function floodFill(x: number, y: number, col: string): void {
+    if (!inside(x, y, W, H)) return;
     const lg = active.c.getContext('2d')!, id = lg.getImageData(0, 0, W, H), d = id.data;
-    const i0 = (Math.floor(y) * W + Math.floor(x)) * 4;
-    const [r, gg, b, a] = [d[i0], d[i0 + 1], d[i0 + 2], d[i0 + 3]];
-    const n = parseInt(color.slice(1), 16), nr = n >> 16, ng = (n >> 8) & 255, nb = n & 255;
-    const sel = selMask?.getContext('2d')!.getImageData(0, 0, W, H).data;
-    const tol = tolerance * tolerance * 3, seen = new Uint8Array(W * H), stack = [Math.floor(y) * W + Math.floor(x)];
-    while (stack.length) {
-      const p = stack.pop()!;
-      if (seen[p]) continue;
-      seen[p] = 1;
+    const hit = region(d, W, H, x, y, tolerance, selMask?.getContext('2d')!.getImageData(0, 0, W, H).data);
+    const n = parseInt(col.slice(1), 16), nr = n >> 16, ng = (n >> 8) & 255, nb = n & 255;
+    let changed = false;
+    for (let p = 0; p < hit.length; p++) {
+      if (!hit[p]) continue;
       const k = p * 4;
-      if (sel && !sel[k + 3]) continue;
-      const dr = d[k] - r, dg = d[k + 1] - gg, db = d[k + 2] - b, da = d[k + 3] - a;
-      if (dr * dr + dg * dg + db * db + da * da > tol) continue;
-      d[k] = nr; d[k + 1] = ng; d[k + 2] = nb; d[k + 3] = 255;
-      const px = p % W, py = (p - px) / W;
-      if (px > 0) stack.push(p - 1);
-      if (px < W - 1) stack.push(p + 1);
-      if (py > 0) stack.push(p - W);
-      if (py < H - 1) stack.push(p + W);
+      if (d[k] === nr && d[k + 1] === ng && d[k + 2] === nb && d[k + 3] === 255) continue;
+      d[k] = nr; d[k + 1] = ng; d[k + 2] = nb; d[k + 3] = 255; changed = true;
     }
+    if (!changed) return;
+    snap();
     lg.putImageData(id, 0, 0);
     paint();
   }
   function cloneDab(at: { x: number; y: number }): void {
-    if (!cloneOff || !scratch) return;
+    if (!cloneOff || !scratch || !cloneFrom) return;
     const sg = scratch.getContext('2d')!, r = size / 2;
-    const from = flat();
+    const from = cloneFrom;
     sg.save();
     sg.beginPath(); sg.arc(at.x, at.y, r, 0, Math.PI * 2); sg.clip();
     if (tool === 'heal') { sg.filter = `blur(${Math.max(1, r / 6)}px)`; sg.globalAlpha = 0.6; }
@@ -391,12 +373,12 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     return p;
   }
   function drawPen(): void {
-    g.strokeStyle = '#868cec'; g.lineWidth = 1.5 / zoom;
+    g.strokeStyle = accentColor(); g.lineWidth = 1.5 / zoom;
     g.stroke(penPath(false));
     for (const p of penPts) {
       g.beginPath(); g.moveTo(p.hx, p.hy); g.lineTo(p.x + (p.x - p.hx), p.y + (p.y - p.hy)); g.stroke();
       g.fillStyle = '#fff'; g.fillRect(p.x - 4 / zoom, p.y - 4 / zoom, 8 / zoom, 8 / zoom); g.strokeRect(p.x - 4 / zoom, p.y - 4 / zoom, 8 / zoom, 8 / zoom);
-      g.fillStyle = '#868cec'; g.beginPath(); g.arc(p.hx, p.hy, 3 / zoom, 0, Math.PI * 2); g.fill();
+      g.fillStyle = accentColor(); g.beginPath(); g.arc(p.hx, p.hy, 3 / zoom, 0, Math.PI * 2); g.fill();
     }
   }
   function closePen(): void {
@@ -410,16 +392,21 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
   let lasso: [number, number][] = [];
   let movePx: { c: HTMLCanvasElement; dx: number; dy: number } | null = null;
   let dragPen: number | null = null;
-  let spacePan = false;
+  let spacePan = false, panning = false;
+  /* the move tool keeps the layer as it was, and adds an undo step only if something really moved */
+  let moveStep: ReturnType<typeof hist.layerStep> | null = null;
   let persp: [number, number][] = [];
   cv.addEventListener('pointerdown', async e => {
+    if (down || panning) return;
     cv.setPointerCapture(e.pointerId);
     const p = toImg(e);
     down = p; last = p;
-    if (e.button === 1 || spacePan) { down = { x: e.clientX, y: e.clientY }; return; }
+    if (e.button === 1 || spacePan) { panning = true; down = { x: e.clientX, y: e.clientY }; return; }
     const col = e.button === 2 ? color2 : color;
     switch (tool) {
       case 'pick': {
+        down = null;
+        if (!inside(p.x, p.y, W, H)) return;
         const d = flat().getContext('2d')!.getImageData(Math.floor(p.x), Math.floor(p.y), 1, 1).data;
         const hex = '#' + [d[0], d[1], d[2]].map(v => v.toString(16).padStart(2, '0')).join('');
         if (e.button === 2) color2 = hex; else color = hex;
@@ -431,18 +418,22 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
       case 'persp': {
         persp.push([p.x, p.y]); down = null;
         if (persp.length === 4) {
-          const { straighten } = await import('../core/perspective');
-          snapAll();
-          const out = straighten(flat().getContext('2d')!.getImageData(0, 0, W, H), persp);
+          const quad = persp;
           persp = [];
-          for (const l of layers.slice(1)) layers.splice(layers.indexOf(l), 1);
+          if (!goodQuad(quad)) { toast('Those corners cross or are too close. Click the four corners in order.', true); paint(); return; }
+          const { straighten } = await import('../core/perspective');
+          snapDoc();
+          const out = straighten(flat().getContext('2d')!.getImageData(0, 0, W, H), quad);
+          layers.length = 1;
           W = out.width; H = out.height;
           const base = layers[0]; base.c = canvas(W, H); base.c.getContext('2d')!.putImageData(out, 0, 0); base.mask = null; base.marks = [];
+          base.visible = true; base.opacity = 1; base.blend = 'source-over';
           active = base; selMask = null; selPath = null; zoomFit(); toast('Straightened');
+          if (!side.hidden) renderSide();
         } else toast(`Corner ${persp.length} of 4 (top-left, top-right, bottom-right, bottom-left)`);
         paint(); return;
       }
-      case 'fill': color = col; floodFill(p.x, p.y); down = null; return;
+      case 'fill': floodFill(p.x, p.y, col); down = null; return;
       case 'magic': magic(p.x, p.y, e.shiftKey); down = null; return;
       case 'text': textAt(p); down = null; return;
       case 'pen': {
@@ -457,9 +448,9 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
         if (e.altKey) { cloneSrc = p; cloneOff = null; toast('Source set. Now paint where it should go.'); down = null; paint(); return; }
         if (!cloneSrc) { toast('Alt+click where to copy from first.'); down = null; return; }
         if (!cloneOff) cloneOff = { x: cloneSrc.x - p.x, y: cloneSrc.y - p.y };
-        beginPaint(); cloneDab(p); paint(); return;
+        beginPaint(); cloneDab(p); paintPreview(); return;
       case 'move':
-        snap();
+        moveStep = hist.layerStep(active, W, H);
         if (selMask) {
           const c = selectedPixels();
           const lg = active.c.getContext('2d')!;
@@ -468,13 +459,14 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
         } else movePx = { c: (() => { const c = canvas(W, H); c.getContext('2d')!.drawImage(active.c, 0, 0); active.c.getContext('2d')!.clearRect(0, 0, W, H); return c; })(), dx: 0, dy: 0 };
         return;
       case 'pencil': case 'brush': case 'eraser': case 'maskpaint': {
+        maskHide = e.button === 2 || e.altKey;
         const sg = beginPaint();
         const keep = color;
-        if (tool === 'maskpaint') color = e.button === 2 || e.altKey ? '#000000' : '#ffffff';
-        else color = col;
+        color = col;
         strokeTo(sg, p, p);
-        if (tool === 'maskpaint') color = keep;
-        paint(); return;
+        color = keep;
+        strokeColor = col;
+        paintPreview(); return;
       }
       case 'lasso': lasso = [[p.x, p.y]]; return;
       case 'select': return;
@@ -482,22 +474,23 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
         live = { t: tool === 'line' ? 'pen' : tool as Mark['t'], color: col, x: p.x, y: p.y, x2: p.x, y2: p.y, pts: tool === 'line' ? [[p.x, p.y], [p.x, p.y]] : undefined };
     }
   });
+  let strokeColor = color;
   cv.addEventListener('pointermove', e => {
     const p = toImg(e);
     if (!down) return;
-    if (e.buttons & 4 || spacePan) { panX += e.clientX - down.x; panY += e.clientY - down.y; down = { x: e.clientX, y: e.clientY }; paint(); return; }
+    if (panning) { panX += e.clientX - down.x; panY += e.clientY - down.y; down = { x: e.clientX, y: e.clientY }; paint(); return; }
     if (tool === 'pen' && dragPen !== null) {
       const pt = dragPen === -1 ? penPts[penPts.length - 1] : penPts[dragPen];
       if (dragPen === -1) { pt.hx = pt.x - (p.x - pt.x); pt.hy = pt.y - (p.y - pt.y); }
       else { const dx = p.x - pt.x, dy = p.y - pt.y; pt.x += dx; pt.y += dy; pt.hx += dx; pt.hy += dy; }
       paint(); return;
     }
-    if (scratch && (tool === 'clone' || tool === 'heal')) { cloneDab(p); last = p; paint(); return; }
+    if (scratch && (tool === 'clone' || tool === 'heal')) { cloneDab(p); last = p; paintPreview(); return; }
     if (scratch) {
       const keep = color;
-      if (tool === 'maskpaint') color = e.buttons & 2 || e.altKey ? '#000000' : '#ffffff';
+      color = strokeColor;
       strokeTo(scratch.getContext('2d')!, last!, p);
-      if (tool === 'maskpaint') color = keep;
+      color = keep;
       last = p;
       paintPreview();
       return;
@@ -515,41 +508,57 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     const a = Math.round(Math.atan2(p.y - m.y, p.x - m.x) / (Math.PI / 4)) * (Math.PI / 4), r = Math.hypot(p.x - m.x, p.y - m.y);
     return [m.x + Math.cos(a) * r, m.y + Math.sin(a) * r];
   };
+  /* one preview canvas for strokes and moves, reused while the pointer is down */
+  let pv: HTMLCanvasElement | null = null;
+  function previewCanvas(): HTMLCanvasElement {
+    if (!pv || pv.width !== W || pv.height !== H) pv = canvas(W, H);
+    const pg = pv.getContext('2d')!;
+    pg.globalCompositeOperation = 'source-over'; pg.clearRect(0, 0, W, H);
+    pg.drawImage(active.c, 0, 0);
+    preview = pv;
+    return pv;
+  }
   function paintPreview(): void {
     if (!scratch) return;
-    const keep = active.c;
-    const t = canvas(W, H), tg = t.getContext('2d')!;
-    tg.drawImage(keep, 0, 0);
-    if (tool === 'eraser') { tg.globalCompositeOperation = 'destination-out'; tg.drawImage(scratch, 0, 0); } else if (tool !== 'maskpaint') tg.drawImage(scratch, 0, 0);
-    active.c = t; composite(); active.c = keep;
+    /* a mask stroke shows when it is let go; the layer itself is unchanged until then */
+    if (tool !== 'maskpaint') applyStroke(previewCanvas(), scratch);
+    paint();
   }
   function paintMove(): void {
     if (!movePx) return;
-    const keep = active.c;
-    const t = canvas(W, H), tg = t.getContext('2d')!;
-    tg.drawImage(keep, 0, 0); tg.drawImage(movePx.c, movePx.dx, movePx.dy);
-    active.c = t; composite(); active.c = keep;
+    previewCanvas().getContext('2d')!.drawImage(movePx.c, movePx.dx, movePx.dy);
+    paint();
   }
-  cv.addEventListener('pointerup', e => {
+  function finishMove(): void {
+    if (!movePx) return;
+    active.c.getContext('2d')!.drawImage(movePx.c, movePx.dx, movePx.dy);
+    if (movePx.dx || movePx.dy) {
+      hist.push(moveStep!); dirty = true;
+      if (selMask) { const m = canvas(W, H); m.getContext('2d')!.drawImage(selMask, movePx.dx, movePx.dy); setSelectionMask(m); }
+    }
+    movePx = null; moveStep = null; preview = null; paint();
+  }
+  const end = (e: PointerEvent) => {
+    if (panning) { panning = false; down = null; return; }
+    if (!down && !scratch && !movePx && !live) return;
     const p = toImg(e);
     if (tool === 'pen') { dragPen = null; down = null; return; }
     if (scratch) commitPaint();
-    if (movePx) {
-      active.c.getContext('2d')!.drawImage(movePx.c, movePx.dx, movePx.dy);
-      if (selMask) { const m = canvas(W, H); m.getContext('2d')!.drawImage(selMask, movePx.dx, movePx.dy); setSelectionMask(m); }
-      movePx = null; paint();
-    }
+    finishMove();
     if (tool === 'lasso' && lasso.length > 2) { const pa = new Path2D(); lasso.forEach(([x, y], i) => i ? pa.lineTo(x, y) : pa.moveTo(x, y)); pa.closePath(); setSelection(pa); lasso = []; }
     if (tool === 'select' && down) {
       if (Math.hypot(p.x - down.x, p.y - down.y) < 2) setSelection(null);
       else { const pa = new Path2D(); pa.rect(Math.min(down.x, p.x), Math.min(down.y, p.y), Math.abs(p.x - down.x), Math.abs(p.y - down.y)); setSelection(pa); }
     }
     if (live) {
-      if (Math.hypot(live.x2 - live.x, live.y2 - live.y) > 2 || live.pts) { snap(); active.marks.push(live); }
+      if (Math.hypot(live.x2 - live.x, live.y2 - live.y) > 2) { snap(); active.marks.push(live); }
       live = null; paint();
     }
     down = null;
-  });
+  };
+  cv.addEventListener('pointerup', end);
+  /* the pointer taken away (a window popping up, a pen lifted out of range) finishes the stroke the same way */
+  cv.addEventListener('pointercancel', end);
   cv.addEventListener('contextmenu', e => e.preventDefault());
   cv.addEventListener('wheel', e => {
     e.preventDefault();
@@ -566,7 +575,8 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     textInput.hidden = false; textInput.value = '';
     textInput.style.left = `${r.left - sr.left + panX + p.x * zoom}px`; textInput.style.top = `${r.top - sr.top + panY + p.y * zoom}px`;
     textInput.style.color = color;
-    textInput.focus();
+    /* focused after the click has finished, so the click itself does not take the focus away again */
+    requestAnimationFrame(() => textInput.focus());
     const done = (keep: boolean) => {
       textInput.onkeydown = null; textInput.onblur = null; textInput.hidden = true;
       if (keep && textInput.value.trim()) { snap(); active.marks.push({ t: 'text', color, x: p.x, y: p.y, x2: p.x, y2: p.y, text: textInput.value }); paint(); }
@@ -594,7 +604,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     zoomFit();
   }
   function rotateFlip(kind: string): void {
-    snapAll();
+    snapDoc(); burnMarks();
     const rot = kind === 'rl' || kind === 'rr';
     const nw = rot ? H : W, nh = rot ? W : H;
     for (const l of layers) {
@@ -612,15 +622,20 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     W = nw; H = nh; selMask = null; selPath = null;
     zoomFit();
   }
-  function snapAll(): void {
-    /* turning or cropping: marks become pixels so everything moves together */
-    for (const l of layers) if (l.marks.length) { drawMarks(l.c.getContext('2d')!, l.marks, weight(W, H), l.c); l.marks = []; }
-    undo.length = 0; redo.length = 0; dirty = true;
+  /** Turning, cropping or resizing: marks become pixels first so everything moves together (undo brings them back). */
+  function burnMarks(): void {
+    for (const l of layers) if (l.marks.length) burnLayer(l, true);
+  }
+  function burnLayer(l: Layer, fresh = false): void {
+    const t = canvas(W, H), tg = t.getContext('2d')!;
+    tg.drawImage(l.c, 0, 0); drawMarks(tg, l.marks, weight(W, H), l.c);
+    if (fresh) l.c = t; else { const lg = l.c.getContext('2d')!; lg.clearRect(0, 0, W, H); lg.drawImage(t, 0, 0); }
+    l.marks = [];
   }
   function crop(): void {
     const b = selBounds();
     if (!b) return toast('Select the part to keep first.');
-    snapAll();
+    snapDoc(); burnMarks();
     resizeAll(b.w, b.h, false, -b.x, -b.y);
   }
   async function adjust(kind: string): Promise<void> {
@@ -632,34 +647,17 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     const t = canvas(W, H), tg = t.getContext('2d')!;
     tg.filter = filters[kind] ?? 'none'; tg.drawImage(active.c, 0, 0); tg.filter = 'none';
     const lg = active.c.getContext('2d')!;
-    if (selMask) { tg.globalCompositeOperation = 'destination-in'; tg.drawImage(selMask, 0, 0); lg.drawImage(t, 0, 0); }
-    else { lg.clearRect(0, 0, W, H); lg.drawImage(t, 0, 0); }
+    if (selMask) {
+      /* inside the selection the adjusted pixels replace the old ones (drawing over them would keep a halo) */
+      tg.globalCompositeOperation = 'destination-in'; tg.drawImage(selMask, 0, 0);
+      lg.globalCompositeOperation = 'destination-out'; lg.drawImage(selMask, 0, 0); lg.globalCompositeOperation = 'source-over';
+      lg.drawImage(t, 0, 0);
+    } else { lg.clearRect(0, 0, W, H); lg.drawImage(t, 0, 0); }
     paint();
   }
 
   /* ---------- More panel: layers, selection, masks, cutouts, adjustments ---------- */
-  function renderSide(): void {
-    side.innerHTML = `<h3>Layers</h3><div class="ed-layers">${[...layers].reverse().map(l => `<div class="ed-layer ${l === active ? 'on' : ''}" data-l="${l.id}">
-        <button data-la="eye" title="Show or hide">${l.visible ? '●' : '○'}</button><span>${esc(l.name)}${l.mask ? ' · mask' : ''}${l.marks.length ? ` · ${l.marks.length} marks` : ''}</span></div>`).join('')}</div>
-      <div class="row"><button class="btn" data-s="addlayer">${icons.plus} Layer</button><button class="btn" data-s="dup">Copy</button><button class="btn" data-s="dellayer">${icons.trash}</button>
-      <button class="btn" data-s="up">↑</button><button class="btn" data-s="down">↓</button></div>
-      <label class="row">Opacity <input type="range" min="0" max="100" value="${Math.round(active.opacity * 100)}" data-s="opacity"></label>
-      <label class="row">Blend <select data-s="blend">${BLENDS.map(b => `<option ${b === active.blend ? 'selected' : ''}>${b}</option>`).join('')}</select></label>
-      <h3>Selection</h3><div class="row">
-        <button class="btn" data-s="all">All</button><button class="btn" data-s="none">None</button><button class="btn" data-s="invert">Invert</button>
-        <button class="btn" data-s="feather">Feather</button><button class="btn" data-s="grow">Grow</button><button class="btn" data-s="shrink">Shrink</button></div>
-      <div class="row"><button class="btn" data-s="cutout" title="Copy the selection to a new layer, with clear background">Cut out to layer</button>
-        <button class="btn" data-s="copysel">Copy selection</button><button class="btn" data-s="savecut" title="Save the selection as a transparent PNG">Save as PNG</button></div>
-      <h3>Mask</h3><div class="row">
-        <button class="btn" data-s="maskfromsel" title="Hide everything outside the selection, without deleting it">From selection</button>
-        <button class="btn" data-s="maskapply" title="Make the mask permanent">Apply</button><button class="btn" data-s="maskdrop">Remove</button></div>
-      <h3>Adjust</h3><div class="row">${[['bright', 'Brighter'], ['dark', 'Darker'], ['contrast', 'Contrast'], ['soft', 'Softer'], ['sat', 'Colour'], ['gray', 'Grey'], ['sepia', 'Sepia'], ['invert', 'Invert'], ['blur', 'Blur'], ['sharpen', 'Crisper']]
-        .map(([k, l]) => `<button class="btn" data-adj="${k}">${l}</button>`).join('')}</div>
-      <div class="row"><button class="btn" data-s="ai" title="Runs on this PC. The result is a new layer, marked as edited.">AI cut-out</button><button class="btn" data-s="nobg" title="For flat backgrounds: screenshots, logos, product shots">Remove plain background</button></div>
-      <h3>Colour</h3><div class="row"><button class="btn" data-s="palette">Palette</button><span class="ed-pal row"></span></div>
-      <div class="row" title="Contrast of your two colours, for readable text"><span class="ed-con"></span></div>
-      <h3>Marks</h3><div class="row"><button class="btn" data-s="flatmarks" title="Turn this layer's marks into pixels">Burn in marks</button><button class="btn" data-s="clearmarks">Clear marks</button></div>`;
-  }
+  function renderSide(): void { side.innerHTML = sideHtml(layers, active); }
   side.addEventListener('click', async e => {
     const t = e.target as HTMLElement;
     const hx = t.closest<HTMLElement>('[data-hex]')?.dataset.hex;
@@ -675,6 +673,8 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     const s = t.closest<HTMLElement>('[data-s]')?.dataset.s;
     if (!s) return;
     const i = layers.indexOf(active);
+    /* changes to the list of layers, masks and cut-outs can all be undone */
+    if (['addlayer', 'dup', 'dellayer', 'up', 'down', 'cutout', 'maskfromsel', 'maskdrop', 'ai'].includes(s)) snapDoc();
     switch (s) {
       case 'addlayer': active = addLayer(`Layer ${nextId}`); break;
       case 'dup': { const l = addLayer(`${active.name} copy`, active.c); l.marks = [...active.marks]; layers.splice(layers.indexOf(l), 1); layers.splice(i + 1, 0, l); active = l; break; }
@@ -727,11 +727,10 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
         break;
       }
       case 'nobg': {
-        snap();
         const lg = active.c.getContext('2d')!, id = lg.getImageData(0, 0, W, H);
         const { removePlainBackground } = await import('../core/extras');
         const n = removePlainBackground(id, tolerance);
-        lg.putImageData(id, 0, 0);
+        if (n) { snap(); lg.putImageData(id, 0, 0); }
         toast(n ? 'Background cleared. Save as PNG to keep it clear.' : 'No plain background found at the corners.');
         break;
       }
@@ -741,8 +740,8 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
         side.querySelector('.ed-pal')!.innerHTML = cols.map(c => `<button title="${c}: click to copy" data-hex="${c}" style="width:22px;height:22px;border-radius:5px;border:1px solid var(--line);background:${c};cursor:pointer"></button>`).join('');
         return;
       }
-      case 'flatmarks': snap(); drawMarks(active.c.getContext('2d')!, active.marks, weight(W, H), active.c); active.marks = []; break;
-      case 'clearmarks': snap(); active.marks = []; break;
+      case 'flatmarks': if (active.marks.length) { snap(); burnLayer(active); } break;
+      case 'clearmarks': if (active.marks.length) { snap(); active.marks = []; } break;
     }
     renderSide(); paint(); void showContrast();
   });
@@ -757,15 +756,25 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
   }
   side.addEventListener('input', e => {
     const t = e.target as HTMLInputElement;
-    if (t.dataset.s === 'opacity') { active.opacity = Number(t.value) / 100; paint(); }
-    if (t.dataset.s === 'blend') { active.blend = t.value as GlobalCompositeOperation; paint(); }
+    if (t.dataset.s === 'opacity') { active.opacity = Number(t.value) / 100; dirty = true; paint(); }
+    if (t.dataset.s === 'blend') { active.blend = t.value as GlobalCompositeOperation; dirty = true; paint(); }
+  });
+  side.addEventListener('keydown', e => {
+    /* Enter or Space on a layer's name picks that layer */
+    const t = e.target as HTMLElement, row = t.closest<HTMLElement>('[data-l]');
+    if (!row || t.getAttribute('role') !== 'button' || (e.key !== 'Enter' && e.key !== ' ')) return;
+    e.preventDefault();
+    active = layers.find(x => x.id === Number(row.dataset.l))!;
+    renderSide(); paint();
+    side.querySelector<HTMLElement>(`[data-l="${row.dataset.l}"] [role="button"]`)?.focus();
   });
 
   /* ---------- toolbar ---------- */
   function setTool(t: T): void {
     tool = t;
     if (t !== 'pen' && penPts.length) closePen();
-    main.querySelectorAll<HTMLElement>('[data-t]').forEach(b => b.classList.toggle('on', b.dataset.t === t));
+    if (t !== 'persp' && persp.length) { persp = []; paint(); }
+    main.querySelectorAll<HTMLElement>('[data-t]').forEach(b => { b.classList.toggle('on', b.dataset.t === t); b.setAttribute('aria-pressed', String(b.dataset.t === t)); });
     main.querySelector<HTMLElement>('[data-tol]')!.hidden = !(t === 'fill' || t === 'magic');
     cv.style.cursor = t === 'move' ? 'move' : t === 'text' ? 'text' : 'crosshair';
   }
@@ -782,7 +791,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     if (t.dataset.a === 'color') color = t.value;
     if (t.dataset.a === 'color2') color2 = t.value;
     if (t.dataset.a === 'color' || t.dataset.a === 'color2') void showContrast();
-    if (t.dataset.a === 'size') { size = Number(t.value); main.querySelector('[data-v="size"]')!.textContent = t.value; }
+    if (t.dataset.a === 'size') setSize(Number(t.value));
     if (t.dataset.a === 'tol') tolerance = Number(t.value);
   });
   main.querySelector('[data-a="transform"]')!.addEventListener('change', async e => {
@@ -795,29 +804,29 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
       let w = Math.round(Number(r.root.querySelector<HTMLInputElement>('[name=w]')!.value)), h = Math.round(Number(r.root.querySelector<HTMLInputElement>('[name=h]')!.value));
       if (r.root.querySelector<HTMLInputElement>('[name=lock]')!.checked) { if (w !== W) h = Math.round(H * w / W); else if (h !== H) w = Math.round(W * h / H); }
       if (!(w > 0 && h > 0 && w <= 16000 && h <= 16000)) return toast('Pick a size from 1 to 16000 pixels.', true);
-      snapAll(); resizeAll(w, h, v === 'resize');
+      snapDoc(); burnMarks(); resizeAll(w, h, v === 'resize');
       return;
     }
     if (v) rotateFlip(v);
   });
   main.querySelector('.ed-top')!.addEventListener('click', async e => {
     const a = (e.target as HTMLElement).closest<HTMLElement>('button[data-a]')?.dataset.a;
-    if (a === 'undo') restore(undo, redo);
-    if (a === 'redo') restore(redo, undo);
+    if (a === 'undo') restore(true);
+    if (a === 'redo') restore(false);
     if (a === 'crop') crop();
     if (a === 'more') {
       side.hidden = !side.hidden;
       main.querySelector<HTMLElement>('.ed-more-tools')!.hidden = side.hidden;
       renderSide(); void showContrast(); fit(); paint();
     }
-    if (a === 'copy') { await api.copy(await pngOf(flat())); toast('Copied'); }
+    if (a === 'copy') { try { await api.copy(await pngOf(flat())); toast('Copied'); } catch (err) { toast(errText(err), true); } }
     if (a === 'save') await save();
   });
-  async function pngOf(c: HTMLCanvasElement): Promise<Uint8Array> {
-    const b = await new Promise<Blob>(r => c.toBlob(x => r(x!), 'image/png'));
-    return new Uint8Array(await b.arrayBuffer());
-  }
+  let saving = false;
   async function save(): Promise<void> {
+    if (saving) return;
+    saving = true;
+    const at = hist.changes;
     try {
       const png = await pngOf(flat());
       if (src.collection) {
@@ -826,76 +835,97 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
         else toast(`${it.label} saved`);
         if (src.evidence) { src.file = it.file; src.name = it.label; }
       } else if (src.path) {
-        const p = await api.writeStartFile(src.path, png);
-        toast(p === src.path ? 'Saved' : `Saved as ${p.split(/[\\/]/).pop()}`);
+        /* a picture opened with SceneBrick is saved back next to it; after a crash that permission is gone, so Save as */
+        const p = await api.writeStartFile(src.path, png).catch(() => null);
+        if (p) toast(p === src.path ? 'Saved' : `Saved as ${p.split(/[\\/]/).pop()}`);
+        else {
+          const q = await api.saveFile(png, `${src.name.replace(/\.\w+$/, '')}.png`);
+          if (!q) return;
+          toast('Saved');
+        }
       } else {
         const p = await api.saveFile(png, `${src.name.replace(/\.\w+$/, '') || 'picture'}.png`);
-        if (p) toast('Saved');
+        if (!p) return;
+        toast('Saved');
       }
-      dirty = false;
-      void api.recoveryClear('edit');
+      /* a change made while saving still counts as unsaved */
+      dirty = hist.changes !== at;
+      if (!dirty) void api.recoveryClear('edit');
     } catch (e) { toast(errText(e), true); }
+    finally { saving = false; }
+  }
+  function setSize(n: number): void {
+    size = Math.max(1, Math.min(200, n));
+    main.querySelector<HTMLInputElement>('[data-a="size"]')!.value = String(size);
+    main.querySelector('[data-v="size"]')!.textContent = String(size);
   }
   const onKey = (e: KeyboardEvent) => {
     if (!document.body.contains(cv)) { removeEventListener('keydown', onKey); removeEventListener('keyup', onUp); return; }
-    if ((e.target as HTMLElement).closest('input,textarea,select,.dlg')) return;
+    if ((e.target as HTMLElement).closest('input,textarea,select,.dlg') || document.querySelector('.dlg-back')) return;
     const k = e.key.toLowerCase();
-    if (e.ctrlKey && k === 'z') { e.preventDefault(); restore(undo, redo); return; }
-    if (e.ctrlKey && k === 'y') { e.preventDefault(); restore(redo, undo); return; }
+    if (e.ctrlKey && k === 'z' && e.shiftKey) { e.preventDefault(); restore(false); return; }
+    if (e.ctrlKey && k === 'z') { e.preventDefault(); restore(true); return; }
+    if (e.ctrlKey && k === 'y') { e.preventDefault(); restore(false); return; }
     if (e.ctrlKey && k === 's') { e.preventDefault(); void save(); return; }
     if (e.ctrlKey && k === 'a') { e.preventDefault(); const p = new Path2D(); p.rect(0, 0, W, H); setSelection(p); return; }
     if (e.ctrlKey && k === 'd') { e.preventDefault(); setSelection(null); return; }
     if (e.ctrlKey && k === 'c') { e.preventDefault(); const b = selBounds(); const c = b ? (() => { const c = canvas(b.w, b.h); c.getContext('2d')!.drawImage(selectedPixels(), -b.x, -b.y); return c; })() : flat(); void pngOf(c).then(api.copy).then(() => toast('Copied')); return; }
-    if (k === 'delete' && selMask) { snap(); const lg = active.c.getContext('2d')!; lg.globalCompositeOperation = 'destination-out'; lg.drawImage(selMask, 0, 0); lg.globalCompositeOperation = 'source-over'; paint(); return; }
+    if ((k === 'delete' || k === 'backspace') && selMask) { snap(); const lg = active.c.getContext('2d')!; lg.globalCompositeOperation = 'destination-out'; lg.drawImage(selMask, 0, 0); lg.globalCompositeOperation = 'source-over'; paint(); return; }
     if (k === 'enter' && tool === 'pen') { closePen(); return; }
-    if (k === 'escape') { penPts = []; setSelection(null); return; }
-    if (k === ' ') { spacePan = true; cv.style.cursor = 'grab'; return; }
+    if (k === 'escape') { penPts = []; persp = []; setSelection(null); return; }
+    /* Space pans while held; on a focused button it still presses the button */
+    if (k === ' ') { if ((e.target as HTMLElement).closest('button')) return; e.preventDefault(); spacePan = true; cv.style.cursor = 'grab'; return; }
+    if (e.ctrlKey && (k === '=' || k === '+' || k === '-' || k === '0')) {
+      e.preventDefault();
+      if (k === '0') return zoomFit();
+      const f = k === '-' ? 1 / 1.25 : 1.25, cx = stage.clientWidth / 2, cy = stage.clientHeight / 2, nz = Math.max(0.05, Math.min(32, zoom * f));
+      panX = cx - (cx - panX) * (nz / zoom); panY = cy - (cy - panY) * (nz / zoom); zoom = nz; paint();
+      return;
+    }
     const map: Record<string, T> = { m: 'select', l: 'lasso', w: 'magic', v: 'move', b: 'brush', e: 'eraser', g: 'fill', a: 'arrow', r: 'box', o: 'ellipse', t: 'text', i: 'pick', p: 'pen' };
     if (!e.ctrlKey && map[k]) setTool(map[k]);
-    if (k === '[') { size = Math.max(1, size - 2); main.querySelector<HTMLInputElement>('[data-a="size"]')!.value = String(size); }
-    if (k === ']') { size = Math.min(200, size + 2); main.querySelector<HTMLInputElement>('[data-a="size"]')!.value = String(size); }
+    if (k === '[') setSize(size - 2);
+    if (k === ']') setSize(size + 2);
+    /* the move tool's arrow keys nudge the selection (or the layer) by a pixel, Shift by ten */
+    if (tool === 'move' && k.startsWith('arrow')) { e.preventDefault(); nudge(k, e.shiftKey ? 10 : 1); }
   };
-  const onUp = (e: KeyboardEvent) => { if (e.key === ' ') { spacePan = false; setTool(tool); } };
+  const onUp = (e: KeyboardEvent) => { if (e.key === ' ' && spacePan) { spacePan = false; setTool(tool); } };
+  function nudge(k: string, n: number): void {
+    const dx = k === 'arrowleft' ? -n : k === 'arrowright' ? n : 0, dy = k === 'arrowup' ? -n : k === 'arrowdown' ? n : 0;
+    snap();
+    const lg = active.c.getContext('2d')!;
+    let piece: HTMLCanvasElement;
+    if (selMask) {
+      piece = canvas(W, H);
+      const pg = piece.getContext('2d')!;
+      pg.drawImage(active.c, 0, 0); pg.globalCompositeOperation = 'destination-in'; pg.drawImage(selMask, 0, 0);
+      lg.globalCompositeOperation = 'destination-out'; lg.drawImage(selMask, 0, 0); lg.globalCompositeOperation = 'source-over';
+      const m = canvas(W, H); m.getContext('2d')!.drawImage(selMask, dx, dy); setSelectionMask(m);
+    } else { piece = canvas(W, H); piece.getContext('2d')!.drawImage(active.c, 0, 0); lg.clearRect(0, 0, W, H); }
+    lg.drawImage(piece, dx, dy);
+    paint();
+  }
   addEventListener('keydown', onKey);
   addEventListener('keyup', onUp);
   /* stops watching once the editor is closed, so its layers can be freed */
   const ro = new ResizeObserver(() => { if (!document.body.contains(cv)) return ro.disconnect(); fit(); paint(); });
   ro.observe(stage);
-  /* unsaved work is kept every 30 seconds, so a crash or power cut loses at most that */
-  const keep = setInterval(async () => {
-    if (!document.body.contains(cv)) return clearInterval(keep);
-    if (!dirty) return;
-    const b = await new Promise<Blob>(r => flat().toBlob(x => r(x!), 'image/png'));
-    const url = await new Promise<string>(r => { const f = new FileReader(); f.onload = () => r(String(f.result)); f.readAsDataURL(b); });
-    void api.recoveryWrite('edit', JSON.stringify({ src, png: url, at: Date.now() }));
-  }, 30_000);
+  /* unsaved work is kept every 30 seconds (only when something changed), so a crash or power cut loses at most that */
+  let kept = -1;
+  const keepNow = async () => {
+    if (!dirty || kept === hist.changes) return;
+    kept = hist.changes;
+    try {
+      const b = await new Promise<Blob>((res, rej) => flat().toBlob(x => (x ? res(x) : rej(new Error('too big'))), 'image/png'));
+      const url = await new Promise<string>(res => { const f = new FileReader(); f.onload = () => res(String(f.result)); f.readAsDataURL(b); });
+      await api.recoveryWrite('edit', JSON.stringify({ src: { ...src, item: undefined, recovered: undefined }, png: url, at: Date.now() }));
+    } catch { kept = -1; }
+  };
+  const keep = setInterval(() => { if (!document.body.contains(cv)) return clearInterval(keep); void keepNow(); }, 30_000);
+  /* the window hidden or closing: keep the work at once */
+  const onHide = () => { if (!document.body.contains(cv)) return removeEventListener('visibilitychange', onHide); if (document.hidden) void keepNow(); };
+  addEventListener('visibilitychange', onHide);
+  guardLeave(() => document.body.contains(cv) && dirty, () => void api.recoveryClear('edit'));
   setTool('brush');
   fit(); zoomFit();
-}
-
-let styled = false;
-function ensureStyle(): void {
-  if (styled) return;
-  styled = true;
-  const s = document.createElement('style');
-  s.textContent = `.ed{display:grid;grid-template-rows:auto 1fr auto;height:100vh}
-  .ed-top,.ed-bottom{padding:8px 12px;background:var(--panel);border-bottom:1px solid var(--line);gap:6px}
-  .ed-bottom{border-top:1px solid var(--line);border-bottom:0}
-  .ed-name{max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .ed-body{display:grid;grid-template-columns:52px 1fr auto;min-height:0}
-  .ed-tools{background:var(--panel);border-right:1px solid var(--line);display:flex;flex-direction:column;align-items:center;gap:2px;padding:6px 0;overflow:auto}
-  .ed-tools button{width:38px;height:36px;border:0;border-radius:8px;background:transparent;cursor:pointer;display:grid;place-items:center;color:var(--ink2)}
-  .ed-tools button:hover{background:var(--panel2)}.ed-tools button.on{background:var(--accentl);color:var(--accent)}
-  .ed-tools svg{width:19px;height:19px}.ed-more-tools{display:flex;flex-direction:column;gap:2px;border-top:1px solid var(--line);padding-top:4px}
-  .ed-more-tools[hidden]{display:none}
-  .ed-sw{position:relative;width:38px;height:44px;margin-top:6px}.ed-sw input{position:absolute;width:26px;height:26px;padding:0;border:2px solid var(--panel);border-radius:6px;cursor:pointer}
-  .ed-sw input:first-child{left:2px;top:2px;z-index:1}.ed-sw input:last-child{left:12px;top:14px}
-  .ed-stage{position:relative;overflow:hidden;min-width:0}.ed-cv{display:block;touch-action:none}
-  .ed-text{position:absolute;background:transparent;border:1px dashed var(--accent2);font:600 18px "Segoe UI",sans-serif;outline:none;min-width:80px}
-  .ed-side{width:290px;background:var(--panel);border-left:1px solid var(--line);padding:12px;overflow:auto;display:flex;flex-direction:column;gap:8px}
-  .ed-side[hidden]{display:none}.ed-side h3{margin:8px 0 0;font-size:13px;color:var(--mute);font-weight:600}
-  .ed-side .btn{padding:5px 9px;font-size:12px}
-  .ed-layer{display:flex;align-items:center;gap:6px;padding:6px;border-radius:8px;cursor:pointer;font-size:13px}
-  .ed-layer.on{background:var(--accentl)}.ed-layer button{border:0;background:transparent;cursor:pointer;color:var(--accent)}`;
-  document.head.append(s);
 }

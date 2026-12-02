@@ -9,20 +9,42 @@ export interface Options { title: string; template: Template; captions: boolean;
 
 export const TEMPLATES: [Template, string][] = [['howto', 'How-to guide'], ['bug', 'Bug report'], ['case', 'Case report'], ['lesson', 'Lesson handout']];
 
-/** Each picture, cleaned (re-encoded, no metadata) and with the Steps ring drawn if asked. */
-async function prepared(shots: Shot[], rings: boolean): Promise<{ s: Shot; png: Uint8Array; bmp: ImageBitmap }[]> {
-  const out = [];
-  for (const s of shots) {
-    const bmp = await createImageBitmap(new Blob([s.bytes as BlobPart]));
-    const c = new OffscreenCanvas(bmp.width, bmp.height);
-    const g = c.getContext('2d')!;
-    g.drawImage(bmp, 0, 0);
-    if (rings && s.cursor) drawCursorRing(g, s.cursor[0], s.cursor[1], weight(bmp.width, bmp.height));
-    const png = new Uint8Array(await (await c.convertToBlob({ type: 'image/png' })).arrayBuffer());
-    out.push({ s, png, bmp: rings && s.cursor ? await createImageBitmap(c) : bmp });
+/** Told how far an export has got (picture n of total), for the progress line. */
+let onProgress: ((done: number, total: number) => void) | null = null;
+export function exportProgress(f: typeof onProgress): void { onProgress = f; }
+
+/** One picture, cleaned: re-drawn (so no metadata leaves and any format becomes PNG), with the Steps ring if asked.
+ *  Decoded pictures are closed straight away, so a big collection never sits in memory decoded. */
+export async function cleanPng(bytes: Uint8Array, cursor: [number, number] | null, rings: boolean): Promise<{ png: Uint8Array; w: number; h: number }> {
+  const bmp = await createImageBitmap(new Blob([bytes as BlobPart]));
+  const { width: w, height: h } = bmp;
+  const c = new OffscreenCanvas(w, h);
+  const g = c.getContext('2d')!;
+  g.drawImage(bmp, 0, 0);
+  bmp.close();
+  if (rings && cursor) drawCursorRing(g, cursor[0], cursor[1], weight(w, h));
+  return { png: new Uint8Array(await (await c.convertToBlob({ type: 'image/png' })).arrayBuffer()), w, h };
+}
+
+type Clean = { s: Shot; png: Uint8Array; w: number; h: number };
+async function prepared(shots: Shot[], rings: boolean): Promise<Clean[]> {
+  const out: Clean[] = [];
+  for (const [i, s] of shots.entries()) {
+    onProgress?.(i + 1, shots.length);
+    out.push({ s, ...await cleanPng(s.bytes, s.cursor, rings) });
   }
   return out;
 }
+
+/** Draws a cleaned picture, decoding it only for that moment. */
+async function drawPng(g: OffscreenCanvasRenderingContext2D, png: Uint8Array, x: number, y: number, w: number, h: number): Promise<void> {
+  const b = await createImageBitmap(new Blob([png as BlobPart]));
+  g.drawImage(b, x, y, w, h);
+  b.close();
+}
+
+/** Characters XML does not allow (Word's manual line break U+000B pasted into a caption, …) are dropped. */
+export const xmlText = (s: string) => s.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F￾￿]/g, '');
 
 interface Section { kind: 'h1' | 'h2' | 'p' | 'hint' | 'meta'; text: string }
 
@@ -66,7 +88,7 @@ function outline(o: Options, n: number): { before: Section[]; heading: (i: numbe
 const stamp = (ms: number) => (ms ? new Date(ms).toLocaleString() : '');
 
 // ------------------------------------------------------------------ Word (.docx), written by hand: no library needed
-const xesc = (s: string) => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+const xesc = (s: string) => xmlText(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 const run = (t: string, rpr = '') => `<w:r>${rpr ? `<w:rPr>${rpr}</w:rPr>` : ''}<w:t xml:space="preserve">${xesc(t)}</w:t></w:r>`;
 const para = (inner: string, style = '') => `<w:p>${style ? `<w:pPr><w:pStyle w:val="${style}"/></w:pPr>` : ''}${inner}</w:p>`;
 
@@ -90,12 +112,12 @@ export async function toDocx(shots: Shot[], o: Options): Promise<Uint8Array> {
   let body = ol.before.map(sec).join('');
   const rels: string[] = [];
   const files: Record<string, Uint8Array> = {};
-  pics.forEach(({ s, png, bmp }, i) => {
+  pics.forEach(({ s, png, w, h }, i) => {
     const rid = `rIdImg${i + 1}`;
     rels.push(`<Relationship Id="${rid}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image${i + 1}.png"/>`);
     files[`word/media/image${i + 1}.png`] = png;
     body += para(run(ol.heading(i, s)), 'Heading2');
-    body += picXml(rid, i + 1, bmp.width, bmp.height);
+    body += picXml(rid, i + 1, w, h);
     const rest = s.caption.trim().split('\n').slice(1).join(' ').trim();
     if (o.captions && rest) body += para(run(rest));
     if (ol.meta) body += sec({ kind: 'meta', text: `${s.label} · ${stamp(s.created)}${s.sha256 ? ` · SHA-256 ${s.sha256}` : ''}` });
@@ -135,8 +157,8 @@ export async function toPdf(shots: Shot[], o: Options): Promise<Uint8Array> {
   let page = pdf.addPage([W, H]);
   let y = H - M;
   const ink = rgb(0.09, 0.09, 0.14), mute = rgb(0.54, 0.56, 0.64);
-  /* the standard fonts only know Latin-1; anything else is shown as "?" rather than failing */
-  const safe = (t: string) => t.replace(/[^\x20-\x7e\xa0-\xff]/g, '?');
+  /* the standard fonts know Windows Latin-1 (curly quotes, dashes, … and € included); anything else becomes "?" */
+  const safe = (t: string) => t.replace(/[^\x20-\x7e\xa0-\xff\u2018\u2019\u201a\u201c\u201d\u201e\u2013\u2014\u2026\u2022\u20ac\u2122\u2020\u2021\u2030\u0152\u0153\u0160\u0161\u0178\u017d\u017e\u0192\u02c6\u02dc\u2039\u203a]/g, '?');
   const text = (t: string, size: number, f = font, color = ink) => {
     const words = safe(t).split(/\s+/);
     let line = '';
@@ -161,10 +183,10 @@ export async function toPdf(shots: Shot[], o: Options): Promise<Uint8Array> {
   };
   ol.before.forEach(sec);
   const pics = await prepared(shots, o.rings);
-  for (const [i, { s, png, bmp }] of pics.entries()) {
+  for (const [i, { s, png, w: pw, h: ph }] of pics.entries()) {
     const img = await pdf.embedPng(png);
-    const k = Math.min(1, (W - 2 * M) / bmp.width, (H - 2 * M - 60) / bmp.height, 0.75);
-    const iw = bmp.width * k, ih = bmp.height * k;
+    const k = Math.min(1, (W - 2 * M) / pw, (H - 2 * M - 60) / ph, 0.75);
+    const iw = pw * k, ih = ph * k;
     if (y - ih - 40 < M) { page = pdf.addPage([W, H]); y = H - M; }
     y -= 8;
     text(ol.heading(i, s), 13, bold);
@@ -206,16 +228,16 @@ const MAX_SIDE = 16000;
 /** All pictures in one long strip, top to bottom or side by side. */
 export async function toStrip(shots: Shot[], vertical: boolean, rings: boolean, gap = 16): Promise<Uint8Array> {
   const pics = await prepared(shots, rings);
-  const across = vertical ? Math.max(...pics.map(p => p.bmp.width)) : Math.max(...pics.map(p => p.bmp.height));
-  const along = pics.reduce((t, p) => t + (vertical ? p.bmp.height : p.bmp.width), 0) + gap * (pics.length + 1);
+  const across = vertical ? Math.max(...pics.map(p => p.w)) : Math.max(...pics.map(p => p.h));
+  const along = pics.reduce((t, p) => t + (vertical ? p.h : p.w), 0) + gap * (pics.length + 1);
   const k = Math.min(1, MAX_SIDE / along, MAX_SIDE / (across + 2 * gap));
   const c = new OffscreenCanvas(Math.round((vertical ? across + 2 * gap : along) * k), Math.round((vertical ? along : across + 2 * gap) * k));
   const g = c.getContext('2d')!;
   g.fillStyle = '#ffffff'; g.fillRect(0, 0, c.width, c.height);
   let at = gap;
-  for (const { bmp } of pics) {
-    if (vertical) { g.drawImage(bmp, (gap + (across - bmp.width) / 2) * k, at * k, bmp.width * k, bmp.height * k); at += bmp.height + gap; }
-    else { g.drawImage(bmp, at * k, (gap + (across - bmp.height) / 2) * k, bmp.width * k, bmp.height * k); at += bmp.width + gap; }
+  for (const { png, w, h } of pics) {
+    if (vertical) { await drawPng(g, png, (gap + (across - w) / 2) * k, at * k, w * k, h * k); at += h + gap; }
+    else { await drawPng(g, png, at * k, (gap + (across - h) / 2) * k, w * k, h * k); at += w + gap; }
   }
   return new Uint8Array(await (await c.convertToBlob({ type: 'image/png' })).arrayBuffer());
 }
@@ -225,23 +247,27 @@ export async function toSheet(shots: Shot[], cols: number, rings: boolean, title
   const pics = await prepared(shots, rings);
   const cw = 420, ph = 300, pad = 16, strip = 54, gap = 36, top = title ? 90 : 40;
   const rows = Math.ceil(pics.length / cols);
-  const c = new OffscreenCanvas(cols * (cw + gap) + gap, top + rows * (ph + 2 * pad + strip + gap));
+  const W = cols * (cw + gap) + gap, H = top + rows * (ph + 2 * pad + strip + gap);
+  /* a very long sheet is drawn smaller rather than past what a picture can hold */
+  const sc = Math.min(1, MAX_SIDE / W, MAX_SIDE / H);
+  const c = new OffscreenCanvas(Math.round(W * sc), Math.round(H * sc));
   const g = c.getContext('2d')!;
+  g.scale(sc, sc);
   g.fillStyle = '#eef0f5'; g.fillRect(0, 0, c.width, c.height);
   if (title) { g.fillStyle = '#161824'; g.font = '600 30px "Segoe UI", sans-serif'; g.fillText(title, gap, 56); }
-  pics.forEach(({ s, bmp }, i) => {
+  for (const [i, { s, png, w: bw, h: bh }] of pics.entries()) {
     const x = gap + (i % cols) * (cw + gap), y = top + Math.floor(i / cols) * (ph + 2 * pad + strip + gap);
     g.save(); g.shadowColor = 'rgba(0,0,0,.14)'; g.shadowBlur = 14; g.shadowOffsetY = 4;
     g.fillStyle = '#ffffff'; g.fillRect(x, y, cw, ph + pad + strip); g.restore();
     const iw = cw - 2 * pad;
-    const k = Math.min(iw / bmp.width, ph / bmp.height);
+    const k = Math.min(iw / bw, ph / bh);
     g.fillStyle = '#e9ebf0'; g.fillRect(x + pad, y + pad, iw, ph);
-    g.drawImage(bmp, x + pad + (iw - bmp.width * k) / 2, y + pad + (ph - bmp.height * k) / 2, bmp.width * k, bmp.height * k);
+    await drawPng(g, png, x + pad + (iw - bw * k) / 2, y + pad + (ph - bh * k) / 2, bw * k, bh * k);
     g.fillStyle = '#161824'; g.font = '600 19px "Segoe UI", sans-serif';
     g.fillText(s.label.slice(0, 28), x + pad, y + pad + ph + 34);
     g.fillStyle = '#7a7f91'; g.font = '14px "Segoe UI", sans-serif'; g.textAlign = 'right';
     g.fillText(s.created ? new Date(s.created).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '', x + cw - pad, y + pad + ph + 34);
     g.textAlign = 'left';
-  });
+  }
   return new Uint8Array(await (await c.convertToBlob({ type: 'image/png' })).arrayBuffer());
 }

@@ -21,7 +21,7 @@ export async function collect(main: HTMLElement, arg: string): Promise<void> {
   const name = arg || info.active;
   const meta = await api.items(name);
   /* a selection belongs to one collection: ss1 here is not ss1 there */
-  if (name !== shownName) { selected.clear(); shownName = name; }
+  if (name !== shownName) { selected.clear(); shownName = name; query = ''; }
   for (const f of [...selected]) if (!meta.items.some(i => i.file === f)) selected.delete(f);
   const total = Math.max(1, info.bytes);
   const coll = info.collections.find(c => c.name === name);
@@ -57,10 +57,10 @@ export async function collect(main: HTMLElement, arg: string): Promise<void> {
       <span class="sub" style="margin:0;font-size:12px">${size(coll?.bytes ?? 0)} of ${size(info.bytes)}</span>
     </div>
     <div class="surface ${settings.scatter ? 'scatter' : ''}">
-      ${meta.items.length ? `<div class="cards">${meta.items.filter(matches).map(card(meta)).join('')}</div>`
+      ${meta.items.length ? `<div class="cards">${meta.items.map(card(meta)).join('')}</div>`
         : `<div class="empty">${icons.collect}<p>No pictures yet. Press ${esc((settings.hotkey || 'PrintScreen').replace('PrintScreen', 'Print Screen'))} and choose Add to tray.</p></div>`}
     </div></div>`;
-  wire(main, name, meta, info);
+  wire(main, name, meta);
   loadThumbs(main, name, meta.items);
 }
 
@@ -70,10 +70,10 @@ function cloudWarning(info: LibInfo): string {
     <span class="spacer"></span><button class="btn" data-a="pickroot">Pick another folder</button><button class="btn ghost" data-a="keepcloud">Keep it here</button></div>`;
 }
 
-const card = (meta: Meta) => (it: Item) => `<div class="card ${selected.has(it.file) ? 'sel' : ''}" draggable="true" tabindex="0" aria-label="${esc(it.label)}" data-f="${esc(it.file)}">
+const card = (meta: Meta) => (it: Item) => `<div class="card ${selected.has(it.file) ? 'sel' : ''}" ${matches(it) ? '' : 'hidden'} draggable="true" tabindex="0" aria-label="${esc(it.label)}" data-f="${esc(it.file)}">
   <div class="ph"></div>
   <div class="strip">${meta.evidence ? `<span class="lock" title="Evidence">${icons.lock}</span>` : ''}<span class="lbl" title="${esc(it.label)}">${esc(it.label)}</span><span class="dt">${esc(when(it.created))}</span></div>
-  <div class="acts"><button data-c="copy" title="Copy" aria-label="Copy">${icons.copy}</button><button data-c="ocr" title="Copy the text in it" aria-label="Copy the text in it">${icons.ocr}</button><button data-c="table" title="Copy a table in it (for Excel)" aria-label="Copy a table in it (for Excel)">${icons.grid}</button><button data-c="pin" title="Pin on screen" aria-label="Pin on screen">${icons.pin}</button><button data-c="phone" title="Send to phone" aria-label="Send to phone">${icons.phone}</button>
+  <div class="acts"><button tabindex="-1" data-c="copy" title="Copy" aria-label="Copy">${icons.copy}</button><button data-c="ocr" title="Copy the text in it" aria-label="Copy the text in it">${icons.ocr}</button><button data-c="table" title="Copy a table in it (for Excel)" aria-label="Copy a table in it (for Excel)">${icons.grid}</button><button data-c="pin" title="Pin on screen" aria-label="Pin on screen">${icons.pin}</button><button data-c="phone" title="Send to phone" aria-label="Send to phone">${icons.phone}</button>
   <button data-c="edit" title="Edit" aria-label="Edit">${icons.edit}</button><button data-c="rename" title="Rename" aria-label="Rename">${icons.text}</button><button data-c="delete" title="Delete" aria-label="Delete">${icons.trash}</button></div></div>`;
 
 function loadThumbs(main: HTMLElement, name: string, items: Item[]): void {
@@ -88,17 +88,20 @@ function loadThumbs(main: HTMLElement, name: string, items: Item[]): void {
         (en.target.querySelector('.ph') as HTMLElement).style.backgroundImage = `url("${u}")`;
       } catch { /* a picture removed outside the app: the card stays blank */ }
     }
-  }, { root: main, rootMargin: '300px' });
+  }, { root: main.closest('main'), rootMargin: '300px' });
   items.forEach(it => { const c = main.querySelector(`.card[data-f="${CSS.escape(it.file)}"]`); if (c) io.observe(c); });
 }
 
-function wire(main: HTMLElement, name: string, meta: Meta, info: LibInfo): void {
+function wire(main: HTMLElement, name: string, meta: Meta): void {
   const rerender = () => go('collect', name);
   const find = main.querySelector<HTMLInputElement>('.find')!;
   find.addEventListener('input', () => {
     query = find.value;
     const shown = new Set(meta.items.filter(matches).map(i => i.file));
     main.querySelectorAll<HTMLElement>('.card').forEach(c => { c.hidden = !shown.has(c.dataset.f!); });
+    let dropped = false;
+    for (const f of [...selected]) if (!shown.has(f)) { selected.delete(f); dropped = true; }
+    if (dropped) updateSel(main);
   });
   main.querySelector<HTMLSelectElement>('.pick')!.addEventListener('change', e => go('collect', (e.target as HTMLSelectElement).value));
   main.querySelector('.page')!.addEventListener('click', async e => {
@@ -109,7 +112,8 @@ function wire(main: HTMLElement, name: string, meta: Meta, info: LibInfo): void 
         const n = await ask('New collection', 'Name, e.g. Case 123');
         if (!n) return;
         const ev = await dialog('Evidence or Creative?', `<p style="margin:0">Evidence keeps every original untouched, records each picture's SHA-256 and never cleans up. Creative lets you edit freely.</p>`,
-          [['creative', 'Creative'], ['evidence', 'Evidence', 'primary']]);
+          settings.default_mode === 'evidence' ? [['', 'Cancel'], ['creative', 'Creative'], ['evidence', 'Evidence', 'primary']] : [['', 'Cancel'], ['evidence', 'Evidence'], ['creative', 'Creative', 'primary']]);
+        if (!ev?.value) return;
         const made = await api.newCollection(n, ev?.value === 'evidence');
         await api.setActive(made);
         return go('collect', made);
@@ -117,15 +121,13 @@ function wire(main: HTMLElement, name: string, meta: Meta, info: LibInfo): void 
       if (a === 'active') { await api.setActive(name); toast(`New captures go into ${name}`); return rerender(); }
       if (a === 'steps') { await api.setSteps(!settings.steps); settings.steps = !settings.steps; return rerender(); }
       if (a === 'folder') return void api.openFolder(name);
-      if (a === 'compare') return void compare(name, meta.items.filter(i => selected.has(i.file)));
+      if (a === 'compare') return await compare(name, meta.items.filter(i => selected.has(i.file)));
       if (a === 'readall') return void readAll(name, meta);
-      if (a === 'stitch') { const files = meta.items.filter(i => selected.has(i.file)).map(i => i.file); const it = await api.stitch(name, files); toast(`Joined into ${it.label}`); selected.clear(); return rerender(); }
-      if (a === 'pack') return void packProject(name, meta);
+      if (a === 'stitch') { toast('Joining…'); const files = meta.items.filter(i => selected.has(i.file)).map(i => i.file); const it = await api.stitch(name, files); toast(`Joined into ${it.label}`); selected.clear(); return rerender(); }
+      if (a === 'pack') return await packProject(name, meta);
       if (a === 'phone') return void sendToPhone(name, (selected.size ? meta.items.filter(i => selected.has(i.file)) : meta.items).map(i => i.file));
       if (a === 'add') {
-        const { open } = await import('@tauri-apps/plugin-dialog');
-        const picked = await open({ multiple: true, title: 'Add pictures', filters: [{ name: 'Pictures', extensions: ['png', 'jpg', 'jpeg', 'bmp', 'gif', 'webp'] }] });
-        const paths = Array.isArray(picked) ? picked : typeof picked === 'string' ? [picked] : [];
+        const paths = await api.pick('picture', true);
         if (!paths.length) return;
         const added = await api.importFiles(name, paths);
         toast(`${added.length} added`);
@@ -201,15 +203,7 @@ function wire(main: HTMLElement, name: string, meta: Meta, info: LibInfo): void 
       const last = files.indexOf([...selected].pop()!), at = files.indexOf(f);
       files.slice(Math.min(last, at), Math.max(last, at) + 1).forEach(x => selected.add(x));
     } else { const only = selected.size === 1 && selected.has(f); selected.clear(); if (!only) selected.add(f); }
-    main.querySelectorAll<HTMLElement>('.card').forEach(x => x.classList.toggle('sel', selected.has(x.dataset.f!)));
-    const ex = main.querySelector<HTMLElement>('[data-a="export"]');
-    if (ex) ex.innerHTML = `${icons.doc} Export${selected.size ? ` ${selected.size}` : ''}`;
-    const ph = main.querySelector<HTMLElement>('[data-a="phone"]');
-    if (ph) ph.innerHTML = `${icons.phone} Send${selected.size ? ` ${selected.size}` : ''}`;
-    const cmpBtn = main.querySelector<HTMLButtonElement>('[data-a="compare"]');
-    if (cmpBtn) cmpBtn.disabled = selected.size !== 2;
-    const stBtn = main.querySelector<HTMLButtonElement>('[data-a="stitch"]');
-    if (stBtn) stBtn.disabled = selected.size < 2;
+    updateSel(main);
   });
   main.querySelector('.page')!.addEventListener('dblclick', e => {
     const f = (e.target as HTMLElement).closest<HTMLElement>('.card')?.dataset.f;
@@ -241,14 +235,49 @@ function wire(main: HTMLElement, name: string, meta: Meta, info: LibInfo): void 
       const f = focused.dataset.f!;
       if (ev.key === 'Enter') return void viewer(name, meta, f, rerender);
       if (selected.has(f)) selected.delete(f); else selected.add(f);
-      focused.classList.toggle('sel', selected.has(f));
-      return;
+      return updateSel(main);
     }
+    if (focused && ev.target === focused && ev.key.startsWith('Arrow')) { ev.preventDefault(); return moveFocus(main, focused, ev.key); }
+    if (focused && ev.target === focused && ev.key === 'F2') { ev.preventDefault(); return void focused.querySelector<HTMLElement>('[data-c="rename"]')?.click(); }
     if (ev.key === 'Delete' && selected.size) void remove(name, meta, [...selected]);
-    if (ev.ctrlKey && ev.key.toLowerCase() === 'a') { ev.preventDefault(); meta.items.forEach(i => selected.add(i.file)); rerender(); }
+    /* Ctrl+A picks what the search shows, not pictures hidden by it */
+    if (ev.ctrlKey && ev.key.toLowerCase() === 'a') { ev.preventDefault(); meta.items.filter(matches).forEach(i => selected.add(i.file)); updateSel(main); }
   };
   addEventListener('keydown', pageKeys);
-  void info;
+}
+
+/** The arrow keys move between the cards shown, by position: left and right in order, up and down to the nearest card in the next row. */
+function moveFocus(main: HTMLElement, from: HTMLElement, key: string): void {
+  const cards = [...main.querySelectorAll<HTMLElement>('.card:not([hidden])')];
+  const i = cards.indexOf(from);
+  let to: HTMLElement | undefined;
+  if (key === 'ArrowRight') to = cards[i + 1];
+  else if (key === 'ArrowLeft') to = cards[i - 1];
+  else {
+    const r = from.getBoundingClientRect(), down = key === 'ArrowDown';
+    let best = Infinity;
+    for (const c of cards) {
+      const q = c.getBoundingClientRect();
+      if (down ? q.top <= r.top + 4 : q.top >= r.top - 4) continue;
+      const d = Math.abs(q.top - r.top) * 4 + Math.abs(q.left - r.left);
+      if (d < best) { best = d; to = c; }
+    }
+  }
+  to?.focus();
+  to?.scrollIntoView({ block: 'nearest' });
+}
+
+/** Marks the selected cards and puts the count on the buttons that act on a selection. */
+function updateSel(main: HTMLElement): void {
+  main.querySelectorAll<HTMLElement>('.card').forEach(x => x.classList.toggle('sel', selected.has(x.dataset.f!)));
+  const ex = main.querySelector<HTMLElement>('[data-a="export"]');
+  if (ex) ex.innerHTML = `${icons.doc} Export${selected.size ? ` ${selected.size}` : ''}`;
+  const ph = main.querySelector<HTMLElement>('[data-a="phone"]');
+  if (ph) ph.innerHTML = `${icons.phone} Send${selected.size ? ` ${selected.size}` : ''}`;
+  const cmpBtn = main.querySelector<HTMLButtonElement>('[data-a="compare"]');
+  if (cmpBtn) cmpBtn.disabled = selected.size !== 2;
+  const stBtn = main.querySelector<HTMLButtonElement>('[data-a="stitch"]');
+  if (stBtn) stBtn.disabled = selected.size < 2;
 }
 
 /** Windows' Share panel with the pictures: Nearby sharing, Phone Link, Mail. Evidence pictures are the originals, so
@@ -276,24 +305,34 @@ async function packProject(name: string, meta: Meta): Promise<void> {
     files[`pictures/${it.file}`] = await api.read(name, it.file);
     const scene = await api.sceneRead(name, it.label).catch(() => null);
     if (scene) files[`scenes/${it.label}.scene`] = strToU8(scene);
+    toast(`Packing ${Object.keys(files).length - 1}…`);
   }
   const p = await api.saveFile(zipSync(files, { level: 0 }), `${name}.scenebrick`);
   if (p) toast('Project saved');
 }
 
 /** Reads the text in every picture that has not been read yet, so search can find words inside screenshots. */
+let reading = false;
 async function readAll(name: string, meta: Meta): Promise<void> {
+  if (reading) return toast('Already reading');
   const todo = meta.items.filter(i => i.text == null);
   if (!todo.length) return toast('Every picture is already searchable.');
-  const { readWords, wordsToText } = await import('../core/ocr');
-  let done = 0;
-  for (const it of todo) {
-    toast(`Reading ${++done} of ${todo.length}…`);
-    try { await api.setText(name, it.file, wordsToText(await readWords(new Blob([await api.read(name, it.file) as BlobPart]), settings.ocr_lang || 'eng'))); }
-    catch { /* a picture that cannot be read stays unsearchable */ }
-  }
-  toast(`${todo.length} picture${todo.length === 1 ? '' : 's'} now searchable`);
-  go('collect', name);
+  reading = true;
+  let done = 0, failed = 0;
+  try {
+    const { readWords, wordsToText } = await import('../core/ocr');
+    for (const it of todo) {
+      toast(`Reading ${++done} of ${todo.length}…`);
+      try {
+        const text = wordsToText(await readWords(new Blob([await api.read(name, it.file) as BlobPart]), settings.ocr_lang || 'eng'));
+        await api.setText(name, it.file, text);
+        it.text = text;
+      } catch { failed++; }
+    }
+  } finally { reading = false; }
+  toast(failed ? `${todo.length - failed} now searchable, ${failed} could not be read` : `${todo.length} picture${todo.length === 1 ? '' : 's'} now searchable`, failed > 0);
+  /* refresh only if the person is still looking at this collection */
+  if (location.hash.slice(1).split('/')[0] === 'collect' && shownName === name) go('collect', name);
 }
 
 /** Two pictures side by side with a slider, the changed pixels in red, and the lines of text that differ. */
@@ -317,18 +356,24 @@ async function compare(name: string, two: Item[]): Promise<void> {
   document.body.append(v);
   const cmp = v.querySelector<HTMLElement>('.cmp')!, dimg = v.querySelector<HTMLElement>('.cmp-d')!, pre = v.querySelector<HTMLElement>('.cmp-t')!;
   v.querySelector('input')!.addEventListener('input', e => { v.querySelector<HTMLElement>('.cmp-b')!.style.width = `${(e.target as HTMLInputElement).value}%`; });
+  const close = () => { [ua, ub, ud].forEach(URL.revokeObjectURL); v.remove(); removeEventListener('keydown', key, true); };
+  const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); close(); } };
+  addEventListener('keydown', key, true);
+  v.querySelector<HTMLElement>('[data-v="close"]')!.focus();
   v.addEventListener('click', async e => {
     const k = (e.target as HTMLElement).closest<HTMLElement>('[data-v]')?.dataset.v;
-    if (e.target === v || k === 'close') { [ua, ub, ud].forEach(URL.revokeObjectURL); v.remove(); return; }
+    if (e.target === v || k === 'close') return close();
     if (!k) return;
     cmp.hidden = k !== 'slider'; dimg.hidden = k !== 'diff'; pre.hidden = k !== 'text';
     if (k === 'text' && !pre.textContent) {
       pre.textContent = 'Reading…';
       const { readWords, wordsToText } = await import('../core/ocr');
-      const ta = a.text ?? wordsToText(await readWords(new Blob([ba as BlobPart]), settings.ocr_lang || 'eng'));
-      const tb = b.text ?? wordsToText(await readWords(new Blob([bb as BlobPart]), settings.ocr_lang || 'eng'));
-      const t = textDiff(ta, tb);
-      pre.textContent = [...t.gone.map(l => `- ${l}`), ...t.added.map(l => `+ ${l}`)].join('\n') || 'The text is the same.';
+      try {
+        const ta = a.text ?? wordsToText(await readWords(new Blob([ba as BlobPart]), settings.ocr_lang || 'eng'));
+        const tb = b.text ?? wordsToText(await readWords(new Blob([bb as BlobPart]), settings.ocr_lang || 'eng'));
+        const t = textDiff(ta, tb);
+        pre.textContent = [...t.gone.map(l => `- ${l}`), ...t.added.map(l => `+ ${l}`)].join('\n') || 'The text is the same.';
+      } catch (err) { pre.textContent = errText(err); }
     }
   });
 }
@@ -348,24 +393,29 @@ async function remove(name: string, meta: Meta, files: string[]): Promise<void> 
 }
 
 /** A picture at full size, with its caption (Steps mode writes the step text here) and its SHA-256. */
-async function viewer(name: string, meta: Meta, file: string, after: () => void): Promise<void> {
+async function viewer(name: string, meta: Meta, file: string, after: () => unknown): Promise<void> {
   let i = meta.items.findIndex(x => x.file === file);
   const v = document.createElement('div');
   v.className = 'viewer';
   document.body.append(v);
-  let url = '';
+  let url = '', seq = 0;
+  const back = document.activeElement as HTMLElement | null;
   const show = async () => {
+    const my = ++seq;
     const it = meta.items[i];
-    URL.revokeObjectURL(url);
     const bytes = await api.read(name, it.file);
+    if (my !== seq || !v.isConnected) return;
     let shown = bytes;
     if (it.cursor) {
       const bmp = await createImageBitmap(new Blob([bytes as BlobPart]));
       const c = new OffscreenCanvas(bmp.width, bmp.height);
       const g = c.getContext('2d')!; g.drawImage(bmp, 0, 0);
       drawCursorRing(g, it.cursor[0], it.cursor[1], weight(bmp.width, bmp.height));
+      bmp.close();
       shown = new Uint8Array(await (await c.convertToBlob()).arrayBuffer());
+      if (my !== seq || !v.isConnected) return;
     }
+    URL.revokeObjectURL(url);
     url = blobUrl(shown);
     v.innerHTML = `<div style="display:flex;flex-direction:column;align-items:center;gap:10px">
       <img src="${url}" alt="${esc(it.label)}">
@@ -373,14 +423,21 @@ async function viewer(name: string, meta: Meta, file: string, after: () => void)
       ${it.sha256 ? `<span style="opacity:.5;font:11px ui-monospace,monospace" title="SHA-256 of the original">${it.sha256.slice(0, 16)}…</span>` : ''}</div>
       <textarea rows="2" style="width:min(700px,90vw)" placeholder="Caption: the first line is the step's title">${esc(it.caption)}</textarea>
       <div class="info" style="color:#fff;font-size:12px;opacity:.85;max-width:700px"></div>
-      <div class="row"><button class="btn" data-v="info">Info</button><button class="btn" data-v="prev">‹</button><button class="btn" data-v="next">›</button><button class="btn" data-v="close">Close</button></div></div>`;
+      <div class="row"><button class="btn" data-v="info">Info</button><button class="btn" data-v="prev" aria-label="Previous">‹</button><button class="btn" data-v="next" aria-label="Next">›</button><button class="btn" data-v="close">Close</button></div></div>`;
+    v.querySelector<HTMLElement>('[data-v="close"]')!.focus();
     const ta = v.querySelector('textarea')!;
     ta.addEventListener('change', async () => { it.caption = ta.value; await api.caption(name, it.file, ta.value); });
   };
-  const close = () => { URL.revokeObjectURL(url); v.remove(); removeEventListener('keydown', key); after(); };
+  const close = async () => {
+    seq++; URL.revokeObjectURL(url); v.remove(); removeEventListener('keydown', key);
+    const f = meta.items[i]?.file;
+    await after();
+    /* back to the card that was open, so the keyboard keeps its place */
+    (document.querySelector<HTMLElement>(`.card[data-f="${CSS.escape(f ?? '')}"]`) ?? (back?.isConnected ? back : null))?.focus();
+  };
   const key = (e: KeyboardEvent) => {
+    if (e.key === 'Escape') { e.preventDefault(); void close(); return; }
     if ((e.target as HTMLElement).tagName === 'TEXTAREA') return;
-    if (e.key === 'Escape') close();
     if (e.key === 'ArrowRight' && i < meta.items.length - 1) { i++; void show(); }
     if (e.key === 'ArrowLeft' && i > 0) { i--; void show(); }
   };

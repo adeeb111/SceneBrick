@@ -6,6 +6,8 @@ import { settings, saveSettings, go } from './studio';
 import { OCR_LANGS } from '../core/ocr-langs';
 
 const KEYS = ['PrintScreen', 'Ctrl+Shift+X', 'Ctrl+Shift+S', 'Alt+PrintScreen', 'Ctrl+PrintScreen'];
+/* the accent colours: one at a time, everything else stays grey */
+const ACCENTS: [string, string, string][] = [['teal', 'Teal', '#0b7a75'], ['blue', 'Blue', '#1f63d6'], ['green', 'Green', '#2f7d32'], ['amber', 'Amber', '#a45a00'], ['rose', 'Rose', '#c0365a'], ['graphite', 'Graphite', '#3b4252']];
 const JOBS: [string, string][] = [['network', 'Network'], ['it', 'IT and office'], ['developer', 'Developer'], ['teacher', 'Teacher'], ['creator', 'Designer or creator'], ['everyday', 'Everyday']];
 
 export async function settingsPage(main: HTMLElement): Promise<void> {
@@ -24,24 +26,32 @@ export async function settingsPage(main: HTMLElement): Promise<void> {
     ${q('Start with Windows?', sel('autostart', [['false', 'No'], ['true', 'Yes, in the tray']], String(settings.autostart)) + '<span>Print Screen works right after you sign in.</span>')}
     ${q('Open Studio faster?', sel('keep_warm', [['false', 'No, close it fully'], ['true', 'Yes, keep it ready']], String(settings.keep_warm)) + '<span>Keeping it ready uses more memory.</span>')}
     ${q('Make SceneBrick your picture editor', `<span>Windows asks you to choose it yourself.</span><div class="row"><button class="btn" data-a="defaults">${icons.open} Default apps</button></div>`)}
-    ${q('Look', sel('theme', [['system', 'Like Windows'], ['light', 'Light'], ['dark', 'Dark']], settings.theme))}
+    ${q('Look', sel('theme', [['system', 'Like Windows'], ['light', 'Light'], ['dark', 'Dark']], settings.theme)
+      + `<div class="swatches" role="group" aria-label="Accent colour">${ACCENTS.map(([id, name, c]) => `<button data-accent="${id}" title="${name}" aria-label="${name}" aria-pressed="${(settings.accent || 'teal') === id}" style="background:${c}"></button>`).join('')}</div>`)}
     </div></div>`;
-  main.querySelectorAll<HTMLSelectElement>('select').forEach(s => s.addEventListener('change', async () => {
+  main.querySelectorAll<HTMLSelectElement>('select').forEach(s => { let before = s.value; s.addEventListener('change', async () => {
     try {
       const v = s.name === 'autoclean_days' ? Number(s.value) : s.name === 'keep_warm' || s.name === 'autostart' ? s.value === 'true' : s.value;
       if (s.name === 'autostart') await api.setAutostart(v as boolean);
       await saveSettings({ [s.name]: v } as never);
       toast('Saved');
-    } catch (e) { toast(errText(e), true); }
-  }));
+      before = s.value;
+    } catch (e) { s.value = before; toast(errText(e), true); }
+  }); });
   main.querySelector('.page')!.addEventListener('click', async e => {
+    const acc = (e.target as HTMLElement).closest<HTMLElement>('[data-accent]')?.dataset.accent;
+    if (acc) {
+      try { await saveSettings({ accent: acc }); } catch (err) { return toast(errText(err), true); }
+      main.querySelectorAll<HTMLElement>('[data-accent]').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.accent === acc)));
+      return;
+    }
     const a = (e.target as HTMLElement).closest<HTMLElement>('[data-a]')?.dataset.a;
     if (a === 'open') return void api.openFolder();
     if (a === 'defaults') return void api.openDefaultApps().catch(err => toast(errText(err), true));
     if (a === 'root') {
       const { open } = await import('@tauri-apps/plugin-dialog');
       const dir = await open({ directory: true, title: 'Where should screenshots go?' });
-      if (typeof dir === 'string') { await api.setRoot(dir); go('settings'); }
+      if (typeof dir === 'string') { try { await api.setRoot(dir); toast('Saved'); go('settings'); } catch (err) { toast(errText(err), true); } }
     }
   });
 }

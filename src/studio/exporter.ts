@@ -3,7 +3,7 @@ import { api, toast, errText, type Item } from '../api';
 import { esc, dialog } from '../ui/dom';
 import { prettyFrame, toPptx, manifest, FRAME_BGS } from '../core/extras';
 import { zipSync } from 'fflate';
-import { TEMPLATES, toDocx, toPdf, toMarkdownZip, toStrip, toSheet, type Options, type Shot, type Template } from '../core/export';
+import { exportProgress, TEMPLATES, toDocx, toPdf, toMarkdownZip, toStrip, toSheet, type Options, type Shot, type Template } from '../core/export';
 
 const FORMATS: [string, string][] = [
   ['docx', 'Word document'], ['pdf', 'PDF'], ['md', 'Markdown (zip)'], ['vstrip', 'One long picture, top to bottom'],
@@ -11,7 +11,10 @@ const FORMATS: [string, string][] = [
   ['manifest', 'Evidence manifest (SHA-256)'],
 ];
 
+let busy = false;
+
 export async function exportDialog(collection: string, items: Item[]): Promise<void> {
+  if (busy) return toast('An export is still running');
   const r = await dialog(`Export ${items.length} picture${items.length === 1 ? '' : 's'}`, `
     <label class="sub" style="margin:0">Format</label>
     <select name="fmt" style="width:100%">${FORMATS.map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join('')}</select>
@@ -36,7 +39,10 @@ export async function exportDialog(collection: string, items: Item[]): Promise<v
     title: q<HTMLInputElement>('title').value.trim(), template: q<HTMLSelectElement>('tpl').value as Template,
     captions: q<HTMLInputElement>('cap').checked, rings: q<HTMLInputElement>('ring').checked, numbered: q<HTMLInputElement>('num').checked,
   };
+  busy = true;
   toast('Exporting…');
+  let last = 0;
+  exportProgress((d, t) => { const now = Date.now(); if (t > 3 && now - last > 700) { last = now; toast(`Exporting ${d} of ${t}…`); } });
   try {
     const shots: Shot[] = [];
     const small = q<HTMLSelectElement>('q').value === 'small' && (fmt === 'pdf' || fmt === 'docx');
@@ -45,15 +51,24 @@ export async function exportDialog(collection: string, items: Item[]): Promise<v
     let out: Uint8Array, name: string;
     if (fmt === 'pptx') {
       const num = o.numbered;
-      out = await toPptx(shots, o.title || collection, (i, s) => { const cap = s.caption.trim().split('\n')[0]; return num ? `Step ${i + 1}${cap ? `: ${cap}` : ''}` : cap || s.label; });
+      out = await toPptx(shots, o.title || collection, (i, s) => { const cap = s.caption.trim().split('\n')[0]; return num ? `Step ${i + 1}${cap ? `: ${cap}` : ''}` : cap || s.label; }, o.rings);
       name = `${base}.pptx`;
-    } else if (fmt === 'manifest') { out = manifest(collection, (await api.items(collection)).evidence, shots, items); name = `${base} manifest.json`; }
+    } else if (fmt === 'manifest') {
+      const [m, bad] = await manifest(collection, (await api.items(collection)).evidence, shots, items);
+      out = m; name = `${base} manifest.json`;
+      if (bad) toast(`${bad} picture${bad === 1 ? ' was' : 's were'} changed outside SceneBrick (marked in the manifest)`, true);
+    }
     else if (fmt === 'pretty') {
       const bg = r.root.querySelector<HTMLInputElement>('[name="bg"]:checked')?.value ?? FRAME_BGS[0];
       const f = { bg, pad: 7, radius: 12, shadow: true, window: q<HTMLInputElement>('win').checked, device: q<HTMLSelectElement>('device').value as '' | 'laptop' | 'phone', brand: q<HTMLInputElement>('brand').value.trim() };
-      const pics = await Promise.all(shots.map(s => prettyFrame(s.bytes, f)));
+      const pics: Uint8Array[] = [];
+      for (const s of shots) pics.push(await prettyFrame(s.bytes, f));
       if (pics.length === 1) { out = pics[0]; name = `${shots[0].label} framed.png`; }
-      else { out = zipSync(Object.fromEntries(pics.map((p, i) => [`${shots[i].label} framed.png`, p]))); name = `${base} framed.zip`; }
+      else {
+        const seen = new Set<string>();
+        const uniq = (n: string) => { let o = n, k = 1; while (seen.has(o.toLowerCase())) o = n.replace(/\.png$/, ` (${++k}).png`); seen.add(o.toLowerCase()); return o; };
+        out = zipSync(Object.fromEntries(pics.map((p, i) => [uniq(`${shots[i].label} framed.png`), p]))); name = `${base} framed.zip`;
+      }
     } else if (fmt === 'docx') { out = await toDocx(shots, o); name = `${base}.docx`; }
     else if (fmt === 'pdf') { out = await toPdf(shots, o); name = `${base}.pdf`; }
     else if (fmt === 'md') { out = await toMarkdownZip(shots, o); name = `${base}.zip`; }
@@ -64,14 +79,15 @@ export async function exportDialog(collection: string, items: Item[]): Promise<v
     const path = await api.saveFile(out, name);
     if (path) toast(`Saved ${path.split(/[\\/]/).pop()}`);
   } catch (e) { toast(errText(e), true); }
+  finally { busy = false; exportProgress(null); }
 }
 
 /** Pictures at most 1600 px wide, so a PDF or Word file stays small enough to email. Still PNG (sharp text). */
 async function shrink(bytes: Uint8Array): Promise<Uint8Array> {
   const b = await createImageBitmap(new Blob([bytes as BlobPart]));
-  if (b.width <= 1600) return bytes;
+  if (b.width <= 1600) { b.close(); return bytes; }
   const k = 1600 / b.width, c = new OffscreenCanvas(1600, Math.round(b.height * k)), g = c.getContext('2d')!;
-  g.imageSmoothingQuality = 'high'; g.drawImage(b, 0, 0, c.width, c.height);
+  g.imageSmoothingQuality = 'high'; g.drawImage(b, 0, 0, c.width, c.height); b.close();
   return new Uint8Array(await (await c.convertToBlob({ type: 'image/png' })).arrayBuffer());
 }
 
@@ -84,6 +100,10 @@ function preview(pdf: Uint8Array): Promise<boolean> {
     v.innerHTML = `<div style="display:flex;flex-direction:column;gap:10px;width:min(1000px,94vw);height:90vh"><iframe src="${url}" title="Preview" style="flex:1;border:0;border-radius:10px;background:#fff"></iframe>
       <div class="row"><span class="spacer"></span><button class="btn" data-v="0">Cancel</button><button class="btn primary" data-v="1">Save</button></div></div>`;
     document.body.append(v);
-    v.addEventListener('click', e => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-v]'); if (b) { v.remove(); URL.revokeObjectURL(url); res(b.dataset.v === '1'); } });
+    const done = (ok: boolean) => { v.remove(); URL.revokeObjectURL(url); removeEventListener('keydown', key, true); res(ok); };
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); done(false); } };
+    addEventListener('keydown', key, true);
+    v.addEventListener('click', e => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-v]'); if (b) done(b.dataset.v === '1'); });
+    v.querySelector<HTMLElement>('[data-v="1"]')!.focus();
   });
 }

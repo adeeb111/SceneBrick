@@ -2,7 +2,7 @@
 const p = (d: string) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
 
 export const icons = {
-  logo: `<svg viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#1b1d27"/><rect x="14.5" y="16.4" width="15.6" height="14.4" rx="2.8" fill="#fff"/><rect x="14.5" y="33.2" width="15.6" height="14.4" rx="2.8" fill="#fff"/><rect x="32.6" y="16.4" width="15.6" height="14.4" rx="2.8" fill="#868cec"/><path d="M32.6 33.2h15.6L32.6 47.6z" fill="#868cec"/></svg>`,
+  logo: `<svg viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#1b1d27"/><rect x="14.5" y="16.4" width="15.6" height="14.4" rx="2.8" fill="#fff"/><rect x="14.5" y="33.2" width="15.6" height="14.4" rx="2.8" fill="#fff"/><rect x="32.6" y="16.4" width="15.6" height="14.4" rx="2.8" fill="#2bb3aa"/><path d="M32.6 33.2h15.6L32.6 47.6z" fill="#2bb3aa"/></svg>`,
   home: p('<path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/>'),
   capture: p('<path d="M4 8V5a1 1 0 011-1h3M16 4h3a1 1 0 011 1v3M20 16v3a1 1 0 01-1 1h-3M8 20H5a1 1 0 01-1-1v-3"/><circle cx="12" cy="12" r="3"/>'),
   collect: p('<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 15l5-5 4 4 3-3 6 6"/>'),

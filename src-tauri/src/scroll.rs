@@ -9,6 +9,8 @@ use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 pub struct ScrollState {
     active: bool,
     frames: Vec<RgbaImage>,
+    /// Counts scrolling captures, so a grabbing thread from the last one stops instead of adding to the next.
+    gen: u32,
 }
 pub type State = Mutex<ScrollState>;
 
@@ -21,13 +23,21 @@ fn row_hashes(img: &RgbaImage) -> Vec<u64> {
 }
 
 /// Joins pictures top to bottom where each one's top overlaps the one before. A header that stays put (a sticky bar)
-/// is kept once. Pictures of different widths are joined at the narrowest width.
-pub fn stitch(frames: &[RgbaImage]) -> Option<RgbaImage> {
+/// is kept once. Pictures of different widths are joined at the narrowest width. Stops at 16,000 pixels tall; the
+/// second value says whether it had to.
+pub fn stitch(frames: &[RgbaImage]) -> Option<(RgbaImage, bool)> {
+    if frames.len() < 2 {
+        return None;
+    }
     let first = frames.first()?;
+    let max = crate::library::MAX_SIDE as usize;
     let w = frames.iter().map(|f| f.width()).min()?;
     let mut rows: Vec<Vec<u8>> = vec![];
     let push_rows = |rows: &mut Vec<Vec<u8>>, img: &RgbaImage, from: u32| {
         for y in from..img.height() {
+            if rows.len() >= max {
+                return;
+            }
             let start = (y * img.width() * 4) as usize;
             rows.push(img.as_raw()[start..start + (w * 4) as usize].to_vec());
         }
@@ -35,6 +45,9 @@ pub fn stitch(frames: &[RgbaImage]) -> Option<RgbaImage> {
     push_rows(&mut rows, first, 0);
     let mut prev = first.clone();
     for b in &frames[1..] {
+        if rows.len() >= max {
+            break;
+        }
         let (ha, hb) = (row_hashes(&prev), row_hashes(b));
         let h = ha.len().min(hb.len());
         let fixed = (0..h).take_while(|&i| ha[i] == hb[i]).count();
@@ -50,18 +63,19 @@ pub fn stitch(frames: &[RgbaImage]) -> Option<RgbaImage> {
         }
         prev = b.clone();
     }
-    let hgt = (rows.len() as u32).min(crate::library::MAX_SIDE);
-    let mut out = RgbaImage::new(w, hgt);
-    for (y, r) in rows.iter().take(hgt as usize).enumerate() {
+    let cut = rows.len() >= max;
+    let hgt = rows.len() as u32;
+    let mut out = RgbaImage::new(w, hgt.max(1));
+    for (y, r) in rows.iter().enumerate() {
         let start = y * (w * 4) as usize;
         out.as_mut()[start..start + r.len()].copy_from_slice(r);
     }
-    Some(out)
+    Some((out, cut))
 }
 
 /// Starts grabbing the region (in that monitor's pixels) and shows the small Done window.
 pub fn start(app: &AppHandle, monitor: usize, x: i32, y: i32, w: u32, h: u32) {
-    {
+    let gen = {
         let st = app.state::<State>();
         let mut s = st.lock().unwrap();
         if s.active {
@@ -69,10 +83,18 @@ pub fn start(app: &AppHandle, monitor: usize, x: i32, y: i32, w: u32, h: u32) {
         }
         s.active = true;
         s.frames.clear();
+        s.gen = s.gen.wrapping_add(1);
+        s.gen
+    };
+    if let Some(old) = app.get_webview_window("scroll") {
+        let _ = old.destroy();
     }
-    /* the little Done window sits outside the region being grabbed, so it never ends up in the picture */
-    let (mx, my) = xcap::Monitor::all().ok().and_then(|v| v.into_iter().nth(monitor)).map(|m| (m.x().unwrap_or(0), m.y().unwrap_or(0))).unwrap_or((0, 0));
-    let wy = if y > 140 { my + 20 } else { my + y + h as i32 + 20 };
+    /* the Done window is kept out of screenshots by Windows itself (content protection), and placed inside the
+       monitor: below the region when there is room, otherwise at the monitor's top */
+    let mon = xcap::Monitor::all().ok().and_then(|v| v.into_iter().nth(monitor));
+    let (mx, my, mh) = mon.map(|m| (m.x().unwrap_or(0), m.y().unwrap_or(0), m.height().unwrap_or(1080) as i32)).unwrap_or((0, 0, 1080));
+    let below = y + h as i32 + 20;
+    let wy = if y > 140 { my + 20 } else if below + 90 < mh { my + below } else { my + 20 };
     if let Ok(win) = WebviewWindowBuilder::new(app, "scroll", WebviewUrl::App("index.html?view=scroll".into()))
         .title("SceneBrick scrolling capture")
         .inner_size(330.0, 64.0)
@@ -80,6 +102,7 @@ pub fn start(app: &AppHandle, monitor: usize, x: i32, y: i32, w: u32, h: u32) {
         .always_on_top(true)
         .skip_taskbar(true)
         .resizable(false)
+        .content_protected(true)
         .visible(false)
         .build()
     {
@@ -97,7 +120,7 @@ pub fn start(app: &AppHandle, monitor: usize, x: i32, y: i32, w: u32, h: u32) {
                 let s = st.lock().unwrap();
                 /* 300 MB of frames is far past what one 16,000-pixel picture can hold, so stop there */
                 let bytes: usize = s.frames.iter().map(|f| f.as_raw().len()).sum();
-                if !s.active || started.elapsed().as_secs() > 300 || s.frames.len() >= 200 || bytes > 300 * 1024 * 1024 {
+                if !s.active || s.gen != gen || started.elapsed().as_secs() > 300 || s.frames.len() >= 200 || bytes > 300 * 1024 * 1024 {
                     break;
                 }
             }
@@ -107,7 +130,7 @@ pub fn start(app: &AppHandle, monitor: usize, x: i32, y: i32, w: u32, h: u32) {
                     let y = y.clamp(0, img.height() as i32 - 1) as u32;
                     let part = image::imageops::crop_imm(&img, x, y, w.min(img.width() - x), h.min(img.height() - y)).to_image();
                     let mut s = st.lock().unwrap();
-                    if s.frames.last().map(|l| l.as_raw() != part.as_raw()).unwrap_or(true) {
+                    if s.gen == gen && s.active && s.frames.last().map(|l| l.as_raw() != part.as_raw()).unwrap_or(true) {
                         s.frames.push(part);
                         let _ = a.emit("scroll-count", s.frames.len());
                     }
@@ -115,7 +138,11 @@ pub fn start(app: &AppHandle, monitor: usize, x: i32, y: i32, w: u32, h: u32) {
             }
             std::thread::sleep(std::time::Duration::from_millis(600));
         }
-        a.state::<State>().lock().unwrap().active = false;
+        let st = a.state::<State>();
+        let mut s = st.lock().unwrap();
+        if s.gen == gen {
+            s.active = false;
+        }
     });
 }
 
@@ -128,7 +155,7 @@ pub fn gone(app: &AppHandle) {
 }
 
 /// Done: stitches what was grabbed and saves it in the active collection. `keep` false throws it away.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn scroll_done(app: AppHandle, keep: bool) -> Result<String, String> {
     let frames = {
         let st = app.state::<State>();
@@ -142,24 +169,30 @@ pub fn scroll_done(app: AppHandle, keep: bool) -> Result<String, String> {
     if !keep || frames.is_empty() {
         return Ok(String::new());
     }
-    let out = stitch(&frames).ok_or("Nothing to stitch.")?;
+    let (out, cut) = if frames.len() == 1 { (frames[0].clone(), false) } else { stitch(&frames).ok_or("Nothing to stitch.")? };
     let mut png = vec![];
     image::DynamicImage::ImageRgba8(out).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).map_err(|e| e.to_string())?;
-    let msg = crate::capture::deliver(&app, "tray", png, None)?;
+    let mut msg = crate::capture::deliver(&app, "tray", png, None)?;
+    if cut {
+        msg.push_str(". The page was longer than 16,000 pixels, so the end was left out.");
+    }
     let _ = app.emit("toast", &msg);
     crate::studio::open(&app, Some("collect".into()));
     Ok(msg)
 }
 
 /// Collect's Stitch: joins the picked pictures (in their order) into one tall picture.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn lib_stitch(app: AppHandle, collection: String, files: Vec<String>) -> Result<crate::library::Item, String> {
+    if files.len() < 2 || files.len() > 60 {
+        return Err("Pick between 2 and 60 pictures to stitch.".into());
+    }
     let mut frames = vec![];
     for f in &files {
         let bytes = crate::library::read_item(&app, &collection, f)?;
         frames.push(crate::library::decode(&bytes)?.to_rgba8());
     }
-    let out = stitch(&frames).ok_or("Pick two or more pictures.")?;
+    let (out, _) = stitch(&frames).ok_or("Pick two or more pictures.")?;
     let mut png = vec![];
     image::DynamicImage::ImageRgba8(out).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).map_err(|e| e.to_string())?;
     crate::library::save_png(&app, &collection, &png, None)
@@ -178,7 +211,8 @@ mod tests {
         let a = page(100, 0);
         let b = page(100, 60);
         let c = page(100, 120);
-        let out = stitch(&[a, b.clone(), b, c]).unwrap();
+        let (out, cut) = stitch(&[a, b.clone(), b, c]).unwrap();
+        assert!(!cut);
         assert_eq!(out.height(), 220);
         assert_eq!(out.get_pixel(5, 219), page(100, 120).get_pixel(5, 99));
     }

@@ -11,7 +11,9 @@ export async function cliToPicture(): Promise<void> {
   const text = r.root.querySelector('textarea')!.value.replace(/\t/g, '    ').replace(/\s+$/, '');
   if (!text) return;
   const dark = r.root.querySelector<HTMLInputElement>('[name="look"]:checked')!.value === 'dark';
-  const lines = text.split('\n').slice(0, 2000);
+  /* a picture can be at most 16000 px tall: about 740 lines */
+  const all = text.split('\n'), lines = all.slice(0, 740);
+  if (all.length > lines.length) toast(`Only the first ${lines.length} of ${all.length} lines fit in one picture`, true);
   const fs = 15, lh = 21, pad = 28, bar = 34;
   const probe = new OffscreenCanvas(10, 10).getContext('2d')!;
   probe.font = `${fs}px Consolas, "Cascadia Mono", monospace`;
@@ -24,7 +26,7 @@ export async function cliToPicture(): Promise<void> {
   g.font = probe.font; g.textBaseline = 'top';
   lines.forEach((l, i) => {
     /* prompts stand out a little; everything else is plain */
-    g.fillStyle = /^[\w@.:-]*[#>$]\s/.test(l) ? (dark ? '#868cec' : '#4f55c8') : (dark ? '#e7e9f0' : '#1d1f29');
+    g.fillStyle = /^[\w@.:-]*[#>$]\s/.test(l) ? (dark ? '#4fd1c5' : '#0b7a75') : (dark ? '#e7e9f0' : '#1d1f29');
     g.fillText(l, pad, bar + pad + i * lh);
   });
   try {
@@ -38,28 +40,40 @@ export async function cliToPicture(): Promise<void> {
 
 /** A .scenebrick project file from another PC becomes a new collection here. */
 export async function openProject(path?: string): Promise<void> {
-  const { open } = await import('@tauri-apps/plugin-dialog');
-  const f = path ?? await open({ title: 'Open a SceneBrick project', filters: [{ name: 'SceneBrick project', extensions: ['scenebrick'] }] });
+  const f = path ?? (await api.pick('project'))[0];
   if (typeof f !== 'string') return;
   try {
     const { unzipSync, strFromU8 } = await import('fflate');
     /* a damaged or crafted file cannot unpack into gigabytes: each entry and the total are capped */
     let total = 0;
     const files = unzipSync(await api.readStartFile(f), { filter: e => { total += e.originalSize; return e.originalSize < 300 * 1024 * 1024 && total < 1024 * 1024 * 1024 && /^(collection\.json|pictures\/[^/]+|scenes\/[^/]+)$/.test(e.name); } });
-    const meta = JSON.parse(strFromU8(files['collection.json'] ?? new Uint8Array())) as { name: string; evidence: boolean; items: { file: string; label: string; caption: string }[] };
-    if (!meta?.items) throw new Error('That is not a SceneBrick project.');
-    const target = await api.newCollection(`${meta.name} (imported)`, !!meta.evidence);
+    let meta: { name: string; evidence: boolean; items: { file: string; label: string; caption?: string; created?: number; sha256?: string }[] };
+    try { meta = JSON.parse(strFromU8(files['collection.json'] ?? new Uint8Array())); } catch { meta = null as never; }
+    if (!Array.isArray(meta?.items)) throw new Error('That is not a SceneBrick project.');
+    const target = await api.newCollection(`${String(meta.name || 'Project').slice(0, 80)} (imported)`, !!meta.evidence);
+    let changed = 0, missing = 0;
+    const used = new Set<string>();
     for (const it of meta.items) {
       const bytes = files[`pictures/${it.file}`];
-      if (!bytes) continue;
-      const saved = await api.saveNamed(target, it.label, bytes);
-      if (it.caption) await api.caption(target, saved.file, it.caption);
+      if (!bytes || typeof it.label !== 'string') { missing++; continue; }
+      /* each picture is checked against the SHA-256 the project recorded */
+      if (it.sha256 && it.sha256 !== await sha256(bytes)) changed++;
+      let label = it.label, k = 1;
+      while (used.has(label.toLowerCase())) label = `${it.label} (${++k})`;
+      used.add(label.toLowerCase());
+      const saved = await api.saveNamed(target, label, bytes, Number(it.created) || 0);
+      if (it.caption) await api.caption(target, saved.file, String(it.caption));
       const scene = files[`scenes/${it.label}.scene`];
       if (scene) await api.sceneWrite(target, saved.label, strFromU8(scene));
     }
-    toast(`Opened as ${target}`);
+    if (changed) toast(`${changed} picture${changed === 1 ? ' does' : 's do'} not match the recorded SHA-256`, true);
+    else toast(`Opened as ${target}${missing ? ` (${missing} missing)` : ''}`);
     go('collect', target);
   } catch (e) { toast(errText(e), true); }
+}
+
+async function sha256(b: Uint8Array): Promise<string> {
+  return [...new Uint8Array(await crypto.subtle.digest('SHA-256', b as BufferSource))].map(v => v.toString(16).padStart(2, '0')).join('');
 }
 
 /** After a crash: offers the work that was being edited, drawn or told. */

@@ -9,18 +9,7 @@ fn item_paths(app: &AppHandle, collection: &str, files: &[String]) -> Result<Vec
     if files.is_empty() || files.len() > 100 {
         return Err("Pick between 1 and 100 pictures.".into());
     }
-    let dir = library::collection_dir(app, collection)?;
-    let root = library::root(app);
-    files
-        .iter()
-        .map(|f| {
-            let p = dir.join(library::clean_name(f));
-            if !library::inside(&root, &p) || !p.is_file() {
-                return Err(format!("{f} is not in the screenshots folder."));
-            }
-            Ok(p)
-        })
-        .collect()
+    files.iter().map(|f| library::item_path(app, collection, f)).collect()
 }
 
 #[tauri::command]
@@ -110,6 +99,9 @@ pub async fn lib_import(app: AppHandle, collection: String, paths: Vec<String>) 
     }
     let mut out = vec![];
     for path in &paths {
+        if !crate::studio::allowed(path) {
+            return Err("Add pictures with the Add button.".into());
+        }
         let lower = path.to_lowercase();
         if ![".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp", ".ico"].iter().any(|e| lower.ends_with(e)) {
             return Err(format!("{path} is not a picture."));
@@ -118,15 +110,7 @@ pub async fn lib_import(app: AppHandle, collection: String, paths: Vec<String>) 
             return Err(format!("{path} is too big."));
         }
         let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-        let png = if lower.ends_with(".png") {
-            library::decode(&bytes)?;
-            bytes
-        } else {
-            let img = library::decode(&bytes)?;
-            let mut v = vec![];
-            img.write_to(&mut std::io::Cursor::new(&mut v), image::ImageFormat::Png).map_err(|e| e.to_string())?;
-            v
-        };
+        let png = library::as_png(&bytes)?;
         let it = library::save_png(&app, &collection, &png, None)?;
         let name = std::path::Path::new(path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         library::lib_caption(app.clone(), collection.clone(), it.file.clone(), format!("From {name}"))?;

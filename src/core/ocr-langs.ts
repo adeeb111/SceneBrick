@@ -7,4 +7,3 @@ export const OCR_LANGS: [code: string, name: string][] = [
   ['urd', 'Urdu'], ['ind', 'Indonesian'], ['deu', 'German'], ['jpn', 'Japanese'], ['mar', 'Marathi'], ['tel', 'Telugu'],
   ['tur', 'Turkish'], ['tam', 'Tamil'], ['vie', 'Vietnamese'], ['kor', 'Korean'], ['ita', 'Italian'],
 ];
-export const langName = (code: string) => code.split('+').map(c => OCR_LANGS.find(l => l[0] === c)?.[1] ?? c).join(' and ');

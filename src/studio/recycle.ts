@@ -1,8 +1,10 @@
 // The Recycle bin: deleted pictures wait here for 30 days, then go for good.
 import { api, toast, errText } from '../api';
 import { icons } from '../ui/icons';
-import { esc, when, dialog, blobUrl } from '../ui/dom';
+import { esc, dialog, blobUrl } from '../ui/dom';
 import { go } from './studio';
+
+let urls: string[] = [];
 
 export async function recycleBin(main: HTMLElement): Promise<void> {
   const list = await api.recycle();
@@ -10,17 +12,26 @@ export async function recycleBin(main: HTMLElement): Promise<void> {
   main.innerHTML = `<div class="page"><div class="row"><h1 style="margin:0">Recycle bin</h1><span class="spacer"></span>
     <button class="btn" data-a="back">${icons.collect} Back</button>
     <button class="btn danger" data-a="empty" ${list.length ? '' : 'disabled'}>${icons.trash} Empty</button></div>
-    <p class="sub">Pictures stay here for 30 days.</p>
-    <div class="surface">${list.length ? `<div class="cards">${list.map(r => `<div class="card" data-id="${esc(r.id)}"><div class="ph"></div>
-      <div class="strip"><span class="lbl">${esc(r.item.label)}</span><span class="dt">${days(r.deleted)} d left</span></div>
+    <p class="sub">Pictures stay here for 30 days. Evidence stays until you delete it.</p>
+    <div class="surface">${list.length ? `<div class="cards">${list.map(r => `<div class="card" tabindex="0" aria-label="${esc(r.item.label)}" data-id="${esc(r.id)}"><div class="ph"></div>
+      <div class="strip"><span class="lbl">${esc(r.item.label)}</span><span class="dt">${r.evidence ? 'Evidence' : `${days(r.deleted)} d left`}</span></div>
       <div class="acts" style="display:flex"><button data-c="restore" title="Restore" aria-label="Restore">${icons.restore}</button><button data-c="purge" title="Delete for good" aria-label="Delete for good">${icons.trash}</button></div></div>`).join('')}</div>`
       : `<div class="empty">${icons.trash}<p>Empty.</p></div>`}</div></div>`;
-  for (const r of list) {
-    api.recycleRead(r.id).then(b => {
-      const el = main.querySelector<HTMLElement>(`.card[data-id="${CSS.escape(r.id)}"] .ph`);
-      if (el) el.style.backgroundImage = `url("${blobUrl(b)}")`;
-    }).catch(() => undefined);
-  }
+  /* pictures load as they scroll into view, and their memory is freed when the page is left */
+  urls.forEach(URL.revokeObjectURL); urls = [];
+  const io = new IntersectionObserver(entries => {
+    for (const en of entries) {
+      if (!en.isIntersecting) continue;
+      io.unobserve(en.target);
+      const card = en.target as HTMLElement;
+      api.recycleRead(card.dataset.id!).then(b => {
+        if (!card.isConnected) return;
+        const u = blobUrl(b); urls.push(u);
+        card.querySelector<HTMLElement>('.ph')!.style.backgroundImage = `url("${u}")`;
+      }).catch(() => undefined);
+    }
+  }, { root: main.closest('main'), rootMargin: '300px' });
+  main.querySelectorAll('.card').forEach(c => io.observe(c));
   main.querySelector('.page')!.addEventListener('click', async e => {
     const t = e.target as HTMLElement;
     const a = t.closest<HTMLElement>('[data-a]')?.dataset.a;
@@ -39,5 +50,4 @@ export async function recycleBin(main: HTMLElement): Promise<void> {
       go('recycle');
     } catch (err) { toast(errText(err), true); }
   });
-  void when;
 }

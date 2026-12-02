@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-lib-caption"
+description = "Enables the lib_caption command without any pre-configured scope."
+commands.allow = ["lib_caption"]
+
+[[permission]]
+identifier = "deny-lib-caption"
+description = "Denies the lib_caption command without any pre-configured scope."
+commands.deny = ["lib_caption"]

@@ -6,12 +6,12 @@
 //   node scripts/trailing-comments.mjs --suspect  list notes whose text looks like code that was swallowed
 // Uses the TypeScript parser from devDependencies.
 import ts from 'typescript';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 
 const mode = process.argv[2] ?? '';
-const files = execFileSync('git', ['ls-files', '*.ts', '*.mjs', '*.js'], { encoding: 'utf8' }).split('\n')
-  .filter(f => f && !f.startsWith('node_modules/') && !f.endsWith('.d.ts') && !f.startsWith('public/') && !/\.min\.js$/.test(f));
+const files = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '*.ts', '*.mjs', '*.js'], { encoding: 'utf8' }).split('\n')
+  .filter(f => f && existsSync(f) && !f.startsWith('node_modules/') && !f.endsWith('.d.ts') && !f.startsWith('public/') && !/\.min\.js$/.test(f));
 
 /** Every `//` comment that has code before it on its line, as [start, end] offsets. */
 function trailing(name, text) {

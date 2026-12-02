@@ -62,9 +62,6 @@ export const uid = (prefix: 'DB:' | 'DT:' | 'DN:' | 'DL:' | 'K:' | 'TB:' | 'DP:'
 export interface BB { left: number; right: number; top: number; bottom: number }
 export const bbOf = (b: DBox): BB => ({ left: b.x - b.w / 2, right: b.x + b.w / 2, top: b.y - b.h / 2, bottom: b.y + b.h / 2 });
 
-export function isEmpty(p: DPage) {
-  return !p.boxes.length && !p.texts.length && !p.notes.length && !p.links.length && !p.ink.length && !p.tables?.length && !p.pics?.length && !p.frames?.length && !p.covers?.length;
-}
 
 const cleanOrigin = <T extends { origin?: Origin }>(x: T): T => {
   const o = x.origin as unknown as Record<string, unknown> | undefined;

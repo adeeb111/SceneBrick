@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-lib-set-active"
+description = "Enables the lib_set_active command without any pre-configured scope."
+commands.allow = ["lib_set_active"]
+
+[[permission]]
+identifier = "deny-lib-set-active"
+description = "Denies the lib_set_active command without any pre-configured scope."
+commands.deny = ["lib_set_active"]

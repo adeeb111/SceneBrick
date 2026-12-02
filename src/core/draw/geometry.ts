@@ -12,14 +12,6 @@ export function portPoint(b: DBox, j: Port): Pt {
   return { x: b.x + (j.u * b.w) / 2, y: b.y + (j.v * b.h) / 2 };
 }
 
-/** Nearest edge spot to a point, as a port (so a dropped line end sticks to that spot). */
-export function portAt(b: DBox, p: Pt): Port {
-  let u = Math.max(-1, Math.min(1, (p.x - b.x) / (b.w / 2)));
-  let v = Math.max(-1, Math.min(1, (p.y - b.y) / (b.h / 2)));
-  if (1 - Math.abs(u) < 1 - Math.abs(v)) u = Math.sign(u) || 1; else v = Math.sign(v) || 1;
-  return { u: +u.toFixed(3), v: +v.toFixed(3) };
-}
-
 /** Where a straight line from the box centre towards `toward` leaves the box (ellipse for circles). */
 export function edgePoint(b: DBox, toward: Pt): Pt {
   const dx = toward.x - b.x, dy = toward.y - b.y;
@@ -123,38 +115,3 @@ export function smooth(P: [number, number, number][], level: 'off' | 'low' | 'hi
     return [+(sx / c).toFixed(1), +(sy / c).toFixed(1), q[2]];
   });
 }
-
-/** Recognises a rough line, box or circle in a stroke (hold still at the end of a stroke). */
-export function snapShape(P: [number, number, number][], minSize = 18): null | { k: 'line'; a: Pt; z: Pt } | { k: 'box' | 'circle'; x: number; y: number; w: number; h: number } {
-  if (P.length < 8) return null;
-  const xs = P.map(q => q[0]), ys = P.map(q => q[1]);
-  const L = Math.min(...xs), R = Math.max(...xs), T = Math.min(...ys), B = Math.max(...ys), W = R - L, H = B - T, diag = Math.hypot(W, H);
-  if (diag < minSize) return null;
-  const a = P[0], z = P[P.length - 1], len = Math.hypot(z[0] - a[0], z[1] - a[1]);
-  const off = (q: number[]) => Math.abs((z[1] - a[1]) * q[0] - (z[0] - a[0]) * q[1] + z[0] * a[1] - z[1] * a[0]) / (len || 1);
-  if (len > 0.75 * diag && Math.max(...P.map(off)) < 0.08 * len) return { k: 'line', a: { x: a[0], y: a[1] }, z: { x: z[0], y: z[1] } };
-  if (len < 0.25 * diag && W > 4 && H > 4) {
-    const cx = (L + R) / 2, cy = (T + B) / 2, rx = W / 2, ry = H / 2;
-    const eErr = P.reduce((s, q) => s + Math.abs(Math.hypot((q[0] - cx) / rx, (q[1] - cy) / ry) - 1), 0) / P.length;
-    const rErr = P.reduce((s, q) => s + Math.min(Math.abs(q[0] - L), Math.abs(q[0] - R), Math.abs(q[1] - T), Math.abs(q[1] - B)), 0) / P.length / Math.min(W, H);
-    const shape = { x: cx, y: cy, w: Math.max(20, W - 8), h: Math.max(14, H - 8) };
-    if (rErr < 0.07 && rErr * 1.2 < eErr) return { k: 'box', ...shape };
-    if (eErr < 0.14) return { k: 'circle', ...shape };
-    if (rErr < 0.1) return { k: 'box', ...shape };
-  }
-  return null;
-}
-
-/** Distance from point to a polyline (for eraser and hit tests). */
-export function distToPolyline(p: Pt, pts: [number, number, number][]): number {
-  let d = Infinity;
-  for (let i = 1; i < pts.length; i++) {
-    const [x1, y1] = pts[i - 1], [x2, y2] = pts[i];
-    const dx = x2 - x1, dy = y2 - y1, L2 = dx * dx + dy * dy;
-    const t = L2 ? Math.max(0, Math.min(1, ((p.x - x1) * dx + (p.y - y1) * dy) / L2)) : 0;
-    d = Math.min(d, Math.hypot(p.x - (x1 + t * dx), p.y - (y1 + t * dy)));
-  }
-  if (pts.length === 1) d = Math.hypot(p.x - pts[0][0], p.y - pts[0][1]);
-  return d;
-}
-

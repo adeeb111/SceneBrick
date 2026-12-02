@@ -1,0 +1,16 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "pin",
+  "description": "Pinned pictures: their own picture, copy, close, move and size.",
+  "windows": [
+    "pin-*"
+  ],
+  "permissions": [
+    "core:default",
+    "core:window:allow-start-dragging",
+    "core:window:allow-set-size",
+    "allow-pin-image",
+    "allow-pin-close",
+    "allow-copy-bytes"
+  ]
+}

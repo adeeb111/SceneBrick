@@ -1,0 +1,43 @@
+// Undo for Edit. A step keeps either one layer (pixels, mask and marks) or the whole picture (for crop, turn, resize
+// and straighten). Steps are dropped oldest first once they pass a memory budget, so a big picture cannot fill RAM.
+
+export interface LayerLike { c: HTMLCanvasElement; mask: HTMLCanvasElement | null; marks: unknown[] }
+type LayerStep<L> = { kind: 'layer'; layer: L; data: ImageData; mask: ImageData | null; marks: unknown[] };
+type DocStep<L> = { kind: 'doc'; layers: { layer: L; c: HTMLCanvasElement; mask: HTMLCanvasElement | null; marks: unknown[] }[]; w: number; h: number; active: L };
+export type Step<L> = (LayerStep<L> | DocStep<L>) & { bytes: number };
+
+const BUDGET = 600 * 1024 * 1024, MAX = 40;
+
+export class History<L extends LayerLike> {
+  undo: Step<L>[] = [];
+  redo: Step<L>[] = [];
+  /** Counts every change, so autosave can tell whether anything is new. */
+  changes = 0;
+
+  layerStep(l: L, w: number, h: number): Step<L> {
+    const data = l.c.getContext('2d')!.getImageData(0, 0, w, h);
+    const mask = l.mask ? l.mask.getContext('2d')!.getImageData(0, 0, w, h) : null;
+    return { kind: 'layer', layer: l, data, mask, marks: [...l.marks], bytes: data.data.length + (mask?.data.length ?? 0) };
+  }
+
+  docStep(layers: L[], w: number, h: number, active: L): Step<L> {
+    const copy = (c: HTMLCanvasElement | null) => {
+      if (!c) return null;
+      const n = document.createElement('canvas'); n.width = c.width; n.height = c.height;
+      n.getContext('2d')!.drawImage(c, 0, 0);
+      return n;
+    };
+    const all = layers.map(layer => ({ layer, c: copy(layer.c)!, mask: copy(layer.mask), marks: [...layer.marks] }));
+    return { kind: 'doc', layers: all, w, h, active, bytes: all.reduce((t, x) => t + w * h * 4 * (x.mask ? 2 : 1), 0) };
+  }
+
+  push(s: Step<L>): void {
+    this.undo.push(s);
+    this.redo.length = 0;
+    this.changes++;
+    let total = this.undo.reduce((t, x) => t + x.bytes, 0);
+    while (this.undo.length > 1 && (this.undo.length > MAX || total > BUDGET)) total -= this.undo.shift()!.bytes;
+  }
+
+  clear(): void { this.undo.length = 0; this.redo.length = 0; }
+}
