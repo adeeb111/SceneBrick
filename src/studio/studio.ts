@@ -8,6 +8,7 @@ import { recycleBin } from './recycle';
 import { settingsPage } from './settings';
 import { soon } from './soon';
 import { editor } from '../edit/editor';
+import { draw } from '../draw/draw';
 
 export type Page = 'home' | 'collect' | 'edit' | 'draw' | 'story' | 'automate' | 'settings' | 'recycle';
 const NAV: [Page, string, string][] = [
@@ -45,6 +46,7 @@ export async function render(): Promise<void> {
     if (current === 'collect') return await collect(main, routeArg);
     if (current === 'recycle') return await recycleBin(main);
     if (current === 'settings') return await settingsPage(main);
+    if (current === 'draw') return await draw(main, routeArg);
     if (current === 'edit') return routeArg ? await editor(main, routeArg) : editStart();
     return soon(main, current);
   } catch (e) {

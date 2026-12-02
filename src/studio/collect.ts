@@ -136,7 +136,10 @@ function wire(main: HTMLElement, name: string, meta: Meta, info: LibInfo): void 
         return toast(`Text of ${it.label} copied`);
       }
       if (c === 'pin') return void api.pinBytes(await api.read(name, f));
-      if (c === 'edit') return go('edit', `${name}/${f}`);
+      if (c === 'edit') {
+        const scene = await api.sceneRead(name, it.label).catch(() => null);
+        return scene ? go('draw', `${name}/${it.label}`) : go('edit', `${name}/${f}`);
+      }
       if (c === 'rename') {
         const n = await ask('Rename', 'Name', it.label);
         if (n && n !== it.label) { await api.rename(name, f, n); return rerender(); }

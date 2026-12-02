@@ -578,6 +578,84 @@ pub fn lib_set_root(app: AppHandle, path: String) -> Result<(), String> {
     settings::save(&app, &s)
 }
 
+/// Undoes encodeURIComponent (headers carry only ASCII, names may not).
+pub fn pct_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).to_string()
+}
+
+/// Saves a picture under a name of its own (a drawing, a story frame): replaces the item of that name if there is one,
+/// otherwise adds it with the next number. Headers: x-collection, x-label.
+#[tauri::command]
+pub fn lib_save_named(app: AppHandle, request: tauri::ipc::Request) -> Result<Item, String> {
+    let h = request.headers();
+    let get = |k: &str| h.get(k).and_then(|v| v.to_str().ok()).map(|s| s.to_string()).unwrap_or_default();
+    let collection = get("x-collection");
+    let label = clean_name(&pct_decode(&get("x-label")));
+    if label.is_empty() {
+        return Err("Give it a name.".into());
+    }
+    let tauri::ipc::InvokeBody::Raw(png) = request.body() else { return Err("No picture.".into()) };
+    let dir = collection_dir(&app, &collection)?;
+    let mut m = read_meta(&dir);
+    let file = format!("{label}.png");
+    let (w, hh) = image::load_from_memory(png).map(|i| (i.width(), i.height())).map_err(|_| "That is not a picture.")?;
+    std::fs::write(dir.join(&file), png).map_err(|e| e.to_string())?;
+    let sha256 = format!("{:x}", Sha256::digest(png));
+    let out = if let Some(it) = m.items.iter_mut().find(|i| i.file == file) {
+        it.sha256 = sha256;
+        it.w = w;
+        it.h = hh;
+        it.clone()
+    } else {
+        let num = m.next.max(1);
+        m.next = num + 1;
+        let it = Item { file: file.clone(), label, num, renamed: true, created: now_ms(), sha256, w, h: hh, ..Default::default() };
+        m.items.push(it.clone());
+        it
+    };
+    write_meta(&dir, &m)?;
+    let _ = make_thumb(&dir, &file);
+    Ok(out)
+}
+
+/// A drawing or story's own file (`<label>.scene`, JSON) beside its picture, so it can be opened and edited again.
+#[tauri::command]
+pub fn lib_scene_write(app: AppHandle, collection: String, label: String, json: String) -> Result<(), String> {
+    let dir = collection_dir(&app, &collection)?;
+    let label = clean_name(&label);
+    if label.is_empty() || json.len() > 200 * 1024 * 1024 {
+        return Err("Can't save that.".into());
+    }
+    let f = dir.join(format!("{label}.scene"));
+    let tmp = dir.join(format!(".{label}.scene.tmp"));
+    std::fs::write(&tmp, json).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, &f).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn lib_scene_read(app: AppHandle, collection: String, label: String) -> Result<Option<String>, String> {
+    let dir = collection_dir(&app, &collection)?;
+    let f = dir.join(format!("{}.scene", clean_name(&label)));
+    if !f.exists() {
+        return Ok(None);
+    }
+    std::fs::read_to_string(f).map(Some).map_err(|e| e.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -589,6 +667,7 @@ mod tests {
         assert_eq!(clean_name("..."), "");
         assert_eq!(clean_name("con"), "con_");
         assert_eq!(clean_name("a/b"), "a b");
+        assert_eq!(pct_decode("Case%20%E0%A6%95x"), "Case \u{0995}x");
     }
 
     #[test]
