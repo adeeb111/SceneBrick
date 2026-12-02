@@ -29,6 +29,9 @@ pub struct Settings {
     pub ocr_lang: String,
     /// Automate's recipes, as the page wrote them.
     pub recipes: Vec<serde_json::Value>,
+    /// Closing Studio hides it instead of closing it, so it opens at once next time (uses more memory).
+    pub keep_warm: bool,
+    pub autostart: bool,
 }
 
 impl Default for Settings {
@@ -46,6 +49,8 @@ impl Default for Settings {
             theme: "system".into(),
             ocr_lang: "eng".into(),
             recipes: vec![],
+            keep_warm: false,
+            autostart: false,
         }
     }
 }

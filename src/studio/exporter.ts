@@ -22,7 +22,12 @@ export async function exportDialog(collection: string, items: Item[]): Promise<v
     <label class="row"><input type="checkbox" name="cap" checked> Captions</label>
     <label class="row"><input type="checkbox" name="ring" ${items.some(i => i.cursor) ? 'checked' : 'disabled'}> Ring where the mouse was</label>
     <div class="row" title="For presentation-ready pictures">Frame ${FRAME_BGS.map((c, i) => `<label><input type="radio" name="bg" value="${c}" ${i ? '' : 'checked'}><span style="display:inline-block;width:16px;height:16px;border-radius:4px;border:1px solid var(--line);background:${c}"></span></label>`).join('')}
-      <label class="row"><input type="checkbox" name="win"> Window bar</label></div>`,
+      <label class="row"><input type="checkbox" name="win"> Window bar</label>
+      <select name="device"><option value="">No device</option><option value="laptop">Laptop</option><option value="phone">Phone</option></select>
+      <input type="text" name="brand" placeholder="Your name or site (optional)" style="width:170px"></div>
+    <label class="row" title="For PDF and Word">Pictures <select name="q"><option value="full">Full quality</option><option value="small">Smaller file</option></select></label>
+    <label class="row"><input type="checkbox" name="preview"> Preview before saving (PDF)</label>
+    <label class="row"><input type="checkbox" name="pdfbrick"> Open the PDF in PDFBrick</label>`,
     [['', 'Cancel'], ['ok', 'Export', 'primary']]);
   if (r?.value !== 'ok') return;
   const q = <T extends HTMLElement>(n: string) => r.root.querySelector<T>(`[name="${n}"]`)!;
@@ -34,7 +39,8 @@ export async function exportDialog(collection: string, items: Item[]): Promise<v
   toast('Exporting…');
   try {
     const shots: Shot[] = [];
-    for (const it of items) shots.push({ ...it, bytes: await api.read(collection, it.file) });
+    const small = q<HTMLSelectElement>('q').value === 'small' && (fmt === 'pdf' || fmt === 'docx');
+    for (const it of items) shots.push({ ...it, bytes: small ? await shrink(await api.read(collection, it.file)) : await api.read(collection, it.file) });
     const base = (o.title || collection).replace(/[^\w .-]+/g, '_');
     let out: Uint8Array, name: string;
     if (fmt === 'pptx') {
@@ -44,7 +50,7 @@ export async function exportDialog(collection: string, items: Item[]): Promise<v
     } else if (fmt === 'manifest') { out = manifest(collection, (await api.items(collection)).evidence, shots, items); name = `${base} manifest.json`; }
     else if (fmt === 'pretty') {
       const bg = r.root.querySelector<HTMLInputElement>('[name="bg"]:checked')?.value ?? FRAME_BGS[0];
-      const f = { bg, pad: 7, radius: 12, shadow: true, window: q<HTMLInputElement>('win').checked };
+      const f = { bg, pad: 7, radius: 12, shadow: true, window: q<HTMLInputElement>('win').checked, device: q<HTMLSelectElement>('device').value as '' | 'laptop' | 'phone', brand: q<HTMLInputElement>('brand').value.trim() };
       const pics = await Promise.all(shots.map(s => prettyFrame(s.bytes, f)));
       if (pics.length === 1) { out = pics[0]; name = `${shots[0].label} framed.png`; }
       else { out = zipSync(Object.fromEntries(pics.map((p, i) => [`${shots[i].label} framed.png`, p]))); name = `${base} framed.zip`; }
@@ -53,7 +59,31 @@ export async function exportDialog(collection: string, items: Item[]): Promise<v
     else if (fmt === 'md') { out = await toMarkdownZip(shots, o); name = `${base}.zip`; }
     else if (fmt === 'sheet') { out = await toSheet(shots, shots.length > 6 ? 4 : 3, o.rings, o.title); name = `${base} sheet.png`; }
     else { out = await toStrip(shots, fmt === 'vstrip', o.rings); name = `${base} strip.png`; }
+    if (fmt === 'pdf' && q<HTMLInputElement>('pdfbrick').checked) { await api.openInPdfbrick(out); return toast('Opened in PDFBrick'); }
+    if (fmt === 'pdf' && q<HTMLInputElement>('preview').checked && !(await preview(out))) return;
     const path = await api.saveFile(out, name);
     if (path) toast(`Saved ${path.split(/[\\/]/).pop()}`);
   } catch (e) { toast(errText(e), true); }
+}
+
+/** Pictures at most 1600 px wide, so a PDF or Word file stays small enough to email. Still PNG (sharp text). */
+async function shrink(bytes: Uint8Array): Promise<Uint8Array> {
+  const b = await createImageBitmap(new Blob([bytes as BlobPart]));
+  if (b.width <= 1600) return bytes;
+  const k = 1600 / b.width, c = new OffscreenCanvas(1600, Math.round(b.height * k)), g = c.getContext('2d')!;
+  g.imageSmoothingQuality = 'high'; g.drawImage(b, 0, 0, c.width, c.height);
+  return new Uint8Array(await (await c.convertToBlob({ type: 'image/png' })).arrayBuffer());
+}
+
+/** The PDF in WebView2's own viewer, with Save and Cancel. */
+function preview(pdf: Uint8Array): Promise<boolean> {
+  return new Promise(res => {
+    const url = URL.createObjectURL(new Blob([pdf as BlobPart], { type: 'application/pdf' }));
+    const v = document.createElement('div');
+    v.className = 'viewer';
+    v.innerHTML = `<div style="display:flex;flex-direction:column;gap:10px;width:min(1000px,94vw);height:90vh"><iframe src="${url}" title="Preview" style="flex:1;border:0;border-radius:10px;background:#fff"></iframe>
+      <div class="row"><span class="spacer"></span><button class="btn" data-v="0">Cancel</button><button class="btn primary" data-v="1">Save</button></div></div>`;
+    document.body.append(v);
+    v.addEventListener('click', e => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-v]'); if (b) { v.remove(); URL.revokeObjectURL(url); res(b.dataset.v === '1'); } });
+  });
 }

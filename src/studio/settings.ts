@@ -21,11 +21,15 @@ export async function settingsPage(main: HTMLElement): Promise<void> {
     ${q('New collections start as', sel('default_mode', [['creative', 'Creative'], ['evidence', 'Evidence']], settings.default_mode))}
     ${q('What do you do?', sel('job', JOBS, settings.job || 'everyday') + '<span>Draw shows these icons first.</span>')}
     ${q('Text in pictures is in', sel('ocr_lang', OCR_LANGS, settings.ocr_lang || 'eng') + '<span>For Copy text and Find private info.</span>')}
+    ${q('Start with Windows?', sel('autostart', [['false', 'No'], ['true', 'Yes, in the tray']], String(settings.autostart)) + '<span>Print Screen works right after you sign in.</span>')}
+    ${q('Open Studio faster?', sel('keep_warm', [['false', 'No, close it fully'], ['true', 'Yes, keep it ready']], String(settings.keep_warm)) + '<span>Keeping it ready uses more memory.</span>')}
+    ${q('Make SceneBrick your picture editor', `<span>Windows asks you to choose it yourself.</span><div class="row"><button class="btn" data-a="defaults">${icons.open} Default apps</button></div>`)}
     ${q('Look', sel('theme', [['system', 'Like Windows'], ['light', 'Light'], ['dark', 'Dark']], settings.theme))}
     </div></div>`;
   main.querySelectorAll<HTMLSelectElement>('select').forEach(s => s.addEventListener('change', async () => {
     try {
-      const v = s.name === 'autoclean_days' ? Number(s.value) : s.value;
+      const v = s.name === 'autoclean_days' ? Number(s.value) : s.name === 'keep_warm' || s.name === 'autostart' ? s.value === 'true' : s.value;
+      if (s.name === 'autostart') await api.setAutostart(v as boolean);
       await saveSettings({ [s.name]: v } as never);
       toast('Saved');
     } catch (e) { toast(errText(e), true); }
@@ -33,6 +37,7 @@ export async function settingsPage(main: HTMLElement): Promise<void> {
   main.querySelector('.page')!.addEventListener('click', async e => {
     const a = (e.target as HTMLElement).closest<HTMLElement>('[data-a]')?.dataset.a;
     if (a === 'open') return void api.openFolder();
+    if (a === 'defaults') return void api.openDefaultApps().catch(err => toast(errText(err), true));
     if (a === 'root') {
       const { open } = await import('@tauri-apps/plugin-dialog');
       const dir = await open({ directory: true, title: 'Where should screenshots go?' });

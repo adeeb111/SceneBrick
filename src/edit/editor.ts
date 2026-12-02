@@ -6,7 +6,7 @@ import { icons } from '../ui/icons';
 import { esc, dialog } from '../ui/dom';
 import { COLORS, drawMarks, weight, type Mark } from '../core/marks';
 
-type T = 'select' | 'lasso' | 'magic' | 'pen' | 'move' | 'pencil' | 'brush' | 'eraser' | 'fill' | 'line' | 'arrow' | 'box' | 'ellipse' | 'text' | 'pick' | 'clone' | 'heal' | 'maskpaint';
+type T = 'persp' | 'select' | 'lasso' | 'magic' | 'pen' | 'move' | 'pencil' | 'brush' | 'eraser' | 'fill' | 'line' | 'arrow' | 'box' | 'ellipse' | 'text' | 'pick' | 'clone' | 'heal' | 'maskpaint';
 interface Layer { id: number; name: string; c: HTMLCanvasElement; visible: boolean; opacity: number; blend: GlobalCompositeOperation; mask: HTMLCanvasElement | null; marks: Mark[] }
 interface Src { collection: string; file: string; item?: Item; evidence: boolean; name: string; path?: string }
 
@@ -35,7 +35,11 @@ export async function editor(main: HTMLElement, arg: string): Promise<void> {
   /* arg: "<collection>/<file>" from Collect, "file:<path>" from Open with, or empty for a blank canvas */
   let src: Src;
   let bmp: ImageBitmap | null = null;
-  if (arg.startsWith('file:')) {
+  if (arg === 'recover') {
+    const r = JSON.parse(await api.recoveryRead('edit')) as { src: Src; png: string };
+    bmp = await createImageBitmap(await (await fetch(r.png)).blob());
+    src = r.src;
+  } else if (arg.startsWith('file:')) {
     const path = arg.slice(5);
     bmp = await createImageBitmap(new Blob([await api.readStartFile(path) as BlobPart]));
     src = { collection: '', file: '', evidence: false, name: path.split(/[\\/]/).pop() ?? 'picture', path };
@@ -104,7 +108,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
       ] as [T, string, string][]).map(([t, ic, tip]) => `<button data-t="${t}" title="${tip}">${ic}</button>`).join('')}
         <div class="ed-more-tools" hidden>
           <button data-t="pen" title="Bézier pen (P)">${icons.pen}</button><button data-t="clone" title="Clone (Alt+click sets the source)">${I.clone}</button>
-          <button data-t="heal" title="Heal">${I.heal}</button><button data-t="maskpaint" title="Paint the layer mask">${icons.redact}</button>
+          <button data-t="heal" title="Heal">${I.heal}</button><button data-t="persp" title="Straighten: click the four corners">${I.crop}</button><button data-t="maskpaint" title="Paint the layer mask">${icons.redact}</button>
         </div>
         <span class="ed-sw" title="Colour (right-click: second colour)"><input type="color" value="${color}" data-a="color"><input type="color" value="${color2}" data-a="color2"></span>
       </div>
@@ -191,6 +195,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
       g.setLineDash([]); g.lineDashOffset = 0;
     }
     if (penPts.length) drawPen();
+    if (persp.length) { g.fillStyle = '#868cec'; g.strokeStyle = '#868cec'; g.lineWidth = 2 / zoom; g.beginPath(); persp.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.stroke(); persp.forEach(([x, y]) => { g.beginPath(); g.arc(x, y, 5 / zoom, 0, Math.PI * 2); g.fill(); }); }
     if (cloneSrc && (tool === 'clone' || tool === 'heal')) {
       g.strokeStyle = '#868cec'; g.lineWidth = 1.5 / zoom;
       g.beginPath(); g.arc(cloneSrc.x, cloneSrc.y, size / 2, 0, Math.PI * 2); g.stroke();
@@ -406,7 +411,8 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
   let movePx: { c: HTMLCanvasElement; dx: number; dy: number } | null = null;
   let dragPen: number | null = null;
   let spacePan = false;
-  cv.addEventListener('pointerdown', e => {
+  let persp: [number, number][] = [];
+  cv.addEventListener('pointerdown', async e => {
     cv.setPointerCapture(e.pointerId);
     const p = toImg(e);
     down = p; last = p;
@@ -421,6 +427,20 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
         void navigator.clipboard.writeText(hex);
         toast(`${hex} copied`);
         down = null; return;
+      }
+      case 'persp': {
+        persp.push([p.x, p.y]); down = null;
+        if (persp.length === 4) {
+          const { straighten } = await import('../core/perspective');
+          snapAll();
+          const out = straighten(flat().getContext('2d')!.getImageData(0, 0, W, H), persp);
+          persp = [];
+          for (const l of layers.slice(1)) layers.splice(layers.indexOf(l), 1);
+          W = out.width; H = out.height;
+          const base = layers[0]; base.c = canvas(W, H); base.c.getContext('2d')!.putImageData(out, 0, 0); base.mask = null; base.marks = [];
+          active = base; selMask = null; selPath = null; zoomFit(); toast('Straightened');
+        } else toast(`Corner ${persp.length} of 4 (top-left, top-right, bottom-right, bottom-left)`);
+        paint(); return;
       }
       case 'fill': color = col; floodFill(p.x, p.y); down = null; return;
       case 'magic': magic(p.x, p.y, e.shiftKey); down = null; return;
@@ -805,11 +825,15 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
         if (src.evidence) toast(`Saved as ${it.label}. The original is unchanged.`);
         else toast(`${it.label} saved`);
         if (src.evidence) { src.file = it.file; src.name = it.label; }
+      } else if (src.path) {
+        const p = await api.writeStartFile(src.path, png);
+        toast(p === src.path ? 'Saved' : `Saved as ${p.split(/[\\/]/).pop()}`);
       } else {
         const p = await api.saveFile(png, `${src.name.replace(/\.\w+$/, '') || 'picture'}.png`);
         if (p) toast('Saved');
       }
       dirty = false;
+      void api.recoveryClear('edit');
     } catch (e) { toast(errText(e), true); }
   }
   const onKey = (e: KeyboardEvent) => {
@@ -836,6 +860,14 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
   addEventListener('keyup', onUp);
   addEventListener('beforeunload', ev => { if (dirty) ev.preventDefault(); });
   new ResizeObserver(() => { fit(); paint(); }).observe(stage);
+  /* unsaved work is kept every 30 seconds, so a crash or power cut loses at most that */
+  const keep = setInterval(async () => {
+    if (!document.body.contains(cv)) return clearInterval(keep);
+    if (!dirty) return;
+    const b = await new Promise<Blob>(r => flat().toBlob(x => r(x!), 'image/png'));
+    const url = await new Promise<string>(r => { const f = new FileReader(); f.onload = () => r(String(f.result)); f.readAsDataURL(b); });
+    void api.recoveryWrite('edit', JSON.stringify({ src, png: url, at: Date.now() }));
+  }, 30_000);
   setTool('brush');
   fit(); zoomFit();
 }

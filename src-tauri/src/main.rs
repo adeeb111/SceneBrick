@@ -2,13 +2,15 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod capture;
+mod extra;
+mod scroll;
 mod hotkey;
 mod library;
 mod settings;
 mod studio;
 mod tray;
 
-use tauri::Emitter;
+use tauri::{Emitter, Manager};
 
 fn main() {
     tauri::Builder::default()
@@ -23,6 +25,16 @@ fn main() {
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .manage(capture::State::default())
+        .manage(scroll::State::default())
+        // "Open faster": closing Studio only hides it
+        .on_window_event(|w, ev| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = ev {
+                if w.label() == "studio" && settings::load(w.app_handle()).keep_warm {
+                    api.prevent_close();
+                    let _ = w.hide();
+                }
+            }
+        })
         .setup(|app| {
             let h = app.handle().clone();
             tray::build(&h)?;
@@ -49,6 +61,16 @@ fn main() {
             library::lib_caption,
             library::lib_reorder,
             library::lib_set_text,
+            library::lib_history,
+            scroll::scroll_done,
+            scroll::lib_stitch,
+            extra::recovery_write,
+            extra::recovery_list,
+            extra::recovery_read,
+            extra::recovery_clear,
+            extra::set_autostart,
+            extra::open_in_pdfbrick,
+            extra::open_default_apps,
             library::lib_replace,
             library::lib_delete,
             library::lib_recycle,
@@ -77,6 +99,8 @@ fn main() {
             studio::read_start_file,
             studio::start_files,
             studio::save_file,
+            studio::write_start_file,
+            studio::read_audio,
             studio::reveal,
         ])
         .build(tauri::generate_context!())

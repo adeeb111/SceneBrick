@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Every SceneBrick window. No network, no shell. Files are read and written only by the app's own commands, inside the screenshots folder.",
-  "windows": ["studio", "overlay-*", "pin-*"],
+  "windows": ["studio", "overlay-*", "pin-*", "scroll"],
   "permissions": [
     "core:default",
     "core:event:default",

@@ -66,7 +66,8 @@ async function process(bytes: Uint8Array, r: Recipe, n: number): Promise<Uint8Ar
   if (r.redact) {
     const { readWords } = await import('../core/ocr');
     const { findPrivate } = await import('../core/private');
-    const found = findPrivate(await readWords(c, settings.ocr_lang || 'eng'));
+    const { findQr } = await import('../core/qr');
+    const found = [...findPrivate(await readWords(c, settings.ocr_lang || 'eng')), ...await findQr(c)];
     const marks: Mark[] = found.map(f => ({ t: 'redact', color: '#1d1f29', x: f.x, y: f.y, x2: f.x + f.w, y2: f.y + f.h }));
     drawMarks(g, marks, weight(c.width, c.height), c);
   }

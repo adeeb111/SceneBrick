@@ -5,8 +5,8 @@ import { api, toast, errText, type Item } from '../api';
 import { icons } from '../ui/icons';
 import { esc, ask, blobUrl } from '../ui/dom';
 import { COLORS, drawMarks, weight, type Mark } from '../core/marks';
-import { FULL, newStory, sid, drawScene, toSrt, totalSeconds, type Scene, type Story, type View, type Ease } from './model';
-import { makeVideo, makeGif } from './video';
+import { FULL, newStory, sid, drawScene, toSrt, totalSeconds, type Scene, type Story, type View, type Ease, type Transition } from './model';
+import { makeVideo, makeGif, makeFrames, makeHtml, drawAt } from './video';
 import { toSheet } from '../core/export';
 
 type Mode = 'from' | 'to' | 'arrow' | 'box' | 'marker' | 'pen' | 'num';
@@ -14,7 +14,10 @@ type Mode = 'from' | 'to' | 'arrow' | 'box' | 'marker' | 'pen' | 'num';
 export async function story(main: HTMLElement, arg: string): Promise<void> {
   let st = newStory();
   let where: { collection: string; label: string } | null = null;
-  if (arg.includes('/')) {
+  if (arg === 'recover') {
+    const r = JSON.parse(await api.recoveryRead('story'));
+    st = r.st; where = r.where ?? null;
+  } else if (arg.includes('/')) {
     const i = arg.indexOf('/');
     const collection = arg.slice(0, i), label = arg.slice(i + 1).replace(/\.png$/i, '');
     const json = await api.sceneRead(collection, label);
@@ -40,7 +43,8 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
       <select data-a="size"><option value="1080p" ${st.size === '1080p' ? 'selected' : ''}>1080p</option><option value="720p" ${st.size === '720p' ? 'selected' : ''}>720p</option></select>
       <select data-a="theme"><option value="dark" ${st.theme === 'dark' ? 'selected' : ''}>Dark</option><option value="light" ${st.theme === 'light' ? 'selected' : ''}>Light</option></select>
       <button class="btn" data-a="play">${icons.story} Play</button>
-      <select data-a="export"><option value="">Export…</option><option value="mp4">Video (MP4)</option><option value="gif">GIF</option><option value="board">Storyboard picture</option><option value="srt">Subtitles (.srt)</option></select>
+      <select data-a="export"><option value="">Export…</option><option value="mp4">Video (MP4)</option><option value="gif">GIF</option><option value="board">Storyboard picture</option><option value="html">Web page</option><option value="frames">Picture frames (zip)</option><option value="srt">Subtitles (.srt)</option></select>
+      <button class="btn" data-a="voice" title="Add a voiceover (MP3, WAV, M4A)">${icons.story} ${st.voice ? 'Voice ✓' : 'Voice'}</button>
       <button class="btn primary" data-a="save">${icons.save} Save</button></div>
     <div class="sy-body">
       <div class="sy-list"><div class="sy-scenes"></div>
@@ -52,6 +56,7 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
           <button class="chip" data-a="undomark" title="Remove the last mark">${icons.undo}</button><label class="row" title="Show the scene before, faintly"><input type="checkbox" data-a="onion"> Onion</label></div>
         <div class="sy-stage"><canvas class="sy-cv"></canvas></div>
         <input type="range" class="sy-scrub" min="0" max="1000" value="1000" title="Preview this scene at a moment">
+        <div class="sy-time"></div>
       </div>
       <div class="sy-props"></div>
     </div></div>`;
@@ -148,13 +153,21 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
     });
     renderProps();
   }
+  function renderTimeline(): void {
+    const el = main.querySelector<HTMLElement>('.sy-time')!, total = Math.max(0.1, totalSeconds(st));
+    el.innerHTML = st.scenes.map((s, i) => `<button data-ti="${i}" class="${i === cur ? 'on' : ''}" style="flex:${s.seconds}" title="${i + 1}: ${s.seconds}s">${i + 1}</button>`).join('')
+      + (st.voice ? `<i title="Voiceover: ${esc(st.voice.name)}"></i>` : '');
+    void total;
+  }
   function renderProps(): void {
+    renderTimeline();
     const s = st.scenes[cur];
     if (!s) { props.innerHTML = `<p class="sub">Total ${totalSeconds(st).toFixed(1)} s</p>`; return; }
     props.innerHTML = `<h3>Scene ${cur + 1}</h3>
       ${s.kind === 'text' ? `<label>Title<input type="text" data-p="title" value="${esc(s.title)}"></label>` : ''}
       <label>Caption<textarea rows="3" data-p="caption" placeholder="Typed in at the bottom">${esc(s.caption)}</textarea></label>
       <label>Seconds <input type="range" min="1" max="15" step="0.5" value="${s.seconds}" data-p="seconds"> <b>${s.seconds}</b></label>
+      <label>Into the next scene <select data-p="trans">${([['fade', 'Fade'], ['slide', 'Slide'], ['cut', 'Cut']] as [Transition, string][]).map(([v, l]) => `<option value="${v}" ${(s.trans ?? 'fade') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label>Camera moves <select data-p="ease">${([['ease', 'Smooth'], ['linear', 'Steady'], ['in', 'Speeds up'], ['out', 'Slows down']] as [Ease, string][]).map(([v, l]) => `<option value="${v}" ${s.ease === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       ${s.cursor !== undefined ? `<label class="row"><input type="checkbox" data-p="cursor" ${s.cursor ? 'checked' : ''}> Mouse ring</label>` : ''}
       <div class="row"><button class="btn" data-s="up">↑</button><button class="btn" data-s="down">↓</button><button class="btn" data-s="dup">Copy</button><button class="btn" data-s="resetview">Full view</button><button class="btn danger" data-s="del">${icons.trash}</button></div>
@@ -168,6 +181,7 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
     if (t.dataset.p === 'title') s.title = t.value;
     if (t.dataset.p === 'seconds') { s.seconds = Number(t.value); t.nextElementSibling!.textContent = t.value; }
     if (t.dataset.p === 'ease') s.ease = t.value as Ease;
+    if (t.dataset.p === 'trans') s.trans = t.value as Transition;
     if (t.dataset.p === 'cursor') { if (t.checked) s.cursor = savedCursor.get(s.id) ?? s.cursor ?? null; else { if (s.cursor) savedCursor.set(s.id, s.cursor); s.cursor = null; } }
     void paint();
   });
@@ -181,6 +195,10 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
     if (a === 'resetview') { s.from = { ...FULL }; s.to = { ...FULL }; }
     if (a === 'del') { st.scenes.splice(cur, 1); cur = Math.max(0, cur - 1); }
     renderList(); void paint();
+  });
+  main.querySelector('.sy-time')!.addEventListener('click', e => {
+    const i = (e.target as HTMLElement).closest<HTMLElement>('[data-ti]')?.dataset.ti;
+    if (i !== undefined) { cur = Number(i); scrub.value = '0'; renderList(); void paint(); }
   });
   list.addEventListener('click', e => {
     const i = (e.target as HTMLElement).closest<HTMLElement>('[data-i]')?.dataset.i;
@@ -245,19 +263,21 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
     const H = Math.min(r.height, (r.width * 9) / 16), W = (H * 16) / 9;
     const start = performance.now();
     const total = totalSeconds(st);
+    const audio = st.voice ? new Audio(st.voice.data) : null;
+    void audio?.play().catch(() => undefined);
     while (playing) {
       const t = (performance.now() - start) / 1000;
       if (t >= total) break;
       let acc = 0, i = 0;
       while (i < st.scenes.length - 1 && t >= acc + st.scenes[i].seconds) acc += st.scenes[i++].seconds;
-      const s = st.scenes[i];
       g.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
       g.clearRect(0, 0, r.width, r.height);
       g.translate((r.width - W) / 2, (r.height - H) / 2);
-      drawScene(g, s, W, H, st.theme, (t - acc) / s.seconds, await pic(s));
+      await drawAt(g, st, i, t - acc, W, H, picAt);
       await new Promise(requestAnimationFrame);
     }
     playing = false;
+    audio?.pause();
     void paint();
   }
 
@@ -266,6 +286,8 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
     if (!st.scenes.length) return toast('Add a scene first.');
     const name = where?.label ?? st.title;
     try {
+      if (kind === 'html') { const p = await api.saveFile(await makeHtml(st, picAt), `${name}.html`); if (p) toast('Saved'); return; }
+      if (kind === 'frames') { toast('Making frames…'); const p = await api.saveFile(await makeFrames(st, picAt, 10, () => undefined, () => false), `${name} frames.zip`); if (p) toast('Saved'); return; }
       if (kind === 'srt') { const p = await api.saveFile(new TextEncoder().encode(toSrt(st)), `${name}.srt`); if (p) toast('Saved'); return; }
       if (kind === 'board') {
         const shots = [];
@@ -299,6 +321,7 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
       const item = await api.saveNamed(where.collection, where.label, poster);
       await api.sceneWrite(where.collection, item.label, JSON.stringify(st));
       where.label = item.label;
+      void api.recoveryClear('story');
       toast(`Saved in ${where.collection}`);
     } catch (e) { toast(errText(e), true); }
   }
@@ -311,6 +334,20 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
     const a = b.dataset.a;
     if (a === 'addpic') await pickPictures();
     if (a === 'addtext') { const t = await ask('Text card', 'Title'); if (t !== null) { st.scenes.splice(cur + (st.scenes.length ? 1 : 0), 0, { id: sid(), kind: 'text', title: t, caption: '', seconds: 3, ease: 'ease', from: { ...FULL }, to: { ...FULL }, marks: [] }); cur = Math.min(st.scenes.length - 1, cur + (st.scenes.length > 1 ? 1 : 0)); renderList(); void paint(); } }
+    if (a === 'voice') {
+      if (st.voice) { const k = await (await import('../ui/dom')).dialog('Voiceover', `<p style="margin:0">${esc(st.voice.name)}</p>`, [['', 'Keep'], ['rm', 'Remove', 'danger']]); if (k?.value === 'rm') { st.voice = undefined; b.innerHTML = `${icons.story} Voice`; renderTimeline(); } return; }
+      const { open } = await import('@tauri-apps/plugin-dialog');
+      const f = await open({ title: 'Voiceover', filters: [{ name: 'Sound', extensions: ['mp3', 'wav', 'm4a', 'aac', 'ogg', 'opus'] }] });
+      if (typeof f !== 'string') return;
+      try {
+        const bytes = await api.readAudio(f);
+        const type = f.toLowerCase().endsWith('.wav') ? 'audio/wav' : f.toLowerCase().endsWith('.mp3') ? 'audio/mpeg' : f.toLowerCase().endsWith('.ogg') || f.toLowerCase().endsWith('.opus') ? 'audio/ogg' : 'audio/mp4';
+        const data = await new Promise<string>(r => { const fr = new FileReader(); fr.onload = () => r(String(fr.result)); fr.readAsDataURL(new Blob([bytes as BlobPart], { type })); });
+        st.voice = { name: f.split(/[\\/]/).pop()!, data };
+        b.innerHTML = `${icons.story} Voice ✓`; renderTimeline();
+        toast('Voiceover added. Play hears it; MP4 and WebM carry it.');
+      } catch (err) { toast(errText(err), true); }
+    }
     if (a === 'undomark') { st.scenes[cur]?.marks.pop(); void paint(); renderProps(); }
     if (a === 'play') await play();
     if (a === 'save') await save();
@@ -324,6 +361,12 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
   });
   main.querySelector('[data-a="onion"]')!.addEventListener('change', e => { onion = (e.target as HTMLInputElement).checked; void paint(); });
   scrub.addEventListener('input', () => void paint());
+  let lastKept = '';
+  const keep = setInterval(() => {
+    if (!document.body.contains(cv)) return clearInterval(keep);
+    const now = JSON.stringify(st);
+    if (now !== lastKept && st.scenes.length) { lastKept = now; void api.recoveryWrite('story', JSON.stringify({ where, st })); }
+  }, 30_000);
   new ResizeObserver(() => void paint()).observe(stage);
   main.querySelector<HTMLElement>('[data-m="from"]')!.classList.add('on');
   renderList(); void paint();
@@ -344,9 +387,11 @@ function ensureStyle(): void {
   .sy-item canvas{width:100%;border-radius:6px;display:block}.sy-item.on{border-color:var(--accent2)}
   .sy-item span{display:block;padding:3px 2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .sy-item em{position:absolute;top:4px;right:6px;font-style:normal;background:rgba(20,22,36,.75);color:#fff;padding:1px 5px;border-radius:5px;font-size:11px}
-  .sy-mid{display:grid;grid-template-rows:auto 1fr auto;min-width:0;padding:8px;gap:6px}
+  .sy-mid{display:grid;grid-template-rows:auto 1fr auto auto;min-width:0;padding:8px;gap:6px}
   .sy-modes{gap:4px}.sy-stage{position:relative;min-height:0;background:var(--panel2);border-radius:10px}.sy-cv{display:block;touch-action:none}
-  .sy-scrub{width:100%}
+  .sy-scrub{width:100%}.sy-time{display:flex;gap:2px;height:26px;position:relative}
+  .sy-time button{min-width:18px;border:0;border-radius:4px;background:var(--panel2);color:var(--ink2);font-size:11px;cursor:pointer}.sy-time button.on{background:var(--accent2);color:#fff}
+  .sy-time i{position:absolute;left:0;right:0;bottom:-5px;height:3px;background:#30a46c;border-radius:2px}
   .sy-props{background:var(--panel);border-left:1px solid var(--line);padding:12px;display:flex;flex-direction:column;gap:10px;overflow:auto}
   .sy-props label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--ink2)}.sy-props label.row{flex-direction:row}
   .sy-props h3{margin:0;font-size:15px}

@@ -84,6 +84,7 @@ export async function studio(): Promise<void> {
   const files = await api.startFiles().catch(() => [] as string[]);
   if (files[0]) go('edit', `file:${files[0]}`); else routeFrom(location.hash.slice(1));
   if (!settings.job) void firstRun();
+  else void import('./tools').then(m => m.offerRecovery());
 }
 
 function routeFrom(r: string): void {
@@ -121,6 +122,8 @@ function home(): void {
       ${tile('repeat', icons.repeat, 'Last region', 'Same spot again')}
       ${tile('steps', icons.steps, settings.steps ? 'Steps mode is on' : 'Create a guide', settings.steps ? 'Every capture is a step' : 'Number every capture')}
       ${tile('clip', icons.story, 'Record a clip', 'Screen or window, up to 10 min')}
+      ${tile('cli', icons.doc, 'CLI to picture', 'Paste terminal output')}
+      ${tile('project', icons.folder, 'Open project', '.scenebrick file')}
       ${tile('collect', icons.collect, 'Collection', 'Your screenshots')}
       ${tile('draw', icons.draw, 'New drawing', 'Diagrams and notes')}
       ${tile('story', icons.story, 'New story', 'Scenes to a video')}
@@ -134,6 +137,8 @@ function home(): void {
     if (!a) return;
     if (a === 'region' || a === 'window' || a === 'screen') return void api.captureStart(a);
     if (a === 'delay') return void api.captureStart('region', 3);
+    if (a === 'cli') { const { cliToPicture } = await import('./tools'); return void cliToPicture(); }
+    if (a === 'project') { const { openProject } = await import('./tools'); return void openProject(); }
     if (a === 'clip') { const { recordClip } = await import('./clip'); return void recordClip(); }
     if (a === 'recent') return go('collect', (e.target as HTMLElement).closest<HTMLElement>('[data-c]')!.dataset.c!);
     if (a === 'repeat') { void api.repeatLast(); return toast('Taken into the tray'); }

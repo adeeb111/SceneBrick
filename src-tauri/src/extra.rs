@@ -1,0 +1,103 @@
+// Small things around the app: crash recovery files, starting with Windows, and handing a PDF to PDFBrick.
+use tauri::{AppHandle, Manager};
+
+fn recovery_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+    let d = app.path().app_data_dir().map_err(|e| e.to_string())?.join("recovery");
+    std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
+    Ok(d)
+}
+
+/// Unsaved work, written every half minute by Edit, Draw and Story. `key` names the piece of work.
+#[tauri::command]
+pub fn recovery_write(app: AppHandle, key: String, json: String) -> Result<(), String> {
+    let name = crate::library::clean_name(&key);
+    if name.is_empty() || json.len() > 300 * 1024 * 1024 {
+        return Err("Can't keep that.".into());
+    }
+    let d = recovery_dir(&app)?;
+    let tmp = d.join(format!(".{name}.tmp"));
+    std::fs::write(&tmp, json).map_err(|e| e.to_string())?;
+    std::fs::rename(tmp, d.join(format!("{name}.json"))).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn recovery_list(app: AppHandle) -> Vec<(String, u64)> {
+    let Ok(d) = recovery_dir(&app) else { return vec![] };
+    std::fs::read_dir(d)
+        .map(|rd| {
+            rd.flatten()
+                .filter_map(|e| {
+                    let n = e.file_name().to_string_lossy().to_string();
+                    let key = n.strip_suffix(".json")?.to_string();
+                    let t = e.metadata().ok()?.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as u64;
+                    Some((key, t))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+pub fn recovery_read(app: AppHandle, key: String) -> Result<String, String> {
+    std::fs::read_to_string(recovery_dir(&app)?.join(format!("{}.json", crate::library::clean_name(&key)))).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn recovery_clear(app: AppHandle, key: String) {
+    if let Ok(d) = recovery_dir(&app) {
+        let _ = std::fs::remove_file(d.join(format!("{}.json", crate::library::clean_name(&key))));
+    }
+}
+
+/// Starts SceneBrick with Windows, in the tray (HKCU Run: per user, no admin). Off by default.
+#[tauri::command]
+pub fn set_autostart(on: bool) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use winreg::enums::HKEY_CURRENT_USER;
+        let run = winreg::RegKey::predef(HKEY_CURRENT_USER)
+            .open_subkey_with_flags("Software\\Microsoft\\Windows\\CurrentVersion\\Run", winreg::enums::KEY_SET_VALUE)
+            .map_err(|e| e.to_string())?;
+        if on {
+            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+            run.set_value("SceneBrick", &format!("\"{}\" --tray", exe.display())).map_err(|e| e.to_string())?;
+        } else {
+            let _ = run.delete_value("SceneBrick");
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = on;
+        Err("Starting with the computer is set up on Windows only.".into())
+    }
+}
+
+/// Where PDFBrick is installed for this user, if it is.
+fn pdfbrick_exe() -> Option<std::path::PathBuf> {
+    let local = dirs::data_local_dir()?;
+    ["PDFBrick\\PDFBrick.exe", "PDFBrick\\pdfbrick.exe", "Programs\\PDFBrick\\PDFBrick.exe", "Programs\\PDFBrick\\pdfbrick.exe"]
+        .iter()
+        .map(|p| local.join(p))
+        .find(|p| p.is_file())
+}
+
+/// Opens a PDF SceneBrick made in PDFBrick (a temporary copy; PDFBrick saves it wherever the person chooses).
+#[tauri::command]
+pub fn open_in_pdfbrick(request: tauri::ipc::Request) -> Result<(), String> {
+    let tauri::ipc::InvokeBody::Raw(pdf) = request.body() else { return Err("Nothing to open.".into()) };
+    let exe = pdfbrick_exe().ok_or("PDFBrick isn't installed on this PC.")?;
+    let f = std::env::temp_dir().join(format!("SceneBrick {}.pdf", crate::library::now_ms()));
+    std::fs::write(&f, pdf).map_err(|e| e.to_string())?;
+    std::process::Command::new(exe).arg(&f).spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
+/// Opens Windows' Default apps page, where the person can make SceneBrick their picture editor (Windows does not let
+/// apps set this themselves).
+#[tauri::command]
+pub fn open_default_apps() -> Result<(), String> {
+    #[cfg(windows)]
+    return std::process::Command::new("explorer").arg("ms-settings:defaultapps").spawn().map(|_| ()).map_err(|e| e.to_string());
+    #[cfg(not(windows))]
+    Err("This is a Windows setting.".into())
+}
