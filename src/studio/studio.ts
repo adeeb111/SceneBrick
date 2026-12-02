@@ -121,7 +121,7 @@ function home(): void {
       ${tile('screen', icons.screen, 'Screen', 'The whole monitor')}
       ${tile('delay', icons.timer, 'In 3 seconds', 'Open a menu first')}
       ${tile('repeat', icons.repeat, 'Last region', 'Same spot again')}
-      ${tile('clip', icons.record, 'Record a clip', 'Up to 10 minutes')}
+      ${tile('clip', icons.record, 'Screen video', 'Reel, square or wide')}
     </div>
     <h3 class="group">Create</h3>
     <div class="tiles">

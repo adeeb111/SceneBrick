@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod capture;
+mod clip;
 mod extra;
 mod scroll;
 mod hotkey;
@@ -82,6 +83,10 @@ fn main() {
             library::lib_set_root,
             library::lib_save_named,
             share::share_items,
+            clip::clip_begin,
+            clip::clip_append,
+            clip::clip_finish,
+            clip::clip_abort,
             share::lib_import,
             library::lib_scene_write,
             library::lib_scene_read,

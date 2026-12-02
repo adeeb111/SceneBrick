@@ -144,6 +144,24 @@ body.pin:hover .pin-bar { display: flex; }
 .viewer .info { max-height: 22vh; overflow: auto; }
 .viewer img { max-width: 92vw; max-height: calc(100vh - 200px); object-fit: contain; box-shadow: 0 10px 40px rgba(0, 0, 0, .5); }
 
+/* screen video */
+.clip-pick { display: flex; flex-direction: column; gap: 10px; width: min(1100px, 94vw); color: #fff; }
+.clip-pick canvas { display: block; max-width: 100%; max-height: 70vh; margin: 0 auto; cursor: crosshair; border-radius: 6px; }
+.clip-pick .box { position: absolute; border: 2px solid var(--accent2); box-shadow: 0 0 0 9999px rgba(10, 12, 20, .55); display: none; pointer-events: none; }
+.clip-pick > div:nth-child(2) { overflow: hidden; border-radius: 6px; width: fit-content; margin: 0 auto; }
+.clip-pick .hint { font-size: 13px; opacity: .8; }
+.clip-pick .chip, .clip-pick .btn:not(.primary), .clip-pick select { color: var(--ink); }
+.countdown { position: fixed; inset: 0; display: grid; place-items: center; z-index: 950; font: 600 120px/1 "Segoe UI Variable", "Segoe UI", sans-serif;
+  color: #fff; background: rgba(10, 12, 20, .45); font-variant-numeric: tabular-nums; pointer-events: none; }
+.recbar { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); z-index: 1000; display: flex; align-items: center; gap: 10px;
+  padding: 6px 6px 6px 14px; background: #20222e; color: #fff; border-radius: 12px; box-shadow: var(--shadow); font-variant-numeric: tabular-nums; }
+.recbar .dot { width: 10px; height: 10px; border-radius: 50%; background: #e5484d; }
+.recbar.paused .dot { background: #f4bf4f; }
+.recbar b { min-width: 44px; font-weight: 600; }
+.recbar .sz { font-size: 12px; opacity: .65; }
+.recbar .btn:not(.primary) { background: transparent; color: #fff; border-color: rgba(255, 255, 255, .18); }
+.recbar .btn svg { width: 16px; height: 16px; }
+
 /* Movement only for people who allow it; fades stay. */
 @media (prefers-reduced-motion: reduce) {
   .btn:active:not(:disabled), .tile:active, .chip:active { transform: none; }
