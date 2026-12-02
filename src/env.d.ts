@@ -4,3 +4,4 @@ declare module 'gifenc' {
   export function quantize(rgba: Uint8ClampedArray, max: number): number[][];
   export function applyPalette(rgba: Uint8ClampedArray, palette: number[][]): Uint8Array;
 }
+declare module 'regenerator-runtime/runtime.js';

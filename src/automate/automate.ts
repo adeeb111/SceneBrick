@@ -114,7 +114,8 @@ export async function runRecipe(r: Recipe, collection: string): Promise<void> {
 }
 
 async function run(r: Recipe, collection: string): Promise<void> {
-  const items: Item[] = (await api.items(collection)).items;
+  /* an Evidence original deleted outside the app stays listed as missing; it has no file to work on */
+  const items: Item[] = (await api.items(collection)).items.filter(i => !i.missing);
   if (!items.length) return toast('That collection is empty.');
   const shots: Shot[] = [];
   for (const [i, it] of items.entries()) {

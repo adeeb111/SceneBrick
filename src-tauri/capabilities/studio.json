@@ -75,6 +75,7 @@
     "allow-write-start-file",
     "allow-read-audio",
     "allow-pick",
-    "allow-take-notices"
+    "allow-take-notices",
+    "allow-hotkey-note"
   ]
 }

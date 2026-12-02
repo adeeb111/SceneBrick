@@ -85,7 +85,7 @@
     save_file: (body, h) => { saved.push({ name: decodeURIComponent(h['x-name']), bytes: new Uint8Array(body) }); return `/tmp/${h['x-name']}`; },
     copy_bytes: () => {}, pin_bytes: () => {}, set_steps: () => {}, capture_start: () => {}, repeat_last: () => {},
     recovery_write: a => { recovery[a.key] = a.json; }, recovery_list: () => [], recovery_read: a => recovery[a.key], recovery_clear: a => { delete recovery[a.key]; },
-    start_files: () => [], take_notices: () => [], pick: a => (window.__pick ?? []).slice(0, a.multiple ? 99 : 1), open_in_pdfbrick: () => { throw "PDFBrick isn't installed on this PC."; },
+    start_files: () => [], take_notices: () => [], hotkey_note: () => settings.hotkey === 'PrintScreen' ? 'Windows may open its own capture tool on Print Screen.' : null, pick: a => (window.__pick ?? []).slice(0, a.multiple ? 99 : 1), open_in_pdfbrick: () => { throw "PDFBrick isn't installed on this PC."; },
     capture_info: () => ({ index: 0, x: 0, y: 0, w: frame.w, h: frame.h, scale: 1, primary: true, windows: [{ x: 200, y: 150, w: 900, h: 500, title: 'Text editor', app: 'editor' }], cursor: [400, 300], mode: 'region', steps: true, ocr_lang: 'eng', last: null }),
     capture_frame: () => raw, capture_ready: () => {}, capture_cancel: () => {},
     capture_finish: (body, h) => { saved.push({ name: `capture-${h['x-action']}`, bytes: new Uint8Array(body), headers: h }); return 'ok'; },

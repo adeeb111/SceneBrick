@@ -117,7 +117,8 @@ pub fn read_start_file(path: String) -> Result<tauri::ipc::Response, String> {
     }
     let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
     if ![".scene", ".scenebrick", ".svg"].iter().any(|e| lower.ends_with(e)) {
-        crate::library::dims(&bytes)?;
+        /* fully read once, so a damaged file is turned away here with a plain message */
+        crate::library::decode(&bytes)?;
         OPENED.lock().unwrap().push(path);
     }
     Ok(tauri::ipc::Response::new(bytes))
@@ -184,8 +185,8 @@ pub async fn save_file(app: AppHandle, request: tauri::ipc::Request<'_>) -> Resu
 /// these names are served, read from the Windows Fonts folder; nothing is downloaded.
 #[tauri::command(async)]
 pub fn system_font(name: String) -> Result<tauri::ipc::Response, String> {
-    const ALLOWED: [&str; 14] = [
-        "segoeui.ttf", "segoeuib.ttf", "Nirmala.ttf", "NirmalaB.ttf", "seguisym.ttf", "seguiemj.ttf", "arial.ttf", "arialbd.ttf",
+    const ALLOWED: [&str; 15] = [
+        "segoeui.ttf", "segoeuib.ttf", "Nirmala.ttf", "NirmalaB.ttf", "Nirmala.ttc", "seguisym.ttf", "seguiemj.ttf", "arial.ttf", "arialbd.ttf",
         "msyh.ttc", "msyhbd.ttc", "YuGothM.ttc", "YuGothB.ttc", "malgun.ttf", "malgunbd.ttf",
     ];
     if !ALLOWED.contains(&name.as_str()) {

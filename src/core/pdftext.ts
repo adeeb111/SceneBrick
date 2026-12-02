@@ -3,9 +3,11 @@
 // each run of text is drawn in the first font that has it. Without those fonts, unknown letters become "?" as before.
 import type { PDFDocument, PDFFont, PDFPage, RGB } from 'pdf-lib';
 
-/** Fonts tried in order: the main one, then fonts for other scripts. Bold uses the bold file where there is one. */
-const REGULAR = ['segoeui.ttf', 'Nirmala.ttf', 'seguisym.ttf'];
-const BOLD = ['segoeuib.ttf', 'NirmalaB.ttf', 'seguisym.ttf'];
+/** Fonts tried in order: the main one, then fonts for other scripts. Bold uses the bold file where there is one.
+ *  "file.ttc#1" is the second font in a collection. Windows 11 keeps Nirmala in one collection, Windows 10 in two files;
+ *  whichever is missing is skipped. */
+const REGULAR = ['segoeui.ttf', 'Nirmala.ttf', 'Nirmala.ttc', 'seguisym.ttf'];
+const BOLD = ['segoeuib.ttf', 'NirmalaB.ttf', 'Nirmala.ttc#1', 'seguisym.ttf'];
 /** Chinese, Japanese and Korean fonts are large, so they are read only when the text has those letters. */
 const CJK = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uac00-\ud7af\u1100-\u11ff\u3130-\u318f\uff00-\uffef]/;
 const KANA = /[\u3040-\u30ff]/;
@@ -15,11 +17,12 @@ const cjkFonts = (t: string, bold: boolean) => {
   return KANA.test(t) ? [ja, zh, ko] : [zh, ja, ko];
 };
 
-/** The first font of a .ttc collection as a single font file, which the PDF library can embed. */
-export function firstOfCollection(bytes: Uint8Array): Uint8Array {
+/** One font of a .ttc collection as a single font file, which the PDF library can embed. */
+export function fontOfCollection(bytes: Uint8Array, index = 0): Uint8Array {
   const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (v.getUint32(0) !== 0x74746366) return bytes;
-  const at = v.getUint32(12), n = v.getUint16(at + 4);
+  if (index >= v.getUint32(8)) throw new Error('No such font in the collection.');
+  const at = v.getUint32(12 + 4 * index), n = v.getUint16(at + 4);
   const tables = Array.from({ length: n }, (_, i) => {
     const r = at + 12 + i * 16;
     return { rec: r, off: v.getUint32(r + 8), len: v.getUint32(r + 12) };
@@ -36,6 +39,7 @@ export function firstOfCollection(bytes: Uint8Array): Uint8Array {
   });
   return out;
 }
+export const firstOfCollection = (bytes: Uint8Array) => fontOfCollection(bytes, 0);
 const WIN_ANSI = /^[\x20-\x7e\xa0-\xff‘’‚“”„–—…•€™†‡‰ŒœŠšŸŽžƒˆ˜‹›]*$/;
 
 export type FontLoader = (name: string) => Promise<Uint8Array>;
@@ -54,13 +58,16 @@ export async function textKit(pdf: PDFDocument, all: string, load?: FontLoader):
   const std = (f: PDFFont): Face => ({ pdf: f, has: cp => WIN_ANSI.test(String.fromCodePoint(cp)) });
   let reg: Face[] = [std(helv)], bld: Face[] = [std(helvB)];
   if (load && needsUnicode(all)) {
+    /* the font library's shaper for Bengali, Hindi and other Indic scripts needs this helper as a global */
+    await import('regenerator-runtime/runtime.js');
     const fontkit = (await import('@pdf-lib/fontkit')).default;
     pdf.registerFontkit(fontkit);
     const faces = async (names: string[]) => {
       const out: Face[] = [];
       for (const n of names) {
         try {
-          const bytes = firstOfCollection(await load(n));
+          const [file, idx] = n.split('#');
+          const bytes = fontOfCollection(await load(file), Number(idx ?? 0));
           /* the PDF library cannot cut down CFF-outline fonts cleanly, so only TrueType ones are used */
           if (new DataView(bytes.buffer, bytes.byteOffset).getUint32(0) === 0x4f54544f) continue;
           const fk = fontkit.create(bytes as unknown as Buffer) as unknown as { hasGlyphForCodePoint(cp: number): boolean };

@@ -30,6 +30,7 @@ export async function prettyFrame(bytes: Uint8Array, f: Frame): Promise<Uint8Arr
     ['#ec6a5e', '#f4bf4f', '#61c554'].forEach((col, i) => { g.fillStyle = col; g.beginPath(); g.arc(x + bar * (0.6 + i * 0.55), y + bar / 2, bar * 0.17, 0, Math.PI * 2); g.fill(); });
   }
   g.drawImage(img, x, y + bar);
+  img.close();
   g.restore();
   if (f.brand) {
     const fs = Math.max(14, Math.round(pad * 0.32));
@@ -140,6 +141,7 @@ export async function pixelDiff(a: Uint8Array, b: Uint8Array, threshold = 32): P
   const W = A.width, H = A.height;
   const ca = new OffscreenCanvas(W, H), ga = ca.getContext('2d')!; ga.drawImage(A, 0, 0);
   const cb = new OffscreenCanvas(W, H), gb = cb.getContext('2d')!; gb.drawImage(B, 0, 0, W, H);
+  A.close(); B.close();
   const da = ga.getImageData(0, 0, W, H), db = gb.getImageData(0, 0, W, H).data;
   const out = new ImageData(W, H);
   let changed = 0;

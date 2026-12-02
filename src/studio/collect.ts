@@ -4,6 +4,7 @@ import { api, toast, errText, type Item, type LibInfo, type Meta } from '../api'
 import { icons } from '../ui/icons';
 import { esc, when, size, dialog, ask, blobUrl } from '../ui/dom';
 import { settings, saveSettings, go } from './studio';
+import { onClose } from './workspace';
 import { exportDialog } from './exporter';
 import { drawCursorRing, weight } from '../core/marks';
 
@@ -15,8 +16,16 @@ let shownName = '';
 /* one keyboard handler for the page: each refresh replaces it instead of adding another */
 let pageKeys: ((e: KeyboardEvent) => void) | null = null;
 
-export async function collect(main: HTMLElement, arg: string): Promise<void> {
+/** The thumbnails of the page shown, and what watches them; let go on each refresh and when the page is left. */
+let thumbsIo: IntersectionObserver | null = null, hooked = false;
+function dropThumbs(): void {
+  thumbsIo?.disconnect(); thumbsIo = null;
   urls.forEach(URL.revokeObjectURL); urls = [];
+}
+
+export async function collect(main: HTMLElement, arg: string): Promise<void> {
+  dropThumbs();
+  if (!hooked) { hooked = true; onClose(() => { hooked = false; dropThumbs(); if (pageKeys) { removeEventListener('keydown', pageKeys); pageKeys = null; } }); }
   const info = await api.info();
   const name = arg || info.active;
   const meta = await api.items(name);
@@ -79,13 +88,17 @@ const card = (meta: Meta) => (it: Item) => `<div class="card ${selected.has(it.f
   <button data-c="edit" title="Edit" aria-label="Edit">${icons.edit}</button><button data-c="rename" title="Rename" aria-label="Rename">${icons.text}</button><button data-c="delete" title="Delete" aria-label="Delete">${icons.trash}</button></div></div>`;
 
 function loadThumbs(main: HTMLElement, name: string, items: Item[]): void {
-  const io = new IntersectionObserver(async entries => {
+  thumbsIo?.disconnect();
+  const io = thumbsIo = new IntersectionObserver(async entries => {
     for (const en of entries) {
       if (!en.isIntersecting) continue;
       io.unobserve(en.target);
       const f = (en.target as HTMLElement).dataset.f!;
       try {
-        const u = blobUrl(await api.read(name, f, true), 'image/jpeg');
+        const bytes = await api.read(name, f, true);
+        /* the page was refreshed or left meanwhile */
+        if (thumbsIo !== io) return;
+        const u = blobUrl(bytes, 'image/jpeg');
         urls.push(u);
         (en.target.querySelector('.ph') as HTMLElement).style.backgroundImage = `url("${u}")`;
       } catch { /* a picture removed outside the app: the card stays blank */ }
@@ -452,9 +465,17 @@ async function viewer(name: string, meta: Meta, file: string, after: () => unkno
       <div class="row"><button class="btn" data-v="info">Info</button><button class="btn" data-v="prev" aria-label="Previous">‹</button><button class="btn" data-v="next" aria-label="Next">›</button><button class="btn" data-v="close">Close</button></div></div>`;
     v.querySelector<HTMLElement>('[data-v="close"]')!.focus();
     const ta = v.querySelector('textarea')!;
-    ta.addEventListener('change', async () => { it.caption = ta.value; await api.caption(name, it.file, ta.value); });
+    ta.addEventListener('change', () => void saveCaption(it, ta.value));
+  };
+  const saveCaption = (it: Item, text: string) => {
+    if (text === it.caption) return Promise.resolve();
+    it.caption = text;
+    return api.caption(name, it.file, text).catch(err => toast(errText(err), true));
   };
   const close = async () => {
+    /* a caption being typed is kept: Esc closes without the box ever firing "change" */
+    const ta = v.querySelector('textarea'), open = meta.items[i];
+    if (ta && open && v.isConnected) void saveCaption(open, ta.value);
     seq++; URL.revokeObjectURL(url); v.remove(); removeEventListener('keydown', key);
     const f = meta.items[i]?.file;
     await after();

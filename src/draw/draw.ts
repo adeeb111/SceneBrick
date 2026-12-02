@@ -6,7 +6,7 @@ import { api, toast, errText } from '../api';
 import { icons } from '../ui/icons';
 import { esc, ask, dialog } from '../ui/dom';
 import { settings, guardLeave } from '../studio/studio';
-import { isLive, isShown, registerDraw, saveFromDraw, modeSwitch, wireModeSwitch } from '../studio/workspace';
+import { isLive, isShown, registerDraw, saveFromDraw, modeSwitch, wireModeSwitch, onClose } from '../studio/workspace';
 import { emptyPage, normalizePage, sanitizePage, uid, bbOf, parseTsv, type DPage, type DBox, type Shape, type DLink } from '../core/draw/model';
 import { toPrims, toSvg, type Prim } from '../core/draw/display';
 import { GLYPH } from '../core/draw/glyphs';
@@ -150,15 +150,29 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
   }
 
   /* ---------- history ---------- */
+  /** The page for undo, without the picture underneath: that comes from Edit, which has its own undo, and keeping a
+   *  copy of it in every step would cost the whole picture each time. */
+  function pageJson(): string {
+    const b = page.pics.find(x => x.id === BASE);
+    if (!b) return JSON.stringify(page);
+    const src = b.src;
+    b.src = '';
+    try { return JSON.stringify(page); } finally { b.src = src; }
+  }
   function snap(): void {
-    undo.push(JSON.stringify(page));
+    undo.push(pageJson());
     let size = undo.reduce((t, x) => t + x.length, 0);
     while (undo.length > 1 && (undo.length > 60 || size > 150_000_000)) size -= undo.shift()!.length;
     redo.length = 0; changes++;
   }
   function back(from: string[], to: string[]): void {
     const s = from.pop(); if (!s) return;
-    to.push(JSON.stringify(page)); page = normalizePage(JSON.parse(s)); sel.clear(); changes++; render();
+    const now = page.pics.find(x => x.id === BASE);
+    to.push(pageJson()); page = normalizePage(JSON.parse(s));
+    /* the picture underneath stays as it is now (it may have been cropped in Edit since) */
+    const b = page.pics.find(x => x.id === BASE);
+    if (b && now) { b.src = now.src; b.w = now.w; b.h = now.h; }
+    sel.clear(); changes++; render();
   }
 
   /* ---------- finding things ---------- */
@@ -640,11 +654,14 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
   let kept = 0;
   const keepNow = () => { if (!dirty() || kept === changes) return; kept = changes; void api.recoveryWrite('draw', JSON.stringify({ where, page, at: Date.now() })).catch(() => { kept = -1; }); };
   if (onPic) wireModeSwitch(main.querySelector<HTMLElement>('.dw-top')!);
+  /* window listeners and timers end with the page, so a closed drawing can be freed */
+  const life = new AbortController();
   /* on a picture from Edit, the picture's own recovery and leave check cover both sides */
   if (!onPic) {
     const keep = setInterval(() => { if (!isLive(svg)) return clearInterval(keep); keepNow(); }, 30_000);
+    life.signal.addEventListener('abort', () => clearInterval(keep));
     const onHide = () => { if (!isLive(svg)) return removeEventListener('visibilitychange', onHide); if (document.hidden) keepNow(); };
-    addEventListener('visibilitychange', onHide);
+    addEventListener('visibilitychange', onHide, { signal: life.signal });
     guardLeave(() => isLive(svg) && dirty(), () => void api.recoveryClear('draw'));
   } else registerDraw({
     setBase: (src, w, h) => { const b = page.pics.find(x => x.id === BASE); if (b) { b.src = src; b.w = w; b.h = h; render(); } },
@@ -733,13 +750,14 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
     const t = e.clipboardData?.getData('text/plain');
     if (t?.trim()) { e.preventDefault(); void pasteText(t); }
   };
-  addEventListener('keydown', onKey);
-  addEventListener('keyup', onUp);
-  addEventListener('paste', onPaste);
+  addEventListener('keydown', onKey, { signal: life.signal });
+  addEventListener('keyup', onUp, { signal: life.signal });
+  addEventListener('paste', onPaste, { signal: life.signal });
 
   /* stops watching once the drawing is closed, so the page and its pictures can be freed */
   const ro = new ResizeObserver(() => { if (!isLive(svg)) return ro.disconnect(); if (!isShown(svg)) return; fitView(); drawHandles(); });
   ro.observe(svg);
+  onClose(() => { life.abort(); ro.disconnect(); });
   /* on a picture, the view starts on the whole picture */
   if (onPic) {
     const m = Math.max(onPic.base.w, onPic.base.h) * 0.04, r = svg.getBoundingClientRect(), aspect = r.width / Math.max(1, r.height);

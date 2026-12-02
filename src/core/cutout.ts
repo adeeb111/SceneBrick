@@ -16,7 +16,8 @@ const S = 320;
 
 /** A mask for the main subject: alpha 0..255 at the picture's own size. */
 export async function subjectMask(src: CanvasImageSource & { width: number; height: number }): Promise<ImageData> {
-  session ??= load();
+  /* a load that failed (a file missing, memory short) is tried again next time rather than failing for good */
+  session ??= load().catch(e => { session = null; throw e; });
   const s = await session;
   const ort = await import('onnxruntime-web/wasm');
   const c = new OffscreenCanvas(S, S), g = c.getContext('2d', { willReadFrequently: true })!;

@@ -23,12 +23,18 @@ Put a timeout on anything long. If something can't finish, stop it and report ra
 - Last checked in a Linux cloud session:
   - typecheck, 34 unit tests, 144 UI checks, 11 Rust tests, Linux clippy: all pass.
   - UI line coverage is about 55% of app code. Unit tests cover the shared engines on top of that.
-- **Never checked on Windows:**
-  - The Windows clippy target.
-  - The real capture path: hotkey, overlays, DPI, protected windows, scroll capture, tray.
-  - PDF text with the real Windows fonts.
-  - The Share panel with the new pixel-only copies (`share.rs`, Windows-only code).
-  - Memory use with Studio kept warm.
+- **Checked on Windows 11 (one 1920×1080 monitor at 125%), 2026-12-02:**
+  - Section 3 all green, Windows clippy included.
+  - Installed per user from the setup .exe with no admin prompt.
+  - The overlay opens; a drag is saved at its exact pixel size; Enter and Esc work.
+  - With Windows' own Print Screen tool on (the Windows 11 default), Windows can take the key. Ctrl+Shift+X is then
+    kept as well, and Settings says why.
+  - Scrolling capture in Notepad: the lines join in order, and the memory comes back after Done.
+  - Evidence Verify, the fingerprint, a changed history line, and Share's pixel-only copy.
+  - Windows fonts in PDFs (Windows 11 keeps Nirmala in one `.ttc`).
+  - Closing Studio ends its WebView processes.
+- **Still to check by hand:** two monitors at different scales, protected windows, scroll capture in a browser,
+  Send to phone end to end, the Start with Windows sign-in, and an install on a PC without internet.
 
 ## 1. Tools (no admin)
 
@@ -37,7 +43,7 @@ Put a timeout on anything long. If something can't finish, stop it and report ra
 | Git, Node 22 | user installs (`winget install --scope user …` or the zip builds) |
 | Rust stable, MSVC | `rustup` per-user installer; MSVC build tools are needed by Tauri |
 | Python 3.11+ | user install from python.org (tick "Add to PATH") |
-| Playwright | `python -m pip install --user playwright` then `python -m playwright install chromium` |
+| Playwright, Pillow | `python -m pip install --user playwright pillow` then `python -m playwright install chromium` |
 
 If the MSVC build tools can't be installed without admin on the work PC, run sections 2 and 3 there and do
 sections 4 and 5 on a PC where they can be installed. Say which PC each result came from.

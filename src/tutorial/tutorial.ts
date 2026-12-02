@@ -94,6 +94,12 @@ export async function tutorial(main: HTMLElement, arg: string): Promise<void> {
     return api.caption(coll, file, it.caption).catch(e => toast(errText(e), true));
   };
 
+  /** A title or note being typed is kept before the page is drawn again (typing fires no change until it is left). */
+  const keepTyping = async () => {
+    const el = document.activeElement as HTMLElement | null, li = el?.closest<HTMLElement>('.tu-step');
+    if (li && el!.matches('[data-k]') && main.contains(li)) await saveCaption(li.dataset.f!);
+  };
+
   main.addEventListener('change', e => {
     const el = e.target as HTMLElement;
     if (el.classList.contains('tu-title')) { t.title = (el as HTMLInputElement).value.trim() || coll; void saveT(); return; }
@@ -151,6 +157,7 @@ export async function tutorial(main: HTMLElement, arg: string): Promise<void> {
       } catch { /* a picture that cannot be read keeps its empty title */ }
     }
     toast(got ? `${got} title${got === 1 ? '' : 's'} suggested. Change any you like.` : 'No words found under the clicks.');
+    await keepTyping();
     render();
   }
 
@@ -175,6 +182,7 @@ export async function tutorial(main: HTMLElement, arg: string): Promise<void> {
       } catch { prev = null; }
     }
     toast(same.size ? `${same.size} step${same.size === 1 ? ' looks' : 's look'} the same as the one before` : 'No repeats found.');
+    await keepTyping();
     render();
   }
 
@@ -199,9 +207,13 @@ export async function tutorial(main: HTMLElement, arg: string): Promise<void> {
     return new Uint8Array(await (await c.convertToBlob({ type: 'image/png' })).arrayBuffer());
   }
 
+  let exporting = false;
   async function exportAs(kind: string): Promise<void> {
     const steps = included();
     if (!steps.length) return toast('Use at least one step.');
+    if (exporting) return toast('An export is still running');
+    exporting = true;
+    let pics: Promise<ImageBitmap>[] = [];
     const bar = document.createElement('div'); bar.className = 'toast keep'; bar.setAttribute('role', 'status');
     document.body.append(bar);
     try {
@@ -220,7 +232,7 @@ export async function tutorial(main: HTMLElement, arg: string): Promise<void> {
       else if (kind === 'md') { const { toMarkdownZip } = await import('../core/export'); out = await toMarkdownZip(shots, o); name = `${base}.zip`; }
       else {
         const st = await storyOf(shots, steps);
-        const pics = shots.map(s => createImageBitmap(new Blob([s.bytes as BlobPart])));
+        pics = shots.map(s => createImageBitmap(new Blob([s.bytes as BlobPart])));
         /* scene 0 is the title card; scene i shows step i */
         const pic = (i: number): Promise<ImageBitmap | null> => (i > 0 && i <= pics.length ? pics[i - 1] : Promise.resolve(null));
         const video = await import('../story/video');
@@ -232,13 +244,16 @@ export async function tutorial(main: HTMLElement, arg: string): Promise<void> {
           const r = await video.makeVideo(st, pic, f => { bar.querySelector('span')!.textContent = `${Math.round(f * 100)}%`; }, () => stop);
           out = r.bytes; name = `${base}.${r.ext}`;
         }
-        (await Promise.all(pics)).forEach(b => b.close());
       }
       bar.remove();
       const p = await api.saveFile(out, name);
       if (p) toast(`Saved ${p.split(/[\\/]/).pop()}`);
     } catch (e) { const m = errText(e); toast(m === 'cancelled' ? 'Stopped' : m, m !== 'cancelled'); }
-    finally { bar.remove(); }
+    finally {
+      bar.remove(); exporting = false;
+      /* stopped or not, the step pictures are freed */
+      for (const p of pics) void p.then(b => b.close(), () => undefined);
+    }
   }
 
   /** The steps as a story: a title card, then each step zooming in on its click, with its title typed in. */

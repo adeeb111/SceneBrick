@@ -3,7 +3,7 @@
 
 export interface LayerLike { c: HTMLCanvasElement; mask: HTMLCanvasElement | null; marks: unknown[] }
 type LayerStep<L> = { kind: 'layer'; layer: L; data: ImageData; mask: ImageData | null; marks: unknown[] };
-type DocStep<L> = { kind: 'doc'; layers: { layer: L; c: HTMLCanvasElement; mask: HTMLCanvasElement | null; marks: unknown[] }[]; w: number; h: number; active: L };
+type DocStep<L> = { kind: 'doc'; layers: { layer: L; c: HTMLCanvasElement; mask: HTMLCanvasElement | null; marks: unknown[] }[]; w: number; h: number; active: L; brush: Map<string, HTMLCanvasElement> };
 /** The edit list (Adjust panel) as it was, with copies of its Brush masks. */
 type ListStep = { kind: 'list'; list: string; masks: Map<string, HTMLCanvasElement> };
 export type Step<L> = (LayerStep<L> | DocStep<L> | ListStep) & { bytes: number };
@@ -22,7 +22,8 @@ export class History<L extends LayerLike> {
     return { kind: 'layer', layer: l, data, mask, marks: [...l.marks], bytes: data.data.length + (mask?.data.length ?? 0) };
   }
 
-  docStep(layers: L[], w: number, h: number, active: L): Step<L> {
+  /** The whole picture, with copies of the Brush masks (they are cropped and turned with it). */
+  docStep(layers: L[], w: number, h: number, active: L, brush: Map<string, HTMLCanvasElement> = new Map()): Step<L> {
     const copy = (c: HTMLCanvasElement | null) => {
       if (!c) return null;
       const n = document.createElement('canvas'); n.width = c.width; n.height = c.height;
@@ -30,7 +31,9 @@ export class History<L extends LayerLike> {
       return n;
     };
     const all = layers.map(layer => ({ layer, c: copy(layer.c)!, mask: copy(layer.mask), marks: [...layer.marks] }));
-    return { kind: 'doc', layers: all, w, h, active, bytes: all.reduce((t, x) => t + w * h * 4 * (x.mask ? 2 : 1), 0) };
+    const kept = new Map([...brush].map(([id, c]) => [id, copy(c)!]));
+    const bytes = all.reduce((t, x) => t + w * h * 4 * (x.mask ? 2 : 1), 0) + [...kept.values()].reduce((t, c) => t + c.width * c.height * 4, 0);
+    return { kind: 'doc', layers: all, w, h, active, brush: kept, bytes };
   }
 
   listStep(list: unknown, masks: Map<string, HTMLCanvasElement>): Step<L> {

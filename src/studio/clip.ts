@@ -97,7 +97,7 @@ async function record(source: MediaStream, cropped: { stream: MediaStream; stop:
   try { await api.clipBegin(ext); } catch (e) { stopAll(); return toast(errText(e), true); }
   let r: MediaRecorder;
   try { r = new MediaRecorder(cropped.stream, { mimeType: type, videoBitsPerSecond: bits }); r.start(1000); }
-  catch (e) { stopAll(); await api.clipAbort(); return toast(`Recording could not start: ${errText(e)}`, true); }
+  catch (e) { stopAll(); await api.clipAbort().catch(() => undefined); return toast(`Recording could not start: ${errText(e)}`, true); }
   rec = r;
   let writing: Promise<void> = Promise.resolve(), failed = '', wrote = 0;
   r.ondataavailable = e => {
@@ -138,14 +138,15 @@ async function record(source: MediaStream, cropped: { stream: MediaStream; stop:
     r.onstop = async () => {
       clearInterval(tick); bar.remove(); stopAll();
       rec = null;
-      await writing;
-      if (failed) toast(failed, true);
-      if (!wrote) { await api.clipAbort(); done(); return; }
+      /* whatever happens below, the recorder is free again afterwards */
       try {
+        await writing;
+        if (failed) toast(failed, true);
+        if (!wrote) { await api.clipAbort().catch(() => undefined); return; }
         const saved = await api.clipFinish(`video ${new Date().toISOString().slice(0, 16).replace(/[T:]/g, '-')}`);
         toast(saved.kept ? `Kept in ${saved.path}` : 'Video saved');
       } catch (e) { toast(errText(e), true); }
-      done();
+      finally { done(); }
     };
   });
 }

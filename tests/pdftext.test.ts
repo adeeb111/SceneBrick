@@ -1,10 +1,12 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync, existsSync } from 'node:fs';
 import { PDFDocument } from 'pdf-lib';
-import { textKit, needsUnicode, firstOfCollection } from '../src/core/pdftext';
+import { textKit, needsUnicode, firstOfCollection, fontOfCollection } from '../src/core/pdftext';
 
 const FONT = '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf';
 const CJK_TTC = '/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc';
+const WIN = `${process.env.WINDIR ?? 'C:/Windows'}/Fonts/`;
+const winFonts = async (n: string) => new Uint8Array(readFileSync(WIN + n));
 
 describe('pdf text', () => {
   it('knows when the PDF fonts are not enough', () => {
@@ -41,12 +43,36 @@ describe('pdf text', () => {
     kit.draw(page, text, 10, 10, 12, false, { type: 'RGB', red: 0, green: 0, blue: 0 } as never);
     const bytes = await pdf.save({ useObjectStreams: false });
     expect(new TextDecoder('latin1').decode(bytes)).toContain('WenQuanYi');
-    const { writeFileSync } = await import('node:fs');
-    writeFileSync('/tmp/cjk.pdf', bytes);
   });
+  it('picks a later font out of a collection', () => {
+    const one = (tag: number, body: number) => [0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, ...[tag >> 24, tag >> 16 & 255, tag >> 8 & 255, tag & 255], 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, body];
+    /* a collection of two one-table fonts: header, two offsets, then each font's directory */
+    const head = [0x74, 0x74, 0x63, 0x66, 0, 1, 0, 0, 0, 0, 0, 2, 0, 0, 0, 20, 0, 0, 0, 48];
+    const a = one(0x41414141, 0), b = one(0x42424242, 0);
+    const bytes = new Uint8Array([...head, ...a.slice(0, 28), ...b.slice(0, 28), 1, 2, 3, 4]);
+    const dv = new DataView(bytes.buffer);
+    dv.setUint32(20 + 24, 76); dv.setUint32(48 + 24, 76);
+    expect(new DataView(fontOfCollection(bytes, 1).buffer).getUint32(12)).toBe(0x42424242);
+    expect(new DataView(fontOfCollection(bytes, 0).buffer).getUint32(12)).toBe(0x41414141);
+    expect(() => fontOfCollection(bytes, 2)).toThrow();
+  });
+  it.skipIf(!existsSync(WIN + 'segoeui.ttf'))('Windows fonts: Bengali, Greek and CJK show real letters, regular and bold', async () => {
+    const pdf = await PDFDocument.create();
+    const text = 'সেটিংস খুলুন Ελληνικά 設定を開く 打开设置 설정 열기';
+    const kit = await textKit(pdf, text, winFonts);
+    const page = pdf.addPage();
+    const black = { type: 'RGB', red: 0, green: 0, blue: 0 } as never;
+    kit.draw(page, text, 10, 10, 12, false, black);
+    kit.draw(page, text, 10, 40, 12, true, black);
+    const raw = new TextDecoder('latin1').decode(await pdf.save({ useObjectStreams: false }));
+    expect(raw).toContain('NirmalaUI');
+    expect(raw).toContain('NirmalaUI-Bold');
+    expect(raw).toMatch(/YuGothic|YaHei/);
+    expect(raw).toContain('MalgunGothic');
+  }, 60_000);
   it('plain text never asks for the large fonts', async () => {
     const asked: string[] = [];
     await textKit(await PDFDocument.create(), 'Ελληνικά', async n => { asked.push(n); throw new Error('none'); });
-    expect(asked.some(n => n.endsWith('.ttc'))).toBe(false);
+    expect(asked.some(n => /^(msyh|YuGoth)/.test(n))).toBe(false);
   });
 });

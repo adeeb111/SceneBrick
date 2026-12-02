@@ -367,12 +367,7 @@ fn repeat_last_now(app: &AppHandle) {
     };
     let Ok(monitors) = xcap::Monitor::all() else { return };
     let Some(mon) = monitors.get(m) else { return };
-    let Ok(img) = mon.capture_image() else { return };
-    let x = x.clamp(0, img.width() as i32 - 1) as u32;
-    let y = y.clamp(0, img.height() as i32 - 1) as u32;
-    let w = w.min(img.width() - x);
-    let h = h.min(img.height() - y);
-    let part = image::imageops::crop_imm(&img, x, y, w, h).to_image();
+    let Some(part) = grab_region(mon, x, y, w, h) else { return };
     let mut png = vec![];
     if image::DynamicImage::ImageRgba8(part).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).is_ok() {
         match deliver(app, "tray", png, None) {
@@ -380,6 +375,28 @@ fn repeat_last_now(app: &AppHandle) {
             Err(e) => crate::studio::notify(app, format!("The screenshot was not saved: {e}")),
         }
     }
+}
+
+/// One region of a monitor (in its pixels), kept inside the monitor. Only the region is grabbed, not the whole screen
+/// (a 4K screen is 33 MB a grab); if that fails, the whole screen is grabbed and cut.
+pub fn grab_region(mon: &xcap::Monitor, x: i32, y: i32, w: u32, h: u32) -> Option<image::RgbaImage> {
+    let (mw, mh) = (mon.width().ok()?, mon.height().ok()?);
+    if mw == 0 || mh == 0 {
+        return None;
+    }
+    let x = x.clamp(0, mw as i32 - 1) as u32;
+    let y = y.clamp(0, mh as i32 - 1) as u32;
+    let (w, h) = (w.clamp(1, mw - x), h.clamp(1, mh - y));
+    if let Ok(img) = mon.capture_region(x, y, w, h) {
+        if img.width() == w && img.height() == h {
+            return Some(img);
+        }
+    }
+    let img = mon.capture_image().ok()?;
+    let x = x.min(img.width().saturating_sub(1));
+    let y = y.min(img.height().saturating_sub(1));
+    let (w, h) = (w.min(img.width() - x).max(1), h.min(img.height() - y).max(1));
+    Some(image::imageops::crop_imm(&img, x, y, w, h).to_image())
 }
 
 /// A picture floating above every window, as a reference while you work.

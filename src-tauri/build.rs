@@ -3,6 +3,7 @@
 const COMMANDS: &[&str] = &[
     "generate_handler",
     "get_settings",
+    "hotkey_note",
     "set_settings",
     "lib_info",
     "lib_items",

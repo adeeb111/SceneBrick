@@ -317,7 +317,7 @@ export function photo(host: PhotoHost, panel: HTMLElement, strip: HTMLElement) {
   }
   function remove(id: string): void {
     host.snap();
-    list = list.filter(a => a.id !== id); masks.delete(id);
+    list = list.filter(a => a.id !== id); masks.delete(id); scaledMasks.delete(id);
     if (sel === id) sel = null;
     if (!list.some(a => a.look)) lookOn = '';
     renderPanel(); renderStrip(false); commit();
@@ -344,7 +344,7 @@ export function photo(host: PhotoHost, panel: HTMLElement, strip: HTMLElement) {
       if (a.kind === 'curves') a.curves = flatCurves();
       if (a.kind === 'frame') a.frame = { ...FRAME_DEFAULT };
       if (a.kind === 'auto') a.amount = 80;
-      if (a.kind === 'brush') { masks.delete(a.id); maskVer.set(a.id, (maskVer.get(a.id) ?? 0) + 1); }
+      if (a.kind === 'brush') { masks.delete(a.id); scaledMasks.delete(a.id); maskVer.set(a.id, (maskVer.get(a.id) ?? 0) + 1); }
       renderPanel(); commit();
     }
   });
@@ -370,9 +370,20 @@ export function photo(host: PhotoHost, panel: HTMLElement, strip: HTMLElement) {
     },
     /** For undo: the list and masks as they are now, and putting a kept state back. */
     state: () => ({ list, masks }),
+    /** The picture was cropped, resized or turned: each Brush mask goes the same way (`fn` gets the mask at the old
+     *  picture size and returns it at the new one). */
+    reshape(fn: (m: HTMLCanvasElement) => HTMLCanvasElement): void {
+      for (const [k, m] of masks) { masks.set(k, fn(m)); maskVer.set(k, (maskVer.get(k) ?? 0) + 1); }
+      scaledMasks.clear(); dirty = true;
+    },
+    /** Undo of a crop or turn: the masks as they were with it. */
+    putMasks(kept: Map<string, HTMLCanvasElement>): void {
+      masks.clear(); scaledMasks.clear(); for (const [k, v] of kept) { masks.set(k, v); maskVer.set(k, (maskVer.get(k) ?? 0) + 1); }
+      dirty = true;
+    },
     restore(json: string, kept: Map<string, HTMLCanvasElement>): void {
       list = sanitizeList(JSON.parse(json));
-      masks.clear(); for (const [k, v] of kept) masks.set(k, v);
+      masks.clear(); scaledMasks.clear(); for (const [k, v] of kept) masks.set(k, v);
       for (const k of masks.keys()) maskVer.set(k, (maskVer.get(k) ?? 0) + 1);
       if (!list.some(a => a.id === sel)) sel = null;
       renderPanel(); dirty = true; host.repaint();
