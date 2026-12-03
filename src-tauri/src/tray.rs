@@ -23,9 +23,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
 
 #[tauri::command]
 pub fn set_steps(app: AppHandle, on: bool) -> Result<(), String> {
-    let mut s = crate::settings::load(&app);
-    s.steps = on;
-    crate::settings::save(&app, &s)?;
+    crate::settings::update(&app, |s| s.steps = on)?;
     let _ = app.emit("steps-changed", on);
     Ok(())
 }

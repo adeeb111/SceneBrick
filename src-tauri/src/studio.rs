@@ -59,6 +59,9 @@ pub static PENDING: Mutex<Vec<String>> = Mutex::new(Vec::new());
 /// read may be saved over. A page can't make SceneBrick read or write any other file.
 static ALLOWED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static OPENED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// Edited copies saved beside a picture in a collection folder outside the screenshots folder: only these may be
+/// saved over there.
+static EDITED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 pub fn allow(paths: &[String]) {
     ALLOWED.lock().unwrap().extend(paths.iter().cloned());
@@ -140,6 +143,17 @@ pub async fn write_start_file(app: AppHandle, request: tauri::ipc::Request<'_>) 
     if let Some(it) = crate::library::replace_by_path(&app, p, png)? {
         let _ = app.emit("library-changed", ());
         return Ok(p.with_file_name(&it.file).to_string_lossy().to_string());
+    }
+    /* a picture in a collection folder SceneBrick is not using now (an old screenshots folder, a copy): its list and
+       its Evidence originals can't be kept right from here, so the edit is saved as a new picture beside it */
+    if crate::library::in_collection_folder(p) && !EDITED.lock().unwrap().contains(&path) {
+        let t = crate::library::edited_beside(p);
+        crate::library::write_atomic(&t, &crate::library::as_png(png)?)?;
+        let s = t.to_string_lossy().to_string();
+        OPENED.lock().unwrap().push(s.clone());
+        /* saving again updates this copy, not a new one each time */
+        EDITED.lock().unwrap().push(s.clone());
+        return Ok(s);
     }
     let lower = path.to_lowercase();
     let (target, bytes) = if lower.ends_with(".png") {

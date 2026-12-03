@@ -47,6 +47,10 @@ fn main() {
                 if w.label() == "scroll" {
                     scroll::gone(w.app_handle());
                 }
+                /* Studio closed mid-recording: the take is kept and the next recording can start */
+                if w.label() == "studio" {
+                    clip::studio_gone();
+                }
             }
             _ => {}
         })

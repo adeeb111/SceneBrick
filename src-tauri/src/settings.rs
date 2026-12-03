@@ -1,6 +1,6 @@
 // The person's settings: one small JSON file in the app's own config folder. Nothing else is remembered.
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Manager};
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -65,21 +65,43 @@ fn file(app: &AppHandle) -> Option<PathBuf> {
     app.path().app_config_dir().ok().map(|d| d.join("settings.json"))
 }
 
+/// One change to the settings at a time: two commands changing different settings can't undo each other.
+static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 pub fn load(app: &AppHandle) -> Settings {
-    file(app)
-        .and_then(|f| std::fs::read_to_string(f).ok())
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+    file(app).map(|f| load_from(&f)).unwrap_or_default()
 }
 
-pub fn save(app: &AppHandle, s: &Settings) -> Result<(), String> {
-    let f = file(app).ok_or("no settings folder")?;
+fn load_from(f: &Path) -> Settings {
+    std::fs::read(f).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+/// Loads the settings, changes them and saves them, under one lock. Returns what was saved.
+pub fn update(app: &AppHandle, change: impl FnOnce(&mut Settings)) -> Result<Settings, String> {
+    update_at(&file(app).ok_or("no settings folder")?, change)
+}
+
+fn update_at(f: &Path, change: impl FnOnce(&mut Settings)) -> Result<Settings, String> {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(dir) = f.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
-    let tmp = f.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_vec_pretty(s).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, &f).map_err(|e| e.to_string())
+    /* a settings file that can't be read is kept beside it before it is ever written over */
+    if let Ok(old) = std::fs::read(f) {
+        if serde_json::from_slice::<Settings>(&old).is_err() {
+            crate::library::keep_damaged(f, &old)?;
+        }
+    }
+    let mut s = load_from(f);
+    change(&mut s);
+    /* a name of its own, so a second SceneBrick saving at the same moment never shares the file */
+    let tmp = f.with_file_name(format!(".settings.{}-{}.tmp", std::process::id(), crate::library::now_ms()));
+    std::fs::write(&tmp, serde_json::to_vec_pretty(&s).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, f).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        e.to_string()
+    })?;
+    Ok(s)
 }
 
 #[tauri::command]
@@ -89,12 +111,38 @@ pub fn get_settings(app: AppHandle) -> Settings {
 
 #[tauri::command]
 pub fn set_settings(app: AppHandle, settings: Settings) -> Result<(), String> {
-    let old = load(&app);
-    /* the page's copy can be out of date on what other commands own: the folder, the active collection and Steps */
-    let settings = Settings { root: old.root.clone(), active: old.active.clone(), steps: old.steps, ..settings };
-    save(&app, &settings)?;
-    if old.hotkey != settings.hotkey {
+    let mut old_hotkey = String::new();
+    let saved = update(&app, |s| {
+        old_hotkey = s.hotkey.clone();
+        /* the page's copy can be out of date on what other commands own: the folder, the active collection and Steps */
+        *s = Settings { root: s.root.clone(), active: s.active.clone(), steps: s.steps, ..settings };
+    })?;
+    if old_hotkey != saved.hotkey {
         crate::hotkey::register(&app);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_damaged_settings_file_is_kept_before_it_is_written_over() {
+        let d = std::env::temp_dir().join(format!("sb-set-{}", crate::library::now_ms()));
+        let f = d.join("settings.json");
+        update_at(&f, |s| s.steps = true).unwrap();
+        assert!(load_from(&f).steps);
+        std::fs::write(&f, b"{ broken").unwrap();
+        assert!(!load_from(&f).steps, "unreadable: the defaults are used");
+        update_at(&f, |s| s.accent = "blue".into()).unwrap();
+        update_at(&f, |s| s.accent = "rose".into()).unwrap();
+        let names: Vec<String> = std::fs::read_dir(&d).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+        let bad: Vec<&String> = names.iter().filter(|n| n.starts_with("settings.json.bad-")).collect();
+        assert_eq!(bad.len(), 1);
+        assert_eq!(std::fs::read(d.join(bad[0])).unwrap(), b"{ broken");
+        assert!(!names.iter().any(|n| n.ends_with(".tmp")));
+        assert_eq!(load_from(&f).accent, "rose");
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }

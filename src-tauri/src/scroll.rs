@@ -74,21 +74,23 @@ pub fn stitch(frames: &[RgbaImage]) -> Option<(RgbaImage, bool)> {
 }
 
 /// Starts grabbing the region (in that monitor's pixels) and shows the small Done window.
-pub fn start(app: &AppHandle, monitor: usize, x: i32, y: i32, w: u32, h: u32) {
+pub fn start(app: &AppHandle, monitor: usize, x: i32, y: i32, w: u32, h: u32) -> Result<(), String> {
+    /* one at a time: a second one would replace the first one's Done window, and that window closing late would end
+       the new one too */
+    if app.get_webview_window("scroll").is_some() {
+        return Err("A scrolling capture is still open. Press Done or Cancel on it first.".into());
+    }
     let gen = {
         let st = app.state::<State>();
         let mut s = st.lock().unwrap();
         if s.active {
-            return;
+            return Err("A scrolling capture is still open. Press Done or Cancel on it first.".into());
         }
         s.active = true;
         s.frames.clear();
         s.gen = s.gen.wrapping_add(1);
         s.gen
     };
-    if let Some(old) = app.get_webview_window("scroll") {
-        let _ = old.destroy();
-    }
     /* the Done window is kept out of screenshots by Windows itself (content protection), and placed inside the
        monitor: below the region when there is room, otherwise at the monitor's top */
     let mon = xcap::Monitor::all().ok().and_then(|v| v.into_iter().nth(monitor));
@@ -141,6 +143,7 @@ pub fn start(app: &AppHandle, monitor: usize, x: i32, y: i32, w: u32, h: u32) {
             s.active = false;
         }
     });
+    Ok(())
 }
 
 /// The Done window closed some other way: stop grabbing and drop the frames.
@@ -193,14 +196,32 @@ pub fn lib_stitch(app: AppHandle, collection: String, files: Vec<String>) -> Res
         return Err("Pick between 2 and 60 pictures to stitch.".into());
     }
     let mut frames = vec![];
+    let mut sizes = vec![];
     for f in &files {
         let bytes = crate::library::read_item(&app, &collection, f)?;
+        /* sizes from the headers first, so too much is refused before it is opened */
+        sizes.push(crate::library::dims(&bytes)?);
+        stitch_fits(&sizes, None)?;
         frames.push(crate::library::decode(&bytes)?.to_rgba8());
     }
     let (out, _) = stitch(&frames).ok_or("Pick two or more pictures.")?;
+    stitch_fits(&[], Some((out.width(), out.height())))?;
     let mut png = vec![];
     image::DynamicImage::ImageRgba8(out).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).map_err(|e| e.to_string())?;
     crate::library::save_png_as(&app, &collection, &png, "joined from pictures")
+}
+
+/// Stitch's limits: at most 1.5 GB of opened pictures, and a joined picture within the most pixels one picture may have.
+fn stitch_fits(sizes: &[(u32, u32)], joined: Option<(u32, u32)>) -> Result<(), String> {
+    const MAX_OPEN: u64 = 1536 * 1024 * 1024;
+    let open: u64 = sizes.iter().map(|&(w, h)| u64::from(w) * u64::from(h) * 4).sum();
+    if open > MAX_OPEN {
+        return Err("Those pictures are too big to stitch together. Pick fewer.".into());
+    }
+    if joined.is_some_and(|(w, h)| u64::from(w) * u64::from(h) > crate::library::MAX_PIXELS) {
+        return Err("The stitched picture would be too big. Pick fewer pictures.".into());
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -209,6 +230,14 @@ mod tests {
 
     fn page(rows: u32, from: u32) -> RgbaImage {
         RgbaImage::from_fn(40, rows, |x, y| { let v = ((y + from) * 37 % 251) as u8; image::Rgba([v, (x as u8).wrapping_mul(3) ^ v, 255 - v, 255]) })
+    }
+
+    #[test]
+    fn stitch_refuses_too_much() {
+        assert!(stitch_fits(&[(4000, 4000); 20], None).is_ok());
+        assert!(stitch_fits(&[(16_000, 7_000); 4], None).is_err());
+        assert!(stitch_fits(&[], Some((10_000, 12_000))).is_ok());
+        assert!(stitch_fits(&[], Some((16_000, 16_000))).is_err());
     }
 
     #[test]

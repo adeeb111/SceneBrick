@@ -283,6 +283,8 @@ export async function overlay(m: number): Promise<void> {
     if (a === 'cancel') { await api.captureCancel(); return; }
     if (a === 'ocr' || a === 'private') { if (sel && !reading) await readText(a); return; }
     if (reading) { toast('Still reading the text. Save again in a moment.', true); return; }
+    /* a scrolling capture grabs the live screen: black-outs could not be kept, so the private text would be saved */
+    if (a === 'scroll' && marks.some(x => x.t === 'redact')) { toast('Black-outs cannot be kept in a scrolling capture. Use Copy or Save instead.', true); return; }
     if (a === 'scroll' && marks.length && !scrollWarned) { scrollWarned = true; toast('Marks are not kept in a scrolling capture. Pick it again to go on.'); return; }
     if (!sel || finishing) return;
     finishing = true;

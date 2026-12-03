@@ -42,8 +42,16 @@ Put a timeout on anything long. If something can't finish, stop it and report ra
   - Safety: turning Evidence on, deleting for good and emptying the Recycle bin ask first; Verify lists Evidence
     pictures with no recorded SHA-256; restore keeps the order; a capture number can't be used as a name.
   - Draw text boxes: Enter adds a line, Ctrl+Enter is OK.
-- **Not yet re-checked on the real app with this build:** dropping files from Explorer on Story and Edit (the test
-  tool's drag did not start reliably; the browser checks pass), and scrolling capture.
+- **Bug hunt, 2026-12-02 (four code reviewers):** fixed an Evidence original that could be overwritten when opened
+  from outside the current folder (now saved beside it as "name (edited).png"), a recording stuck after Studio closed,
+  list files that could point outside the folder, settings saved at the same time, black-outs lost in a scrolling
+  capture, stale pages taking over a newer one, and more private-info labels (DB_PASSWORD=, a value under its label,
+  IBANs). Rust: 24 tests. Unit: 59. UI: 214.
+- **Re-checked on the real app with that build:** drag region exact, Enter and Esc, files dropped from Explorer on
+  Story (two scenes) and Edit, scrolling capture in Notepad (joined in order, memory freed).
+- **Still to check by hand:** closing Studio while recording (the take should land in Videos\SceneBrick).
+- **For Adeeb to decide:** the installer fetches WebView2 from the internet on a PC without it (`webviewInstallMode`
+  is `embedBootstrapper`). An offline installer avoids that but adds about 150 MB.
 - **Still to check by hand:** two monitors at different scales, protected windows, scroll capture in a browser,
   Send to phone end to end, the Start with Windows sign-in, and an install on a PC without internet.
 

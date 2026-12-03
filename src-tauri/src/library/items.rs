@@ -31,11 +31,10 @@ fn save_png_locked(app: &AppHandle, collection: &str, png: &[u8], cursor: Option
         }
         num += 1;
     };
-    write_atomic(&dir.join(&file), png)?;
     let item = Item { file: file.clone(), label: format!("ss{num}"), num, created: now_ms(), sha256: sha(png), w, h, cursor, edited, protected: m.evidence && !edited, ..Default::default() };
+    write_logged(&dir.join(&file), png, || log(&dir, m.evidence, if edited { "edited copy" } else { action }, &item.file, &item.sha256, ""))?;
     m.next = num + 1;
     m.items.push(item.clone());
-    log(&dir, m.evidence, if edited { "edited copy" } else { action }, &item.file, &item.sha256, "")?;
     write_meta(&dir, &m)?;
     let _ = make_thumb(&dir, &file);
     Ok(item)
@@ -125,9 +124,8 @@ pub fn lib_new_collection(app: AppHandle, name: String, evidence: bool) -> Resul
 #[tauri::command(async)]
 pub fn lib_set_active(app: AppHandle, name: String) -> Result<(), String> {
     let dir = collection_dir(&app, &name)?;
-    let mut s = settings::load(&app);
-    s.active = dir.file_name().unwrap_or_default().to_string_lossy().to_string();
-    settings::save(&app, &s)
+    let active = dir.file_name().unwrap_or_default().to_string_lossy().to_string();
+    settings::update(&app, |s| s.active = active).map(|_| ())
 }
 
 #[tauri::command(async)]
@@ -163,7 +161,7 @@ pub fn lib_rename(app: AppHandle, collection: String, file: String, label: Strin
     }
     let it = m.items.iter_mut().find(|i| i.file == file).ok_or("That picture is gone.")?;
     /* "ss7" always means capture 7, even after it went to the Recycle bin: no other picture may take that name */
-    if label.strip_prefix("ss").is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit())) && label != format!("ss{}", it.num) {
+    if capture_number(&label) && label != format!("ss{}", it.num) {
         return Err(format!("{label} is a capture number. Pick another name."));
     }
     let ext = it.file.rsplit_once('.').map(|(_, e)| e.to_string()).unwrap_or("png".into());
@@ -198,6 +196,27 @@ pub fn lib_rename(app: AppHandle, collection: String, file: String, label: Strin
     log(&dir, m.evidence, "renamed", &out.file, &out.sha256, &file)?;
     write_meta(&dir, &m)?;
     Ok(out)
+}
+
+/// "ss7" (any `ss<digits>`): a capture's own name, which no other picture may take.
+pub(super) fn capture_number(label: &str) -> bool {
+    label.strip_prefix("ss").is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+}
+
+/// The label and number for a picture saved under its own name. "ss7" always means capture 7, even after it went to
+/// the Recycle bin, so a drawing may not take a capture number. A picture brought in from a project or a run keeps its
+/// "ss7" while 7 is still free here (it becomes number 7); otherwise it is saved as "ss7 (imported)".
+pub(super) fn named_number(label: &str, imported: bool, next: u32) -> Result<(String, u32), String> {
+    if !capture_number(label) {
+        return Ok((label.to_string(), next));
+    }
+    if !imported {
+        return Err(format!("{label} is a capture number. Pick another name."));
+    }
+    match label[2..].parse::<u32>().ok().filter(|n| *n >= next && *n < u32::MAX) {
+        Some(n) => Ok((label.to_string(), n)),
+        None => Ok((format!("{label} (imported)"), next)),
+    }
 }
 
 fn update_item(app: &AppHandle, collection: &str, file: &str, f: impl FnOnce(&mut Item)) -> Result<(), String> {
@@ -263,12 +282,12 @@ fn replace_locked(app: &AppHandle, collection: &str, file: &str, png: &[u8]) -> 
     let it = &mut m.items[pos.unwrap_or(0)];
     let (w, h) = dims(png)?;
     let before = it.sha256.clone();
-    write_atomic(&dir.join(&it.file), png)?;
-    it.sha256 = sha(png);
+    let new_sha = sha(png);
+    write_logged(&dir.join(&it.file), png, || log(&dir, m.evidence, "edited copy updated", &it.file, &new_sha, &before))?;
+    it.sha256 = new_sha;
     it.w = w;
     it.h = h;
     let out = it.clone();
-    log(&dir, m.evidence, "edited copy updated", &out.file, &out.sha256, &before)?;
     write_meta(&dir, &m)?;
     let _ = make_thumb(&dir, &out.file);
     Ok(out)
@@ -331,28 +350,28 @@ pub async fn lib_save_named(app: AppHandle, request: tauri::ipc::Request<'_>) ->
             return Err(format!("A picture named {label} is already here. Pick another name."));
         }
         let before = m.items[p].sha256.clone();
-        write_atomic(&dir.join(&m.items[p].file), &png)?;
+        let new_sha = sha(&png);
+        write_logged(&dir.join(&m.items[p].file), &png, || log(&dir, m.evidence, "drawing updated", &m.items[p].file, &new_sha, &before))?;
         let it = &mut m.items[p];
-        it.sha256 = sha(&png);
+        it.sha256 = new_sha;
         it.w = w;
         it.h = hh;
         let out = it.clone();
-        log(&dir, m.evidence, "drawing updated", &out.file, &out.sha256, &before)?;
         write_meta(&dir, &m)?;
         let _ = make_thumb(&dir, &out.file);
         return Ok(out);
     }
+    /* a picture brought in with its own date (opening a project) is an original; one made here is not */
+    let imported = created.is_some();
+    let (label, num) = named_number(&label, imported, m.next.max(1))?;
+    let file = format!("{label}.png");
     if dir.join(&file).exists() {
         return Err(format!("A file named {file} is already here. Pick another name."));
     }
-    write_atomic(&dir.join(&file), &png)?;
-    let num = m.next.max(1);
-    m.next = num + 1;
-    /* a picture brought in with its own date (opening a project) is an original; one made here is not */
-    let imported = created.is_some();
     let it = Item { file: file.clone(), label, num, renamed: true, created: created.unwrap_or_else(now_ms), sha256: sha(&png), w, h: hh, made: !imported, protected: imported && m.evidence, ..Default::default() };
+    write_logged(&dir.join(&file), &png, || log(&dir, m.evidence, if imported { "imported" } else { "added" }, &it.file, &it.sha256, ""))?;
+    m.next = num + 1;
     m.items.push(it.clone());
-    log(&dir, m.evidence, if imported { "imported" } else { "added" }, &it.file, &it.sha256, "")?;
     write_meta(&dir, &m)?;
     let _ = make_thumb(&dir, &file);
     Ok(it)

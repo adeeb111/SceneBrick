@@ -1,5 +1,6 @@
-import { describe, it, expect } from 'vitest';
-import { mdText, noteLines } from '../src/core/export';
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { mdText, noteLines, toSheet, type Shot } from '../src/core/export';
+import { fakeContext, at, type Call } from './fakecanvas';
 
 describe('Markdown text', () => {
   it('shows user text as typed', () => {
@@ -15,5 +16,28 @@ describe('Markdown text', () => {
   it('keeps a note on its own lines', () => {
     expect(noteLines('Title\nfirst line\n\n  second line ')).toEqual(['first line', 'second line']);
     expect(noteLines('Title only')).toEqual([]);
+  });
+});
+
+describe('contact sheet', () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+  it('fills the whole background when a long sheet is drawn smaller', async () => {
+    const sheets: { width: number; height: number; calls: Call[] }[] = [];
+    vi.stubGlobal('createImageBitmap', async () => ({ width: 800, height: 600, close: () => undefined }));
+    vi.stubGlobal('OffscreenCanvas', class {
+      calls: Call[]; g: unknown;
+      constructor(public width: number, public height: number) { const f = fakeContext(); this.g = f.g; this.calls = f.calls; sheets.push(this); }
+      getContext() { return this.g; }
+      async convertToBlob() { return new Blob([new Uint8Array([1])]); }
+    });
+    const shot: Shot = { label: 'ss1', caption: '', created: 0, sha256: '', w: 800, h: 600, cursor: null, bytes: new Uint8Array([1]) };
+    await toSheet(Array.from({ length: 40 }, () => shot), 1, false);
+    const sheet = sheets[sheets.length - 1];
+    /* 40 rows are taller than a picture may be, so the sheet is scaled down */
+    expect(sheet.height).toBeLessThan(16920);
+    const bg = sheet.calls.find(c => c.op === 'fillRect')!;
+    const [x2, y2] = at(bg.m, (bg.args[0] as number) + (bg.args[2] as number), (bg.args[1] as number) + (bg.args[3] as number));
+    expect(x2).toBeGreaterThanOrEqual(sheet.width);
+    expect(y2).toBeGreaterThanOrEqual(sheet.height);
   });
 });

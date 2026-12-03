@@ -38,7 +38,8 @@ export function guardLeave(check: (() => boolean) | null, left?: () => void): vo
 
 export async function go(page: Page, arg = ''): Promise<void> {
   const same = page === current && arg === routeArg;
-  if (!same && leaveCheck?.()) {
+  /* Edit, Draw and Story open their picture again even at the same address (a file opened twice): ask first */
+  if ((!same || page === 'edit' || page === 'draw' || page === 'story') && leaveCheck?.()) {
     const r = await dialog('Leave without saving?', '<p style="margin:0">Changes since the last save will be lost.</p>', [['', 'Stay'], ['leave', 'Leave', 'primary']]);
     if (r?.value !== 'leave') {
       document.querySelectorAll<HTMLButtonElement>('.side button[data-p]').forEach(b => b.classList.toggle('on', b.dataset.p === current));

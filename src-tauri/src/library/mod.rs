@@ -331,12 +331,18 @@ fn read_meta(dir: &Path) -> Result<Meta, String> {
         Ok(bytes) => match serde_json::from_slice(&bytes) {
             Ok(m) => m,
             Err(_) => {
-                let _ = std::fs::copy(&main, dir.join(format!("{META}.bad-{}", now_ms())));
+                let _ = keep_damaged(&main, &bytes);
                 let bak = std::fs::read(dir.join(format!("{META}.bak"))).ok().and_then(|b| serde_json::from_slice(&b).ok());
                 bak.ok_or("This collection's list is damaged and there is no good copy. A copy of it was kept beside it.")?
             }
         },
     };
+    /* the list may have come from elsewhere (a copied folder, a received file): an entry that could point outside the
+       folder is dropped, and a label (it names a drawing's file) can't hold a path */
+    m.items.retain(|i| check_file(&i.file).is_ok());
+    for i in &mut m.items {
+        i.label = safe_label(&i.label, &i.file);
+    }
     if m.next == 0 {
         m.next = m.items.iter().map(|i| i.num).max().unwrap_or(0) + 1;
     }
@@ -373,6 +379,78 @@ fn read_meta(dir: &Path) -> Result<Meta, String> {
         }
     }
     Ok(m)
+}
+
+/// Keeps a damaged file's bytes beside it as `<name>.bad-<time>` before anything writes over it. Only one copy per
+/// content, so reading the same damaged file again and again does not fill the folder.
+pub fn keep_damaged(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let dir = path.parent().unwrap_or(Path::new("."));
+    let prefix = format!("{name}.bad-");
+    let kept = std::fs::read_dir(dir).is_ok_and(|rd| {
+        rd.flatten().any(|e| {
+            e.file_name().to_string_lossy().starts_with(&prefix)
+                && e.metadata().is_ok_and(|m| m.len() == bytes.len() as u64)
+                && std::fs::read(e.path()).is_ok_and(|b| b == bytes)
+        })
+    });
+    if kept {
+        return Ok(());
+    }
+    write_atomic(&dir.join(format!("{prefix}{}", now_ms())), bytes)
+}
+
+/// A label from a list file. It names the drawing file beside the picture (`<label>.scene`), so one that could point
+/// anywhere else is made safe, or replaced by the file's own name.
+pub(super) fn safe_label(label: &str, file: &str) -> String {
+    let bad = label.trim().is_empty() || label.starts_with('.') || label.contains(['/', '\\', ':']) || label.chars().any(|c| c.is_control());
+    if !bad {
+        return label.to_string();
+    }
+    let l = clean_name(label);
+    if !l.is_empty() {
+        return l;
+    }
+    let stem = clean_name(file.rsplit_once('.').map_or(file, |(a, _)| a));
+    if stem.is_empty() { "picture".into() } else { stem }
+}
+
+/// A picture in a SceneBrick collection folder (it has a list file beside it). Opened from outside the current
+/// screenshots folder (an old folder, a copied collection), its list and its Evidence originals can't be kept right,
+/// so it is never written over.
+pub fn in_collection_folder(path: &Path) -> bool {
+    path.parent().is_some_and(|d| d.join(META).exists())
+}
+
+/// "name (edited).png" beside the picture, or "name (edited 2).png" … when that is taken.
+pub fn edited_beside(path: &Path) -> PathBuf {
+    let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or("picture".into());
+    let mut t = path.with_file_name(format!("{stem} (edited).png"));
+    let mut k = 2;
+    while t.exists() {
+        t = path.with_file_name(format!("{stem} (edited {k}).png"));
+        k += 1;
+    }
+    t
+}
+
+/// Writes a picture, then its history line. If the line can't be written the picture is put back as it was (removed
+/// if it is new): a file never changes without its line.
+pub(super) fn write_logged(path: &Path, bytes: &[u8], log: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+    let old = if path.exists() { Some(std::fs::read(path).map_err(|e| e.to_string())?) } else { None };
+    write_atomic(path, bytes)?;
+    if let Err(e) = log() {
+        match old {
+            Some(o) => {
+                let _ = write_atomic(path, &o);
+            }
+            None => {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+        return Err(e);
+    }
+    Ok(())
 }
 
 /// Saves the list (only when it changed), keeping the previous good version as `.bak`.
@@ -654,7 +732,83 @@ mod tests {
         let got = read_meta(&d).unwrap();
         assert!(got.evidence);
         assert_eq!(got.next, 4);
-        assert!(std::fs::read_dir(&d).unwrap().flatten().any(|e| e.file_name().to_string_lossy().contains(".bad-")));
+        /* read again and again: still one kept copy */
+        read_meta(&d).unwrap();
+        read_meta(&d).unwrap();
+        assert_eq!(std::fs::read_dir(&d).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().contains(".bad-")).count(), 1);
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_received_list_cannot_point_outside_the_folder() {
+        let d = std::env::temp_dir().join(format!("sb-recv-{}", now_ms()));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("ss1.png"), b"x").unwrap();
+        let it = |file: &str, label: &str| Item { file: file.into(), label: label.into(), protected: true, ..Default::default() };
+        let m = Meta { next: 2, evidence: true, created: 1, items: vec![it(r"..\..\x.png", "x"), it("../y.png", "y"), it(".scenebrick.json", "z"), it("ss1.png", r"..\..\evil")] };
+        std::fs::write(d.join(META), serde_json::to_vec(&m).unwrap()).unwrap();
+        let got = read_meta(&d).unwrap();
+        assert_eq!(got.items.len(), 1);
+        assert_eq!(got.items[0].file, "ss1.png");
+        assert_eq!(got.items[0].label, "evil");
+        assert_eq!(safe_label("..", "ss4.png"), "ss4");
+        assert_eq!(safe_label("Login page", "Login page.png"), "Login page");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_file_never_changes_without_its_history_line() {
+        let d = std::env::temp_dir().join(format!("sb-wl-{}", now_ms()));
+        std::fs::create_dir_all(&d).unwrap();
+        /* a folder where the history file should be: no line can be written */
+        std::fs::create_dir_all(d.join(HISTORY)).unwrap();
+        let (new, old) = (d.join("ss2.png"), d.join("ss1.png"));
+        std::fs::write(&old, b"before").unwrap();
+        assert!(write_logged(&new, b"after", || log(&d, true, "taken", "ss2.png", "", "")).is_err());
+        assert!(!new.exists());
+        assert!(write_logged(&old, b"after", || log(&d, true, "edited copy updated", "ss1.png", "", "")).is_err());
+        assert_eq!(std::fs::read(&old).unwrap(), b"before");
+        assert!(write_logged(&old, b"after", || Ok(())).is_ok());
+        assert_eq!(std::fs::read(&old).unwrap(), b"after");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_delete_without_its_history_line_puts_the_drawing_back_too() {
+        let r = std::env::temp_dir().join(format!("sb-del-{}", now_ms()));
+        let d = r.join("c");
+        std::fs::create_dir_all(d.join(HISTORY)).unwrap();
+        std::fs::write(d.join("Map.png"), b"p").unwrap();
+        std::fs::write(d.join("Map.scene"), b"{}").unwrap();
+        let mut m = Meta { next: 2, evidence: true, created: 1, items: vec![Item { file: "Map.png".into(), label: "Map".into(), num: 1, made: true, ..Default::default() }] };
+        let mut idx = vec![];
+        assert!(recycle::recycle_one(&r, &d, "c", &mut m, &mut idx, "Map.png").is_err());
+        assert!(d.join("Map.png").exists() && d.join("Map.scene").exists());
+        assert!(idx.is_empty() && m.items.len() == 1);
+        let _ = std::fs::remove_dir_all(&r);
+    }
+
+    #[test]
+    fn a_picture_in_another_collection_folder_is_saved_beside_it() {
+        let d = std::env::temp_dir().join(format!("sb-old-{}", now_ms()));
+        std::fs::create_dir_all(&d).unwrap();
+        let p = d.join("ss1.png");
+        std::fs::write(&p, b"x").unwrap();
+        assert!(!in_collection_folder(&p));
+        std::fs::write(d.join(META), b"{}").unwrap();
+        assert!(in_collection_folder(&p));
+        assert_eq!(edited_beside(&p), d.join("ss1 (edited).png"));
+        std::fs::write(d.join("ss1 (edited).png"), b"x").unwrap();
+        assert_eq!(edited_beside(&p), d.join("ss1 (edited 2).png"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn named_pictures_never_take_a_capture_number() {
+        assert!(items::capture_number("ss7") && !items::capture_number("ss") && !items::capture_number("ss7b"));
+        assert!(items::named_number("ss7", false, 3).is_err());
+        assert_eq!(items::named_number("Map", false, 3), Ok(("Map".into(), 3)));
+        assert_eq!(items::named_number("ss7", true, 3), Ok(("ss7".into(), 7)));
+        assert_eq!(items::named_number("ss2", true, 3), Ok(("ss2 (imported)".into(), 3)));
     }
 }

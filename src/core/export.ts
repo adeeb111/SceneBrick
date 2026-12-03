@@ -271,8 +271,9 @@ export async function toSheet(shots: Shot[], cols: number, rings: boolean, title
   const sc = Math.min(1, MAX_SIDE / W, MAX_SIDE / H);
   const c = new OffscreenCanvas(Math.round(W * sc), Math.round(H * sc));
   const g = c.getContext('2d')!;
-  g.scale(sc, sc);
+  /* the background fills the whole canvas, drawn before the sheet is scaled down */
   g.fillStyle = '#eef0f5'; g.fillRect(0, 0, c.width, c.height);
+  g.scale(sc, sc);
   if (title) { g.fillStyle = '#161824'; g.font = '600 30px "Segoe UI", sans-serif'; g.fillText(title, gap, 56); }
   for (const [i, { s, png, w: bw, h: bh }] of pics.entries()) {
     const x = gap + (i % cols) * (cw + gap), y = top + Math.floor(i / cols) * (ph + 2 * pad + strip + gap);

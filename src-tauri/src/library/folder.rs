@@ -47,8 +47,9 @@ pub fn lib_set_root(app: AppHandle, path: String) -> Result<(), String> {
         return Err("Pick a folder with its full path, for example C:\\Users\\you\\Pictures\\SceneBrick.".into());
     }
     std::fs::create_dir_all(&p).map_err(|e| format!("Can't use that folder: {e}"))?;
-    let mut s = settings::load(&app);
-    s.root = p.to_string_lossy().to_string();
-    s.cloud_ok = false;
-    settings::save(&app, &s)
+    settings::update(&app, |s| {
+        s.root = p.to_string_lossy().to_string();
+        s.cloud_ok = false;
+    })
+    .map(|_| ())
 }
