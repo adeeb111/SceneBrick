@@ -9,7 +9,7 @@ Put a timeout on anything long. If something can't finish, stop it and report ra
 
 ## Where things stand
 
-- Version in the files is still 0.1.0. The work for 0.2 is on `dev-1.0`:
+- Version 0.2.0 (released from `dev-1.0`, tag `v0.2.0`). It added:
   - Tutorial Studio
   - Evidence hardening (protected originals, chained history, Verify)
   - Edit: restyle text, re-edit after save
@@ -67,8 +67,8 @@ Put a timeout on anything long. If something can't finish, stop it and report ra
 - **Re-checked on the real app with that build:** drag region exact, Enter and Esc, files dropped from Explorer on
   Story (two scenes) and Edit, scrolling capture in Notepad (joined in order, memory freed).
 - **Still to check by hand:** closing Studio while recording (the take should land in Videos\SceneBrick).
-- **For Adeeb to decide:** the installer fetches WebView2 from the internet on a PC without it (`webviewInstallMode`
-  is `embedBootstrapper`). An offline installer avoids that but adds about 150 MB.
+- **Decided:** the installer carries WebView2 (`webviewInstallMode` is `offlineInstaller`), so setup never goes online.
+  It makes the setup .exe about 330 MB (was about 50 MB).
 - **Still to check by hand:** two monitors at different scales, protected windows, scroll capture in a browser,
   Send to phone end to end, the Start with Windows sign-in, and an install on a PC without internet.
 
