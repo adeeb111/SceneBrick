@@ -14,13 +14,13 @@
 | **Capture** | Print Screen: drag a region, click a window or take the whole screen. Arrows, boxes, steps, text, highlight, black-out. Copy, save, pin on screen or send to Edit. |
 | **Scrolling capture** | Long pages joined into one picture. |
 | **Screen video** | Reel (9:16), square or wide. No sound. MP4 straight to Videos. |
-| **Collect** | Every capture in a collection as cards. Search the text inside pictures. Compare, stitch, send to phone. |
-| **Evidence mode** | Originals never change, SHA-256 recorded, history kept, never cleaned up. |
-| **Edit** | Layers, masks, selections, clone and heal, straighten, adjust, AI cut-out (on this PC). |
-| **Draw** | Diagrams with device icons, link types, network kit, Mermaid and CLI paste, hand-drawn looks. |
-| **Story** | Screenshots into scenes with camera moves and marks. MP4, GIF, storyboard, web page, subtitles. |
-| **Tutorial** | A collection becomes numbered steps: titles from the click, private text hidden, zoom on the click. PDF, Word, Markdown, web page, video. |
-| **Export** | Word, PDF, PowerPoint, Markdown, long strips, contact sheets, framed pictures. Metadata always stripped. |
+| **Collect** | Every capture in a collection as cards. Search the text inside pictures. Compare, stitch, send to phone (pixel-only copies). |
+| **Evidence mode** | Originals never change, SHA-256 recorded, a chained history, never cleaned up. **Verify** replays the history and shows a fingerprint to keep. |
+| **Edit** | Layers, masks, selections, clone and heal, straighten, photo edits and Looks, AI cut-out (on this PC). Restyle text; change the edits after saving. |
+| **Draw** | Diagrams with device icons, link types, network kit, Mermaid and CLI paste, hand-drawn looks. Drawings reopen as shapes. |
+| **Story** | Screenshots into scenes with camera moves and marks. MP4, GIF, storyboard, web page, subtitles. Edit, Draw and Story work on one picture. |
+| **Tutorial Studio** | A collection becomes numbered steps: titles from the click, private text hidden, zoom on the click. PDF, document (.docx), Markdown, web page, video. |
+| **Export** | Documents (.docx), PDF, slides (.pptx), Markdown, long strips, contact sheets, framed pictures. PDFs show Chinese, Japanese, Korean and other scripts with Windows' own fonts. Metadata always stripped. |
 | **Automate** | Recipes over a whole collection: black out private info, shrink, number, frame, export. |
 
 ![Capture](site/img/capture.webp)
@@ -40,8 +40,13 @@
 2. Run it. No admin prompt.
 3. Press **Print Screen**.
 
-Needs Windows 10 or 11 with WebView2. It's already on almost every PC. If it isn't, the installer downloads it once;
-that is the only time SceneBrick's setup uses the internet, and the app itself never does.
+Needs Windows 10 or 11 with WebView2. It's already on almost every PC. If it isn't, the installer carries it and puts
+it in, with no internet. Neither the setup nor the app ever goes online. That is why the setup file is about 330 MB.
+
+## How it works
+
+Every part, in plain words: [The Theory of Everything](docs/THEORY-OF-EVERYTHING.md)
+([PDF](docs/SceneBrick-Theory-of-Everything.pdf)).
 
 ## Good to know
 
@@ -70,11 +75,13 @@ The installer lands in `src-tauri\target\release\bundle\nsis\`. Needs Node 22 an
 ## Project layout
 
 ```
-src/              the app (TypeScript): overlay, pin, studio pages, edit, draw, story
-src/core/         shared engines: marks, export, OCR, drawing model
+src/              the app (TypeScript): overlay, pin, studio pages, edit, draw, story, tutorial, automate
+src/core/         shared engines: marks, export, PDF text, private-info finder, OCR, drawing model
 src-tauri/src/    the Rust side: capture, library, tray, hotkey, video files
 site/             the website
 tests/            unit tests and UI tests
+docs/             how it works (Theory of Everything, Markdown and PDF)
+scripts/          small build and check scripts
 ```
 
 ## License
