@@ -35,7 +35,7 @@ export function parseMermaid(src: string): MGraph {
   const head = /^(graph|flowchart)\s+(TD|TB|LR|RL|BT)\b/i.exec(lines[0] ?? '');
   if (!head) {
     const kind = /^(\w+)/.exec(lines[0] ?? '')?.[1];
-    throw new Error(kind ? `This is a Mermaid "${kind}" diagram. PDFBrick turns flowcharts (graph TD or flowchart LR) into drawings.` : 'Start with "graph TD" or "flowchart LR".');
+    throw new Error(kind ? `This is a Mermaid "${kind}" diagram. Only flowcharts (graph TD or flowchart LR) become drawings.` : 'Start with "graph TD" or "flowchart LR".');
   }
   const dirRaw = head[2].toUpperCase();
   const g: MGraph = { dir: dirRaw === 'TB' ? 'TD' : dirRaw as MGraph['dir'], nodes: [], edges: [] };

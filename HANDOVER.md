@@ -33,6 +33,17 @@ Put a timeout on anything long. If something can't finish, stop it and report ra
   - Evidence Verify, the fingerprint, a changed history line, and Share's pixel-only copy.
   - Windows fonts in PDFs (Windows 11 keeps Nirmala in one `.ttc`).
   - Closing Studio ends its WebView processes.
+- **First-use QA pass, 2026-12-02 (six testers new to the app, headless against the stand-in native side):**
+  - All major findings fixed, each with a UI check in `tests/ui/run.py` (212 checks, all pass), plus unit tests for
+    private-info finding, tutorial titles and repeats, and Markdown escaping. Rust: 15 tests, Windows clippy clean.
+  - Privacy: values after password/PIN/key labels are hidden in full; titles never take text from a private line;
+    Draw covers are never kept with an uncovered picture under them (a saved drawing is now part of the picture);
+    copies of a selection include every layer and cover; one Blur makes text unreadable.
+  - Safety: turning Evidence on, deleting for good and emptying the Recycle bin ask first; Verify lists Evidence
+    pictures with no recorded SHA-256; restore keeps the order; a capture number can't be used as a name.
+  - Draw text boxes: Enter adds a line, Ctrl+Enter is OK.
+- **Not yet re-checked on the real app with this build:** dropping files from Explorer on Story and Edit (the test
+  tool's drag did not start reliably; the browser checks pass), and scrolling capture.
 - **Still to check by hand:** two monitors at different scales, protected windows, scroll capture in a browser,
   Send to phone end to end, the Start with Windows sign-in, and an install on a PC without internet.
 

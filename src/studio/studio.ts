@@ -25,8 +25,10 @@ export function applyTheme(): void {
 export async function saveSettings(patch: Partial<Settings>): Promise<void> {
   /* start from what is saved now, so a change made elsewhere (the active collection, Steps) is not undone */
   const now = await api.settings().catch(() => settings);
-  settings = { ...now, ...patch };
-  await api.setSettings(settings);
+  const next = { ...now, ...patch };
+  /* the page's copy changes only once the save worked */
+  await api.setSettings(next);
+  settings = next;
   applyTheme();
 }
 
@@ -49,9 +51,11 @@ export async function go(page: Page, arg = ''): Promise<void> {
   current = page; routeArg = arg;
   /* each part is encoded, so a name with % or # can't break the address */
   history.replaceState(null, '', `#${page}${arg ? `/${arg.split('/').map(encodeURIComponent).join('/')}` : ''}`);
+  /* Tutorial and the Recycle bin belong to Collect, so Collect stays lit there */
+  const lit = page === 'tutorial' || page === 'recycle' ? 'collect' : page;
   document.querySelectorAll<HTMLButtonElement>('.side button[data-p]').forEach(b => {
-    b.classList.toggle('on', b.dataset.p === page);
-    if (b.dataset.p === page) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+    b.classList.toggle('on', b.dataset.p === lit);
+    if (b.dataset.p === lit) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
   });
   return render(same);
 }
@@ -129,7 +133,8 @@ export async function studio(): Promise<void> {
       if (f) { holdDropped(f); void go('edit', `dropped:${++drops}`); }
       return;
     }
-    const coll = (await api.info()).active;
+    /* Collect: into the collection shown, wherever on the page it is dropped */
+    const coll = current === 'collect' && routeArg ? routeArg : (await api.info()).active;
     const got = await importDropped(files, coll);
     if (!got.length) return;
     toast(`${got.length} added to ${coll}`);
@@ -169,7 +174,8 @@ function editStart(main: HTMLElement): void {
     <button class="tile" data-a="collect">${icons.collect}<b>From Collect</b><span>Your screenshots</span></button></div></div>`;
   main.querySelector('.tiles')!.addEventListener('click', async e => {
     const a = (e.target as HTMLElement).closest<HTMLElement>('[data-a]')?.dataset.a;
-    if (a === 'blank') return void import('../edit/editor').then(m => m.editor(main, ''));
+    /* its own address, so leaving it (even for Edit's start) asks first when there is unsaved work */
+    if (a === 'blank') return void go('edit', `blank:${++drops}`);
     if (a === 'collect') return go('collect');
     if (a === 'open') {
       const [f] = await api.pick('picture');
@@ -194,7 +200,7 @@ function home(main: HTMLElement): void {
     <h3 class="group">Create</h3>
     <div class="tiles">
       ${tile('steps', icons.steps, settings.steps ? 'Steps mode is on' : 'Create a guide', settings.steps ? 'Every capture is a step' : 'Number every capture')}
-      ${tile('tutorial', icons.doc, 'Tutorial', 'Steps to PDF, Word or video')}
+      ${tile('tutorial', icons.doc, 'Tutorial', 'Steps to PDF, a document or video')}
       ${tile('draw', icons.draw, 'New drawing', 'Diagrams and notes')}
       ${tile('story', icons.story, 'New story', 'Scenes to a video')}
       ${tile('cli', icons.doc, 'CLI to picture', 'Paste terminal output')}

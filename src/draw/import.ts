@@ -9,9 +9,10 @@ export function svgShapes(text: string, color: string): Pick<DPage, 'boxes' | 't
   const n = (el: Element, a: string) => Number(el.getAttribute(a) ?? 0) || 0;
   const col = (el: Element) => { const c = el.getAttribute('stroke') || el.getAttribute('fill') || ''; return /^#[0-9a-f]{6}$/i.test(c) ? c : color; };
   doc.querySelectorAll('rect').forEach(r => { const w = n(r, 'width'), h = n(r, 'height'); if (w > 2 && h > 2) out.boxes.push({ id: uid('DB:'), text: '', shape: 'box', x: n(r, 'x') + w / 2, y: n(r, 'y') + h / 2, w, h, color: col(r) }); });
-  doc.querySelectorAll('circle,ellipse').forEach(e => { const rx = n(e, 'r') || n(e, 'rx'), ry = n(e, 'r') || n(e, 'ry'); out.boxes.push({ id: uid('DB:'), text: '', shape: 'circle', x: n(e, 'cx'), y: n(e, 'cy'), w: rx * 2, h: ry * 2, color: col(e) }); });
+  /* shapes with no size (r="0", a line from a point to itself) are skipped: they could not be seen or picked */
+  doc.querySelectorAll('circle,ellipse').forEach(e => { const rx = n(e, 'r') || n(e, 'rx'), ry = n(e, 'r') || n(e, 'ry'); if (rx > 1 && ry > 1) out.boxes.push({ id: uid('DB:'), text: '', shape: 'circle', x: n(e, 'cx'), y: n(e, 'cy'), w: rx * 2, h: ry * 2, color: col(e) }); });
   doc.querySelectorAll('text').forEach(t => { if (t.textContent?.trim()) out.texts.push({ id: uid('DT:'), text: t.textContent.trim(), x: n(t, 'x'), y: n(t, 'y'), size: n(t, 'font-size') || 14, color: col(t) }); });
-  doc.querySelectorAll('line').forEach(l => out.ink.push({ id: uid('K:'), col: col(l), kind: 'pen', straight: true, pts: [[n(l, 'x1'), n(l, 'y1'), 2], [n(l, 'x2'), n(l, 'y2'), 2]] }));
+  doc.querySelectorAll('line').forEach(l => { if (n(l, 'x1') !== n(l, 'x2') || n(l, 'y1') !== n(l, 'y2')) out.ink.push({ id: uid('K:'), col: col(l), kind: 'pen', straight: true, pts: [[n(l, 'x1'), n(l, 'y1'), 2], [n(l, 'x2'), n(l, 'y2'), 2]] }); });
   doc.querySelectorAll('polyline,polygon').forEach(pl => { const v = (pl.getAttribute('points') ?? '').trim().split(/[\s,]+/).map(Number); const pts: [number, number, number][] = []; for (let i = 0; i + 1 < v.length; i += 2) pts.push([v[i], v[i + 1], 2]); if (pts.length > 1) out.ink.push({ id: uid('K:'), col: col(pl), kind: 'pen', straight: true, pts }); });
   doc.querySelectorAll('path').forEach(pa => {
     /* straight-line paths only (M, L, H, V, Z); curves are skipped */
@@ -27,7 +28,20 @@ export function svgShapes(text: string, color: string): Pick<DPage, 'boxes' | 't
     }
     if (pts.length > 1) out.ink.push({ id: uid('K:'), col: col(pa), kind: 'pen', straight: true, pts });
   });
+  /* bad numbers dropped, and a line or path that never leaves its first point is no shape */
+  out.ink = out.ink.map(k => ({ ...k, pts: k.pts.filter(q => Number.isFinite(q[0]) && Number.isFinite(q[1])) }))
+    .filter(k => k.pts.length > 1 && k.pts.some(q => q[0] !== k.pts[0][0] || q[1] !== k.pts[0][1]));
   return out;
+}
+
+/** Where the shapes sit: their outer box, to place them in view. */
+export function shapesBounds(s: Pick<DPage, 'boxes' | 'texts' | 'ink'>): { x0: number; y0: number; x1: number; y1: number } | null {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  const add = (x: number, y: number) => { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; };
+  for (const b of s.boxes) { add(b.x - b.w / 2, b.y - b.h / 2); add(b.x + b.w / 2, b.y + b.h / 2); }
+  for (const t of s.texts) add(t.x, t.y);
+  for (const k of s.ink) for (const q of k.pts) add(q[0], q[1]);
+  return x0 <= x1 ? { x0, y0, x1, y1 } : null;
 }
 
 /** Words read from a screenshot, as boxes over it: one box per label, a wide gap on a line splitting two labels. */

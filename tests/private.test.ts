@@ -46,6 +46,24 @@ describe('private things', () => {
     expect(classify('/home/user/projects/scene2')).toBe(null);
     expect(kinds([w('PSK', 0), w('hunter22', 40)])).toEqual(['secret']);
   });
+  it('hides every word of a value after a label', () => {
+    const texts = (ws: Word[]) => findPrivate(ws).map(x => x.text);
+    expect(texts([w('password:', 0), w('correct', 90), w('horse', 160), w('battery', 220), w('staple', 290)])).toEqual(['correct horse battery staple']);
+    expect(texts([w('Password', 0), w('is', 80), w('hunter22', 100)])).toEqual(['hunter22']);
+    expect(texts([w('PIN', 0), w('4821', 40)])).toEqual(['4821']);
+    expect(texts([w('pin', 0), w('=', 30), w('4821', 45)])).toEqual(['4821']);
+    expect(texts([w('API', 0), w('key', 35), w('abc123def', 70)])).toEqual(['abc123def']);
+    expect(texts([w('password=correct', 0), w('horse', 140)])).toEqual(['password=correct horse']);
+    /* the next line and a far column are not part of the value */
+    expect(texts([w('token:', 0), w('abc', 60), w('Status', 400), w('next', 0, 1)])).toEqual(['abc']);
+  });
+  it('leaves sentences about passwords and keys alone', () => {
+    const kinds = (ws: Word[]) => findPrivate(ws).map(x => x.kind);
+    expect(kinds([w('Password', 0), w('is', 80), w('required', 100)])).toEqual([]);
+    expect(kinds([w('The', 0), w('key', 30), w('is', 60), w('to', 80), w('save', 100)])).toEqual([]);
+    expect(kinds([w('Change', 0), w('password', 60), w('to', 140), w('continue', 160)])).toEqual([]);
+    expect(kinds([w('Pin', 0), w('to', 30), w('taskbar', 60)])).toEqual([]);
+  });
   it('keeps columns when turning words back into text', () => {
     const t = wordsToText([w('Port', 0), w('Up', 200), w('1/1/1', 0, 1), w('Yes', 200, 1)]);
     expect(t.split('\n')[0]).toMatch(/^Port {3,}Up$/);

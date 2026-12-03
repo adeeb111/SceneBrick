@@ -110,12 +110,17 @@ pub fn lib_restore(app: AppHandle, id: String) -> Result<(), String> {
     if scene.exists() {
         let _ = std::fs::rename(&scene, dir.join(format!("{}.scene", item.label)));
     }
-    m.items.push(item.clone());
-    m.items.sort_by_key(|i| i.num);
+    insert_by_num(&mut m.items, item.clone());
     write_meta(&dir, &m)?;
     log(&dir, m.evidence || item.protected, "restored", &item.file, &item.sha256, "")?;
     let _ = make_thumb(&dir, &item.file);
     write_recycle(&r, &idx)
+}
+
+/// A restored picture goes back among its neighbours by number, without re-sorting an order the person chose.
+pub(super) fn insert_by_num(items: &mut Vec<Item>, item: Item) {
+    let at = if item.num > 0 { items.iter().position(|i| i.num > item.num).unwrap_or(items.len()) } else { items.len() };
+    items.insert(at, item);
 }
 
 fn purge_files(r: &Path, id: &str) {

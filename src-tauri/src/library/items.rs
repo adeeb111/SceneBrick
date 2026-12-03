@@ -5,10 +5,17 @@ use super::*;
 /// Saves a PNG into a collection as the next number. Returns the new item.
 pub fn save_png(app: &AppHandle, collection: &str, png: &[u8], cursor: Option<(i32, i32)>) -> Result<Item, String> {
     let _g = lock();
-    save_png_locked(app, collection, png, cursor, false)
+    save_png_locked(app, collection, png, cursor, false, "taken")
 }
 
-fn save_png_locked(app: &AppHandle, collection: &str, png: &[u8], cursor: Option<(i32, i32)>, edited: bool) -> Result<Item, String> {
+/// A picture that was not captured here (added from the PC, or several joined): saved like a capture, and recorded in
+/// the Evidence history under `action` instead of "taken".
+pub fn save_png_as(app: &AppHandle, collection: &str, png: &[u8], action: &str) -> Result<Item, String> {
+    let _g = lock();
+    save_png_locked(app, collection, png, None, false, action)
+}
+
+fn save_png_locked(app: &AppHandle, collection: &str, png: &[u8], cursor: Option<(i32, i32)>, edited: bool, action: &str) -> Result<Item, String> {
     let dir = collection_dir(app, collection)?;
     let mut m = read_meta(&dir)?;
     if m.created == 0 {
@@ -28,7 +35,7 @@ fn save_png_locked(app: &AppHandle, collection: &str, png: &[u8], cursor: Option
     let item = Item { file: file.clone(), label: format!("ss{num}"), num, created: now_ms(), sha256: sha(png), w, h, cursor, edited, protected: m.evidence && !edited, ..Default::default() };
     m.next = num + 1;
     m.items.push(item.clone());
-    log(&dir, m.evidence, if edited { "edited copy" } else { "taken" }, &item.file, &item.sha256, "")?;
+    log(&dir, m.evidence, if edited { "edited copy" } else { action }, &item.file, &item.sha256, "")?;
     write_meta(&dir, &m)?;
     let _ = make_thumb(&dir, &file);
     Ok(item)
@@ -68,7 +75,8 @@ pub fn lib_info(app: AppHandle) -> LibInfo {
 #[tauri::command(async)]
 pub fn lib_items(app: AppHandle, collection: String) -> Result<Meta, String> {
     let _g = lock();
-    let dir = collection_dir(&app, &collection)?;
+    /* only looking: a collection that is not there (not made yet, or deleted in Explorer) shows empty and is not made */
+    let Ok(dir) = existing_dir(&app, &collection) else { return Ok(Meta::default()) };
     let m = read_meta(&dir)?;
     write_meta(&dir, &m)?;
     Ok(m)
@@ -154,6 +162,10 @@ pub fn lib_rename(app: AppHandle, collection: String, file: String, label: Strin
         return Err("Type a name.".into());
     }
     let it = m.items.iter_mut().find(|i| i.file == file).ok_or("That picture is gone.")?;
+    /* "ss7" always means capture 7, even after it went to the Recycle bin: no other picture may take that name */
+    if label.strip_prefix("ss").is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit())) && label != format!("ss{}", it.num) {
+        return Err(format!("{label} is a capture number. Pick another name."));
+    }
     let ext = it.file.rsplit_once('.').map(|(_, e)| e.to_string()).unwrap_or("png".into());
     let new_file = format!("{label}.{ext}");
     if new_file != it.file {
@@ -244,7 +256,7 @@ fn replace_locked(app: &AppHandle, collection: &str, file: &str, png: &[u8]) -> 
     if !editable || !is_png {
         let before = pos.map(|p| m.items[p].sha256.clone()).unwrap_or_default();
         let protected = pos.map(|p| m.items[p].protected).unwrap_or(false);
-        let it = save_png_locked(app, collection, png, None, true)?;
+        let it = save_png_locked(app, collection, png, None, true, "")?;
         log(&dir, m.evidence || protected, "edited copy of", file, &it.sha256, &before)?;
         return Ok(it);
     }
@@ -272,7 +284,7 @@ pub async fn lib_replace(app: AppHandle, request: tauri::ipc::Request<'_>) -> Re
     let png = as_png(png)?;
     let _g = lock();
     if file.is_empty() {
-        return save_png_locked(&app, &collection, &png, None, true);
+        return save_png_locked(&app, &collection, &png, None, true, "");
     }
     replace_locked(&app, &collection, &file, &png)
 }
@@ -391,6 +403,8 @@ pub struct Verify {
     pub checked: usize,
     pub changed: Vec<String>,
     pub missing: Vec<String>,
+    /// Originals with no SHA-256 recorded (put in the folder by hand): they can't be checked.
+    pub unrecorded: Vec<String>,
     /// The first history line (1 = first) whose `prev` does not match the line before it; 0 when the chain holds.
     pub broken_at: usize,
     pub unreadable: usize,
@@ -405,22 +419,43 @@ pub fn lib_verify(app: AppHandle, collection: String) -> Result<Verify, String> 
     let dir = existing_dir(&app, &collection)?;
     let m = { let _g = lock(); read_meta(&dir)? };
     let mut v = Verify::default();
-    for i in m.items.iter().filter(|i| !i.sha256.is_empty()) {
+    let text = std::fs::read_to_string(dir.join(HISTORY)).unwrap_or_default();
+    let recorded = recorded_hashes(&text);
+    for i in m.items.iter().filter(|i| !i.sha256.is_empty() || i.protected) {
+        if i.sha256.is_empty() {
+            v.unrecorded.push(i.file.clone());
+            continue;
+        }
         if i.missing {
             v.missing.push(i.file.clone());
             continue;
         }
         v.checked += 1;
+        /* the list file is plain JSON: a file is only intact if it also matches what the chained history recorded */
+        let in_history = |h: &str| recorded.get(&i.file).is_none_or(|s| s.contains(h));
         match std::fs::read(dir.join(&i.file)) {
-            Ok(b) if sha(&b) == i.sha256 => {}
+            Ok(b) if sha(&b) == i.sha256 && in_history(&i.sha256) => {}
             Ok(_) => v.changed.push(i.file.clone()),
             Err(_) => v.missing.push(i.file.clone()),
         }
     }
-    let text = std::fs::read_to_string(dir.join(HISTORY)).unwrap_or_default();
     (v.broken_at, v.unreadable, v.lines) = check_chain(&text);
     v.fingerprint = text.lines().rfind(|l| !l.trim().is_empty()).map(|l| sha(l.as_bytes())).unwrap_or_default();
     Ok(v)
+}
+
+/// Every SHA-256 the history recorded for each file name. "edited copy of" names the original but carries the
+/// copy's hash, so it is left out.
+pub(super) fn recorded_hashes(text: &str) -> std::collections::HashMap<String, std::collections::HashSet<String>> {
+    let mut out: std::collections::HashMap<String, std::collections::HashSet<String>> = Default::default();
+    for j in text.lines().filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok()) {
+        let get = |k: &str| j.get(k).and_then(|v| v.as_str()).unwrap_or_default().to_string();
+        let (file, hash) = (get("file"), get("sha256"));
+        if !file.is_empty() && !hash.is_empty() && get("action") != "edited copy of" {
+            out.entry(file).or_default().insert(hash);
+        }
+    }
+    out
 }
 
 /// The history's chain: (first broken line or 0, unreadable lines, lines).

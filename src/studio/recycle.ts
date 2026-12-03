@@ -38,7 +38,8 @@ export async function recycleBin(main: HTMLElement): Promise<void> {
     try {
       if (a === 'back') return go('collect');
       if (a === 'empty') {
-        const ok = await dialog('Empty the Recycle bin?', `<p style="margin:0">${list.length} picture${list.length === 1 ? '' : 's'} will be deleted for good.</p>`, [['', 'Cancel'], ['ok', 'Empty', 'primary']]);
+        const ev = list.filter(r => r.evidence || r.item.protected).length;
+        const ok = await dialog('Empty the Recycle bin?', `<p style="margin:0">${list.length} picture${list.length === 1 ? '' : 's'} will be deleted for good${ev ? `, ${ev} of them Evidence originals` : ''}.</p>`, [['', 'Cancel'], ['ok', 'Empty', 'primary']]);
         if (ok?.value === 'ok') { await api.purge([], true); go('recycle'); }
         return;
       }
@@ -46,7 +47,12 @@ export async function recycleBin(main: HTMLElement): Promise<void> {
       const c = t.closest<HTMLElement>('[data-c]')?.dataset.c;
       if (!id || !c) return;
       if (c === 'restore') { await api.restore(id); toast('Restored'); }
-      if (c === 'purge') await api.purge([id]);
+      if (c === 'purge') {
+        const r = list.find(x => x.id === id);
+        const ok = await dialog('Delete for good?', `<p style="margin:0">${esc(r?.item.label ?? 'This picture')}${r?.evidence || r?.item.protected ? ', an Evidence original,' : ''} can't be brought back.</p>`, [['', 'Cancel'], ['ok', 'Delete', 'primary']]);
+        if (ok?.value !== 'ok') return;
+        await api.purge([id]);
+      }
       go('recycle');
     } catch (err) { toast(errText(err), true); }
   });

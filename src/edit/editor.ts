@@ -12,7 +12,7 @@ import { sideHtml } from './side';
 import { photo } from './photo';
 import { AI } from './adjust';
 import { go } from '../studio/studio';
-import { startEdit, isLive, isShown, savedBoth, modeSwitch, wireModeSwitch, onClose } from '../studio/workspace';
+import { startEdit, isLive, isShown, savedBoth, modeSwitch, wireModeSwitch, onClose, pictureReshaped } from '../studio/workspace';
 import { takeDropped } from '../studio/drop';
 
 type T = 'persp' | 'select' | 'lasso' | 'magic' | 'pen' | 'move' | 'pencil' | 'brush' | 'eraser' | 'fill' | 'line' | 'arrow' | 'box' | 'ellipse' | 'text' | 'pick' | 'clone' | 'heal' | 'maskpaint';
@@ -27,10 +27,12 @@ export async function editor(main: HTMLElement, arg: string): Promise<void> {
   let kept: { list?: unknown; masks?: Record<string, string> } | undefined;
   let keptOverlay: string | undefined, keptShapes: string | undefined;
   if (arg === 'recover') {
-    const r = JSON.parse(await api.recoveryRead('edit')) as { src: Src; png: string; photo?: { list?: unknown; masks?: Record<string, string> } };
+    const r = JSON.parse(await api.recoveryRead('edit')) as { src: Src; png: string; photo?: { list?: unknown; masks?: Record<string, string> }; overlay?: string; shapes?: string };
     bmp = await createImageBitmap(await (await fetch(r.png)).blob());
     src = { ...r.src, recovered: true };
     kept = r.photo;
+    /* Draw's shapes come back too */
+    keptOverlay = typeof r.overlay === 'string' ? r.overlay : undefined; keptShapes = typeof r.shapes === 'string' ? r.shapes : undefined;
   } else if (arg.startsWith('dropped:')) {
     const f = takeDropped();
     if (f) bmp = await createImageBitmap(f);
@@ -50,6 +52,8 @@ export async function editor(main: HTMLElement, arg: string): Promise<void> {
     if (json && item) {
       try {
         const k = JSON.parse(json) as { photo?: { list?: unknown; masks?: Record<string, string> }; overlay?: string; shapes?: string };
+        /* kept by an older build with Draw's shapes: the picture under them may show what they cover, so not used */
+        if (k.overlay) throw new Error('shapes');
         bmp = await createImageBitmap(new Blob([await api.editsPng(collection, item.sha256) as BlobPart]));
         kept = k.photo; keptOverlay = k.overlay; keptShapes = typeof k.shapes === 'string' ? k.shapes : undefined;
       } catch { bmp = null; kept = undefined; keptOverlay = undefined; keptShapes = undefined; }
@@ -88,6 +92,8 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
   let cloneOff: { x: number; y: number } | null = null;
   let dirty = !!src.recovered;
   const hist = new History<Layer>();
+  /* the undo state last saved (or opened), and changes that undo does not track (layer opacity, blend, Draw's shapes) */
+  let savedState = hist.cur, loose = !!src.recovered;
 
   main.innerHTML = `<div class="ed">
     <div class="ed-top row">
@@ -206,6 +212,9 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
   let preview: HTMLCanvasElement | null = null;
   /* shapes, arrows and text made in Draw on this picture */
   let overlay: HTMLCanvasElement | null = null;
+  /* where the shapes sit, in picture coordinates: the frame's box when they were made. A frame turned on or off later
+     does not stretch them over the new box. */
+  let overlayAt = { x: 0, y: 0, w: W, h: H };
   /* Draw's shapes as shapes, kept with the saved picture so Draw opens them again */
   let shapes: string | null = keptShapes ?? null;
   function drawLayers(c: CanvasRenderingContext2D): void {
@@ -230,7 +239,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     g.globalAlpha = 1; g.globalCompositeOperation = 'source-over';
     /* Draw's shapes, over the picture and its frame */
     const fb = ph.bounds();
-    if (overlay) g.drawImage(overlay, fb.x, fb.y, fb.w, fb.h);
+    if (overlay) g.drawImage(overlay, overlayAt.x, overlayAt.y, overlayAt.w, overlayAt.h);
     /* a thin edge shows where a frame ends, whatever its colour */
     if (fb.x) { g.strokeStyle = 'rgba(20,22,36,.18)'; g.lineWidth = 1 / zoom; g.strokeRect(fb.x, fb.y, fb.w, fb.h); }
     if (selPath) {
@@ -264,33 +273,40 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
   /** Keeps the active layer (pixels, mask, marks) before a change. */
   function snap(l = active): void { hist.push(hist.layerStep(l, W, H)); dirty = true; }
   /** Keeps every layer and the size, before a change to the whole picture or to the list of layers. */
-  function snapDoc(): void { hist.push(hist.docStep(layers, W, H, active, ph.state().masks)); dirty = true; }
+  /** `geo`: a crop, turn or resize, which moves Draw's shapes too; undo puts them back as they were. */
+  function snapDoc(geo = false): void { hist.push(hist.docStep(layers, W, H, active, ph.state().masks, geo ? { overlay, shapes, box: overlayAt } : undefined)); dirty = true; }
   function restore(back: boolean): void {
     const from = back ? hist.undo : hist.redo, to = back ? hist.redo : hist.undo;
     const s = from.pop();
     if (!s) return;
+    let other: typeof s;
     if (s.kind === 'list') {
       const now = ph.state();
-      to.push(hist.listStep(now.list, now.masks));
+      other = hist.listStep(now.list, now.masks);
       ph.restore(s.list, s.masks);
     } else if (s.kind === 'layer') {
-      to.push(hist.layerStep(s.layer, W, H));
+      other = hist.layerStep(s.layer, W, H);
       s.layer.c.getContext('2d')!.putImageData(s.data, 0, 0);
       if (s.mask) { s.layer.mask ??= canvas(W, H); s.layer.mask.getContext('2d')!.putImageData(s.mask, 0, 0); } else s.layer.mask = null;
       s.layer.marks = s.marks as Mark[];
     } else {
-      to.push(hist.docStep(layers, W, H, active, ph.state().masks));
+      other = hist.docStep(layers, W, H, active, ph.state().masks, s.geo ? { overlay, shapes, box: overlayAt } : undefined);
       ph.putMasks(s.brush);
       layers.length = 0;
       for (const x of s.layers) { x.layer.c = x.c; x.layer.mask = x.mask; x.layer.marks = x.marks as Mark[]; layers.push(x.layer); }
+      if (s.geo) { overlay = s.geo.overlay; shapes = s.geo.shapes; overlayAt = s.geo.box; }
       const sized = s.w !== W || s.h !== H;
       W = s.w; H = s.h;
       active = layers.includes(s.active) ? s.active : layers[0];
       selMask = null; selPath = null;
       if (sized) zoomFit();
       renderSide();
+      if (sized || s.geo) ph.renderStrip(true);
     }
-    hist.changes++; dirty = true;
+    hist.moved(s, other);
+    to.push(other);
+    /* undoing back to what was saved is not unsaved */
+    hist.changes++; dirty = loose || hist.cur !== savedState;
     paint();
   }
 
@@ -320,6 +336,15 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     tg.drawImage(layerImage(active), 0, 0);
     if (selMask) { tg.globalCompositeOperation = 'destination-in'; tg.drawImage(selMask, 0, 0); }
     return t;
+  }
+  /** The selected part of the finished picture (every layer, the photo edits and Draw's shapes, as Save writes it),
+   *  cut to the selection's box. Copying or saving a selection must never show what a cover hides. */
+  function selectedOutput(b: { x: number; y: number; w: number; h: number }): HTMLCanvasElement {
+    const fb = ph.bounds(), c = canvas(b.w, b.h), cg = c.getContext('2d')!;
+    /* the finished picture starts at the frame's corner, which is (fb.x, fb.y) in picture coordinates */
+    cg.drawImage(output(), fb.x - b.x, fb.y - b.y);
+    if (selMask) { cg.globalCompositeOperation = 'destination-in'; cg.drawImage(selMask, -b.x, -b.y); }
+    return c;
   }
   function featherSel(px: number): void {
     if (!selMask) return;
@@ -494,13 +519,16 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
           persp = [];
           if (!goodQuad(quad)) { toast('Those corners cross or are too close. Click the four corners in order.', true); paint(); return; }
           const { straighten } = await import('../core/perspective');
-          snapDoc();
-          const out = straighten(flat().getContext('2d')!.getImageData(0, 0, W, H), quad);
+          snapDoc(true);
+          /* Draw's shapes cannot be bent the same way as shapes: they go into the picture, so a cover stays on what it covers */
+          const f = flat();
+          if (overlay) { f.getContext('2d')!.drawImage(overlay, overlayAt.x, overlayAt.y, overlayAt.w, overlayAt.h); overlay = null; shapes = null; pictureReshaped(); }
+          const out = straighten(f.getContext('2d')!.getImageData(0, 0, W, H), quad);
           layers.length = 1;
           W = out.width; H = out.height;
           const base = layers[0]; base.c = canvas(W, H); base.c.getContext('2d')!.putImageData(out, 0, 0); base.mask = null; base.marks = [];
           base.visible = true; base.opacity = 1; base.blend = 'source-over';
-          active = base; selMask = null; selPath = null; zoomFit(); toast('Straightened');
+          active = base; selMask = null; selPath = null; reshaped(); toast('Straightened');
           if (!side.hidden) renderSide();
         } else toast(`Corner ${persp.length} of 4 (top-left, top-right, bottom-right, bottom-left)`);
         paint(); return;
@@ -730,7 +758,26 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
   }
 
   /* ---------- whole-picture changes ---------- */
+  /** Draw's shapes, kept here as a picture over the frame's box, go the same way as the picture. `t` sets the change on
+   *  a context in picture coordinates (new from old); call it once W and H are the new ones. As shapes they cannot
+   *  follow: the picture of them becomes a top layer, so a cover stays on what it covers, and Draw starts again on the
+   *  new picture (undo brings the shapes back). */
+  function moveOverlay(t: (c: CanvasRenderingContext2D) => void): void {
+    if (!overlay) return;
+    const was = overlayAt, sx = overlay.width / was.w, sy = overlay.height / was.h, now = ph.bounds();
+    const n = canvas(Math.max(1, Math.round(now.w * sx)), Math.max(1, Math.round(now.h * sy))), ng = n.getContext('2d')!;
+    ng.imageSmoothingQuality = 'high';
+    ng.scale(sx, sy); ng.translate(-now.x, -now.y); t(ng); ng.translate(was.x, was.y); ng.scale(1 / sx, 1 / sy);
+    ng.drawImage(overlay, 0, 0);
+    const l = addLayer('Drawing');
+    l.c.getContext('2d')!.drawImage(n, now.x, now.y, now.w, now.h);
+    overlay = null; shapes = null;
+    pictureReshaped();
+  }
+  /** After a crop, turn or resize: the Looks' small pictures show the new picture. */
+  function reshaped(): void { zoomFit(); ph.renderStrip(true); }
   function resizeAll(w: number, h: number, scaleContent: boolean, ox = 0, oy = 0): void {
+    const W1 = W, H1 = H;
     for (const l of layers) {
       for (const key of ['c', 'mask'] as const) {
         const old = l[key];
@@ -746,36 +793,38 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     /* Brush edits stay on what they were painted on */
     ph.reshape(m => { const n = canvas(w, h); n.getContext('2d')!.drawImage(m, scaleContent ? 0 : ox, scaleContent ? 0 : oy, scaleContent ? w : W, scaleContent ? h : H); return n; });
     W = w; H = h;
+    moveOverlay(c => { if (scaleContent) c.scale(w / W1, h / H1); else c.translate(ox, oy); });
     selMask = null; selPath = null;
-    zoomFit();
+    reshaped();
   }
   function rotateFlip(kind: string): void {
-    snapDoc(); burnMarks();
+    snapDoc(true); burnMarks();
     const rot = kind === 'rl' || kind === 'rr';
     const nw = rot ? H : W, nh = rot ? W : H;
+    const turn = (ng: CanvasRenderingContext2D) => {
+      if (kind === 'rr') { ng.translate(nw, 0); ng.rotate(Math.PI / 2); }
+      if (kind === 'rl') { ng.translate(0, nh); ng.rotate(-Math.PI / 2); }
+      if (kind === 'fh') { ng.translate(nw, 0); ng.scale(-1, 1); }
+      if (kind === 'fv') { ng.translate(0, nh); ng.scale(1, -1); }
+    };
     for (const l of layers) {
       for (const key of ['c', 'mask'] as const) {
         const old = l[key]; if (!old) continue;
         const n = canvas(nw, nh), ng = n.getContext('2d')!;
-        if (kind === 'rr') { ng.translate(nw, 0); ng.rotate(Math.PI / 2); }
-        if (kind === 'rl') { ng.translate(0, nh); ng.rotate(-Math.PI / 2); }
-        if (kind === 'fh') { ng.translate(nw, 0); ng.scale(-1, 1); }
-        if (kind === 'fv') { ng.translate(0, nh); ng.scale(1, -1); }
+        turn(ng);
         ng.drawImage(old, 0, 0);
         l[key] = n;
       }
     }
     ph.reshape(m => {
       const n = canvas(nw, nh), ng = n.getContext('2d')!;
-      if (kind === 'rr') { ng.translate(nw, 0); ng.rotate(Math.PI / 2); }
-      if (kind === 'rl') { ng.translate(0, nh); ng.rotate(-Math.PI / 2); }
-      if (kind === 'fh') { ng.translate(nw, 0); ng.scale(-1, 1); }
-      if (kind === 'fv') { ng.translate(0, nh); ng.scale(1, -1); }
+      turn(ng);
       ng.drawImage(m, 0, 0, W, H);
       return n;
     });
     W = nw; H = nh; selMask = null; selPath = null;
-    zoomFit();
+    moveOverlay(turn);
+    reshaped();
   }
   /** Turning, cropping or resizing: marks become pixels first so everything moves together (undo brings them back). */
   function burnMarks(): void {
@@ -790,17 +839,27 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
   function crop(): void {
     const b = selBounds();
     if (!b) return toast('Select the part to keep first.');
-    snapDoc(); burnMarks();
+    snapDoc(true); burnMarks();
     resizeAll(b.w, b.h, false, -b.x, -b.y);
   }
   async function adjust(kind: string): Promise<void> {
     const filters: Record<string, string> = {
       bright: 'brightness(1.15)', dark: 'brightness(0.87)', contrast: 'contrast(1.2)', soft: 'contrast(0.85)', sat: 'saturate(1.3)',
-      gray: 'grayscale(1)', sepia: 'sepia(0.8)', invert: 'invert(1)', blur: 'blur(2px)', sharpen: 'contrast(1.1) saturate(1.05)',
+      gray: 'grayscale(1)', sepia: 'sepia(0.8)', invert: 'invert(1)', sharpen: 'contrast(1.1) saturate(1.05)',
     };
     snap();
     const t = canvas(W, H), tg = t.getContext('2d')!;
-    tg.filter = filters[kind] ?? 'none'; tg.drawImage(active.c, 0, 0); tg.filter = 'none';
+    if (kind === 'blur') {
+      /* Blur hides: one press makes text unreadable. The layer's marks go into its pixels first so they blur too,
+         then the pixels are averaged into blocks (a third of the selection's short side, 8 to 48 px) and smoothed
+         back up. Unlike a blur filter this keeps the edges opaque, so nothing of the original shows through there. */
+      if (active.marks.length) burnLayer(active);
+      const b = selBounds() ?? { x: 0, y: 0, w: W, h: H };
+      const k = Math.min(48, Math.max(8, Math.round(Math.min(b.w, b.h) / 3)));
+      const s = canvas(Math.max(1, Math.round(W / k)), Math.max(1, Math.round(H / k))), sg = s.getContext('2d')!;
+      sg.imageSmoothingQuality = 'high'; sg.drawImage(active.c, 0, 0, s.width, s.height);
+      tg.imageSmoothingQuality = 'high'; tg.drawImage(s, 0, 0, W, H);
+    } else { tg.filter = filters[kind] ?? 'none'; tg.drawImage(active.c, 0, 0); tg.filter = 'none'; }
     const lg = active.c.getContext('2d')!;
     if (selMask) {
       /* inside the selection the adjusted pixels replace the old ones (drawing over them would keep a halo) */
@@ -853,8 +912,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
       case 'copysel': case 'savecut': {
         const b = selBounds();
         if (!b) { toast('Select something first.'); return; }
-        const c = canvas(b.w, b.h); c.getContext('2d')!.drawImage(selectedPixels(), -b.x, -b.y);
-        const png = await pngOf(c);
+        const png = await pngOf(selectedOutput(b));
         if (s === 'copysel') { await api.copy(png); toast('Copied'); } else { const p = await api.saveFile(png, `${src.name.replace(/\.\w+$/, '')} cut-out.png`); if (p) toast('Saved'); }
         return;
       }
@@ -911,8 +969,8 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
   }
   side.addEventListener('input', e => {
     const t = e.target as HTMLInputElement;
-    if (t.dataset.s === 'opacity') { active.opacity = Number(t.value) / 100; dirty = true; paint(); }
-    if (t.dataset.s === 'blend') { active.blend = t.value as GlobalCompositeOperation; dirty = true; paint(); }
+    if (t.dataset.s === 'opacity') { active.opacity = Number(t.value) / 100; dirty = loose = true; paint(); }
+    if (t.dataset.s === 'blend') { active.blend = t.value as GlobalCompositeOperation; dirty = loose = true; paint(); }
   });
   side.addEventListener('keydown', e => {
     /* Enter or Space on a layer's name picks that layer */
@@ -925,8 +983,10 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
   });
 
   /* ---------- toolbar ---------- */
-  function setTool(t: T): void {
+  /** `keepBrush`: only the cursor comes back (after Space panning); any tool picked ends painting an Adjust Brush. */
+  function setTool(t: T, keepBrush = false): void {
     tool = t;
+    if (!keepBrush) ph.deselectBrush();
     if (t !== 'pen' && penPts.length) closePen();
     if (t !== 'persp' && persp.length) { persp = []; paint(); }
     main.querySelectorAll<HTMLElement>('[data-t]').forEach(b => { b.classList.toggle('on', b.dataset.t === t); b.setAttribute('aria-pressed', String(b.dataset.t === t)); });
@@ -942,6 +1002,9 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     const t = (e.target as HTMLElement).closest<HTMLElement>('[data-t]')?.dataset.t as T | undefined;
     if (t) setTool(t);
   });
+  /* a slider let go after a drag gives the keys back to the picture (the arrow keys still move it while it has focus) */
+  main.addEventListener('pointerup', e => { const t = e.target as HTMLElement; if (t.matches?.('input[type=range]')) t.blur(); });
+  main.addEventListener('change', e => { const t = e.target as HTMLElement; if (t.matches?.('input[type=color]')) t.blur(); });
   main.addEventListener('input', e => {
     const t = e.target as HTMLInputElement;
     if (t.dataset.a === 'color') color = t.value;
@@ -960,7 +1023,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
       let w = Math.round(Number(r.root.querySelector<HTMLInputElement>('[name=w]')!.value)), h = Math.round(Number(r.root.querySelector<HTMLInputElement>('[name=h]')!.value));
       if (r.root.querySelector<HTMLInputElement>('[name=lock]')!.checked) { if (w !== W) h = Math.round(H * w / W); else if (h !== H) w = Math.round(W * h / H); }
       if (!(w > 0 && h > 0 && w <= 16000 && h <= 16000)) return toast('Pick a size from 1 to 16000 pixels.', true);
-      snapDoc(); burnMarks(); resizeAll(w, h, v === 'resize');
+      snapDoc(true); burnMarks(); resizeAll(w, h, v === 'resize');
       return;
     }
     if (v) rotateFlip(v);
@@ -992,7 +1055,9 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     const out = ph.output(flat());
     if (!withOverlay || !overlay) return out;
     const c = new OffscreenCanvas(out.width, out.height), cg = c.getContext('2d')!;
-    cg.drawImage(out, 0, 0); cg.drawImage(overlay, 0, 0, out.width, out.height);
+    /* the finished picture starts at the frame's corner; the shapes sit where they were made */
+    const fb = ph.bounds();
+    cg.drawImage(out, 0, 0); cg.drawImage(overlay, overlayAt.x - fb.x, overlayAt.y - fb.y, overlayAt.w, overlayAt.h);
     return c;
   }
   function showTab(t: 'adjust' | 'layers'): void {
@@ -1008,7 +1073,9 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     return saving;
   }
   async function saveNow(): Promise<void> {
-    const at = hist.changes;
+    /* nothing changed since it was opened or saved: nothing is written (in Evidence that would be a copy, and a history line) */
+    if (!dirty && (src.collection || src.path)) { toast('No changes'); return; }
+    const at = hist.changes, state = hist.cur;
     try {
       const png = await outputPng();
       if (src.collection) {
@@ -1016,12 +1083,16 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
         await keepEdits(src.collection, it.sha256);
         if (src.evidence) toast(`Saved as ${it.label}. The original is unchanged.`);
         else toast(`${it.label} saved`);
-        if (src.evidence) { src.file = it.file; src.name = it.label; }
+        /* later saves go to what this one wrote: the edited copy in Evidence, x.png for a picture that was not a PNG */
+        src.file = it.file; src.item = it; src.name = it.label;
       } else if (src.path) {
         /* a picture opened with SceneBrick is saved back next to it; after a crash that permission is gone, so Save as */
         const p = await api.writeStartFile(src.path, png).catch(() => null);
-        if (p) toast(p === src.path ? 'Saved' : `Saved as ${p.split(/[\\/]/).pop()}`);
-        else {
+        if (p) {
+          toast(p === src.path ? 'Saved' : `Saved as ${p.split(/[\\/]/).pop()}`);
+          /* a BMP, GIF or WebP is saved as x.png beside it: later saves update that one, not x (2).png */
+          src.path = p;
+        } else {
           const q = await api.saveFile(png, `${src.name.replace(/\.\w+$/, '')}.png`);
           if (!q) return;
           toast('Saved');
@@ -1031,18 +1102,25 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
         if (!p) return;
         toast('Saved');
       }
-      /* a change made while saving still counts as unsaved */
-      dirty = hist.changes !== at;
-      if (!dirty) { void api.recoveryClear('edit'); savedBoth(); }
+      saved(at, state);
     } catch (e) { toast(errText(e), true); }
   }
+  /** The picture was written as it was when hist.changes was `at`: a change made while saving still counts as unsaved. */
+  function saved(at: number, state: number): void {
+    dirty = hist.changes !== at;
+    if (dirty) return;
+    savedState = state; loose = false;
+    void api.recoveryClear('edit'); savedBoth();
+  }
   /** Keeps the picture before the photo edits, and the edit list, beside the saved picture, so opening it again brings
-   *  the edits back. Nothing is kept when there are no photo edits or drawing. */
+   *  the edits back. Nothing is kept when there are no photo edits.
+   *  Never with Draw's shapes: the picture kept is the one under them, so whatever a shape covers (a box over a
+   *  password) would be kept uncovered on disk. With shapes, opening it again opens the saved picture as it is. */
   async function keepEdits(collection: string, sha: string): Promise<void> {
-    if (!sha || (!ph.state().list.length && !overlay)) return;
+    if (!sha || !ph.state().list.length || overlay) return;
     try {
       await api.editsBase(collection, sha, await pngOf(flat()));
-      await api.editsWrite(collection, sha, JSON.stringify({ v: 1, photo: await ph.save(), overlay: overlay?.toDataURL('image/png'), shapes: overlay ? shapes ?? undefined : undefined }));
+      await api.editsWrite(collection, sha, JSON.stringify({ v: 1, photo: await ph.save() }));
     } catch { /* the picture is saved; only re-editing it later is lost */ }
   }
   function setSize(n: number): void {
@@ -1052,15 +1130,17 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
   }
   const onKey = (e: KeyboardEvent) => {
     if (!isShown(cv)) { if (!isLive(cv)) { removeEventListener('keydown', onKey); removeEventListener('keyup', onUp); } return; }
-    if ((e.target as HTMLElement).closest('input,textarea,select,.dlg') || document.querySelector('.dlg-back')) return;
-    const k = e.key.toLowerCase();
+    const k = e.key.toLowerCase(), el = e.target as HTMLElement;
+    /* on a slider, a colour or a list, undo, redo and save still work: they type nothing there */
+    const through = e.ctrlKey && ['z', 'y', 's'].includes(k) && !!el.matches?.('input[type=range],input[type=color],input[type=checkbox],select');
+    if ((el.closest?.('input,textarea,select,.dlg') && !through) || document.querySelector('.dlg-back')) return;
     if (e.ctrlKey && k === 'z' && e.shiftKey) { e.preventDefault(); restore(false); return; }
     if (e.ctrlKey && k === 'z') { e.preventDefault(); restore(true); return; }
     if (e.ctrlKey && k === 'y') { e.preventDefault(); restore(false); return; }
     if (e.ctrlKey && k === 's') { e.preventDefault(); void save(); return; }
     if (e.ctrlKey && k === 'a') { e.preventDefault(); const p = new Path2D(); p.rect(0, 0, W, H); setSelection(p); return; }
     if (e.ctrlKey && k === 'd') { e.preventDefault(); setSelection(null); return; }
-    if (e.ctrlKey && k === 'c') { e.preventDefault(); const b = selBounds(); const png = b ? (() => { const c = canvas(b.w, b.h); c.getContext('2d')!.drawImage(selectedPixels(), -b.x, -b.y); return pngOf(c); })() : outputPng(); void png.then(api.copy).then(() => toast('Copied'), err => toast(errText(err), true)); return; }
+    if (e.ctrlKey && k === 'c') { e.preventDefault(); const b = selBounds(); const png = b ? pngOf(selectedOutput(b)) : outputPng(); void png.then(api.copy).then(() => toast('Copied'), err => toast(errText(err), true)); return; }
     if ((k === 'delete' || k === 'backspace') && selMask) { snap(); const lg = active.c.getContext('2d')!; lg.globalCompositeOperation = 'destination-out'; lg.drawImage(selMask, 0, 0); lg.globalCompositeOperation = 'source-over'; paint(); return; }
     if (k === 'enter' && tool === 'pen') { closePen(); return; }
     if (k === 'escape') { penPts = []; persp = []; setSelection(null); return; }
@@ -1081,7 +1161,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     /* the move tool's arrow keys nudge the selection (or the layer) by a pixel, Shift by ten */
     if (tool === 'move' && k.startsWith('arrow')) { e.preventDefault(); nudge(k, e.shiftKey ? 10 : 1); }
   };
-  const onUp = (e: KeyboardEvent) => { if (e.key === ' ' && spacePan) { spacePan = false; setTool(tool); } if (e.key === '\\') ph.hold(false); };
+  const onUp = (e: KeyboardEvent) => { if (e.key === ' ' && spacePan) { spacePan = false; setTool(tool, true); } if (e.key === '\\') ph.hold(false); };
   function nudge(k: string, n: number): void {
     const dx = k === 'arrowleft' ? -n : k === 'arrowright' ? n : 0, dy = k === 'arrowup' ? -n : k === 'arrowdown' ? n : 0;
     snap();
@@ -1112,7 +1192,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     try {
       const b = await new Promise<Blob>((res, rej) => flat().toBlob(x => (x ? res(x) : rej(new Error('too big'))), 'image/png'));
       const url = await new Promise<string>(res => { const f = new FileReader(); f.onload = () => res(String(f.result)); f.readAsDataURL(b); });
-      await api.recoveryWrite('edit', JSON.stringify({ src: { ...src, item: undefined, recovered: undefined }, png: url, photo: await ph.save(), at: Date.now() }));
+      await api.recoveryWrite('edit', JSON.stringify({ src: { ...src, item: undefined, recovered: undefined }, png: url, photo: await ph.save(), overlay: overlay?.toDataURL('image/png'), shapes: overlay ? shapes ?? undefined : undefined, at: Date.now() }));
     } catch { kept = -1; }
   };
   const keep = setInterval(() => { if (!isLive(cv)) return clearInterval(keep); void keepNow(); }, 30_000);
@@ -1128,7 +1208,8 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
       return { src, w: out.width, h: out.height };
     },
     setShapes: json => { shapes = json; },
-    setOverlay: (c, changed) => { overlay = c; if (changed) { hist.changes++; dirty = true; } paint(false); },
+    shapes: () => shapes,
+    setOverlay: (c, changed) => { overlay = c; overlayAt = ph.bounds(); if (changed) { hist.changes++; dirty = loose = true; } paint(false); },
     dirty: () => dirty,
     save: () => save(),
     full: async () => createImageBitmap(output()),
@@ -1136,7 +1217,12 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
       /* a picture from outside the collections goes into the active one, so the story has something to point at */
       if (!src.collection) {
         const info = await api.info();
+        const at = hist.changes, state = hist.cur;
         const it = await api.saveNamed(info.active, `${src.name.replace(/\.\w+$/, '') || 'Picture'} ${new Date().toTimeString().slice(0, 8).replace(/:/g, '-')}`, await outputPng());
+        /* from now on this picture is that one: later saves update it instead of adding another */
+        const meta = await api.items(info.active).catch(() => null);
+        src = { collection: info.active, file: it.file, item: it, evidence: !!meta?.evidence || !!it.protected, name: it.label };
+        saved(at, state);
         return { collection: info.active, file: it.file };
       }
       if (dirty || !src.file) { await save(); if (dirty) throw new Error('The picture could not be saved.'); }
@@ -1164,7 +1250,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
       const img = new Image(); img.src = keptOverlay;
       await img.decode().catch(() => undefined);
       const c = canvas(img.naturalWidth || 1, img.naturalHeight || 1); c.getContext('2d')!.drawImage(img, 0, 0);
-      overlay = c;
+      overlay = c; overlayAt = ph.bounds();
     }
     ph.renderPanel(); ph.renderStrip(true); paint(); zoomFit();
     if (keptPhoto && !src.recovered) toast('Your edits are back: change any of them');

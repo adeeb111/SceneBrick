@@ -1,5 +1,5 @@
 // Automate: recipes that run the same steps over a whole collection. Black out private info, shrink, number, frame,
-// then put the results in a new collection or straight into one Word, PDF, PowerPoint or zip file.
+// then put the results in a new collection or straight into one document, PDF, slides or zip file.
 import { api, toast, errText, type Item } from '../api';
 import { icons } from '../ui/icons';
 import { esc, dialog } from '../ui/dom';
@@ -17,11 +17,11 @@ const DEFAULTS: Recipe[] = [
   { id: 'email', name: 'Small for email', redact: false, width: 1280, badge: false, frame: '', output: 'zip' },
   { id: 'deck', name: 'Slides from screenshots', redact: false, width: 0, badge: true, frame: 'plain', output: 'pptx' },
 ];
-const OUT: [Recipe['output'], string][] = [['collection', 'A new collection'], ['docx', 'Word'], ['pdf', 'PDF'], ['pptx', 'PowerPoint'], ['zip', 'Zip of pictures']];
+const OUT: [Recipe['output'], string][] = [['collection', 'A new collection'], ['docx', 'Document (.docx)'], ['pdf', 'PDF'], ['pptx', 'Slides (.pptx)'], ['zip', 'Zip of pictures']];
 /* the starters show until the person changes the list; deleting every recipe leaves it empty */
 /* built-in Looks and the ones saved in Edit */
 const looks = (): Look[] => [...LOOKS(), ...(Array.isArray(settings.looks) ? settings.looks as Look[] : []).map(l => ({ id: String(l.id), name: String(l.name), list: sanitizeList(l.list) }))];
-const lookName = (id: string) => looks().find(l => l.id === id)?.name ?? 'a';
+const lookName = (id: string) => looks().find(l => l.id === id)?.name ?? 'a deleted';
 const recipes = (): Recipe[] => (settings.recipes ? settings.recipes as Recipe[] : DEFAULTS);
 
 export async function automate(main: HTMLElement): Promise<void> {
@@ -29,7 +29,7 @@ export async function automate(main: HTMLElement): Promise<void> {
   const list = recipes();
   const line = (r: Recipe) => [r.redact && 'black out private info', r.look && (r.look === 'auto' ? 'Auto edit' : `${lookName(r.look)} look`), r.width && `shrink to ${r.width} px`, r.badge && 'number each', r.frame && (r.frame === 'window' ? 'window frame' : 'frame'), `→ ${OUT.find(o => o[0] === r.output)?.[1]}`].filter(Boolean).join(' · ');
   main.innerHTML = `<div class="page"><h1>Automate</h1><p class="sub">Run the same steps over a whole collection.</p>
-    <div class="row" style="margin-bottom:14px">Collection <select class="coll">${info.collections.map(c => `<option ${c.name === info.active ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
+    <div class="row" style="margin-bottom:14px">Collection <select class="coll" aria-label="Collection">${info.collections.map(c => `<option ${c.name === info.active ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
       <span class="spacer"></span><button class="btn" data-a="new">${icons.plus} New recipe</button></div>
     ${list.length ? '' : `<div class="empty">${icons.automate}<p>No recipes. Make one with New recipe.</p></div>`}<div class="tiles" style="grid-template-columns:repeat(auto-fill,minmax(300px,1fr))">${list.map(r => `<div class="tile" style="cursor:default" data-id="${esc(r.id)}">
       ${icons.automate}<b>${esc(r.name)}</b><span>${esc(line(r))}</span>
@@ -118,11 +118,17 @@ async function run(r: Recipe, collection: string): Promise<void> {
   const items: Item[] = (await api.items(collection)).items.filter(i => !i.missing);
   if (!items.length) return toast('That collection is empty.');
   const shots: Shot[] = [];
+  /* a picture that cannot be read is skipped, and counted, instead of losing the whole run */
+  let skipped = 0, firstErr: unknown = null;
   for (const [i, it] of items.entries()) {
     toast(`${r.name}: ${i + 1} of ${items.length}…`);
-    const bytes = await process(await api.read(collection, it.file), r, i + 1);
-    shots.push({ ...it, bytes, label: it.label });
+    try {
+      const bytes = await process(await api.read(collection, it.file), r, shots.length + 1);
+      shots.push({ ...it, bytes, label: it.label });
+    } catch (err) { skipped++; firstErr ??= err; }
   }
+  if (!shots.length) throw firstErr ?? new Error('No picture could be read.');
+  const skip = skipped ? `. ${skipped} skipped` : '';
   const base = `${collection} ${r.name}`.replace(/[^\w .-]+/g, '_');
   if (r.output === 'collection') {
     const target = await api.newCollection(`${collection} (${r.name})`, false);
@@ -130,7 +136,9 @@ async function run(r: Recipe, collection: string): Promise<void> {
       const it = await api.saveNamed(target, s.label, s.bytes, s.created);
       if (s.caption) await api.caption(target, it.file, s.caption);
     }
-    toast(`Done: ${shots.length} in ${target}`);
+    toast(`Done: ${shots.length} in ${target}${skip}`, !!skipped);
+    /* the person may have moved to another page while it ran */
+    if (location.hash.slice(1).split('/')[0] !== 'automate') return;
     return go('collect', target);
   }
   const o = { title: collection, template: 'howto' as const, captions: true, rings: false, numbered: true };
@@ -141,5 +149,5 @@ async function run(r: Recipe, collection: string): Promise<void> {
     : [await zipAsync(Object.fromEntries(shots.map(s => [uniqueName(`${s.label}.png`), s.bytes]))), `${base}.zip`];
   uniqueName.seen.clear();
   const p = await api.saveFile(out, name);
-  if (p) toast(`Saved ${p.split(/[\\/]/).pop()}`);
+  if (p) toast(`Saved ${p.split(/[\\/]/).pop()}${skip}`, !!skipped);
 }

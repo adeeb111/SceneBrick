@@ -50,6 +50,23 @@ export const xmlText = (s: string) => s.replace(/[\u0000-\u0008\u000B\u000C\u000
 
 interface Section { kind: 'h1' | 'h2' | 'p' | 'hint' | 'meta'; text: string }
 
+/** A caption's note: every line after the first, each kept as its own line; blank lines are dropped. */
+export const noteLines = (caption: string): string[] => caption.trim().split('\n').slice(1).map(l => l.trim()).filter(Boolean);
+
+/** User text made safe for Markdown: shown as typed, never turned into headings, lists, links or HTML. */
+export function mdText(t: string): string {
+  return t.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').replace(/\r\n?/g, '\n')
+    .split('\n').map(l => l.trim()
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/[\\`*_{}[\]()#+!|~]/g, '\\$&')
+      .replace(/^([-=])/, '\\$1')
+      .replace(/^(\d+)([.)])/, '$1\\$2'))
+    .join('\n');
+}
+
+/** A note in Markdown: its lines kept apart (a backslash at the end of a line is a line break). */
+const mdNote = (lines: string[]) => lines.map(mdText).join('\\\n');
+
 /** The words around the pictures for each template. `shot` is called for every picture in order. */
 function outline(o: Options, n: number): { before: Section[]; heading: (i: number, s: Shot) => string; after: Section[]; meta: boolean } {
   const step = (i: number, s: Shot) => {
@@ -123,8 +140,7 @@ export async function toDocx(shots: Shot[], o: Options): Promise<Uint8Array> {
     await zip.add(`word/media/image${i + 1}.png`, png);
     body += para(run(ol.heading(i, s)), 'Heading2');
     body += picXml(rid, i + 1, w, h);
-    const rest = s.caption.trim().split('\n').slice(1).join(' ').trim();
-    if (o.captions && rest) body += para(run(rest));
+    if (o.captions) for (const l of noteLines(s.caption)) body += para(run(l));
     if (ol.meta) body += sec({ kind: 'meta', text: `${s.label} · ${stamp(s.created)}${s.sha256 ? ` · original SHA-256 ${s.sha256}` : ''}` });
   }
   body += ol.after.map(sec).join('');
@@ -196,8 +212,7 @@ export async function toPdf(shots: Shot[], o: Options, fonts?: FontLoader): Prom
     page.drawImage(img, { x: M + (W - 2 * M - iw) / 2, y: y - ih, width: iw, height: ih });
     page.drawRectangle({ x: M + (W - 2 * M - iw) / 2, y: y - ih, width: iw, height: ih, borderColor: rgb(0.82, 0.83, 0.86), borderWidth: 0.6 });
     y -= ih + 8;
-    const rest = s.caption.trim().split('\n').slice(1).join(' ').trim();
-    if (o.captions && rest) text(rest, 11);
+    if (o.captions) for (const l of noteLines(s.caption)) text(l, 11);
     if (ol.meta) text(`${s.label} · ${stamp(s.created)}${s.sha256 ? ` · original SHA-256 ${s.sha256}` : ''}`, 7, false, mute);
   }
   ol.after.forEach(sec);
@@ -207,7 +222,8 @@ export async function toPdf(shots: Shot[], o: Options, fonts?: FontLoader): Prom
 // ------------------------------------------------------------------ Markdown (a zip with the pictures beside it)
 export async function toMarkdownZip(shots: Shot[], o: Options): Promise<Uint8Array> {
   const ol = outline(o, shots.length);
-  const sec = (s: Section) => s.kind === 'h1' ? `# ${s.text}\n` : s.kind === 'h2' ? `\n## ${s.text}\n` : s.kind === 'hint' ? `\n_${s.text}_\n` : `\n<sub>${s.text}</sub>\n`;
+  const one = (t: string) => mdText(t.replace(/\s*\n\s*/g, ' '));
+  const sec = (s: Section) => s.kind === 'h1' ? `# ${one(s.text)}\n` : s.kind === 'h2' ? `\n## ${one(s.text)}\n` : s.kind === 'hint' ? `\n_${one(s.text)}_\n` : `\n<sub>${one(s.text)}</sub>\n`;
   let md = ol.before.map(sec).join('');
   const zip = zipWriter(6);
   for (const [i, s] of shots.entries()) {
@@ -215,10 +231,10 @@ export async function toMarkdownZip(shots: Shot[], o: Options): Promise<Uint8Arr
     const { png } = await cleanPng(s.bytes, s.cursor, o.rings);
     const name = `images/${String(i + 1).padStart(2, '0')}-${s.label.replace(/[^\w-]+/g, '_')}.png`;
     await zip.add(name, png);
-    md += `\n### ${ol.heading(i, s)}\n\n![${s.label}](${name})\n`;
-    const rest = s.caption.trim().split('\n').slice(1).join(' ').trim();
-    if (o.captions && rest) md += `\n${rest}\n`;
-    if (ol.meta) md += `\n<sub>${s.label} · ${stamp(s.created)}${s.sha256 ? ` · original SHA-256 ${s.sha256}` : ''}</sub>\n`;
+    md += `\n### ${one(ol.heading(i, s))}\n\n![${one(s.label)}](${name})\n`;
+    const note = noteLines(s.caption);
+    if (o.captions && note.length) md += `\n${mdNote(note)}\n`;
+    if (ol.meta) md += `\n<sub>${one(`${s.label} · ${stamp(s.created)}${s.sha256 ? ` · original SHA-256 ${s.sha256}` : ''}`)}</sub>\n`;
   }
   md += ol.after.map(sec).join('');
   await zip.add('README.md', strToU8(md));

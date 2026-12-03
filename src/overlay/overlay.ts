@@ -43,18 +43,34 @@ export async function overlay(m: number): Promise<void> {
   /* the magnifier starts where the mouse is (or stays hidden until it moves) */
   let mouse = info.cursor ? { x: info.cursor[0], y: info.cursor[1] } : { x: -1, y: -1 };
   let drag: { from: { x: number; y: number }; h?: Handle; start?: Rect; mark?: Mark; moved: boolean; outside?: boolean } | null = null;
+  /* the region and marks a new drag replaced, so Ctrl+Z can bring them back */
+  let replaced: { sel: Rect; marks: Mark[] } | null = null;
+  /* set while a text box is open: commits what was typed */
+  let openText: (() => void) | null = null;
+  const commitText = () => openText?.();
   const marks: Mark[] = [];
   let tool: Tool | 'ruler' | null = null;
   let color = COLORS[0];
   let ruler: { x: number; y: number; x2: number; y2: number } | null = null;
 
-  const toPic = (e: MouseEvent) => ({ x: Math.max(0, Math.min(pw, e.clientX / k)), y: Math.max(0, Math.min(ph, e.clientY / k)) });
+  /* within a pixel of the screen's edge counts as the edge, so a drag to the edge takes the last row and column */
+  const snap = (v: number, max: number) => { const c = Math.max(0, Math.min(max, v)); return c >= max - Math.max(1, 1 / k) ? max : c; };
+  const toPic = (e: MouseEvent) => ({ x: snap(e.clientX / k, pw), y: snap(e.clientY / k, ph) });
   const norm = (a: { x: number; y: number }, b: { x: number; y: number }): Rect =>
     ({ x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y) });
+  /* whole picture pixels, so the saved picture is the screen's own pixels, never resampled */
   const clip = (r: Rect): Rect => {
-    const x = Math.max(0, r.x), y = Math.max(0, r.y);
-    return { x, y, w: Math.max(1, Math.min(pw, r.x + r.w) - x), h: Math.max(1, Math.min(ph, r.y + r.h) - y) };
+    const x = Math.min(pw - 1, Math.max(0, Math.round(r.x))), y = Math.min(ph - 1, Math.max(0, Math.round(r.y)));
+    return { x, y, w: Math.max(1, Math.min(pw, Math.round(r.x + r.w)) - x), h: Math.max(1, Math.min(ph, Math.round(r.y + r.h)) - y) };
   };
+  const shiftMarks = (dx: number, dy: number) => {
+    if (!dx && !dy) return;
+    for (const mk of marks) {
+      mk.x += dx; mk.x2 += dx; mk.y += dy; mk.y2 += dy;
+      if (mk.pts) mk.pts = mk.pts.map(([a, b]) => [a + dx, b + dy] as [number, number]);
+    }
+  };
+  const inSel = (p: { x: number; y: number }) => !!sel && p.x >= sel.x && p.y >= sel.y && p.x <= sel.x + sel.w && p.y <= sel.y + sel.h;
   const winAt = (p: { x: number; y: number }): Rect | null => {
     const w = info.windows.find(r => p.x >= r.x && p.y >= r.y && p.x < r.x + r.w && p.y < r.y + r.h);
     return w ? clip(w) : null;
@@ -70,9 +86,13 @@ export async function overlay(m: number): Promise<void> {
   /* a mouse click does not leave the focus on a toolbar button, so Enter still takes the picture; Tab still reaches them */
   tools.addEventListener('pointerdown', e => { if ((e.target as HTMLElement).closest('button')) e.preventDefault(); });
   document.body.append(sizeEl, loupe, hint, tools);
-  hint.textContent = info.mode === 'window' ? 'Click a window. Esc cancels.'
-    : `Drag a region or click a window. Enter takes the screen.${info.last ? ' L: last region.' : ''} Esc cancels.`;
-  if (info.steps) hint.textContent += ' Steps mode is on.';
+  /* Enter takes the lit window, or the whole screen when none is lit */
+  const setHint = () => {
+    hint.textContent = (info.mode === 'window' ? 'Click a window. Esc cancels.'
+      : `Drag a region or click a window. Enter takes ${hoverWin ? 'this window' : 'the screen'}.${info.last ? ' L: last region.' : ''} Esc cancels.`)
+      + (info.steps ? ' Steps mode is on.' : '');
+  };
+  setHint();
 
   const hex = (x: number, y: number) => {
     const d = pg.getImageData(Math.min(pw - 1, Math.floor(x)), Math.min(ph - 1, Math.floor(y)), 1, 1).data;
@@ -157,6 +177,9 @@ export async function overlay(m: number): Promise<void> {
   function handleAt(px: number, py: number): Handle | null {
     if (!sel) return null;
     const s = { x: sel.x * k, y: sel.y * k, w: sel.w * k, h: sel.h * k };
+    /* the middle of a small selection moves it: there the handles reach in only a quarter of its size */
+    const e = Math.min(9, s.w / 4, s.h / 4);
+    if (e < 9 && px > s.x + e && py > s.y + e && px < s.x + s.w - e && py < s.y + s.h - e) return 'move';
     const names: Handle[] = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
     const hp = handlePts(s);
     for (let i = 0; i < 8; i++) if (Math.abs(px - hp[i][0]) < 9 && Math.abs(py - hp[i][1]) < 9) return names[i];
@@ -173,6 +196,7 @@ export async function overlay(m: number): Promise<void> {
     if (sel.w * sel.h > 4000 && dark / (d.length / 64) > 0.97) toast('This looks black: the window may block screenshots (protected content).', true);
     stage = 'edit';
     hint.hidden = true;
+    menu = null;
     showTools();
     draw();
   }
@@ -195,6 +219,10 @@ export async function overlay(m: number): Promise<void> {
     ];
     const btn = (attr: string, id: string, ic: string, tip: string, cls = '') => `<button ${attr}="${id}" title="${tip}" aria-label="${tip}" class="${cls}">${ic}</button>`;
     const cur = t.find(x => x[0] === tool);
+    /* rebuilding the bar drops the focus: put it back on the same button */
+    const f = document.activeElement as HTMLElement | null;
+    const keyOf = f && tools.contains(f) ? ['menu', 'tool', 'color', 'act'].find(a => f.dataset[a] !== undefined) : undefined;
+    const back = f && keyOf ? `[data-${keyOf}="${f.dataset[keyOf]}"]` : '';
     let pop = '';
     if (menu === 'draw') {
       pop = `<div class="ov-menu ov-grid">${t.map(([id, ic, tip]) => btn('data-tool', id, ic, tip, tool === id ? 'on' : '')).join('')}`
@@ -208,6 +236,7 @@ export async function overlay(m: number): Promise<void> {
       + main.map(([id, ic, tip]) => btn('data-act', id, ic, tip, id === 'tray' ? 'primary' : '')).join('')
       + pop;
     tools.hidden = false;
+    if (back) tools.querySelector<HTMLElement>(back)?.focus();
     place();
     const m = tools.querySelector<HTMLElement>('.ov-menu');
     /* the menu opens below the bar, or above it when the screen ends first */
@@ -221,7 +250,10 @@ export async function overlay(m: number): Promise<void> {
     let left = Math.min(innerWidth - tw - 8, Math.max(8, s.x + s.w - tw));
     let top = s.y + s.h + 8;
     if (top + th > innerHeight - 8) top = s.y - th - 8;
-    if (top < 8) { top = Math.min(innerHeight - th - 8, s.y + s.h - th - 8); left = Math.min(innerWidth - tw - 8, s.x + s.w - tw - 8); }
+    if (top < 8) { top = s.y + s.h - th - 8; left = s.x + s.w - tw - 8; }
+    /* always wholly on screen */
+    left = Math.max(8, Math.min(innerWidth - tw - 8, left));
+    top = Math.max(8, Math.min(innerHeight - th - 8, top));
     tools.style.left = `${left}px`; tools.style.top = `${top}px`;
   }
 
@@ -229,6 +261,7 @@ export async function overlay(m: number): Promise<void> {
   tools.addEventListener('click', e => {
     const b = (e.target as HTMLElement).closest('button');
     if (!b) return;
+    commitText();
     if (b.dataset.menu) { menu = menu === b.dataset.menu ? null : b.dataset.menu as 'draw' | 'more'; showTools(); return; }
     if (b.dataset.tool) { const t = b.dataset.tool as Tool | 'ruler'; tool = tool === t ? null : t; ruler = null; menu = null; showTools(); draw(); }
     if (b.dataset.color) { color = b.dataset.color; showTools(); }
@@ -238,11 +271,19 @@ export async function overlay(m: number): Promise<void> {
   let finishing = false;
   /* set while text is being read: saving now would leave out the black-outs that are about to be added */
   let reading = false;
+  let scrollWarned = false;
   async function act(a: string): Promise<void> {
-    if (a === 'undo') { marks.pop(); draw(); return; }
+    commitText();
+    if (a === 'undo') {
+      if (marks.length) marks.pop();
+      else if (replaced) { sel = replaced.sel; marks.push(...replaced.marks); replaced = null; stage = 'edit'; hint.hidden = true; showTools(); }
+      draw();
+      return;
+    }
     if (a === 'cancel') { await api.captureCancel(); return; }
     if (a === 'ocr' || a === 'private') { if (sel && !reading) await readText(a); return; }
     if (reading) { toast('Still reading the text. Save again in a moment.', true); return; }
+    if (a === 'scroll' && marks.length && !scrollWarned) { scrollWarned = true; toast('Marks are not kept in a scrolling capture. Pick it again to go on.'); return; }
     if (!sel || finishing) return;
     finishing = true;
     try {
@@ -301,6 +342,7 @@ export async function overlay(m: number): Promise<void> {
       /* Enter and the blur that follows must not add the text twice */
       if (ended) return;
       ended = true;
+      openText = null;
       const text = inp.innerText.trim();
       inp.remove();
       if (keep && text) { marks.push({ t: 'text', color, x: p.x, y: p.y, x2: p.x, y2: p.y, text }); draw(); }
@@ -311,22 +353,26 @@ export async function overlay(m: number): Promise<void> {
       if (e.key === 'Escape') done(false);
     });
     inp.addEventListener('blur', () => done(true));
+    openText = () => done(true);
     inp.addEventListener('mousedown', e => e.stopPropagation());
   }
 
   cv.addEventListener('mousedown', e => {
     if (e.button !== 0) return;
+    commitText();
     const p = toPic(e);
     if (stage === 'pick') { drag = { from: p, moved: false }; return; }
     if (tool === 'ruler') { ruler = { x: p.x, y: p.y, x2: p.x, y2: p.y }; drag = { from: p, moved: false }; return; }
-    if (tool && sel) {
+    const h = handleAt(e.clientX, e.clientY);
+    /* the handles resize even while a tool is picked; marks start only inside the selection */
+    if (h && h !== 'move' && sel) { drag = { from: p, h, start: { ...sel }, moved: false }; return; }
+    if (tool && sel && inSel(p)) {
       if (tool === 'num') { marks.push({ t: 'num', color, x: p.x, y: p.y, x2: p.x, y2: p.y, n: marks.filter(x => x.t === 'num').length + 1 }); draw(); return; }
       if (tool === 'text') { textAt(p); return; }
       drag = { from: p, moved: false, mark: { t: tool, color: tool === 'marker' && color === COLORS[0] ? '#ffe14d' : color, x: p.x, y: p.y, x2: p.x, y2: p.y, pts: tool === 'pen' ? [[p.x, p.y]] : undefined } };
       return;
     }
-    const h = handleAt(e.clientX, e.clientY);
-    if (h && sel) { drag = { from: p, h, start: { ...sel }, moved: false }; return; }
+    if (h && sel && !tool) { drag = { from: p, h, start: { ...sel }, moved: false }; return; }
     /* outside the selection: a drag starts a new one; a stray click changes nothing (marks and black-outs stay) */
     drag = { from: p, moved: false, outside: true };
   });
@@ -334,8 +380,14 @@ export async function overlay(m: number): Promise<void> {
   addEventListener('mousemove', e => {
     mouse = toPic(e);
     if (drag) {
-      if (Math.hypot(mouse.x - drag.from.x, mouse.y - drag.from.y) * k > 3) drag.moved = true;
-      if (drag.outside && drag.moved && stage === 'edit') { stage = 'pick'; sel = null; tools.hidden = true; marks.length = 0; hint.hidden = true; }
+      const far = Math.hypot(mouse.x - drag.from.x, mouse.y - drag.from.y) * k;
+      if (far > 3) drag.moved = true;
+      /* a new selection replaces the old one; with marks on it, only a clear drag does, and Ctrl+Z brings them back */
+      if (drag.outside && stage === 'edit' && sel && far > (marks.length ? 12 : 3)) {
+        if (marks.length) { replaced = { sel, marks: marks.splice(0) }; toast('New region. Ctrl+Z brings the old one back.'); }
+        else replaced = null;
+        stage = 'pick'; sel = null; tools.hidden = true; hint.hidden = true; menu = null; ruler = null;
+      }
       if (ruler) { ruler.x2 = mouse.x; ruler.y2 = mouse.y; }
       else if (drag.mark) {
         drag.mark.x2 = mouse.x; drag.mark.y2 = mouse.y;
@@ -344,21 +396,28 @@ export async function overlay(m: number): Promise<void> {
       } else if (drag.h && drag.start && sel) {
         const dx = mouse.x - drag.from.x, dy = mouse.y - drag.from.y, s = drag.start;
         let { x, y, w, h } = s;
-        if (drag.h === 'move') { x = Math.max(0, Math.min(pw - w, s.x + dx)); y = Math.max(0, Math.min(ph - h, s.y + dy)); }
-        if (drag.h.includes('w')) { x = s.x + dx; w = s.w - dx; }
-        if (drag.h.includes('e')) w = s.w + dx;
-        if (drag.h.includes('n')) { y = s.y + dy; h = s.h - dy; }
-        if (drag.h.includes('s')) h = s.h + dy;
-        sel = clip(norm({ x, y }, { x: x + w, y: y + h }));
+        if (drag.h === 'move') {
+          /* moving keeps the size, and the marks go with the selection */
+          const was = sel;
+          sel = clip({ x: Math.max(0, Math.min(pw - w, s.x + dx)), y: Math.max(0, Math.min(ph - h, s.y + dy)), w, h });
+          shiftMarks(sel.x - was.x, sel.y - was.y);
+        } else {
+          if (drag.h.includes('w')) { x = s.x + dx; w = s.w - dx; }
+          if (drag.h.includes('e')) w = s.w + dx;
+          if (drag.h.includes('n')) { y = s.y + dy; h = s.h - dy; }
+          if (drag.h.includes('s')) h = s.h + dy;
+          sel = clip(norm({ x, y }, { x: x + w, y: y + h }));
+        }
         place();
       }
     } else if (stage === 'pick') {
       const was = hoverWin;
       hoverWin = winAt(mouse);
       if (hoverWin === was || (hoverWin && was && hoverWin.x === was.x && hoverWin.y === was.y && hoverWin.w === was.w && hoverWin.h === was.h)) return draw(true);
+      if (!hoverWin !== !was) setHint();
     } else {
-      const h = tool ? null : handleAt(e.clientX, e.clientY);
-      cv.style.cursor = tool ? 'crosshair' : h === 'move' ? 'move' : h ? `${h}-resize` : 'crosshair';
+      const h = handleAt(e.clientX, e.clientY);
+      cv.style.cursor = h && h !== 'move' ? `${h}-resize` : tool ? 'crosshair' : h === 'move' ? 'move' : 'crosshair';
       /* nothing on screen follows the mouse here (no drag, no magnifier): skip the repaint */
       if (tool !== 'ruler') return;
     }
@@ -405,8 +464,10 @@ export async function overlay(m: number): Promise<void> {
       e.preventDefault();
       const d = e.shiftKey ? 10 : 1;
       const dx = key === 'arrowleft' ? -d : key === 'arrowright' ? d : 0, dy = key === 'arrowup' ? -d : key === 'arrowdown' ? d : 0;
+      const was = sel;
       sel = e.ctrlKey ? clip({ x: sel.x, y: sel.y, w: Math.max(8, sel.w + dx), h: Math.max(8, sel.h + dy) })
         : clip({ x: Math.max(0, Math.min(pw - sel.w, sel.x + dx)), y: Math.max(0, Math.min(ph - sel.h, sel.y + dy)), w: sel.w, h: sel.h });
+      if (!e.ctrlKey) shiftMarks(sel.x - was.x, sel.y - was.y);
       place(); draw();
       return;
     }
@@ -418,7 +479,12 @@ export async function overlay(m: number): Promise<void> {
     if (!e.ctrlKey && map[key]) { tool = tool === map[key] ? null : map[key]; ruler = null; showTools(); draw(); }
   });
   addEventListener('resize', () => { fit(); place(); draw(); });
-  addEventListener('contextmenu', e => { e.preventDefault(); void api.captureCancel(); });
+  /* right-click cancels only before any mark; after that it just puts the tool down */
+  addEventListener('contextmenu', e => {
+    e.preventDefault();
+    if (!marks.length && !openText && !replaced) { void api.captureCancel(); return; }
+    if (tool) { tool = null; ruler = null; showTools(); draw(); }
+  });
 
   paint();
   if (info.mode === 'screen') { choose({ x: 0, y: 0, w: pw, h: ph }); paint(); }

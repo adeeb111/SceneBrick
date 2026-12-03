@@ -14,11 +14,12 @@ export const droppedFiles = (e: DragEvent): File[] => [...(e.dataTransfer?.files
 export async function importDropped(files: File[], collection: string | Promise<string>): Promise<Item[]> {
   const pics = files.filter(f => PIC.test(f.name));
   if (!pics.length) { toast('Drop pictures: PNG, JPG, BMP, GIF or WebP.', true); return []; }
+  /* said first, so an import error below stays on screen instead of being replaced */
+  if (pics.length < files.length) toast(`${files.length - pics.length} not a picture, left out.`, true);
   const out: Item[] = [];
   for (const f of pics) {
     try { out.push(await api.importBytes(await collection, f.name, new Uint8Array(await f.arrayBuffer()))); } catch (err) { toast(errText(err), true); }
   }
-  if (pics.length < files.length) toast(`${files.length - pics.length} not a picture, left out.`, true);
   return out;
 }
 

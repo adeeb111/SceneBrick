@@ -18,6 +18,8 @@ export interface DBox {
   go?: number;
   /** A device icon (glyphs.ts) drawn in place of the box, its name under it. */
   icon?: string;
+  /** Turned this many degrees round its centre (older files kept it as props.rot). */
+  rot?: number;
   origin?: Origin;
 }
 /** Where a piece came from when it was copied in (a chart from a spreadsheet, packets from a capture, a table read from
@@ -99,7 +101,7 @@ export function sanitizePage(raw: unknown): DPage {
   return {
     ...(typeof r.title === 'string' && r.title.trim() ? { title: r.title.slice(0, 60) } : {}),
     ...(r.legend && typeof r.legend === 'object' && num((r.legend as { x: unknown }).x) && num((r.legend as { y: unknown }).y) ? { legend: { x: (r.legend as { x: number }).x, y: (r.legend as { y: number }).y } } : {}),
-    boxes: boxes.map(b => cleanOrigin(size(colour({ ...b, text: String(b.text ?? ''), shape: (b.shape || 'box') as Shape }, 'color', 'fill')))),
+    boxes: boxes.map(b => cleanOrigin(size(colour(rotOut({ ...b, text: String(b.text ?? ''), shape: (b.shape || 'box') as Shape }), 'color', 'fill')))),
     texts: arr<DText>('texts', x => str(x.id) && num(x.x) && num(x.y)).map(t => cleanOrigin(size(colour({ ...t, text: String(t.text ?? '') }, 'color')))),
     notes: arr<DNote>('notes', x => str(x.id) && num(x.x) && num(x.y)).map(n => ({ ...n, text: String(n.text ?? '') })),
     links: arr<DLink>('links', x => str(x.id) && ids.has(x.a as string) && ids.has(x.b as string)).map(l => colour({ ...l, lt: l.lt === undefined || (typeof l.lt === 'string' && /^[a-z0-9]{1,8}$/.test(l.lt)) ? l.lt : undefined, ja: port(l.ja), jb: port(l.jb), ...(l.width !== undefined ? { width: clamp(l.width, 0.25, 40) } : {}) }, 'color')),
@@ -113,6 +115,20 @@ export function sanitizePage(raw: unknown): DPage {
     covers: arr<DCover>('covers', x => str(x.id) && num(x.x) && num(x.y) && pos(x.w) && pos(x.h)).map(c => ({ ...c, fill: HEX.test(c.fill) ? c.fill : '#FFFFFF' })),
     ink: arr<DInk>('ink', x => str(x.id) && Array.isArray(x.pts)).map(k => colour({ ...k, col: typeof k.col === 'string' && HEX.test(k.col) ? k.col : '#16181D', pts: k.pts.slice(0, INK_MAX_POINTS).filter(p => Array.isArray(p) && p.length >= 2 && p.every(Number.isFinite)).map(p => [p[0], p[1], clamp(p[2] ?? 2, 0.1, 200)!] as [number, number, number]) })),
   };
+}
+
+/** Rotation as its own field: older files kept it in props.rot, where it was also printed in the box. */
+function rotOut(b: DBox): DBox {
+  const out = { ...b };
+  let r = Number(out.rot ?? 0);
+  if (out.props && typeof out.props === 'object' && 'rot' in out.props) {
+    if (!r) r = Number(out.props.rot);
+    const { rot: _old, ...rest } = out.props;
+    out.props = rest;
+  }
+  r = Number.isFinite(r) ? ((Math.round(r) % 360) + 360) % 360 : 0;
+  if (r) out.rot = r; else delete out.rot;
+  return out;
 }
 
 /** Every page read from older files gets the newer lists too. */
@@ -135,7 +151,9 @@ export function parseTsv(text: string): { rows: string[][]; cut: string } {
     else cell += c;
   }
   row.push(cell); rows.push(row);
-  const width = Math.max(...rows.map(r => r.length));
+  /* a loop, not Math.max(...): a paste of many thousand rows would overflow the stack */
+  let width = 0;
+  for (const r of rows) if (r.length > width) width = r.length;
   let cut = '';
   if (rows.length > TABLE_MAX_ROWS || width > TABLE_MAX_COLS) cut = `Only the first ${Math.min(rows.length, TABLE_MAX_ROWS)} rows and ${Math.min(width, TABLE_MAX_COLS)} columns were kept (the paste had ${rows.length} x ${width}).`;
   const W = Math.min(width, TABLE_MAX_COLS);

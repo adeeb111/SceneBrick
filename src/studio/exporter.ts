@@ -6,8 +6,8 @@ import { zipAsync } from '../core/zip';
 import { exportProgress, TEMPLATES, toDocx, toPdf, toMarkdownZip, toStrip, toSheet, type Options, type Shot, type Template } from '../core/export';
 
 const FORMATS: [string, string][] = [
-  ['docx', 'Word document'], ['pdf', 'PDF'], ['md', 'Markdown (zip)'], ['vstrip', 'One long picture, top to bottom'],
-  ['hstrip', 'One long picture, side by side'], ['sheet', 'Contact sheet'], ['pptx', 'PowerPoint'], ['pretty', 'Presentation-ready pictures'],
+  ['docx', 'Document (.docx)'], ['pdf', 'PDF'], ['md', 'Markdown (zip)'], ['vstrip', 'One long picture, top to bottom'],
+  ['hstrip', 'One long picture, side by side'], ['sheet', 'Contact sheet'], ['pptx', 'Slides (.pptx)'], ['pretty', 'Presentation-ready pictures'],
   ['manifest', 'Evidence manifest (SHA-256)'],
 ];
 
@@ -28,7 +28,7 @@ export async function exportDialog(collection: string, items: Item[]): Promise<v
       <label class="row"><input type="checkbox" name="win"> Window bar</label>
       <select name="device"><option value="">No device</option><option value="laptop">Laptop</option><option value="phone">Phone</option></select>
       <input type="text" name="brand" placeholder="Your name or site (optional)" style="width:170px"></div>
-    <label class="row" title="For PDF and Word">Pictures <select name="q"><option value="full">Full quality</option><option value="small">Smaller file</option></select></label>
+    <label class="row" title="For PDF and documents">Pictures <select name="q"><option value="full">Full quality</option><option value="small">Smaller file</option></select></label>
     <label class="row"><input type="checkbox" name="preview"> Preview before saving (PDF)</label>
     <label class="row"><input type="checkbox" name="pdfbrick"> Open the PDF in PDFBrick</label>`,
     [['', 'Cancel'], ['ok', 'Export', 'primary']]);

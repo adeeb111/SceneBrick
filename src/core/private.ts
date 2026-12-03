@@ -14,7 +14,7 @@ const PHONE = /^\+?\(?\d[\d\s().-]{8,}\d$/;
 /* a link parameter whose name holds a secret-ish word: token, access_token, api_key, client_secret, X-Amz-Signature … */
 const URL_KEY = /[?&#][^=&#]*(token|key|sig|signature|secret|auth|session|pass|code)[^=&#]*=/i;
 /* labels that are only private when they label a value ("password: x", "psk=x"); key, pass and pin need the ":" or "=" */
-const STRONG_LABEL = /^(password|passwd|pwd|secret|token|apikey|api[-_]?key|community|psk|passphrase|client[-_]?secret|access[-_]?key)$/i;
+const STRONG_LABEL = /^(password|passwd|pwd|passcode|secret|token|apikey|api[-_]?key|community|psk|passphrase|client[-_]?secret|access[-_]?key|access[-_]?token|auth[-_]?token|secret[-_]?key|private[-_]?key|otp)$/i;
 const WEAK_LABEL = /^(key|pass|pin)$/i;
 /* brackets, quotes and trailing punctuation around a word, as OCR reads them in mail headers and code */
 const unwrap = (s: string) => s.replace(/^[<(\[{"'`]+/, '').replace(/[>)\]}"'`,.;]+$/, '');
@@ -69,6 +69,30 @@ function labelled(word: string): { value: string } | null {
   return { value: unwrap(m[2]) };
 }
 
+/* "Password is hunter22", "PIN = 4821": the word between a label and its value */
+const LINK = /^(is|was|=|:|-|:=)$/i;
+/* words after a label with no ":" that make it a sentence, not a value ("Password is required", "token to use") */
+const MESSAGE = /^(required|incorrect|invalid|wrong|too|not|missing|empty|correct|weak|strong|expired|optional|case|changed|saved|set|reset|hidden|shown|needed|the|a|an|to|for|and|or|of|in|on|at|by|with|from|must|should|will|can|cannot|has|have|does|do|manager|field|settings|policy|length|strength|hint|again|here|below|above)$/i;
+/* "API key", "license key": a weak label that is a strong one after these words */
+const KEY_KIND = /^(api|secret|private|access|license|licence|product|recovery|encryption|wifi|wi-fi|network|security|activation)$/i;
+const bareOf = (s: string) => unwrap(s).replace(/[:=]$/, '');
+
+/** The value after a label at i: every word after it on the same line, up to a gap wide enough to be another column
+ *  or the next label. A "is" or "=" right after the label is skipped. */
+function valueAfter(words: Word[], i: number): { words: Word[]; linked: boolean } {
+  const lab = words[i], out: Word[] = [];
+  let prev = lab, linked = false;
+  for (let j = i + 1; j < words.length; j++) {
+    const n = words[j];
+    if (n.line !== lab.line) break;
+    if (out.length && n.x - (prev.x + prev.w) > 3 * Math.max(prev.h, n.h)) break;
+    if (!out.length && !linked && LINK.test(unwrap(n.s) || n.s)) { linked = true; prev = n; continue; }
+    if (STRONG_LABEL.test(bareOf(n.s))) break;
+    out.push(n); prev = n;
+  }
+  return { words: out, linked };
+}
+
 /** Everything private on the page, each with the box to black out. */
 export function findPrivate(words: Word[]): Finding[] {
   const out: Finding[] = [];
@@ -79,20 +103,31 @@ export function findPrivate(words: Word[]): Finding[] {
     return { x: x - pad, y: y - pad, w: x2 - x + 2 * pad, h: y2 - y + 2 * pad };
   };
   const used = new Set<Word>();
+  const secret = (ws: Word[]) => { out.push({ kind: 'secret', text: ws.map(x => x.s).join(' '), words: ws, ...box(ws) }); ws.forEach(x => used.add(x)); };
   for (let i = 0; i < words.length; i++) {
     const w = words[i];
     if (used.has(w)) continue;
-    /* "password=hunter2" in one word: the whole word goes */
     const lab = labelled(w.s);
-    if (lab && lab.value.length >= 3) { out.push({ kind: 'secret', text: w.s, words: [w], ...box([w]) }); used.add(w); continue; }
-    /* "password: hunter2" / "PSK hunter2": the word after the label, on the same line. Key, pass and pin count only
-       with a ":" or "=" ("the key point" is not a secret). */
-    const bare = unwrap(w.s).replace(/[:=]$/, '');
-    const strong = STRONG_LABEL.test(bare) || (WEAK_LABEL.test(bare) && /[:=]$/.test(w.s)) || (lab !== null && !lab.value);
-    const next = words[i + 1];
-    if (strong && next && next.line === w.line && unwrap(next.s).length >= 3 && !STRONG_LABEL.test(unwrap(next.s))) {
-      out.push({ kind: 'secret', text: next.s, words: [next], ...box([next]) }); used.add(next); continue;
-    }
+    const after = valueAfter(words, i);
+    const value = after.words.filter(x => !used.has(x));
+    const long = value.map(x => unwrap(x.s)).join(' ').length >= 3;
+    /* "password=correct horse battery": the whole word goes, and the rest of the line with it */
+    if (lab && lab.value.length >= 3) { secret([w, ...value]); continue; }
+    /* "password: correct horse battery staple", "PSK hunter22", "Password is hunter22": every word after the label on
+       its line. Key, pass and pin count only with a ":", "=" or "is" and a value with a digit or sign ("the key point",
+       "Pin on screen" are not secrets), or a number right after ("PIN 4821"), or as "API key". */
+    const bare = bareOf(w.s);
+    const sep = /[:=]$/.test(w.s) || (lab !== null && !lab.value);
+    const first = value[0] ? unwrap(value[0].s) : '';
+    const prevWord = words[i - 1];
+    const weak = WEAK_LABEL.test(bare) && (
+      sep
+      || (after.linked && /[\d\W_]/.test(first))
+      || (/^(pin|pass)$/i.test(bare) && /^\d{3,12}$/.test(first))
+      || (!!prevWord && prevWord.line === w.line && KEY_KIND.test(unwrap(prevWord.s)) && /^key$/i.test(bare) && (after.linked || /\d/.test(first))));
+    const strong = STRONG_LABEL.test(bare) || (lab !== null && !lab.value);
+    const message = !sep && MESSAGE.test(first);
+    if ((strong || weak) && value.length && long && !message) { secret(value); continue; }
     const k = classify(w.s);
     if (k) { out.push({ kind: k, text: w.s, words: [w], ...box([w]) }); used.add(w); continue; }
     /* phone numbers and card numbers split over two to four words on one line */
