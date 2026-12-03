@@ -69,8 +69,11 @@ function boxPrims(b: DBox): Prim[] {
   // outline onto its neighbours); wide letters (Chinese, Japanese, Korean) count double
   const em = (t: string) => [...t].reduce((n, ch) => n + (/[\u1100-\u115F\u2E80-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\uFF00-\uFF60]/.test(ch) ? 1 : 0.56), 0) * size;
   const room = Math.max(size * 3, b.w - 10);
-  const wrap = (t: string) => { const out: string[] = []; let cur = ''; for (const w of t.split(' ')) { const next = cur ? `${cur} ${w}` : w; if (em(next) <= room || !cur) cur = next; else { out.push(cur); cur = w; } } out.push(cur); return out; };
-  const props = Object.entries(b.props || {}).filter(([, v]) => v).slice(0, 3).map(([k, v]) => `${k}: ${v}`);
+  /* a word wider than the box is cut into pieces that fit, so it never runs over the outline */
+  const pieces = (w: string) => { if (em(w) <= room) return [w]; const out: string[] = []; let cur = ''; for (const ch of w) { if (cur && em(cur + ch) > room) { out.push(cur); cur = ''; } cur += ch; } out.push(cur); return out; };
+  const wrap = (t: string) => { const out: string[] = []; let cur = ''; for (const w of t.split(' ').flatMap(pieces)) { const next = cur ? `${cur} ${w}` : w; if (em(next) <= room || !cur) cur = next; else { out.push(cur); cur = w; } } out.push(cur); return out; };
+  /* rotation is how the box is turned, not a field to print (older files kept it here) */
+  const props = Object.entries(b.props || {}).filter(([k, v]) => v && k !== 'rot').slice(0, 3).map(([k, v]) => `${k}: ${v}`);
   let lines = (b.text || '').split('\n').filter((s, _i, a) => s || a.length === 1).flatMap(wrap);
   const fit = Math.max(1, Math.floor((b.h - 4) / (size * 1.3)) - props.length);
   if (lines.length > fit) { lines = lines.slice(0, fit); lines[fit - 1] = `${lines[fit - 1].replace(/.$/u, '')}…`; }
@@ -215,7 +218,8 @@ export function wrap(s: string, n: number): string[] {
   const out: string[] = [];
   for (const para of s.split('\n')) {
     let line = '';
-    for (const w of para.split(/\s+/)) {
+    /* a word longer than the line is cut into pieces of the line's length */
+    for (const w of para.split(/\s+/).flatMap(x => (x.length > n ? x.match(new RegExp(`.{1,${n}}`, 'gu')) ?? [x] : [x]))) {
       if ((line + ' ' + w).trim().length > n && line) { out.push(line); line = w; } else line = (line + ' ' + w).trim();
     }
     out.push(line);

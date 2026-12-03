@@ -166,15 +166,23 @@ pub fn scroll_done(app: AppHandle, keep: bool) -> Result<String, String> {
     if !keep || frames.is_empty() {
         return Ok(String::new());
     }
+    /* the Done window is gone by now, so an error is shown in Studio, never lost */
+    finish(&app, frames).map_err(|e| {
+        crate::studio::notify(&app, format!("The scrolling capture was not saved: {e}"));
+        e
+    })
+}
+
+fn finish(app: &AppHandle, frames: Vec<RgbaImage>) -> Result<String, String> {
     let (out, cut) = if frames.len() == 1 { (frames[0].clone(), false) } else { stitch(&frames).ok_or("Nothing to stitch.")? };
     let mut png = vec![];
     image::DynamicImage::ImageRgba8(out).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).map_err(|e| e.to_string())?;
-    let mut msg = crate::capture::deliver(&app, "tray", png, None)?;
+    let mut msg = crate::capture::deliver(app, "tray", png, None)?;
     if cut {
         msg.push_str(". The page was longer than 16,000 pixels, so the end was left out.");
     }
     let _ = app.emit("toast", &msg);
-    crate::studio::open(&app, Some("collect".into()));
+    crate::studio::open(app, Some("collect".into()));
     Ok(msg)
 }
 
@@ -192,7 +200,7 @@ pub fn lib_stitch(app: AppHandle, collection: String, files: Vec<String>) -> Res
     let (out, _) = stitch(&frames).ok_or("Pick two or more pictures.")?;
     let mut png = vec![];
     image::DynamicImage::ImageRgba8(out).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).map_err(|e| e.to_string())?;
-    crate::library::save_png(&app, &collection, &png, None)
+    crate::library::save_png_as(&app, &collection, &png, "joined from pictures")
 }
 
 #[cfg(test)]

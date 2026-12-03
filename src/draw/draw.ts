@@ -16,11 +16,15 @@ import { NET_KIT, kitClip } from '../core/draw/netkit';
 import { looksLikeMermaid, parseMermaid, mermaidClip, type Clip } from '../core/draw/mermaid';
 import { LOOKS, drawLook } from '../core/draw/looks';
 import { smooth } from '../core/draw/geometry';
-import { svgShapes, wordsToBoxes } from './import';
+import { svgShapes, shapesBounds, wordsToBoxes } from './import';
 import { hasFiles } from '../studio/drop';
 
 type Tool = 'select' | 'box' | 'text' | 'link' | 'pen' | 'hl' | 'device' | 'erase' | 'note';
 const SHAPES: [Shape, string][] = [['box', 'Box'], ['circle', 'Circle'], ['diamond', 'Decision'], ['slant', 'Input / output'], ['cloud', 'Cloud'], ['router', 'Router'], ['switch', 'Switch'], ['server', 'Server'], ['stamp', 'Stamp']];
+/* router, switch and server outlines are for network drawings only */
+const NET_SHAPES = new Set<Shape>(['router', 'switch', 'server']);
+/** The most a paste may hold: more is refused, not drawn until the page freezes. */
+const PASTE_MAX_LINES = 20000, PASTE_MAX_CHARS = 2_000_000;
 const COLS = ['#1F5FD6', '#16181D', '#D93B2B', '#1D9E75', '#BA7517', '#7F77DD', '#888780'];
 const glyphSvg = (id: string) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="${GLYPH[id] ?? ''}"/></svg>`;
 
@@ -60,15 +64,17 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
   const undo: string[] = [], redo: string[] = [];
   let changes = 0, savedAt = 0;
   const dirty = () => changes !== savedAt;
-  /* the network kit and the link types (Packet, Mobile, TDM) are for network work only; everyone else gets plain lines */
-  const network = settings.job === 'network';
+  /* the network kit and the link types (Packet, Mobile, TDM) are for network work only; everyone else gets plain lines.
+     Read each time: the job is chosen at first run, maybe while this page is already open. */
+  const network = () => settings.job === 'network';
+  const shapes = (cur?: Shape) => SHAPES.filter(([s]) => network() || !NET_SHAPES.has(s) || s === cur);
 
   main.innerHTML = `<div class="dw">
-    <div class="dw-top row">
+    <div class="dw-top row" style="flex-wrap:nowrap;height:52px;box-sizing:border-box;overflow-x:auto;overflow-y:hidden">
       ${onPic ? `<button class="btn ghost" data-a="back" title="Back" aria-label="Back"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
       ${modeSwitch('draw')}` : ''}
-      <b>${esc(onPic?.name ?? where?.label ?? 'New drawing')}</b><span class="spacer"></span>
-      <span class="dw-props row"></span>
+      <b style="flex:0 1 auto;min-width:40px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(onPic?.name ?? where?.label ?? 'New drawing')}</b><span class="spacer"></span>
+      <span class="dw-props row" style="flex:0 1 auto;flex-wrap:nowrap;min-width:0;overflow-x:auto;overflow-y:hidden;white-space:nowrap"></span>
       <button class="btn ghost" data-a="undo" title="Undo (Ctrl+Z)" aria-label="Undo (Ctrl+Z)">${icons.undo}</button>
       <button class="btn ghost" data-a="grid" title="Snap to grid" aria-label="Snap to grid">${icons.grid}</button>
       <button class="btn ghost" data-a="redo" title="Redo (Ctrl+Y)" aria-label="Redo (Ctrl+Y)">${icons.undo.replace('<svg', '<svg style="transform:scaleX(-1)"')}</button>
@@ -84,7 +90,7 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
       ] as [Tool, string, string][]).map(([t, ic, tip]) => `<button data-t="${t}" title="${tip}" aria-label="${tip}">${ic}</button>`).join('')}
         <span class="dw-sep"></span>
         <button data-x="pic" title="Picture or screenshot" aria-label="Picture or screenshot">${icons.collect}</button>
-        ${network ? `<button data-x="kit" title="Network kit pieces" aria-label="Network kit pieces">${icons.grid}</button>` : ''}
+        ${network() ? `<button data-x="kit" title="Network kit pieces" aria-label="Network kit pieces">${icons.grid}</button>` : ''}
         <button data-x="paste" title="Paste CLI, a table or Mermaid" aria-label="Paste CLI, a table or Mermaid">${icons.doc}</button>
         <span class="dw-sep"></span>
         ${COLS.map(c => `<button data-c="${c}" title="Colour" aria-label="Colour ${c}"><span class="dw-sw" style="background:${c}"></span></button>`).join('')}
@@ -99,6 +105,17 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
   const uiG = main.querySelector<SVGGElement>('.dw-ui')!;
   const pop = main.querySelector<HTMLElement>('.dw-pop')!;
   const props = main.querySelector<HTMLElement>('.dw-props')!;
+  /* the job may be chosen (first run) after this page opened: the kit button follows it */
+  let jobSeen = settings.job;
+  function followJob(): void {
+    if (settings.job === jobSeen) return;
+    jobSeen = settings.job;
+    const kit = main.querySelector('[data-x="kit"]');
+    if (network() && !kit) main.querySelector('[data-x="pic"]')!.insertAdjacentHTML('afterend', `<button data-x="kit" title="Network kit pieces" aria-label="Network kit pieces">${icons.grid}</button>`);
+    if (!network() && kit) kit.remove();
+    if (device && !deviceGroups(packsFor(settings.job)).some(([, l]) => l.some(([id]) => id === device))) device = '';
+    pop.hidden = true; propsHtml = '-'; render();
+  }
 
   /* ---------- narrow redraw: one <g> per item, rewritten only when its markup changed ---------- */
   const shown = new Map<string, { el: SVGGElement; html: string }>();
@@ -131,10 +148,10 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
   /* during a drag, many moves in one frame make one redraw */
   let queued = false;
   const renderSoon = () => { if (queued) return; queued = true; requestAnimationFrame(() => { queued = false; render(); }); };
-  /* rotation lives in a box's props ("rot", degrees) and turns the whole item around its centre */
+  /* rotation lives in a box's own field (rot, degrees) and turns the whole item around its centre */
   function rotOf(id: string): string {
     const b = page.boxes.find(x => x.id === id);
-    const r = Number(b?.props?.rot ?? 0);
+    const r = Number(b?.rot ?? 0);
     return b && r ? `rotate(${r} ${b.x} ${b.y})` : '';
   }
   const rotTag = (id: string) => (rotOf(id) ? `<!--${rotOf(id)}-->` : '');
@@ -185,11 +202,15 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
     return { x: p.x, y: p.y };
   };
   const sn = (v: number) => (gridSnap ? Math.round(v / 10) * 10 : v);
-  /* the picture from Edit is the background: it cannot be picked, moved or deleted here */
-  const itemAt = (e: Event): string | null => {
-    const t = (e.target as Element).closest('[data-item]') as SVGGElement | null;
-    const id = t?.dataset.item ?? null;
-    return id === BASE ? null : id;
+  /* the picture from Edit is the background: it cannot be picked, moved or deleted here. Found by where the pointer
+     is, not by the event's target: after a pointer capture, a double-click's target is the whole drawing. */
+  const itemAt = (e: MouseEvent): string | null => {
+    for (const el of document.elementsFromPoint(e.clientX, e.clientY)) {
+      if (!itemsG.contains(el)) continue;
+      const id = (el.closest('[data-item]') as SVGGElement | null)?.dataset.item ?? null;
+      if (id) return id === BASE ? null : id;
+    }
+    return null;
   };
   const boxAt = (p: { x: number; y: number }) => [...page.boxes].reverse().find(b => { const bb = bbOf(b); return p.x >= bb.left && p.x <= bb.right && p.y >= bb.top && p.y <= bb.bottom; });
   function moveItem(id: string, dx: number, dy: number): void {
@@ -285,6 +306,8 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
       } else { if (!e.shiftKey) sel.clear(); drag = { kind: 'band', from: p, last: p }; }
       render(); return;
     }
+    /* a device with no icon chosen would be a plain box: the picker opens instead */
+    if (tool === 'device' && !device) { showPop('devices'); toast('Pick a device first'); return; }
     if (tool === 'box' || tool === 'device') {
       snap();
       const icon = tool === 'device' ? device : undefined;
@@ -298,7 +321,7 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
       return;
     }
     if (tool === 'text') { void addText(p); return; }
-    if (tool === 'note') { void (async () => { const v = await ask('Sticky note', 'Note'); if (!v) return; snap(); const id = uid('DN:'); page.notes.push({ id, text: v, x: sn(p.x), y: sn(p.y) }); sel.clear(); sel.add(id); render(); })(); return; }
+    if (tool === 'note') { void (async () => { const v = await ask('Sticky note', 'Note', '', { multi: true }); if (!v) return; snap(); const id = uid('DN:'); page.notes.push({ id, text: v, x: sn(p.x), y: sn(p.y) }); sel.clear(); sel.add(id); render(); })(); return; }
     if (tool === 'link') { const a = boxAt(p); if (a) drag = { kind: 'link', from: p, last: p, a }; return; }
     if (tool === 'pen' || tool === 'hl') { drag = { kind: 'ink', from: p, last: p, pts: [[p.x, p.y, tool === 'hl' ? 14 : 2.2]] }; }
   });
@@ -360,6 +383,9 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
       const inside = (x: number, y: number) => x >= x0 && x <= x1 && y >= y0 && y <= y1;
       page.boxes.forEach(b => inside(b.x, b.y) && sel.add(b.id));
       page.texts.forEach(t => inside(t.x, t.y) && sel.add(t.id));
+      page.notes.forEach(n => inside(n.x, n.y) && sel.add(n.id));
+      page.tables.forEach(t => inside(t.x, t.y) && sel.add(t.id));
+      page.links.forEach(l => sel.has(l.a) && sel.has(l.b) && sel.add(l.id));
       page.pics.forEach(t => t.id !== BASE && inside(t.x + t.w / 2, t.y + t.h / 2) && sel.add(t.id));
       page.ink.forEach(k => k.pts.every(q => inside(q[0], q[1])) && sel.add(k.id));
       render();
@@ -392,16 +418,21 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
   /* ---------- text ---------- */
   async function editText(id: string): Promise<void> {
     const b = page.boxes.find(x => x.id === id), t = page.texts.find(x => x.id === id) ?? page.notes.find(x => x.id === id), l = page.links.find(x => x.id === id);
-    const cur = b?.text ?? t?.text ?? l?.label ?? null;
+    const cur = b?.text ?? t?.text ?? (l ? l.label ?? '' : null);
     if (cur === null) return;
-    const v = await ask(b ? 'Label' : l ? 'Line label' : 'Text', 'Text', cur);
-    if (v === null) return;
+    /* boxes, text and notes keep several lines; a line's label is one line. Empty clears it; only Cancel cancels */
+    const mono = !!t && 'mono' in t && !!t.mono;
+    const v = await ask(b ? 'Label' : l ? 'Line label' : 'Text', 'Text', cur, { multi: !l, empty: true, mono });
+    if (v === null || v === cur) return;
     snap();
-    if (b) b.text = v; if (t) t.text = v; if (l) l.label = v;
+    if (b) b.text = v;
+    if (l) l.label = v || undefined;
+    /* text with nothing left in it could not be seen or clicked again: it goes */
+    if (t && v) t.text = v; else if (t) { removeItems(new Set([id])); sel.delete(id); }
     render();
   }
   async function addText(p: { x: number; y: number }): Promise<void> {
-    const v = await ask('Text', 'Text');
+    const v = await ask('Text', 'Text', '', { multi: true });
     if (!v) return;
     snap(); const id = uid('DT:'); page.texts.push({ id, text: v, x: sn(p.x), y: sn(p.y), size: 14, color });
     sel.clear(); sel.add(id); render();
@@ -412,10 +443,11 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
   function renderProps(): void {
     const boxes = page.boxes.filter(b => sel.has(b.id)), links = page.links.filter(l => sel.has(l.id));
     let h = '';
-    if (boxes.length && !boxes.some(b => b.icon)) h += `<select data-p="shape">${SHAPES.map(([s, n]) => `<option value="${s}" ${boxes[0].shape === s ? 'selected' : ''}>${n}</option>`).join('')}</select>`;
-    if (boxes.length || links.length) h += `<label class="row" title="Fill"><input type="checkbox" data-p="fill" ${boxes[0]?.fill ? 'checked' : ''}> Fill</label>`;
+    if (boxes.length && !boxes.some(b => b.icon)) h += `<select data-p="shape">${shapes(boxes[0].shape).map(([s, n]) => `<option value="${s}" ${boxes[0].shape === s ? 'selected' : ''}>${n}</option>`).join('')}</select>`;
+    if (boxes.length || links.length) h += `<label class="row" title="Fill" style="flex:none;flex-wrap:nowrap"><input type="checkbox" data-p="fill" ${boxes[0]?.fill ? 'checked' : ''}> Fill</label>`;
     if (links.length) {
-      h += `<select data-p="lt"><option value="">Plain line</option>${LINK_GROUPS.map(g => `<optgroup label="${g}">${LINK_TYPES.filter(t => t.group === g).map(t => `<option value="${t.id}" ${links[0].lt === t.id ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</optgroup>`).join('')}</select>`;
+      /* link types are network work: others see them only on a line that already has one */
+      if (network() || links.some(l => l.lt)) h += `<select data-p="lt"><option value="">Plain line</option>${LINK_GROUPS.map(g => `<optgroup label="${g}">${LINK_TYPES.filter(t => t.group === g).map(t => `<option value="${t.id}" ${links[0].lt === t.id ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</optgroup>`).join('')}</select>`;
       h += `<select data-p="arrow">${[['', 'No arrow'], ['to', 'Arrow →'], ['from', 'Arrow ←'], ['both', 'Both']].map(([v, n]) => `<option value="${v}" ${(links[0].arrow ?? '') === v ? 'selected' : ''}>${n}</option>`).join('')}</select>`;
       h += `<select data-p="curve"><option value="">Straight</option><option value="elbow" ${links[0].curve === 'elbow' ? 'selected' : ''}>Elbow</option></select>`;
     }
@@ -423,11 +455,14 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
     if (boxes.length) h += `<button class="btn ghost" data-p="rotl" title="Turn left">⟲</button><button class="btn ghost" data-p="rotr" title="Turn right">⟳</button>`;
     if (boxes.length) h += `<button class="btn ghost" data-p="front">Front</button><button class="btn ghost" data-p="back">Back</button><button class="btn ghost" data-p="layer" title="Move to the notes layer, or back">${boxes[0].layer === 'notes' ? 'To drawing' : 'To notes'}</button>`;
     const pics = page.pics.filter(x => sel.has(x.id));
-    if (pics.length === 1) h += `<button class="btn ghost" data-p="editable" title="Read the screenshot and suggest editable boxes">Make editable</button>`;
+    /* the picture underneath (from Edit) can be read too, though it cannot be picked: offered when nothing is selected */
+    if (pics.length === 1 || (!sel.size && page.pics.some(x => x.id === BASE))) h += `<button class="btn ghost" data-p="editable" title="Read the screenshot and suggest editable boxes">Make editable</button>`;
     if (sel.size) h += `<button class="btn ghost" data-p="del" title="Delete" aria-label="Delete">${icons.trash}</button>`;
     /* rewritten only when it changes: a drag redraws every frame, and an open list would close under the mouse */
     if (h !== propsHtml) { props.innerHTML = h; propsHtml = h; }
   }
+  /* a narrow window: the strip keeps one row and scrolls sideways, also with the mouse wheel */
+  props.addEventListener('wheel', e => { if (props.scrollWidth > props.clientWidth && !e.ctrlKey) { e.preventDefault(); props.scrollLeft += e.deltaY || e.deltaX; } }, { passive: false });
   props.addEventListener('change', e => {
     const t = e.target as HTMLInputElement | HTMLSelectElement;
     snap();
@@ -442,14 +477,15 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
   props.addEventListener('click', e => {
     const p = (e.target as HTMLElement).closest<HTMLElement>('button[data-p]')?.dataset.p;
     if (!p) return;
+    /* reading the picture takes its own undo step, only once it found something */
+    if (p === 'editable') { void makeEditable(page.pics.find(x => sel.has(x.id))?.id ?? BASE); return; }
     snap();
     const bs = page.boxes.filter(b => sel.has(b.id));
     if (p === 'del') { removeItems(sel); sel.clear(); }
-    if (p === 'rotl' || p === 'rotr') bs.forEach(b => { const r = (Number(b.props?.rot ?? 0) + (p === 'rotl' ? -15 : 15) + 360) % 360; b.props = { ...(b.props ?? {}), rot: String(r) }; if (!r) delete b.props.rot; });
+    if (p === 'rotl' || p === 'rotr') bs.forEach(b => { const r = (Number(b.rot ?? 0) + (p === 'rotl' ? -15 : 15) + 360) % 360; if (r) b.rot = r; else delete b.rot; });
     if (p === 'front') { page.boxes = [...page.boxes.filter(b => !sel.has(b.id)), ...bs]; }
     if (p === 'back') { page.boxes = [...bs, ...page.boxes.filter(b => !sel.has(b.id))]; }
     if (p === 'layer') bs.forEach(b => (b.layer = b.layer === 'notes' ? 'drawing' : 'notes'));
-    if (p === 'editable') { undo.pop(); void makeEditable(page.pics.find(x => sel.has(x.id))!.id); return; }
     if (p === 'al') { const m = Math.min(...bs.map(b => b.x - b.w / 2)); bs.forEach(b => (b.x = m + b.w / 2)); }
     if (p === 'at') { const m = Math.min(...bs.map(b => b.y - b.h / 2)); bs.forEach(b => (b.y = m + b.h / 2)); }
     if (p === 'ac') { const m = bs.reduce((t, b) => t + b.x, 0) / bs.length; bs.forEach(b => (b.x = m)); }
@@ -465,14 +501,18 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
 
   /* ---------- tools and pop-overs ---------- */
   function setTool(t: Tool): void {
+    followJob();
     tool = t;
+    /* the device tool starts on the first icon of the job, so a click never places a plain box */
+    if (t === 'device' && !device) device = deviceGroups(packsFor(settings.job))[0]?.[1][0]?.[0] ?? '';
+    if (t === 'box' && !shapes().some(([s]) => s === shape)) shape = 'box';
     main.querySelectorAll<HTMLElement>('[data-t]').forEach(b => { b.classList.toggle('on', b.dataset.t === t); b.setAttribute('aria-pressed', String(b.dataset.t === t)); });
     svg.style.cursor = t === 'select' ? 'default' : 'crosshair';
-    if (t === 'box') showPop('shapes'); else if (t === 'device') showPop('devices'); else if (t === 'link' && network) showPop('links'); else pop.hidden = true;
+    if (t === 'box') showPop('shapes'); else if (t === 'device') showPop('devices'); else if (t === 'link' && network()) showPop('links'); else pop.hidden = true;
   }
   function showPop(kind: 'shapes' | 'devices' | 'links' | 'kit'): void {
     pop.hidden = false;
-    if (kind === 'shapes') pop.innerHTML = `<h3>Shape</h3><div class="dw-grid">${SHAPES.map(([s, n]) => `<button class="chip ${s === shape ? 'on' : ''}" data-shape="${s}">${n}</button>`).join('')}</div>`;
+    if (kind === 'shapes') pop.innerHTML = `<h3>Shape</h3><div class="dw-grid">${shapes().map(([s, n]) => `<button class="chip ${s === shape ? 'on' : ''}" data-shape="${s}">${n}</button>`).join('')}</div>`;
     if (kind === 'links') pop.innerHTML = `<h3>Line type</h3><button class="chip ${linkType ? '' : 'on'}" data-lt="">Plain</button>${LINK_GROUPS.map(g => `<h3>${g}</h3><div class="dw-grid">${LINK_TYPES.filter(t => t.group === g).map(t => `<button class="chip ${linkType === t.id ? 'on' : ''}" data-lt="${t.id}"><i style="display:inline-block;width:14px;height:3px;background:${t.color};vertical-align:middle;margin-right:5px"></i>${esc(t.name)}</button>`).join('')}</div>`).join('')}<p class="sub">Drag from one shape to another.</p>`;
     if (kind === 'devices') {
       const groups = deviceGroups(packsFor(settings.job));
@@ -528,11 +568,15 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
     const pic = page.pics.find(x => x.id === id);
     if (!pic) return;
     toast('Reading the picture…');
-    const img = await createImageBitmap(await (await fetch(pic.src)).blob());
-    const { readWords } = await import('../core/ocr');
-    const words = await readWords(img, settings.ocr_lang || 'eng').catch(e => { toast(errText(e), true); return null; });
-    const k = pic.w / img.width;
-    img.close();
+    /* nothing changes (no undo step, nothing to save) unless the picture was read */
+    let words: Awaited<ReturnType<typeof import('../core/ocr')['readWords']>> | null = null, k = 1;
+    try {
+      const img = await createImageBitmap(await (await fetch(pic.src)).blob());
+      const { readWords } = await import('../core/ocr');
+      words = await readWords(img, settings.ocr_lang || 'eng').catch(e => { toast(errText(e), true); return null; });
+      k = pic.w / img.width;
+      img.close();
+    } catch (e) { toast(errText(e), true); return; }
     if (!words) return;
     snap();
     const made = wordsToBoxes(words, pic.x, pic.y, k);
@@ -546,7 +590,16 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
     const got = svgShapes(text, color);
     if (!got) return toast('That SVG could not be read.', true);
     const added = got.boxes.length + got.texts.length + got.ink.length;
-    if (added) { snap(); page.boxes.push(...got.boxes); page.texts.push(...got.texts); page.ink.push(...got.ink); }
+    /* it comes in the middle of what is on screen, wherever the SVG's own numbers put it */
+    const bb = shapesBounds(got);
+    if (added && bb) {
+      const c = centre(), dx = c.x - (bb.x0 + bb.x1) / 2, dy = c.y - (bb.y0 + bb.y1) / 2;
+      got.boxes.forEach(b => { b.x += dx; b.y += dy; });
+      got.texts.forEach(t => { t.x += dx; t.y += dy; });
+      got.ink.forEach(k => { k.pts = k.pts.map(([x, y, w]) => [x + dx, y + dy, w]); });
+      snap(); page.boxes.push(...got.boxes); page.texts.push(...got.texts); page.ink.push(...got.ink);
+      sel.clear(); [...got.boxes, ...got.texts, ...got.ink].forEach(x => sel.add(x.id));
+    }
     render();
     toast(added ? `${added} shapes came in. Curves and pictures inside the SVG are not editable yet.` : 'Nothing editable was found in that SVG.');
   }
@@ -566,8 +619,14 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
   }
   /** CLI output keeps its columns (monospace); a tab-separated paste becomes a table; Mermaid becomes boxes and lines. */
   async function pasteText(text: string): Promise<void> {
-    const c = freeSpot(Math.min(600, text.split('\n').length * 18 + 40));
-    if (looksLikeMermaid(text)) { try { addClip(mermaidClip(parseMermaid(text), c.x, c.y, color)); return; } catch { /* not Mermaid after all: fall through */ } }
+    let n = 1;
+    for (let i = text.indexOf('\n'); i >= 0 && n <= PASTE_MAX_LINES; i = text.indexOf('\n', i + 1)) n++;
+    if (n > PASTE_MAX_LINES || text.length > PASTE_MAX_CHARS) return toast('Too much to paste at once.', true);
+    const c = freeSpot(Math.min(600, n * 18 + 40));
+    if (looksLikeMermaid(text)) {
+      try { addClip(mermaidClip(parseMermaid(text), c.x, c.y, color)); return; }
+      catch { toast('Not a diagram I can read: added as text'); }
+    }
     if (text.includes('\t') && text.includes('\n')) {
       const { rows, cut } = parseTsv(text);
       snap();
@@ -580,11 +639,13 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
     snap();
     const id = uid('DT:');
     const lines = text.replace(/\t/g, '    ').split('\n');
-    page.texts.push({ id, text: lines.join('\n'), x: c.x - Math.min(600, Math.max(...lines.map(l => l.length)) * 4), y: c.y - lines.length * 8, size: 12, color: '#16181D', mono: true });
+    let longest = 0;
+    for (const l of lines) if (l.length > longest) longest = l.length;
+    page.texts.push({ id, text: lines.join('\n'), x: c.x - Math.min(600, longest * 4), y: c.y - lines.length * 8, size: 12, color: '#16181D', mono: true });
     sel.clear(); sel.add(id); render();
   }
   async function pasteDialog(): Promise<void> {
-    const r = await dialog('Paste', `<textarea rows="12" style="width:100%;font:12px Consolas,monospace" placeholder="CLI output, cells from Excel, or Mermaid (graph LR …)"></textarea>`, [['', 'Cancel'], ['ok', 'Add', 'primary']]);
+    const r = await dialog('Paste', `<textarea rows="12" style="width:100%;font:12px Consolas,monospace" placeholder="CLI output, spreadsheet cells, or Mermaid (graph LR …)"></textarea>`, [['', 'Cancel'], ['ok', 'Add', 'primary']]);
     if (r?.value !== 'ok') return;
     const t = r.root.querySelector('textarea')!.value;
     if (t.trim()) await pasteText(t);
@@ -672,6 +733,11 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
   if (onPic) wireModeSwitch(main.querySelector<HTMLElement>('.dw-top')!);
   /* window listeners and timers end with the page, so a closed drawing can be freed */
   const life = new AbortController();
+  /* no job yet: the first-run question is open; the kit button and icons follow the answer */
+  if (!settings.job) {
+    const waitJob = setInterval(() => { if (!isLive(svg)) return clearInterval(waitJob); if (settings.job) { clearInterval(waitJob); followJob(); } }, 400);
+    life.signal.addEventListener('abort', () => clearInterval(waitJob));
+  }
   /* on a picture from Edit, the picture's own recovery and leave check cover both sides */
   if (!onPic) {
     const keep = setInterval(() => { if (!isLive(svg)) return clearInterval(keep); keepNow(); }, 30_000);
@@ -705,6 +771,7 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
   main.querySelector('.dw-top')!.addEventListener('change', async e => {
     const s = e.target as HTMLSelectElement, v = s.value; s.value = '';
     if (!v) return;
+    if (!(page.boxes.length + page.texts.length + page.notes.length + page.links.length + page.ink.length + page.tables.length + page.pics.length)) return toast('Nothing to export yet', true);
     const name = where?.label ?? 'drawing';
     try {
       if (s.dataset.a === 'look') { const p = await api.saveFile(await lookPng(v), `${name} ${v}.png`); if (p) toast('Saved'); return; }
@@ -716,6 +783,7 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
 
   /* ---------- keys and clipboard ---------- */
   let spaceDown = false;
+  const nudge = { key: '', at: -1 };
   const onKey = (e: KeyboardEvent) => {
     if (!isShown(svg)) { if (!isLive(svg)) { removeEventListener('keydown', onKey); removeEventListener('keyup', onUp); removeEventListener('paste', onPaste); } return; }
     if ((e.target as HTMLElement).closest('input,textarea,select,.dlg') || document.querySelector('.dlg-back')) return;
@@ -724,7 +792,7 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
     if (e.ctrlKey && k === 'z') { e.preventDefault(); back(undo, redo); return; }
     if (e.ctrlKey && k === 'y') { e.preventDefault(); back(redo, undo); return; }
     if (e.ctrlKey && k === 's') { e.preventDefault(); void save(); return; }
-    if (e.ctrlKey && k === 'a') { e.preventDefault(); [...page.boxes, ...page.texts, ...page.links, ...page.pics, ...page.ink, ...page.tables].forEach(x => x.id !== BASE && sel.add(x.id)); render(); return; }
+    if (e.ctrlKey && k === 'a') { e.preventDefault(); [...page.boxes, ...page.texts, ...page.notes, ...page.links, ...page.pics, ...page.ink, ...page.tables].forEach(x => x.id !== BASE && sel.add(x.id)); render(); return; }
     if ((k === 'delete' || k === 'backspace') && !(e.target as HTMLElement).closest('button')) { if (sel.size) { snap(); removeItems(sel); sel.clear(); render(); } return; }
     if (k === 'escape') { sel.clear(); setTool('select'); render(); return; }
     if (k === ' ') { if ((e.target as HTMLElement).closest('button')) return; e.preventDefault(); spaceDown = true; svg.style.cursor = 'grab'; return; }
@@ -749,7 +817,11 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
       return;
     }
     if (k.startsWith('arrow') && sel.size) {
-      e.preventDefault(); snap();
+      e.preventDefault();
+      /* nudges of the same selection, one after another, are one undo step */
+      const key = [...sel].sort().join('|');
+      if (nudge.key === key && nudge.at === changes) changes++; else snap();
+      nudge.key = key; nudge.at = changes;
       const d = e.shiftKey ? 10 : 1;
       sel.forEach(id => moveItem(id, k === 'arrowleft' ? -d : k === 'arrowright' ? d : 0, k === 'arrowup' ? -d : k === 'arrowdown' ? d : 0));
       render(); return;

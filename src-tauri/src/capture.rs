@@ -312,15 +312,23 @@ pub fn deliver(app: &AppHandle, action: &str, png: Vec<u8>, cursor: Option<(i32,
                 .add_filter("PNG picture", &["png"])
                 .add_filter("JPEG picture", &["jpg", "jpeg"])
                 .blocking_save_file();
-            let Some(path) = path.and_then(|p| p.into_path().ok()) else { return Ok(String::new()) };
+            /* the overlay is already gone: a cancelled dialog or a failed write keeps the picture in the collection */
+            let keep = |why: &str| -> Result<String, String> {
+                let item = library::save_png(app, &collection, &png, cursor)?;
+                let _ = app.emit("library-changed", &collection);
+                Ok(format!("{why}; kept in {collection} as {}", item.label))
+            };
+            let Some(path) = path.and_then(|p| p.into_path().ok()) else { return keep("Not saved as a file") };
             let lower = path.to_string_lossy().to_lowercase();
-            if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
-                let img = crate::library::decode(&png)?.to_rgb8();
-                img.save_with_format(&path, image::ImageFormat::Jpeg).map_err(|e| e.to_string())?;
+            let written = if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
+                crate::library::decode(&png).and_then(|img| img.to_rgb8().save_with_format(&path, image::ImageFormat::Jpeg).map_err(|e| e.to_string()))
             } else {
-                std::fs::write(&path, &png).map_err(|e| e.to_string())?;
+                std::fs::write(&path, &png).map_err(|e| e.to_string())
+            };
+            match written {
+                Ok(()) => Ok("Saved".into()),
+                Err(e) => keep(&format!("Not saved as a file ({e})")),
             }
-            Ok("Saved".into())
         }
         "scroll" => Ok(String::new()),
         "pin" => {

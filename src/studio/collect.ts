@@ -16,6 +16,8 @@ const selected = new Set<string>();
 let shownName = '';
 /* one keyboard handler for the page: each refresh replaces it instead of adding another */
 let pageKeys: ((e: KeyboardEvent) => void) | null = null;
+/* set while a delete or a join runs, so a second press does not do it twice */
+let busy = false;
 
 /** The thumbnails of the page shown, and what watches them; let go on each refresh and when the page is left. */
 let thumbsIo: IntersectionObserver | null = null, hooked = false;
@@ -62,7 +64,7 @@ export async function collect(main: HTMLElement, arg: string): Promise<void> {
       <button class="btn ghost ${settings.scatter ? 'on' : ''}" data-a="scatter" title="Scatter" aria-label="Scatter">${icons.scatter}</button>
       <button class="btn ghost" data-a="recycle" title="Recycle bin">${icons.trash} ${info.recycled || ''}</button>
     </div>
-    <div class="row" style="margin-top:12px"><input type="search" class="find" placeholder="Search names, captions and the text in pictures" style="flex:1;max-width:460px" value="${esc(query)}">
+    <div class="row" style="margin-top:12px"><input type="search" class="find" aria-label="Search" placeholder="Search names, captions and the text in pictures" style="flex:1;max-width:460px" value="${esc(query)}">
       <button class="btn ghost" data-a="readall" title="Read the text in every picture so search finds it">${icons.ocr} Read all</button></div>
     <div class="row" style="margin-top:10px;gap:10px" title="Space used by the screenshots folder">
       <div class="bar" style="width:160px"><i style="width:${Math.min(100, ((coll?.bytes ?? 0) / total) * 100).toFixed(1)}%"></i></div>
@@ -85,7 +87,7 @@ function cloudWarning(info: LibInfo): string {
 const card = (meta: Meta) => (it: Item) => `<div class="card ${selected.has(it.file) ? 'sel' : ''} ${it.missing ? 'missing' : ''}" ${matches(it) ? '' : 'hidden'} draggable="true" tabindex="0" aria-label="${esc(it.label)}" data-f="${esc(it.file)}">
   <div class="ph"></div>
   <div class="strip">${meta.evidence ? `<span class="lock" title="Evidence">${icons.lock}</span>` : ''}<span class="lbl" title="${esc(it.label)}">${esc(it.label)}</span><span class="dt">${it.missing ? 'Missing' : esc(when(it.created))}</span></div>
-  <div class="acts"><button tabindex="-1" data-c="copy" title="Copy" aria-label="Copy">${icons.copy}</button><button data-c="ocr" title="Copy the text in it" aria-label="Copy the text in it">${icons.ocr}</button><button data-c="table" title="Copy a table in it (for Excel)" aria-label="Copy a table in it (for Excel)">${icons.grid}</button><button data-c="pin" title="Pin on screen" aria-label="Pin on screen">${icons.pin}</button><button data-c="phone" title="Send to phone" aria-label="Send to phone">${icons.phone}</button>
+  <div class="acts"><button tabindex="-1" data-c="copy" title="Copy" aria-label="Copy">${icons.copy}</button><button data-c="ocr" title="Copy the text in it" aria-label="Copy the text in it">${icons.ocr}</button><button data-c="table" title="Copy a table in it, for a spreadsheet" aria-label="Copy a table in it, for a spreadsheet">${icons.grid}</button><button data-c="pin" title="Pin on screen" aria-label="Pin on screen">${icons.pin}</button><button data-c="phone" title="Send to phone" aria-label="Send to phone">${icons.phone}</button>
   <button data-c="edit" title="Edit" aria-label="Edit">${icons.edit}</button><button data-c="rename" title="Rename" aria-label="Rename">${icons.text}</button><button data-c="delete" title="Delete" aria-label="Delete">${icons.trash}</button></div></div>`;
 
 function loadThumbs(main: HTMLElement, name: string, items: Item[]): void {
@@ -129,6 +131,7 @@ function wire(main: HTMLElement, name: string, meta: Meta): void {
       if (a === 'new') {
         const n = await ask('New collection', 'Name, e.g. Case 123');
         if (!n) return;
+        if (!/[\p{L}\p{N}]/u.test(n)) return toast('Give the collection a name with letters or numbers.', true);
         const ev = await dialog('Evidence or Creative?', `<p style="margin:0">Evidence keeps every original untouched, records each picture's SHA-256 and never cleans up. Creative lets you edit freely.</p>`,
           settings.default_mode === 'evidence' ? [['', 'Cancel'], ['creative', 'Creative'], ['evidence', 'Evidence', 'primary']] : [['', 'Cancel'], ['evidence', 'Evidence'], ['creative', 'Creative', 'primary']]);
         if (!ev?.value) return;
@@ -143,20 +146,23 @@ function wire(main: HTMLElement, name: string, meta: Meta): void {
       if (a === 'readall') return void readAll(name, meta);
       if (a === 'verify') return await verify(name);
       if (a === 'tutorial') return go('tutorial', name);
-      if (a === 'stitch') { toast('Joining…'); const files = meta.items.filter(i => selected.has(i.file)).map(i => i.file); const it = await api.stitch(name, files); toast(`Joined into ${it.label}`); selected.clear(); return rerender(); }
+      if (a === 'stitch') { if (busy) return; busy = true; try { toast('Joining…'); const files = meta.items.filter(i => selected.has(i.file)).map(i => i.file); const it = await api.stitch(name, files); toast(`Joined into ${it.label}`); selected.clear(); return rerender(); } finally { busy = false; } }
       if (a === 'pack') return await packProject(name, meta);
       if (a === 'phone') return void sendToPhone(name, chosen().map(i => i.file));
       if (a === 'add') {
         const paths = await api.pick('picture', true);
         if (!paths.length) return;
-        const added = await api.importFiles(name, paths);
-        toast(`${added.length} added`);
+        /* pictures saved before a bad one stay: the page is refreshed either way */
+        try { const added = await api.importFiles(name, paths); toast(`${added.length} added`); } catch (err) { toast(errText(err), true); }
         return rerender();
       }
       if (a === 'recycle') return go('recycle');
       if (a === 'neat' || a === 'scatter') { await saveSettings({ scatter: a === 'scatter' }); return rerender(); }
       if (a === 'evidence') {
-        if (meta.evidence) {
+        if (!meta.evidence) {
+          const r = await dialog('Make this an Evidence collection?', '<p style="margin:0">Every picture here becomes a protected original with its SHA-256 recorded. Switching back later does not unprotect them.</p>', [['', 'Cancel'], ['ok', 'Make Evidence', 'primary']]);
+          if (r?.value !== 'ok') return;
+        } else {
           const r = await dialog('Switch to Creative?', '<p style="margin:0">Edits will then change pictures in place, and clean-up may move old ones to the Recycle bin.</p>', [['', 'Cancel'], ['ok', 'Switch', 'primary']]);
           if (r?.value !== 'ok') return;
         }
@@ -198,7 +204,7 @@ function wire(main: HTMLElement, name: string, meta: Meta): void {
         const tsv = wordsToTsv(await readWords(new Blob([await api.read(name, f) as BlobPart]), settings.ocr_lang || 'eng'));
         if (!tsv.trim()) return toast('No table found.');
         await navigator.clipboard.writeText(tsv);
-        return toast('Table copied. Paste it into Excel.');
+        return toast('Table copied. Paste it into a spreadsheet.');
       }
       if (c === 'pin') return void api.pinBytes(await api.read(name, f));
       if (c === 'phone') return void sendToPhone(name, selected.has(f) ? [...selected] : [f]);
@@ -211,7 +217,13 @@ function wire(main: HTMLElement, name: string, meta: Meta): void {
       }
       if (c === 'rename') {
         const n = await ask('Rename', 'Name', it.label);
-        if (n && n !== it.label) { await api.rename(name, f, n); return rerender(); }
+        if (n && n !== it.label) {
+          const done = await api.rename(name, f, n);
+          await rerender();
+          document.querySelector<HTMLElement>(`.card[data-f="${CSS.escape(done.file)}"]`)?.focus();
+          return;
+        }
+        cardEl.focus();
         return;
       }
       if (c === 'delete') return void remove(name, meta, selected.has(f) ? [...selected] : [f]);
@@ -315,17 +327,17 @@ function updateSel(main: HTMLElement): void {
 async function verify(name: string): Promise<void> {
   toast('Checking…');
   const v = await api.verify(name);
-  const ok = !v.changed.length && !v.missing.length && !v.broken_at;
+  const ok = !v.changed.length && !v.missing.length && !v.unrecorded.length && !v.broken_at;
   const list = (t: string, xs: string[]) => (xs.length ? `<p style="margin:6px 0 0">${t}: ${xs.map(esc).join(', ')}</p>` : '');
   const shown = dialog(ok ? 'All originals match' : 'Something changed', `<div class="row">${ok ? icons.check : icons.lock}<b>${v.checked - v.changed.length} of ${v.checked} match</b></div>
     <div class="bar" style="width:100%;margin-top:6px"><i style="width:${v.checked ? ((v.checked - v.changed.length) / v.checked) * 100 : 100}%"></i></div>
-    ${list('Changed since taken', v.changed)}${list('Missing from the folder', v.missing)}
+    ${list('Changed since taken', v.changed)}${list('Missing from the folder', v.missing)}${list('No SHA-256 recorded, so not checked', v.unrecorded)}
     <p style="margin:8px 0 0">History: ${v.lines} line${v.lines === 1 ? '' : 's'}, ${v.broken_at ? `changed at line ${v.broken_at}` : 'unbroken'}${v.unreadable ? `, ${v.unreadable} unreadable` : ''}.</p>
     ${v.fingerprint ? `<div class="row" style="margin-top:8px">${icons.lock}<span>Fingerprint <code title="${v.fingerprint}">${v.fingerprint.slice(0, 16)}</code></span><button class="btn ghost" data-copyfp title="Copy the whole fingerprint">${icons.copy} Copy</button></div>
     <p class="sub" style="margin:4px 0 0">Keep it outside this PC. If it later differs for the same history, the history was rewritten.</p>` : ''}
     <p class="sub" style="margin:8px 0 0">This shows whether files or history changed after they were recorded. It does not prove who took them or when.</p>`,
     [['ok', 'OK', 'primary']]);
-  document.querySelector('.dlg [data-copyfp]')?.addEventListener('click', () => void navigator.clipboard.writeText(v.fingerprint).then(() => toast('Fingerprint copied')));
+  document.querySelector('.dlg [data-copyfp]')?.addEventListener('click', () => void navigator.clipboard.writeText(v.fingerprint).then(() => toast('Fingerprint copied'), err => toast(errText(err), true)));
   await shown;
 }
 
@@ -350,7 +362,7 @@ async function packProject(name: string, meta: Meta): Promise<void> {
   if (ok?.value !== 'ok') return;
   const { strToU8 } = await import('fflate');
   const files: Record<string, Uint8Array> = { 'collection.json': strToU8(JSON.stringify({ app: 'SceneBrick', v: 1, name, evidence: meta.evidence, items: meta.items, history: meta.evidence ? await api.history(name) : [] }, null, 1)) };
-  for (const it of meta.items) {
+  for (const it of meta.items.filter(i => !i.missing)) {
     files[`pictures/${it.file}`] = await api.read(name, it.file);
     const scene = await api.sceneRead(name, it.label).catch(() => null);
     if (scene) files[`scenes/${it.label}.scene`] = strToU8(scene);
@@ -434,17 +446,25 @@ async function remove(name: string, meta: Meta, files: string[]): Promise<void> 
       [['', 'Cancel'], ['ok', 'Delete', 'primary']]);
     if (r?.value !== 'ok') return;
   }
+  if (busy) return;
+  busy = true;
   try {
     await api.remove(name, files);
-    files.forEach(f => selected.delete(f));
     toast(`${files.length} moved to the Recycle bin`);
-    go('collect', name);
   } catch (e) { toast(errText(e), true); }
+  finally {
+    busy = false;
+    /* some may have gone before an error: the page shows what is really there */
+    files.forEach(f => selected.delete(f));
+    go('collect', name);
+  }
 }
 
 /** A picture at full size, with its caption (Steps mode writes the step text here) and its SHA-256. */
 async function viewer(name: string, meta: Meta, file: string, after: () => unknown): Promise<void> {
-  let i = meta.items.findIndex(x => x.file === file);
+  /* the arrows walk the pictures the search shows */
+  const list = meta.items.filter(x => matches(x) || x.file === file);
+  let i = list.findIndex(x => x.file === file);
   const v = document.createElement('div');
   v.className = 'viewer';
   document.body.append(v);
@@ -452,8 +472,14 @@ async function viewer(name: string, meta: Meta, file: string, after: () => unkno
   const back = document.activeElement as HTMLElement | null;
   const show = async () => {
     const my = ++seq;
-    const it = meta.items[i];
-    const bytes = await api.read(name, it.file);
+    const it = list[i];
+    let bytes: Uint8Array;
+    try { bytes = await api.read(name, it.file); } catch (err) {
+      toast(errText(err), true);
+      /* nothing shown yet (a missing original): no empty dark screen */
+      if (my === seq && !v.querySelector('img')) void close();
+      return;
+    }
     if (my !== seq || !v.isConnected) return;
     let shown = bytes;
     if (it.cursor) {
@@ -485,10 +511,10 @@ async function viewer(name: string, meta: Meta, file: string, after: () => unkno
   };
   const close = async () => {
     /* a caption being typed is kept: Esc closes without the box ever firing "change" */
-    const ta = v.querySelector('textarea'), open = meta.items[i];
+    const ta = v.querySelector('textarea'), open = list[i];
     if (ta && open && v.isConnected) void saveCaption(open, ta.value);
     seq++; URL.revokeObjectURL(url); v.remove(); removeEventListener('keydown', key);
-    const f = meta.items[i]?.file;
+    const f = list[i]?.file;
     await after();
     /* back to the card that was open, so the keyboard keeps its place */
     (document.querySelector<HTMLElement>(`.card[data-f="${CSS.escape(f ?? '')}"]`) ?? (back?.isConnected ? back : null))?.focus();
@@ -496,17 +522,17 @@ async function viewer(name: string, meta: Meta, file: string, after: () => unkno
   const key = (e: KeyboardEvent) => {
     if (e.key === 'Escape') { e.preventDefault(); void close(); return; }
     if ((e.target as HTMLElement).tagName === 'TEXTAREA') return;
-    if (e.key === 'ArrowRight' && i < meta.items.length - 1) { i++; void show(); }
+    if (e.key === 'ArrowRight' && i < list.length - 1) { i++; void show(); }
     if (e.key === 'ArrowLeft' && i > 0) { i--; void show(); }
   };
   addEventListener('keydown', key);
   v.addEventListener('click', e => {
     const b = (e.target as HTMLElement).closest<HTMLElement>('[data-v]')?.dataset.v;
     if (e.target === v || b === 'close') close();
-    if (b === 'next' && i < meta.items.length - 1) { i++; void show(); }
+    if (b === 'next' && i < list.length - 1) { i++; void show(); }
     if (b === 'prev' && i > 0) { i--; void show(); }
     if (b === 'info') void (async () => {
-      const it = meta.items[i];
+      const it = list[i];
       const { readExif } = await import('../core/qr');
       const ex = await readExif(await api.read(name, it.file));
       const hist = meta.evidence ? (await api.history(name)).filter(h => h.file === it.file) : [];

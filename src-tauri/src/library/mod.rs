@@ -587,6 +587,31 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    #[test]
+    fn verify_trusts_the_history_over_the_list_file() {
+        let d = std::env::temp_dir().join(format!("sb-rec-{}", now_ms()));
+        std::fs::create_dir_all(&d).unwrap();
+        log(&d, true, "taken", "ss1.png", "aaa", "").unwrap();
+        log(&d, true, "edited copy of", "ss1.png", "bbb", "aaa").unwrap();
+        log(&d, true, "renamed", "Login.png", "ccc", "ss2.png").unwrap();
+        let r = items::recorded_hashes(&std::fs::read_to_string(d.join(HISTORY)).unwrap());
+        /* a hash written into the list file by hand is not in the history, so Verify reports the file as changed */
+        assert!(r["ss1.png"].contains("aaa") && !r["ss1.png"].contains("bbb"));
+        assert!(r["Login.png"].contains("ccc") && !r.contains_key("ss2.png"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn restore_keeps_a_chosen_order() {
+        let it = |n: u32| super::Item { file: format!("ss{n}.png"), num: n, ..Default::default() };
+        let mut items = vec![it(3), it(1), it(5)];
+        super::recycle::insert_by_num(&mut items, it(4));
+        let order: Vec<u32> = items.iter().map(|i| i.num).collect();
+        assert_eq!(order, [3, 1, 4, 5]);
+        super::recycle::insert_by_num(&mut items, super::Item { file: "photo.png".into(), ..Default::default() });
+        assert_eq!(items.last().unwrap().file, "photo.png");
+    }
+
     use super::*;
 
     #[test]

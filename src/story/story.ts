@@ -17,6 +17,12 @@ type Mode = 'from' | 'to' | 'arrow' | 'box' | 'marker' | 'pen' | 'num';
 /** Story opened from Edit on one picture: it starts as one scene, and follows the picture as it changes. */
 export interface StoryOnPicture { pic: ImageBitmap; name: string; back: () => void }
 const LIVE = '@live';
+/** Removes scenes that still point at the picture open in Edit (never a real file); returns how many. */
+function dropLive(st: Story): number {
+  const n = st.scenes.length;
+  st.scenes = st.scenes.filter(s => s.ref?.file !== LIVE);
+  return n - st.scenes.length;
+}
 
 export async function story(main: HTMLElement, arg: string, onPic?: StoryOnPicture): Promise<void> {
   let st = newStory();
@@ -24,6 +30,9 @@ export async function story(main: HTMLElement, arg: string, onPic?: StoryOnPictu
   if (arg === 'recover') {
     const r = JSON.parse(await api.recoveryRead('story'));
     st = sanitizeStory(r.st); where = r.where ?? null;
+    /* scenes of a picture that was open in Edit and never saved: that picture is gone */
+    const lost = dropLive(st);
+    if (lost) toast(`${lost} scene${lost === 1 ? '' : 's'} of an unsaved picture left out.`, true);
   } else if (arg.includes('/')) {
     const i = arg.indexOf('/');
     const collection = arg.slice(0, i), label = arg.slice(i + 1).replace(/\.png$/i, '');
@@ -100,6 +109,12 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
 
   /* ---------- the picture with its views and marks (editing), or the scene as it plays (scrubbing) ---------- */
   let fit = { k: 1, dx: 0, dy: 0 };
+  /* where the picture sits on the stage when it is edited; set before a mark is placed, also when a preview was shown */
+  const fitTo = (img: ImageBitmap) => {
+    const r = stage.getBoundingClientRect();
+    const k = Math.min((r.width - 20) / img.width, (r.height - 20) / img.height);
+    return (fit = { k, dx: (r.width - img.width * k) / 2, dy: (r.height - img.height * k) / 2 });
+  };
   let live: Mark | null = null, dragView: { a: [number, number] } | null = null, tempView: View | null = null;
   /* many moves in one frame make one paint */
   /* callers that wait for a paint get the one already on its way, not a promise that is done before it is drawn */
@@ -126,8 +141,7 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
       g.restore(); void W;
       return;
     }
-    const k = Math.min((r.width - 20) / img.width, (r.height - 20) / img.height);
-    fit = { k, dx: (r.width - img.width * k) / 2, dy: (r.height - img.height * k) / 2 };
+    const { k } = fitTo(img);
     g.save(); g.translate(fit.dx, fit.dy); g.scale(k, k);
     if (onion && cur > 0) {
       const prev = await pic(st.scenes[cur - 1]);
@@ -148,11 +162,12 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
   }
   const toPic = (e: PointerEvent) => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left - fit.dx) / fit.k, (e.clientY - r.top - fit.dy) / fit.k] as [number, number]; };
   cv.addEventListener('pointerdown', async e => {
-    if (dragView || live) return;
+    if (dragView || live || playing) return;
     cv.setPointerCapture(e.pointerId);
     const s = st.scenes[cur]; const img = await pic(s);
-    if (!s || !img) return;
+    if (!s || !img || playing) return;
     scrub.value = '1000';
+    fitTo(img);
     const p = toPic(e);
     if (mode === 'from' || mode === 'to') { dragView = { a: p }; return; }
     if (mode === 'num') { s.marks.push({ t: 'num', color, x: p[0], y: p[1], x2: p[0], y2: p[1], n: s.marks.filter(m => m.t === 'num').length + 1 }); void paint(); return; }
@@ -191,13 +206,18 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
       || '<p class="sub" style="padding:10px">No scenes yet. Add pictures, or drop them here.</p>';
     st.scenes.forEach((s, i) => {
       const c = list.querySelector<HTMLCanvasElement>(`[data-i="${i}"] canvas`)!;
-      void pic(s).then(img => drawScene(c.getContext('2d')!, s, 160, 90, st.theme, 1, img));
+      void pic(s).then(img => {
+        drawScene(c.getContext('2d')!, s, 160, 90, st.theme, 1, img);
+        /* a picture deleted or moved outside the story: said in the list, not just an empty frame */
+        const span = c.nextElementSibling;
+        if (s.kind === 'picture' && !img && span && !span.querySelector('.sy-miss')) span.insertAdjacentHTML('beforeend', ' <b class="sy-miss">· Picture missing</b>');
+      });
     });
     renderProps();
   }
   function renderTimeline(): void {
     const el = main.querySelector<HTMLElement>('.sy-time')!, total = Math.max(0.1, totalSeconds(st));
-    el.innerHTML = st.scenes.map((s, i) => `<button data-ti="${i}" class="${i === cur ? 'on' : ''}" style="flex:${s.seconds}" title="${i + 1}: ${s.seconds}s">${i + 1}</button>`).join('')
+    el.innerHTML = st.scenes.map((s, i) => `<button data-ti="${i}" class="${i === cur ? 'on' : ''}" style="flex:${s.seconds};min-width:24px" title="${i + 1}: ${s.seconds}s">${i + 1}</button>`).join('')
       + (st.voice ? `<i title="Voiceover: ${esc(st.voice.name)}"></i>` : '');
     void total;
   }
@@ -208,7 +228,7 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
     props.innerHTML = `<h3>Scene ${cur + 1}</h3>
       ${s.kind === 'text' ? `<label>Title<input type="text" data-p="title" value="${esc(s.title)}"></label>` : ''}
       <label>Caption<textarea rows="3" data-p="caption" placeholder="Typed in at the bottom">${esc(s.caption)}</textarea></label>
-      <label>Seconds <input type="range" min="1" max="15" step="0.5" value="${s.seconds}" data-p="seconds"> <b>${s.seconds}</b></label>
+      <label>Seconds <input type="range" min="0.5" max="60" step="0.5" value="${s.seconds}" data-p="seconds"> <b>${s.seconds}</b></label>
       <label>Into the next scene <select data-p="trans">${([['fade', 'Fade'], ['slide', 'Slide'], ['cut', 'Cut']] as [Transition, string][]).map(([v, l]) => `<option value="${v}" ${(s.trans ?? 'fade') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label>Camera moves <select data-p="ease">${([['ease', 'Smooth'], ['linear', 'Steady'], ['in', 'Speeds up'], ['out', 'Slows down']] as [Ease, string][]).map(([v, l]) => `<option value="${v}" ${s.ease === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       ${s.cursor !== undefined ? `<label class="row"><input type="checkbox" data-p="cursor" ${s.cursor ? 'checked' : ''}> Mouse ring</label>` : ''}
@@ -290,7 +310,8 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
     for (const it of got) st.scenes.push({ id: sid(), kind: 'picture', ref: { collection: coll, file: it.file }, title: '', caption: '', seconds: 4, ease: 'ease', from: { ...FULL }, to: { ...FULL }, marks: [] });
     cur = st.scenes.length - got.length;
     renderList(); void paint();
-    toast(`${got.length} scene${got.length === 1 ? '' : 's'} added`);
+    /* when some files were left out, their message stays instead */
+    if (got.length === files.length) toast(`${got.length} scene${got.length === 1 ? '' : 's'} added`);
   });
 
   /* ---------- adding scenes ---------- */
@@ -338,6 +359,7 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
     urls.forEach(URL.revokeObjectURL);
     if (v === 'cancel') return;
     const files = v === 'all' ? items.map(i => i.file) : chosen;
+    if (!files.length) return;
     for (const f of files) {
       const it = items.find(x => x.file === f)!;
       st.scenes.push({ id: sid(), kind: 'picture', ref: { collection: coll, file: f }, title: '', caption: it.caption.split('\n')[0] ?? '', seconds: 4, ease: 'ease', from: { ...FULL }, to: { ...FULL }, marks: [], cursor: it.cursor ?? undefined });
@@ -356,33 +378,46 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
     const r = stage.getBoundingClientRect();
     const H = Math.min(r.height, (r.width * 9) / 16), W = (H * 16) / 9;
     const start = performance.now();
-    const total = totalSeconds(st);
     const audio = st.voice ? new Audio(st.voice.data) : null;
     void audio?.play().catch(() => undefined);
-    /* switching to Edit or Draw stops it (and the voiceover) */
-    while (playing && isShown(cv)) {
-      const t = (performance.now() - start) / 1000;
-      if (t >= total) break;
-      let acc = 0, i = 0;
-      while (i < st.scenes.length - 1 && t >= acc + st.scenes[i].seconds) acc += st.scenes[i++].seconds;
-      g.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
-      g.clearRect(0, 0, r.width, r.height);
-      g.translate((r.width - W) / 2, (r.height - H) / 2);
-      await drawAt(g, st, i, t - acc, W, H, picAt);
-      await new Promise(requestAnimationFrame);
+    try {
+      /* switching to Edit or Draw stops it (and the voiceover); scenes changed while it plays are followed each frame */
+      while (playing && isShown(cv) && st.scenes.length) {
+        const t = (performance.now() - start) / 1000;
+        if (t >= totalSeconds(st)) break;
+        let acc = 0, i = 0;
+        while (i < st.scenes.length - 1 && t >= acc + st.scenes[i].seconds) acc += st.scenes[i++].seconds;
+        g.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
+        g.clearRect(0, 0, r.width, r.height);
+        g.translate((r.width - W) / 2, (r.height - H) / 2);
+        await drawAt(g, st, i, t - acc, W, H, picAt);
+        await new Promise(requestAnimationFrame);
+      }
+    } finally {
+      playing = false;
+      audio?.pause();
+      playBtn.innerHTML = `${icons.story} Play`;
+      settle();
+      if (!closed) void paint();
     }
-    playing = false;
-    audio?.pause();
-    playBtn.innerHTML = `${icons.story} Play`;
-    settle();
-    if (!closed) void paint();
   }
 
   /* ---------- export and save ---------- */
   async function exportAs(kind: string): Promise<void> {
     if (!st.scenes.length) return toast('Add a scene first.');
     const name = where?.label ?? st.title;
+    if (kind === 'srt' && !toSrt(st).trim()) return toast('No captions to export.');
     try {
+      /* scenes whose picture is gone would export as empty frames: said once, before the first export */
+      if (kind !== 'srt' && !warnedMissing) {
+        const pics = await Promise.all(st.scenes.map(s => pic(s)));
+        const gone = st.scenes.filter((s, i) => s.kind === 'picture' && !pics[i]).length;
+        if (gone) {
+          warnedMissing = true;
+          const d = await dialog('Picture missing', `<p style="margin:0">${gone} scene${gone === 1 ? ' has' : 's have'} no picture and will be empty.</p>`, [['', 'Cancel'], ['go', 'Export', 'primary']]);
+          if (d?.value !== 'go') return;
+        }
+      }
       if (kind === 'html') { const p = await api.saveFile(await makeHtml(st, picAt), `${name}.html`); if (p) toast('Saved'); return; }
 
       if (kind === 'srt') { const p = await api.saveFile(new TextEncoder().encode(toSrt(st)), `${name}.srt`); if (p) toast('Saved'); return; }
@@ -419,7 +454,7 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
       } finally { bar.remove(); exporting = false; settle(); }
     } catch (e) { const m = errText(e); toast(m === 'cancelled' ? 'Stopped' : m, m !== 'cancelled'); }
   }
-  let exporting = false, saving = false;
+  let exporting = false, saving = false, warnedMissing = false;
   async function save(): Promise<void> {
     if (saving) return;
     saving = true;
@@ -430,6 +465,9 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
         for (const x of st.scenes) if (x.ref && (x.ref.file === LIVE || `${x.ref.collection}/${x.ref.file}` === liveKey)) x.ref = { ...at };
         liveKey = `${at.collection}/${at.file}`;
       }
+      /* '@live' is never written into a saved story */
+      const lost = dropLive(st);
+      if (lost) { cur = Math.min(cur, Math.max(0, st.scenes.length - 1)); renderList(); void paint(); }
       let to = where;
       if (!to) {
         /* a first save takes a name not used yet in the collection: "Story", then "Story 2" … */
@@ -450,7 +488,7 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
       where = { collection: to.collection, label: item.label };
       savedJson = json;
       if (!dirty()) void api.recoveryClear('story');
-      toast(`Saved in ${where.collection}`);
+      toast(`Saved in ${where.collection}${lost ? `. ${lost} scene${lost === 1 ? '' : 's'} of an unsaved picture left out.` : ''}`, !!lost);
     } catch (e) { toast(errText(e), true); }
     finally { saving = false; }
   }
@@ -476,7 +514,7 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
         toast('Voiceover added. Play hears it; MP4 and WebM carry it.');
       } catch (err) { toast(errText(err), true); }
     }
-    if (a === 'undomark') { st.scenes[cur]?.marks.pop(); void paint(); renderProps(); }
+    if (a === 'undomark' && !playing) { st.scenes[cur]?.marks.pop(); void paint(); renderProps(); }
     if (a === 'play') await play();
     if (a === 'save') await save();
     if (a === 'back') onPic?.back();

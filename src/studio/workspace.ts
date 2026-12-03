@@ -15,6 +15,8 @@ export interface EditSide {
   setOverlay(c: HTMLCanvasElement | null, changed: boolean): void;
   /** Draw's shapes as they are (not a picture), kept beside the saved picture so they open again as shapes. */
   setShapes(json: string | null): void;
+  /** Draw's shapes as Edit has them now (undo can bring them back). */
+  shapes(): string | null;
   dirty(): boolean;
   save(): Promise<void>;
   /** Saves the picture into a collection (if it is not in one yet) and says where, so a story can point at it. */
@@ -86,7 +88,7 @@ export async function switchTo(kind: Kind): Promise<void> {
       else {
         const host = fresh(s.main);
         s.draw = { host, api: { setBase: () => undefined, overlay: async () => null, shapes: () => null, dirty: () => false, markSaved: () => undefined } };
-        await s.open.draw(host, base, s.shapes);
+        await s.open.draw(host, base, s.edit.api.shapes());
       }
     }
     if (kind === 'story') {
@@ -103,6 +105,16 @@ export async function switchTo(kind: Kind): Promise<void> {
     document.querySelectorAll<HTMLButtonElement>('.side button[data-p]').forEach(b => b.classList.toggle('on', b.dataset.p === kind));
     guard();
   } finally { busy = false; }
+}
+
+/** Edit turned, cropped or resized the picture: Draw's shapes are in Edit now as pixels, so Draw starts again on the
+ *  new picture instead of handing back shapes in the old places. */
+export function pictureReshaped(): void {
+  const s = session;
+  if (!s?.draw || s.showing === 'draw') return;
+  parked.delete(s.draw.host);
+  s.draw.host.remove();
+  s.draw = null;
 }
 
 /** Save from Draw: its shapes go to Edit first, and Edit saves the picture with both. */

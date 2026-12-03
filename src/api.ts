@@ -37,7 +37,7 @@ export const api = {
   editsWrite: (collection: string, sha: string, json: string) => invoke<void>('lib_edits_write', { collection, sha, json }),
   editsRead: (collection: string, sha: string) => invoke<string | null>('lib_edits_read', { collection, sha }),
   editsPng: (collection: string, sha: string) => invoke<ArrayBuffer>('lib_edits_png', { collection, sha }).then(b => new Uint8Array(b)),
-  verify: (collection: string) => invoke<{ checked: number; changed: string[]; missing: string[]; broken_at: number; unreadable: number; lines: number; fingerprint: string }>('lib_verify', { collection }),
+  verify: (collection: string) => invoke<{ checked: number; changed: string[]; missing: string[]; unrecorded: string[]; broken_at: number; unreadable: number; lines: number; fingerprint: string }>('lib_verify', { collection }),
   history: (collection: string) => invoke<{ at: number; action: string; file: string; sha256: string; before: string }[]>('lib_history', { collection }),
   stitch: (collection: string, files: string[]) => invoke<Item>('lib_stitch', { collection, files }),
   scrollDone: (keep: boolean) => invoke<string>('scroll_done', { keep }),

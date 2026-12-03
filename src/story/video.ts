@@ -19,14 +19,17 @@ async function pickCodec(W: number, H: number, bitrate: number) {
 /** One moment of the story, with the move into the next scene (fade, cut or slide) in its last half second. */
 export async function drawAt(g: OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D, st: Story, i: number, local: number, W: number, H: number, pics: (i: number) => Promise<ImageBitmap | null>): Promise<void> {
   const sc = st.scenes[i];
+  /* the scene can be deleted while Play draws it */
+  if (!sc) return;
   drawScene(g, sc, W, H, st.theme, local / sc.seconds, await pics(i));
   const trans = sc.trans ?? 'fade';
-  if (trans === 'cut' || i + 1 >= st.scenes.length || local <= sc.seconds - FADE) return;
+  const next = st.scenes[i + 1];
+  if (trans === 'cut' || !next || local <= sc.seconds - FADE) return;
   const k = (local - (sc.seconds - FADE)) / FADE;
   g.save();
   if (trans === 'slide') { g.translate(W * (1 - k), 0); g.beginPath(); g.rect(0, 0, W, H); g.clip(); }
   else g.globalAlpha = k;
-  drawScene(g, st.scenes[i + 1], W, H, st.theme, 0, await pics(i + 1));
+  drawScene(g, next, W, H, st.theme, 0, await pics(i + 1));
   g.restore();
 }
 
@@ -168,16 +171,18 @@ export async function makeHtml(st: Story, pics: (i: number) => Promise<ImageBitm
     const b = await c.convertToBlob({ type: 'image/jpeg', quality: 0.86 });
     shots.push(await new Promise<string>(r => { const f = new FileReader(); f.onload = () => r(String(f.result)); f.readAsDataURL(b); }));
   }
+  /* a text card is named by its title (the story's own for a card without one), a picture by its caption */
+  const alt = (i: number) => { const s = st.scenes[i]; return (s.kind === 'text' ? s.title || st.title : s.caption || s.title) || `Scene ${i + 1}`; };
   const esc = (t: string) => t.replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[ch]!);
   const html = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(st.title)}</title>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
 <style>body{margin:0;background:${st.theme === 'dark' ? '#15161d' : '#f4f5f8'};font-family:Segoe UI,sans-serif;display:grid;place-items:center;min-height:100vh}
 .s{position:relative;width:min(96vw,1280px);aspect-ratio:16/9}.s img{position:absolute;inset:0;width:100%;height:100%;opacity:0;transition:opacity .6s}.s img.on{opacity:1}
 nav{display:flex;gap:8px;justify-content:center;margin-top:10px}button{font:inherit;padding:6px 12px;border-radius:8px;border:1px solid #888;background:transparent;color:${st.theme === 'dark' ? '#eee' : '#222'};cursor:pointer}</style>
-<div><div class="s">${shots.map((u, i) => `<img src="${u}" alt="${esc(st.scenes[i].caption || st.scenes[i].title || `Scene ${i + 1}`)}"${i ? '' : ' class="on"'}>`).join('')}</div>
-<nav><button id="p">‹</button><button id="t">Pause</button><button id="n">›</button></nav></div>
+<div><div class="s">${shots.map((u, i) => `<img src="${u}" alt="${esc(alt(i))}"${i ? '' : ' class="on"'}>`).join('')}</div>
+<nav><button id="p" aria-label="Previous" title="Previous">‹</button><button id="t">Pause</button><button id="n" aria-label="Next" title="Next">›</button></nav></div>
 <script>const im=[...document.querySelectorAll('.s img')],d=${JSON.stringify(st.scenes.map(s => s.seconds * 1000))};let i=0,run=true,t;
 function go(k){im[i].classList.remove('on');i=(k+im.length)%im.length;im[i].classList.add('on');clearTimeout(t);if(run)t=setTimeout(()=>go(i+1),d[i]);}
-p.onclick=()=>go(i-1);n.onclick=()=>go(i+1);document.getElementById('t').onclick=e=>{run=!run;e.target.textContent=run?'Pause':'Play';if(run)go(i);else clearTimeout(t);};t=setTimeout(()=>go(1),d[0]);</script></html>`;
+p.onclick=()=>go(i-1);n.onclick=()=>go(i+1);document.onkeydown=e=>{if(e.key==='ArrowLeft')go(i-1);if(e.key==='ArrowRight')go(i+1);};document.getElementById('t').onclick=e=>{run=!run;e.target.textContent=run?'Pause':'Play';if(run)go(i);else clearTimeout(t);};t=setTimeout(()=>go(1),d[0]);</script></html>`;
   return new TextEncoder().encode(html);
 }

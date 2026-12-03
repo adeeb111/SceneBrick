@@ -145,7 +145,7 @@ fn picture_name(name: &str) -> Result<(), String> {
 
 fn add_one(app: &AppHandle, collection: &str, name: &str, bytes: &[u8]) -> Result<library::Item, String> {
     let png = library::as_png_checked(bytes)?;
-    let it = library::save_png(app, collection, &png, None)?;
+    let it = library::save_png_as(app, collection, &png, "added from the PC")?;
     library::lib_caption(app.clone(), collection.to_string(), it.file.clone(), format!("From {name}"))?;
     Ok(library::Item { caption: format!("From {name}"), ..it })
 }

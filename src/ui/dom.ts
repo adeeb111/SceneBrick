@@ -74,11 +74,25 @@ export function dialog(title: string, body: string, buttons: [string, string, st
   });
 }
 
-export async function ask(title: string, label: string, value = ''): Promise<string | null> {
-  const r = await dialog(title, `<input type="text" style="width:100%" aria-label="${esc(label)}" placeholder="${esc(label)}" value="${esc(value)}">`,
-    [['', 'Cancel'], ['ok', 'OK', 'primary']]);
+/** One line of text, or null when cancelled (or left empty). `multi`: several lines (Enter starts a new line, Ctrl+Enter
+ *  is OK); `empty`: an empty answer comes back as '' so it can clear something, null meaning cancel only. */
+export async function ask(title: string, label: string, value = '', opts: { multi?: boolean; empty?: boolean; mono?: boolean } = {}): Promise<string | null> {
+  const field = opts.multi
+    ? `<textarea rows="5" style="width:100%;resize:vertical;${opts.mono ? 'font:12px Consolas,monospace' : 'font:inherit'}" aria-label="${esc(label)}" placeholder="${esc(label)}">${esc(value)}</textarea>`
+    : `<input type="text" style="width:100%" aria-label="${esc(label)}" placeholder="${esc(label)}" value="${esc(value)}">`;
+  const shown = dialog(title, field, [['', 'Cancel'], ['ok', 'OK', 'primary']]);
+  if (opts.multi) {
+    const backs = document.querySelectorAll<HTMLElement>('.dlg-back'), back = backs[backs.length - 1];
+    back?.querySelector('textarea')?.addEventListener('keydown', e => {
+      if (e.key === 'Enter' && e.ctrlKey) { e.preventDefault(); back.querySelector<HTMLButtonElement>('button.primary')?.click(); }
+    });
+  }
+  const r = await shown;
   if (!r || r.value !== 'ok') return null;
-  return r.root.querySelector('input')!.value.trim() || null;
+  const f = r.root.querySelector<HTMLInputElement | HTMLTextAreaElement>('input,textarea')!;
+  /* several lines keep their inner line breaks and indents; only blank lines and spaces at the ends go */
+  const v = opts.multi ? f.value.replace(/\r\n?/g, '\n').replace(/^(\s*\n)+/, '').replace(/\s+$/, '') : f.value.trim();
+  return v || (opts.empty ? '' : null);
 }
 
 export function blobUrl(bytes: Uint8Array, type = 'image/png'): string {

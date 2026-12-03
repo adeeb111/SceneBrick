@@ -29,6 +29,8 @@ export async function settingsPage(main: HTMLElement): Promise<void> {
     ${q('Look', sel('theme', [['system', 'Like Windows'], ['light', 'Light'], ['dark', 'Dark']], settings.theme)
       + `<div class="swatches" role="group" aria-label="Accent colour">${ACCENTS.map(([id, name, c]) => `<button data-accent="${id}" title="${name}" aria-label="${name}" aria-pressed="${(settings.accent || 'teal') === id}" style="background:${c}"></button>`).join('')}</div>`)}
     </div></div>`;
+  /* each choice is named by its question, for screen readers */
+  main.querySelectorAll<HTMLElement>('.tile').forEach(t => { const s = t.querySelector('select'), b = t.querySelector('b'); if (s && b && !s.hasAttribute('aria-label')) s.setAttribute('aria-label', b.textContent ?? ''); });
   main.querySelectorAll<HTMLSelectElement>('select').forEach(s => { let before = s.value; s.addEventListener('change', async () => {
     try {
       const v = s.name === 'autoclean_days' ? Number(s.value) : s.name === 'keep_warm' || s.name === 'autostart' ? s.value === 'true' : s.value;

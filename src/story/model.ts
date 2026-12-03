@@ -42,17 +42,64 @@ function partial(m: Mark, p: number): Mark | null {
   return m;
 }
 
+/** Text broken into lines no wider than maxW; a word too wide on its own is broken too. */
+function wrapText(g: Ctx, text: string, maxW: number): string[] {
+  const out: string[] = [];
+  for (const para of text.split('\n')) {
+    let line = '';
+    for (let w of para.split(/\s+/).filter(Boolean)) {
+      while (g.measureText(w).width > maxW && w.length > 1) {
+        let k = 1, hi = w.length - 1;
+        while (k < hi) { const m = Math.ceil((k + hi) / 2); if (g.measureText(w.slice(0, m)).width <= maxW) k = m; else hi = m - 1; }
+        if (line) { out.push(line); line = ''; }
+        out.push(w.slice(0, k)); w = w.slice(k);
+      }
+      const t = line ? `${line} ${w}` : w;
+      if (line && g.measureText(t).width > maxW) { out.push(line); line = w; } else line = t;
+    }
+    out.push(line);
+  }
+  return out;
+}
+
+/** Lines that fit in maxLines: the size goes down to `min`, then the last line ends in "…". */
+function fitLines(g: Ctx, text: string, weightCss: string, size: number, min: number, maxW: number, maxLines: number): { lines: string[]; size: number } {
+  const lo = Math.max(1, Math.round(min));
+  let px = Math.max(lo, Math.round(size)), lines: string[] = [];
+  for (;;) {
+    g.font = `${weightCss} ${px}px "Segoe UI", sans-serif`;
+    lines = wrapText(g, text, maxW);
+    if (lines.length <= maxLines || px <= lo) break;
+    px = Math.max(lo, Math.min(px - 1, Math.round(px * 0.9)));
+  }
+  if (lines.length > maxLines) { lines = lines.slice(0, maxLines); lines[maxLines - 1] = `${lines[maxLines - 1].replace(/\s*\S?$/, '')}…`; }
+  return { lines, size: px };
+}
+
 /** Draws one frame of a scene at time t (0..1 of the scene) into W × H. */
 export function drawScene(g: Ctx, s: Scene, W: number, H: number, theme: Story['theme'], t: number, img?: ImageBitmap | null): void {
   const bg = theme === 'dark' ? '#15161d' : '#f4f5f8', ink = theme === 'dark' ? '#eceef5' : '#161824';
   g.save();
   g.fillStyle = bg; g.fillRect(0, 0, W, H);
   if (s.kind === 'text' || !img) {
-    g.fillStyle = ink; g.textAlign = 'center'; g.textBaseline = 'middle';
-    g.font = `600 ${Math.round(H / 12)}px "Segoe UI", sans-serif`;
+    g.textAlign = 'center'; g.textBaseline = 'middle';
     g.globalAlpha = Math.min(1, t * 4);
-    g.fillText(s.title || ' ', W / 2, H / 2 - (s.caption ? H / 14 : 0));
-    if (s.caption) { g.font = `${Math.round(H / 26)}px "Segoe UI", sans-serif`; g.fillStyle = theme === 'dark' ? '#b6bacb' : '#4a4f63'; g.fillText(s.caption, W / 2, H / 2 + H / 14); }
+    /* long titles wrap, and shrink when they would take more than three lines */
+    const maxW = W * 0.88;
+    const title = s.title ? fitLines(g, s.title, '600', H / 12, H / 22, maxW, 3) : null;
+    const cap = s.caption ? fitLines(g, s.caption, '400', H / 26, H / 34, maxW, 3) : null;
+    const gap = title && cap ? H / 28 : 0;
+    const th = title ? title.lines.length * title.size * 1.2 : 0, ch = cap ? cap.lines.length * cap.size * 1.3 : 0;
+    let y = (H - th - gap - ch) / 2;
+    if (title) {
+      g.fillStyle = ink; g.font = `600 ${title.size}px "Segoe UI", sans-serif`;
+      for (const l of title.lines) { g.fillText(l, W / 2, y + title.size * 0.6, maxW); y += title.size * 1.2; }
+    }
+    y += gap;
+    if (cap) {
+      g.fillStyle = theme === 'dark' ? '#b6bacb' : '#4a4f63'; g.font = `${cap.size}px "Segoe UI", sans-serif`;
+      for (const l of cap.lines) { g.fillText(l, W / 2, y + cap.size * 0.65, maxW); y += cap.size * 1.3; }
+    }
     g.restore();
     return;
   }
