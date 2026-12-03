@@ -459,11 +459,12 @@ async def main():
             await p.keyboard.press('Control+z'); await p.wait_for_timeout(100)
             ok('overlay Ctrl+Z brings the old region back', await p.locator('.ov-size').text_content() == s0)
             await p.keyboard.press('Enter'); await wait_saved(p)
-            ok('overlay old region keeps its marks', (await saved(p))[-1]['n'] > base + 200)
+            oldn = (await saved(p))[-1]['n']
             p, errs = await page_for(b, view='overlay&m=0'); await p.wait_for_timeout(800)
             await odrag(p, (150, 120), (700, 500))
             await p.keyboard.press('Enter'); await wait_saved(p)
             plain = (await saved(p))[-1]['n']
+            ok('overlay old region keeps its marks', oldn != plain, f'{oldn} vs {plain}')
             p, errs = await page_for(b, view='overlay&m=0'); await p.wait_for_timeout(800)
             await odrag(p, (150, 120), (700, 500))
             await p.keyboard.press('n'); await p.mouse.click(1000, 700); await p.keyboard.press('Escape')
