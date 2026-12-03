@@ -22,8 +22,15 @@ export type Prim =
 export const INK = '#16181D';
 export const NOTE_FILL = '#FFF4C2', NOTE_INK = '#3D3517';
 
-export function linkRoute(p: DPage, l: DLink): Route | null {
-  const A = p.boxes.find(b => b.id === l.a), B = p.boxes.find(b => b.id === l.b);
+/** Boxes by id, the first of each id as a search would find it (built once per page draw, not per link). */
+export function boxIndex(p: DPage): Map<string, DBox> {
+  const m = new Map<string, DBox>();
+  for (const b of p.boxes) if (!m.has(b.id)) m.set(b.id, b);
+  return m;
+}
+
+export function linkRoute(p: DPage, l: DLink, ix?: Map<string, DBox>): Route | null {
+  const A = ix ? ix.get(l.a) : p.boxes.find(b => b.id === l.a), B = ix ? ix.get(l.b) : p.boxes.find(b => b.id === l.b);
   if (!A || !B) return null;
   // a link from a box to itself: a small loop off its top right corner
   if (A.id === B.id) {
@@ -41,11 +48,13 @@ export function linkRoute(p: DPage, l: DLink): Route | null {
   return straightRoute(A, B, l);
 }
 
+const wrapMemo = new Map<string, string[]>();
 function boxPrims(b: DBox): Prim[] {
   // fill 'none': a see-through shape (an outline only, as PowerPoint shapes can be)
   const stroke = b.color || '#1F5FD6', fill = b.fill === 'none' ? null : b.fill ?? '#FFFFFF', sw = 1.5;
   const out: Prim[] = [];
-  if (b.icon && GLYPH[b.icon]) {
+  /* only the app's own icons ("constructor" or "__proto__" from a file is not one) */
+  if (typeof b.icon === 'string' && Object.prototype.hasOwnProperty.call(GLYPH, b.icon)) {
     // a device: the icon fills the box, its name sits under it (a clear area behind keeps it readable over lines)
     const size = Math.min(b.w, b.h), fs = b.fs || 10;
     out.push({ t: 'rect', id: b.id, x: b.x - b.w / 2, y: b.y - b.h / 2, w: b.w, h: b.h, r: 4, stroke: 'none', fill: b.fill ?? null, sw: 0 });
@@ -73,8 +82,15 @@ function boxPrims(b: DBox): Prim[] {
   const pieces = (w: string) => { if (em(w) <= room) return [w]; const out: string[] = []; let cur = ''; for (const ch of w) { if (cur && em(cur + ch) > room) { out.push(cur); cur = ''; } cur += ch; } out.push(cur); return out; };
   const wrap = (t: string) => { const out: string[] = []; let cur = ''; for (const w of t.split(' ').flatMap(pieces)) { const next = cur ? `${cur} ${w}` : w; if (em(next) <= room || !cur) cur = next; else { out.push(cur); cur = w; } } out.push(cur); return out; };
   /* rotation is how the box is turned, not a field to print (older files kept it here) */
-  const props = Object.entries(b.props || {}).filter(([k, v]) => v && k !== 'rot').slice(0, 3).map(([k, v]) => `${k}: ${v}`);
-  let lines = (b.text || '').split('\n').filter((s, _i, a) => s || a.length === 1).flatMap(wrap);
+  const props = Object.entries(b.props && typeof b.props === 'object' ? b.props : {}).filter(([k, v]) => typeof v === 'string' && v && k !== 'rot').slice(0, 3).map(([k, v]) => `${k}: ${v}`);
+  /* the same words in the same width wrap the same way: kept, so a redraw (each frame of a drag) does not measure every box again */
+  const wkey = `${room}|${size}|${b.text || ''}`;
+  let lines = wrapMemo.get(wkey)?.slice();
+  if (!lines) {
+    lines = (b.text || '').split('\n').filter((s, _i, a) => s || a.length === 1).flatMap(wrap);
+    if (wrapMemo.size >= 20_000) wrapMemo.clear();
+    wrapMemo.set(wkey, lines.slice());
+  }
   const fit = Math.max(1, Math.floor((b.h - 4) / (size * 1.3)) - props.length);
   if (lines.length > fit) { lines = lines.slice(0, fit); lines[fit - 1] = `${lines[fit - 1].replace(/.$/u, '')}…`; }
   const all = [...lines, ...props];
@@ -130,8 +146,13 @@ export function toPrims(p: DPage, opts: { notes?: boolean; drawing?: boolean } =
   for (const pic of p.pics || []) if (on(pic.layer)) out.push({ t: 'image', id: pic.id, x: pic.x, y: pic.y, w: pic.w, h: pic.h, src: pic.src });
   // highlighter strokes sit under everything else
   for (const k of p.ink) if (k.kind === 'hl' && on(k.layer)) out.push({ t: 'poly', id: k.id, pts: k.pts.map(q => ({ x: q[0], y: q[1] })), stroke: k.col, sw: k.pts[0]?.[2] ?? 12, alpha: 0.35, smooth: true });
+  const ix = boxIndex(p);
+  /* worked out once per draw, only when a link needs it: the middle of the drawing, and curved links by box pair */
+  let mid0: { x: number; y: number } | null = null;
+  let pairs: Map<string, DLink[]> | null = null;
+  const pairKey = (x: DLink) => { const [u, v] = x.a < x.b ? [x.a, x.b] : [x.b, x.a]; return `${u.length}:${u}${v}`; };   /* length first: no two pairs share a key */
   if (showDrawing) for (const l of p.links) {
-    const r = linkRoute(p, l);
+    const r = linkRoute(p, l, ix);
     if (!r) continue;
     if (l.radio) {
       out.push(...radioPrims(l.id, r.pts[0], r.pts[r.pts.length - 1], l.color || '#1F5FD6'));
@@ -140,7 +161,8 @@ export function toPrims(p: DPage, opts: { notes?: boolean; drawing?: boolean } =
         // lines run), or above it when there is nothing to go by
         const a = r.pts[0], b = r.pts[r.pts.length - 1], L = Math.hypot(b.x - a.x, b.y - a.y) || 1;
         let nx = -(b.y - a.y) / L, ny = (b.x - a.x) / L;
-        const n = p.boxes.length || 1, cx = p.boxes.reduce((t, q) => t + q.x, 0) / n, cy = p.boxes.reduce((t, q) => t + q.y, 0) / n;
+        if (!mid0) { const n = p.boxes.length || 1; mid0 = { x: p.boxes.reduce((t, q) => t + q.x, 0) / n, y: p.boxes.reduce((t, q) => t + q.y, 0) / n }; }
+        const cx = mid0.x, cy = mid0.y;
         const out2 = ((a.x + b.x) / 2 - cx) * nx + ((a.y + b.y) / 2 - cy) * ny;
         if (Math.abs(out2) > 4 ? out2 < 0 : ny > 0) { nx = -nx; ny = -ny; }
         const side = Math.abs(ny) < 0.35;   /* a steep link: words beside it, not on it */
@@ -154,7 +176,8 @@ export function toPrims(p: DPage, opts: { notes?: boolean; drawing?: boolean } =
     // sides (and a third further out), so they never lie on top of each other
     let bowK = 0;
     if (styled(l).curved) {
-      const twins = p.links.filter(x => styled(x).curved && ((x.a === l.a && x.b === l.b) || (x.a === l.b && x.b === l.a)));
+      if (!pairs) { pairs = new Map(); for (const x of p.links) if (styled(x).curved) { const k = pairKey(x); const g = pairs.get(k); if (g) g.push(x); else pairs.set(k, [x]); } }
+      const twins = pairs.get(pairKey(l)) ?? [l];
       const k = twins.findIndex(x => x.id === l.id), len = r.pts.length === 2 ? Math.hypot(r.pts[1].x - r.pts[0].x, r.pts[1].y - r.pts[0].y) : 1;
       const base = Math.min(0.16, 80 / Math.max(1, len)) * (1 + Math.floor(k / 2) * 0.8);
       bowK = (k % 2 ? -base : base) * (l.a === twins[0].a ? 1 : -1);   /* measured the same way round for both directions */
@@ -227,7 +250,10 @@ export function wrap(s: string, n: number): string[] {
   return out;
 }
 
-const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
+/* characters XML does not allow (an escape code in pasted terminal text, a pasted U+000B) are dropped: one would make
+   the whole SVG unreadable, so the PNG export and the save would fail */
+const xmlBad = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g;
+const esc = (s: string) => s.replace(xmlBad, '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
 
 function arrowHead(a: Pt, b: Pt, size: number) {
   const ang = Math.atan2(b.y - a.y, b.x - a.x), s = size;
@@ -263,7 +289,7 @@ export function toSvg(prims: Prim[], selected: Set<string> = new Set()): string 
     }
     if (p.t === 'ellipse') return `<ellipse ${data} cx="${p.cx}" cy="${p.cy}" rx="${p.rx}" ry="${p.ry}" fill="${p.fill ?? 'none'}" stroke="${p.stroke}" stroke-width="${p.sw}"${sel ? ' class="sel"' : ''}/>`;
     if (p.t === 'image') return `<image ${data} x="${p.x}" y="${p.y}" width="${p.w}" height="${p.h}" href="${esc(p.src)}" preserveAspectRatio="none"/>${sel ? `<rect x="${p.x}" y="${p.y}" width="${p.w}" height="${p.h}" fill="none" class="sel" pointer-events="none"/>` : ''}`;
-    if (p.t === 'frame') return `<foreignObject ${data} x="${p.x}" y="${p.y}" width="${p.w}" height="${Math.max(p.h, 10)}"><div xmlns="http://www.w3.org/1999/xhtml" class="ork-frame" style="width:${p.w}px;${p.fill ? `background:${p.fill};` : ''}${p.border ? `outline:0.75px solid ${p.border};` : ''}">${p.html}</div></foreignObject>${sel ? `<rect x="${p.x}" y="${p.y}" width="${p.w}" height="${p.h}" fill="none" class="sel" pointer-events="none"/>` : ''}`;
+    if (p.t === 'frame') return `<foreignObject ${data} x="${p.x}" y="${p.y}" width="${p.w}" height="${Math.max(p.h, 10)}"><div xmlns="http://www.w3.org/1999/xhtml" class="ork-frame" style="width:${p.w}px;${p.fill ? `background:${p.fill};` : ''}${p.border ? `outline:0.75px solid ${p.border};` : ''}">${p.html.replace(xmlBad, '')}</div></foreignObject>${sel ? `<rect x="${p.x}" y="${p.y}" width="${p.w}" height="${p.h}" fill="none" class="sel" pointer-events="none"/>` : ''}`;
     if (p.t === 'run') return `<text ${data} x="${p.x}" y="${p.y}" font-size="${p.size}" fill="${p.color}" font-family="${esc(p.font.split('|')[0])}">${esc(p.s)}</text>`;
     if (p.t === 'text') return `<text ${data} x="${p.x.toFixed(1)}" y="${p.y.toFixed(1)}" font-size="${p.size}" fill="${p.color}" text-anchor="${p.anchor}"${p.bold ? ' font-weight="600"' : ''}${p.mono ? ' font-family="Consolas, monospace"' : ''}${p.mono || /\s\s|^\s/.test(p.s) ? ' xml:space="preserve" style="white-space:pre"' : ''}>${esc(p.s)}</text>`;   /* spaces kept as typed, as the PDF keeps them */
     const dash = p.dash === 'dash' ? ' stroke-dasharray="6 4"' : p.dash === 'dot' ? ' stroke-dasharray="1.5 3"' : '';

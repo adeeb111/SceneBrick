@@ -273,25 +273,42 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
 
   /* ---------- history ---------- */
   /** Keeps the active layer (pixels, mask, marks) before a change. */
-  function snap(l = active): void { hist.push(hist.layerStep(l, W, H)); dirty = true; }
+  function snap(l = active): void { undoable(hist.push(hist.layerStep(l, W, H))); dirty = true; }
   /** Keeps every layer and the size, before a change to the whole picture or to the list of layers. */
   /** `geo`: a crop, turn or resize, which moves Draw's shapes too; undo puts them back as they were. */
-  function snapDoc(geo = false): void { hist.push(hist.docStep(layers, W, H, active, ph.state().masks, geo ? { overlay, shapes, box: overlayAt } : undefined)); dirty = true; }
+  function snapDoc(geo = false): void { undoable(hist.push(hist.docStep(layers, W, H, active, ph.state().masks, geo ? { overlay, shapes, box: overlayAt } : undefined))); dirty = true; }
+  /* a step too big to keep empties undo: said once per picture */
+  let warnedBig = false;
+  function undoable(ok: boolean): void { if (!ok && !warnedBig) { warnedBig = true; toast('Too big to undo'); } }
   function restore(back: boolean): void {
     const from = back ? hist.undo : hist.redo, to = back ? hist.redo : hist.undo;
     const s = from.pop();
     if (!s) return;
-    let other: typeof s;
+    let other: typeof s | null;
     if (s.kind === 'list') {
       const now = ph.state();
       other = hist.listStep(now.list, now.masks);
       ph.restore(s.list, s.masks);
+    } else if (s.kind === 'order') {
+      other = hist.orderStep(layers, active);
+      layers.length = 0;
+      for (const x of s.layers) {
+        x.layer.mask = x.mask; x.layer.marks = x.marks as Mark[];
+        if (x.look.visible !== undefined) x.layer.visible = x.look.visible;
+        if (x.look.opacity !== undefined) x.layer.opacity = x.look.opacity;
+        if (x.look.blend) x.layer.blend = x.look.blend;
+        layers.push(x.layer);
+      }
+      hist.weigh(other, layers);
+      active = layers.includes(s.active) ? s.active : layers[0];
+      renderSide();
     } else if (s.kind === 'layer') {
       other = hist.layerStep(s.layer, W, H);
       s.layer.c.getContext('2d')!.putImageData(s.data, 0, 0);
       if (s.mask) { s.layer.mask ??= canvas(W, H); s.layer.mask.getContext('2d')!.putImageData(s.mask, 0, 0); } else s.layer.mask = null;
       s.layer.marks = s.marks as Mark[];
     } else {
+      /* too big to copy: this undo still happens, but cannot be redone */
       other = hist.docStep(layers, W, H, active, ph.state().masks, s.geo ? { overlay, shapes, box: overlayAt } : undefined);
       ph.putMasks(s.brush);
       layers.length = 0;
@@ -312,8 +329,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
       renderSide();
       if (sized || s.geo) ph.renderStrip(true);
     }
-    hist.moved(s, other);
-    to.push(other);
+    if (!other) { hist.cur = s.at ?? 0; to.length = 0; undoable(false); } else { hist.moved(s, other); to.push(other); }
     /* undoing back to what was saved is not unsaved */
     hist.changes++; dirty = loose || hist.cur !== savedState;
     paint();
@@ -896,8 +912,9 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     const s = t.closest<HTMLElement>('[data-s]')?.dataset.s;
     if (!s) return;
     const i = layers.indexOf(active);
-    /* changes to the list of layers, masks and cut-outs can all be undone */
-    if (['addlayer', 'dup', 'dellayer', 'up', 'down', 'cutout', 'maskfromsel', 'maskdrop', 'ai'].includes(s)) snapDoc();
+    /* changes to the list of layers, masks and cut-outs can all be undone: the step keeps the layers themselves, so a
+       new or deleted layer costs no copy of every other one */
+    const order = ['addlayer', 'dup', 'dellayer', 'up', 'down', 'cutout', 'maskfromsel', 'maskdrop', 'ai'].includes(s) ? hist.orderStep(layers, active) : null;
     switch (s) {
       case 'addlayer': active = addLayer(`Layer ${nextId}`); break;
       case 'dup': { const l = addLayer(`${active.name} copy`, active.c); l.marks = [...active.marks]; layers.splice(layers.indexOf(l), 1); layers.splice(i + 1, 0, l); active = l; break; }
@@ -965,6 +982,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
       case 'flatmarks': if (active.marks.length) { snap(); burnLayer(active); } break;
       case 'clearmarks': if (active.marks.length) { snap(); active.marks = []; } break;
     }
+    if (order) { hist.weigh(order, layers); undoable(hist.push(order)); dirty = true; }
     renderSide(); paint(); void showContrast();
   });
   async function showContrast(): Promise<void> {
@@ -1077,8 +1095,10 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
   side.querySelector('.ad-tabs')!.addEventListener('click', e => { const t = (e.target as HTMLElement).closest<HTMLElement>('[data-tab]')?.dataset.tab; if (t) showTab(t as 'adjust' | 'layers'); });
   /* a second Save while one runs waits for it (Story's save needs to know how it went) */
   let saving: Promise<void> | null = null;
+  /* counts saves that finished: a recovery copy being made while one did is not written (the save cleared it) */
+  let savedSeq = 0;
   function save(): Promise<void> {
-    saving ??= saveNow().finally(() => { saving = null; });
+    saving ??= saveNow().finally(() => { saving = null; savedSeq++; });
     return saving;
   }
   async function saveNow(): Promise<void> {
@@ -1196,15 +1216,20 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
   /* unsaved work is kept every 30 seconds (only when something changed), so a crash or power cut loses at most that */
   let kept = -1;
   const keepNow = async () => {
-    if (!dirty || kept === hist.changes) return;
-    kept = hist.changes;
+    /* while saving, the save writes the picture (and clears the recovery copy): nothing is kept meanwhile */
+    if (saving || !dirty || kept === hist.changes) return;
+    const at = hist.changes, seq = savedSeq;
+    kept = at;
     try {
       /* Draw's covers go into the kept picture: nothing they cover is written uncovered, even for a moment */
       const f = flat();
       if (overlay) f.getContext('2d')!.drawImage(overlay, overlayAt.x, overlayAt.y, overlayAt.w, overlayAt.h);
       const b = await new Promise<Blob>((res, rej) => f.toBlob(x => (x ? res(x) : rej(new Error('too big'))), 'image/png'));
       const url = await new Promise<string>(res => { const f = new FileReader(); f.onload = () => res(String(f.result)); f.readAsDataURL(b); });
-      await api.recoveryWrite('edit', JSON.stringify({ src: { ...src, item: undefined, recovered: undefined }, png: url, photo: await ph.save(), at: Date.now() }));
+      const photo = await ph.save();
+      /* a save started or ended while this was made, or newer work is being kept: this copy is stale, so it is not written */
+      if (saving || seq !== savedSeq || !dirty || kept !== at) { if (kept === at) kept = -1; return; }
+      await api.recoveryWrite('edit', JSON.stringify({ src: { ...src, item: undefined, recovered: undefined }, png: url, photo, at: Date.now() }));
     } catch { kept = -1; }
   };
   const keep = setInterval(() => { if (!isLive(cv)) return clearInterval(keep); void keepNow(); }, 30_000);

@@ -1,5 +1,6 @@
 // Home's extra tools: CLI output to a clean picture, opening a project file, and restoring unsaved work.
-import { api, toast, errText } from '../api';
+import { invoke } from '@tauri-apps/api/core';
+import { api, toast, errText, type Item } from '../api';
 import { dialog, esc, when } from '../ui/dom';
 import { go } from './studio';
 
@@ -47,29 +48,63 @@ export async function openProject(path?: string): Promise<void> {
     /* a damaged or crafted file cannot unpack into gigabytes: each entry and the total are capped */
     let total = 0;
     const files = unzipSync(await api.readStartFile(f), { filter: e => { total += e.originalSize; return e.originalSize < 300 * 1024 * 1024 && total < 1024 * 1024 * 1024 && /^(collection\.json|pictures\/[^/]+|scenes\/[^/]+)$/.test(e.name); } });
-    let meta: { name: string; evidence: boolean; items: { file: string; label: string; caption?: string; created?: number; sha256?: string }[] };
+    let meta: { name?: unknown; evidence?: unknown; items: unknown[] };
     try { meta = JSON.parse(strFromU8(files['collection.json'] ?? new Uint8Array())); } catch { meta = null as never; }
     if (!Array.isArray(meta?.items)) throw new Error('That is not a SceneBrick project.');
-    const target = await api.newCollection(`${String(meta.name || 'Project').slice(0, 80)} (imported)`, !!meta.evidence);
-    let changed = 0, missing = 0;
-    const used = new Set<string>();
-    for (const it of meta.items) {
-      const bytes = files[`pictures/${it.file}`];
-      if (!bytes || typeof it.label !== 'string') { missing++; continue; }
-      /* each picture is checked against the SHA-256 the project recorded */
-      if (it.sha256 && it.sha256 !== await sha256(bytes)) changed++;
-      let label = it.label, k = 1;
-      while (used.has(label.toLowerCase())) label = `${it.label} (${++k})`;
-      used.add(label.toLowerCase());
-      const saved = await api.saveNamed(target, label, bytes, Number(it.created) || 0);
-      if (it.caption) await api.caption(target, saved.file, String(it.caption));
-      const scene = files[`scenes/${it.label}.scene`];
-      if (scene) await api.sceneWrite(target, saved.label, strFromU8(scene));
+    const name = typeof meta.name === 'string' && meta.name.trim() ? wellFormed(meta.name).slice(0, 80) : 'Project';
+    const target = await api.newCollection(`${name} (imported)`, !!meta.evidence);
+    const plan = projectItems(meta.items, files);
+    let changed = 0, skipped = 0;
+    for (const it of plan.items) {
+      /* one picture that can't be saved is skipped; the rest of the project still comes in */
+      try {
+        /* each picture is checked against the SHA-256 the project recorded */
+        if (it.sha256 && it.sha256 !== await sha256(it.bytes)) changed++;
+        const saved = await saveImported(target, it, !!it.scene);
+        if (it.caption) await api.caption(target, saved.file, it.caption);
+        if (it.scene) await api.sceneWrite(target, saved.label, strFromU8(it.scene));
+      } catch { skipped++; }
     }
-    if (changed) toast(`${changed} picture${changed === 1 ? ' does' : 's do'} not match the recorded SHA-256`, true);
-    else toast(`Opened as ${target}${missing ? ` (${missing} missing)` : ''}`);
+    const left = plan.missing + skipped;
+    if (changed) toast(`${changed} picture${changed === 1 ? ' does' : 's do'} not match the recorded SHA-256${left ? ` (${left} skipped)` : ''}`, true);
+    else toast(`Opened as ${target}${left ? ` (${left} skipped)` : ''}`, left > 0);
     go('collect', target);
   } catch (e) { toast(errText(e), true); }
+}
+
+export interface ProjectItem { label: string; bytes: Uint8Array; scene?: Uint8Array; caption: string; created: number; sha256: string }
+
+/** The pictures a project's list asks for, checked: each picture in the file is used once (a list naming one picture
+ *  100,000 times cannot fill the disk), there are never more items than pictures, and labels are unique and sendable. */
+export function projectItems(list: unknown[], files: Record<string, Uint8Array>): { items: ProjectItem[]; missing: number } {
+  const pictures = Object.keys(files).filter(k => k.startsWith('pictures/')).length;
+  const items: ProjectItem[] = [], usedFiles = new Set<string>(), usedLabels = new Set<string>();
+  let missing = 0;
+  for (const raw of list) {
+    if (items.length >= pictures) { missing++; continue; }
+    const it = raw && typeof raw === 'object' ? raw as Record<string, unknown> : null;
+    const file = typeof it?.file === 'string' ? it.file : '';
+    const bytes = file && !usedFiles.has(file) ? files[`pictures/${file}`] : undefined;
+    if (!it || !bytes || typeof it.label !== 'string' || !it.label.trim()) { missing++; continue; }
+    usedFiles.add(file);
+    const base = wellFormed(it.label);
+    let label = base, k = 1;
+    while (usedLabels.has(label.toLowerCase())) label = `${base} (${++k})`;
+    usedLabels.add(label.toLowerCase());
+    const sha = typeof it.sha256 === 'string' && /^[0-9a-f]{64}$/i.test(it.sha256) ? it.sha256.toLowerCase() : '';
+    const created = typeof it.created === 'number' && Number.isFinite(it.created) && it.created > 0 ? Math.floor(it.created) : Date.now();
+    items.push({ label, bytes, scene: files[`scenes/${it.label}.scene`], caption: typeof it.caption === 'string' ? wellFormed(it.caption) : '', created, sha256: sha });
+  }
+  return { items, missing };
+}
+
+/** Text with any lone half of a UTF-16 pair replaced, so encodeURIComponent can't throw on it. */
+export const wellFormed = (s: string) => s.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '\uFFFD');
+
+/** Saves one picture from a project. A drawing or story (it has a `.scene`) stays a drawing, and the SHA-256 the project
+ *  recorded goes along, so a picture that does not match it says so in the Evidence history. */
+function saveImported(collection: string, it: ProjectItem, made: boolean): Promise<Item> {
+  return invoke<Item>('lib_save_named', it.bytes, { headers: { 'x-collection': encodeURIComponent(collection), 'x-label': encodeURIComponent(it.label), 'x-created': String(it.created), 'x-made': made ? '1' : '0', 'x-sha': it.sha256 } });
 }
 
 async function sha256(b: Uint8Array): Promise<string> {

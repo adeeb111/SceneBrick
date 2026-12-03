@@ -17,11 +17,15 @@ export async function pin(id: number): Promise<void> {
   const close = () => void api.pinClose(id);
   img.addEventListener('mousedown', e => { if (e.button === 0 && e.detail === 1) void win.startDragging(); });
   img.addEventListener('dblclick', close);
-  addEventListener('keydown', e => { if (e.key === 'Escape') close(); });
+  const copy = () => void api.copy(bytes).then(() => toast('Copied'), err => toast(errText(err), true));
+  addEventListener('keydown', e => {
+    if (e.key === 'Escape') close();
+    if (e.ctrlKey && e.key.toLowerCase() === 'c') { e.preventDefault(); copy(); }
+  });
   bar.addEventListener('click', e => {
     const a = (e.target as HTMLElement).closest('button')?.dataset.a;
     if (a === 'close') close();
-    if (a === 'copy') void api.copy(bytes).then(() => toast('Copied'), err => toast(errText(err), true));
+    if (a === 'copy') copy();
   });
   let opacity = 1, width = 0;
   addEventListener('wheel', e => {

@@ -15,6 +15,43 @@ const NODE = /\s*([\p{L}\p{N}_](?:[\p{L}\p{N}_.]|-(?![-.>=]))*)\s*(\(\(.*?\)\)|\
 const EDGE = /\s*(<?)(-->|---|==>|===|-\.->|-\.-|--[xo])\s*(?:\|([^|]*)\|)?\s*/y;
 const AMP = /\s*&\s*/y;
 
+/** The biggest flowchart that becomes a drawing; a bigger one is pasted as text instead (and never freezes the page). */
+export const MERMAID_MAX_NODES = 500, MERMAID_MAX_EDGES = 2000, MERMAID_MAX_LINE = 2000;
+const TOO_BIG = `This flowchart is too big to draw (${MERMAID_MAX_NODES} boxes, ${MERMAID_MAX_EDGES} links at most).`;
+
+/** "A -- text --> B" as "A -->|text| B", in one pass along the line (a pattern for this took minutes on some lines).
+ *  It finds what /open\s+(label)\s+close/g would, with the label's first letter not in `first` and none in `forbid`. */
+export function inlineLabels(line: string, open: string, close: string, arrow: string, first: string, forbid: string): string {
+  const n = line.length;
+  if (!line.includes(open)) return line;
+  const ws = Array.from({ length: n + 1 }, (_, i) => i < n && /\s/.test(line[i]));
+  /* runEnd[p]: where the spaces starting at p end; good[p]: spaces at p run into `close`; next*: the first at or after p */
+  const runEnd = new Int32Array(n + 1), nextGood = new Int32Array(n + 2), nextBad = new Int32Array(n + 2);
+  runEnd[n] = n; nextGood[n] = nextGood[n + 1] = nextBad[n] = nextBad[n + 1] = n;
+  for (let p = n - 1; p >= 0; p--) {
+    runEnd[p] = ws[p] ? (ws[p + 1] ? runEnd[p + 1] : p + 1) : p;
+    nextGood[p] = ws[p] && line.startsWith(close, runEnd[p]) ? p : nextGood[p + 1];
+    nextBad[p] = forbid.includes(line[p]) ? p : nextBad[p + 1];
+  }
+  let out = '', last = 0, i = 0;
+  while (i < n) {
+    const w0 = i + open.length;
+    if (!line.startsWith(open, i) || !ws[w0]) { i++; continue; }
+    let done = -1;
+    /* as the pattern would: as many spaces as possible first, then fewer */
+    for (let ls = runEnd[w0]; ls > w0 && done < 0; ls--) {
+      if (ls >= n || first.includes(line[ls]) || forbid.includes(line[ls])) continue;
+      const e = nextGood[ls + 1];
+      if (e >= n || nextBad[ls + 1] < e) continue;
+      out += `${line.slice(last, i)}${arrow}|${line.slice(ls, e)}|`;
+      done = runEnd[e] + close.length;
+    }
+    if (done < 0) { i++; continue; }
+    last = i = done;
+  }
+  return out + line.slice(last);
+}
+
 const unquote = (s: string) => s.trim().replace(/^"(.*)"$/s, '$1').replace(/<br\s*\/?>/gi, '\n').replace(/&quot;/g, '"').replace(/&amp;/g, '&');
 
 /** Reads a Mermaid flowchart. Throws a plain message for anything it does not understand. */
@@ -32,6 +69,7 @@ export function parseMermaid(src: string): MGraph {
     lines.push(cur);
   }
   for (let i = lines.length - 1; i >= 0; i--) { lines[i] = lines[i].trim(); if (!lines[i]) lines.splice(i, 1); }
+  if (lines.some(l => l.length > MERMAID_MAX_LINE)) throw new Error(TOO_BIG);
   const head = /^(graph|flowchart)\s+(TD|TB|LR|RL|BT)\b/i.exec(lines[0] ?? '');
   if (!head) {
     const kind = /^(\w+)/.exec(lines[0] ?? '')?.[1];
@@ -42,7 +80,10 @@ export function parseMermaid(src: string): MGraph {
   const byId = new Map<string, MNode>();
   const node = (id: string, shape?: string) => {
     let n = byId.get(id);
-    if (!n) { n = { id, label: id, shape: 'box' }; byId.set(id, n); g.nodes.push(n); }
+    if (!n) {
+      if (g.nodes.length >= MERMAID_MAX_NODES) throw new Error(TOO_BIG);
+      n = { id, label: id, shape: 'box' }; byId.set(id, n); g.nodes.push(n);
+    }
     if (shape) {
       const inner = shape.replace(/^(\(\(|\[\(|\(\[|\[\[|\{\{|\[|\(|\{|>)/, '').replace(/(\)\)|\)\]|\]\)|\]\]|\}\}|\]|\)|\})$/, '');
       const slant = /^\[[/\\]/.test(shape);
@@ -53,8 +94,7 @@ export function parseMermaid(src: string): MGraph {
     return n;
   };
   for (const raw of lines.slice(1)) {
-    const line = raw
-      .replace(/--\s+([^-|>][^|>]*?)\s+-->/g, '-->|$1|').replace(/-\.\s+(.+?)\s+\.->/g, '-.->|$1|').replace(/==\s+(.+?)\s+==>/g, '==>|$1|');
+    const line = inlineLabels(inlineLabels(inlineLabels(raw, '--', '-->', '-->', '-|>', '|>'), '-.', '.->', '-.->', '', ''), '==', '==>', '==>', '', '');
     if (/^(subgraph|end$|direction\s|classDef\s|class\s|style\s|linkStyle\s|click\s)/i.test(line)) continue;
     let pos = 0;
     const group = (): MNode[] | null => {
@@ -76,6 +116,7 @@ export function parseMermaid(src: string): MGraph {
       const right = group();
       if (!right) throw new Error(`A link has nothing at its end: ${raw}`);
       const op = e[2], both = e[1] === '<';
+      if (g.edges.length + left.length * right.length > MERMAID_MAX_EDGES) throw new Error(TOO_BIG);
       for (const a of left) for (const b of right) g.edges.push({ a: a.id, b: b.id, label: e[3] ? unquote(e[3]) : undefined, dash: op.startsWith('-.') ? 'dot' : '', arrow: />$|--[xo]$/.test(op) ? (both ? 'both' : 'to') : '', thick: op.startsWith('==') });
       left = right;
     }
@@ -85,38 +126,64 @@ export function parseMermaid(src: string): MGraph {
   return g;
 }
 
-/** Layers: each box one step below the boxes that point to it (links that loop back are skipped). */
+/** Layers: each box one step below the boxes that point to it (links that loop back are skipped). No recursion and
+ *  each link looked at a few times only, so a long chain neither overflows the stack nor takes long. */
 function layers(g: MGraph): Map<string, number> {
   const out = new Map<string, string[]>();
   g.nodes.forEach(n => out.set(n.id, []));
   g.edges.forEach(e => { if (e.a !== e.b) out.get(e.a)!.push(e.b); });
+  /* a depth-first walk with its own stack: links to a box still being walked loop back and are skipped */
   const state = new Map<string, number>(), forward: [string, string][] = [];
-  const visit = (id: string) => {
-    state.set(id, 1);
-    for (const t of out.get(id)!) { if (state.get(t) === 1) continue; forward.push([id, t]); if (!state.get(t)) visit(t); }
-    state.set(id, 2);
-  };
-  g.nodes.forEach(n => { if (!state.get(n.id)) visit(n.id); });
+  for (const root of g.nodes) {
+    if (state.get(root.id)) continue;
+    const stack: [string, number][] = [[root.id, 0]];
+    state.set(root.id, 1);
+    while (stack.length) {
+      const top = stack[stack.length - 1], next = out.get(top[0])!;
+      if (top[1] >= next.length) { state.set(top[0], 2); stack.pop(); continue; }
+      const t = next[top[1]++];
+      if (state.get(t) === 1) continue;
+      forward.push([top[0], t]);
+      if (!state.get(t)) { state.set(t, 1); stack.push([t, 0]); }
+    }
+  }
+  /* the forward links have no loops: longest path in the order boxes become free (Kahn) */
+  const fwd = new Map<string, string[]>(g.nodes.map(n => [n.id, []]));
+  const ins = new Map<string, number>(g.nodes.map(n => [n.id, 0]));
+  for (const [a, b] of forward) { fwd.get(a)!.push(b); ins.set(b, ins.get(b)! + 1); }
   const L = new Map(g.nodes.map(n => [n.id, 0]));
-  for (let k = 0; k < g.nodes.length; k++) { let moved = false; for (const [a, b] of forward) if (L.get(b)! < L.get(a)! + 1) { L.set(b, L.get(a)! + 1); moved = true; } if (!moved) break; }
+  const free = g.nodes.filter(n => !ins.get(n.id)).map(n => n.id);
+  for (let k = 0; k < free.length; k++) {
+    const a = free[k];
+    for (const b of fwd.get(a)!) {
+      if (L.get(b)! < L.get(a)! + 1) L.set(b, L.get(a)! + 1);
+      ins.set(b, ins.get(b)! - 1);
+      if (!ins.get(b)) free.push(b);
+    }
+  }
   return L;
 }
 
 /** Places the flowchart around (cx, cy) as boxes and links. */
 export function mermaidClip(g: MGraph, cx: number, cy: number, color = '#1F5FD6'): Clip {
-  const L = layers(g), depth = Math.max(...L.values()) + 1;
+  const L = layers(g);
+  let depth = 1;
+  for (const v of L.values()) if (v + 1 > depth) depth = v + 1;
   const rows: MNode[][] = Array.from({ length: depth }, () => []);
   g.nodes.forEach(n => rows[L.get(n.id)!].push(n));
   // a few passes of ordering each row by where its neighbours sit, to cut crossings
   const at = new Map<string, number>();
-  const index = () => rows.forEach(r => r.forEach((n, i) => at.set(n.id, i)));
-  index();
-  const nbrs = (id: string, up: boolean) => g.edges.filter(e => (up ? e.b : e.a) === id).map(e => (up ? e.a : e.b)).filter(x => L.get(x)! !== L.get(id)!);
+  const index = (r: MNode[]) => r.forEach((n, i) => at.set(n.id, i));
+  rows.forEach(index);
+  /* each box's neighbours in other rows, worked out once */
+  const ups = new Map<string, string[]>(g.nodes.map(n => [n.id, []])), downs = new Map<string, string[]>(g.nodes.map(n => [n.id, []]));
+  for (const e of g.edges) if (L.get(e.a)! !== L.get(e.b)!) { downs.get(e.a)!.push(e.b); ups.get(e.b)!.push(e.a); }
   for (let pass = 0; pass < 4; pass++) {
     const order = pass % 2 ? [...rows.keys()].reverse() : [...rows.keys()];
     for (const r of order) {
-      const key = (n: MNode) => { const ns = nbrs(n.id, pass % 2 === 0); return ns.length ? ns.reduce((s, x) => s + at.get(x)!, 0) / ns.length : at.get(n.id)!; };
-      rows[r].sort((a, b) => key(a) - key(b)); index();
+      const keys = new Map<string, number>();
+      for (const n of rows[r]) { const ns = (pass % 2 === 0 ? ups : downs).get(n.id)!; keys.set(n.id, ns.length ? ns.reduce((s, x) => s + at.get(x)!, 0) / ns.length : at.get(n.id)!); }
+      rows[r].sort((a, b) => keys.get(a.id)! - keys.get(b.id)!); index(rows[r]);
     }
   }
   const size = (n: MNode) => {

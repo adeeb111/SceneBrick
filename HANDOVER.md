@@ -47,6 +47,23 @@ Put a timeout on anything long. If something can't finish, stop it and report ra
   list files that could point outside the folder, settings saved at the same time, black-outs lost in a scrolling
   capture, stale pages taking over a newer one, and more private-info labels (DB_PASSWORD=, a value under its label,
   IBANs). Rust: 24 tests. Unit: 59. UI: 214.
+- **Senior-tester pass, 2026-12-02 (six testers: hostile input, timing, Evidence, keyboard and small screens,
+  exported files, scale), headless only:**
+  - Evidence: Verify now works from the chained history, not the list file, so a hand-edited list, a cut or
+    unreadable history, or lines without `prev` are reported. Originals stay protected whatever the list says;
+    numbers are never reused after a damaged list; renames, restores and deletes for good are logged.
+  - Hostile input: long or repeated collection names, huge numbers, crafted Mermaid (limits, no freeze), unsafe
+    drawing fields, linked subfolders inside the screenshots folder, file names on save.
+  - Timing: Ctrl+S in Draw on a picture saves the picture (it used to make a separate drawing with the uncovered
+    picture under it); double clicks on Save, Steps, Make editable, Verify, Restore and Play run once; a slow action
+    no longer pulls you back to Collect; no stale recovery copy after a save.
+  - Keyboard and screens: Tab and Esc leave a drawing; the viewer is a real dialog; high contrast shows colours and
+    selections; Story fits 800×600 and 200% zoom; focus stays after Collect actions; toasts are announced.
+  - Files: control characters no longer break Draw's SVG/PNG; PDF text wraps fast with Windows fonts.
+  - Scale: Draw with 3,000 shapes drags at under 0.2 s a frame; Collect opens 2,000 pictures in about 2 s; adding
+    layers no longer stores copies in undo; Story keeps a few full pictures, not all; Tutorial and the Recycle bin
+    load and free thumbnails as needed.
+  - Rust: 38 tests. UI: new `hunt` group in `tests/ui/run.py`; the mock can slow a command (`window.__delay`).
 - **Re-checked on the real app with that build:** drag region exact, Enter and Esc, files dropped from Explorer on
   Story (two scenes) and Edit, scrolling capture in Notepad (joined in order, memory freed).
 - **Still to check by hand:** closing Studio while recording (the take should land in Videos\SceneBrick).

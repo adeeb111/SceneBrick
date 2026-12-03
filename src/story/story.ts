@@ -56,15 +56,33 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
   let savedJson = recovered ? '' : JSON.stringify(st);
   const dirty = () => JSON.stringify(st) !== savedJson;
   let cur = 0, mode: Mode = 'from', color = COLORS[0], onion = false;
-  /* the promise is kept, so the list and the stage asking at once decode a picture only once */
+  /* full pictures are kept only for the scenes around the one shown (a small cache, most recent last); the promise is
+     kept, so the stage and Play asking at once decode a picture only once */
   const cache = new Map<string, Promise<ImageBitmap | null>>();
+  const KEEP = 4;
+  const keyOf = (s: Scene | undefined) => (s?.ref ? `${s.ref.collection}/${s.ref.file}` : '');
+  const decode = (ref: NonNullable<Scene['ref']>) => api.read(ref.collection, ref.file).then(b => createImageBitmap(new Blob([b as BlobPart]))).catch(() => null);
   const pic = async (s: Scene | undefined): Promise<ImageBitmap | null> => {
-    if (!s?.ref) return null;
-    const key = `${s.ref.collection}/${s.ref.file}`;
+    if (!s?.ref || closed) return null;
+    const key = keyOf(s);
     if (livePic && key === liveKey) return livePic;
     let p = cache.get(key);
-    if (!p) { p = api.read(s.ref.collection, s.ref.file).then(b => createImageBitmap(new Blob([b as BlobPart]))).catch(() => null); cache.set(key, p); }
+    if (p) cache.delete(key);
+    else p = decode(s.ref);
+    cache.set(key, p);
+    trim();
     return p;
+  };
+  /* everything that draws a picture draws it as soon as its promise is done, so an evicted one is closed a task later */
+  const trim = () => {
+    if (cache.size <= KEEP) return;
+    const near = new Set([cur - 1, cur, cur + 1].map(i => keyOf(st.scenes[i])));
+    for (const [k, p] of cache) {
+      if (cache.size <= KEEP) break;
+      if (near.has(k)) continue;
+      cache.delete(k);
+      void p.then(b => { if (b) setTimeout(() => b.close(), 0); });
+    }
   };
   /* pictures replaced or closed while a video is made or played are freed when it ends, not while it draws them */
   let retired: ImageBitmap[] = [], closed = false;
@@ -95,7 +113,7 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
       <div class="sy-mid">
         <div class="sy-modes row">${([['from', 'Start view'], ['to', 'End view'], ['arrow', 'Arrow'], ['box', 'Box'], ['marker', 'Highlight'], ['pen', 'Path'], ['num', 'Step']] as [Mode, string][])
           .map(([m, l]) => `<button class="chip" data-m="${m}" aria-pressed="${m === 'from'}">${l}</button>`).join('')}
-          <span class="spacer"></span>${COLORS.slice(0, 4).map(c => `<button class="chip" data-c="${c}" title="Colour" aria-label="Colour ${c}" style="padding:4px 8px"><span style="display:inline-block;width:12px;height:12px;border-radius:50%;background:${c}"></span></button>`).join('')}
+          <span class="spacer"></span>${COLORS.slice(0, 4).map(c => `<button class="chip" data-c="${c}" title="Colour" aria-label="Colour ${c}" style="padding:4px 8px"><span class="sy-sw" style="display:inline-block;width:12px;height:12px;border-radius:50%;background:${c}"></span></button>`).join('')}
           <button class="chip" data-a="undomark" title="Remove the last mark" aria-label="Remove the last mark">${icons.undo}</button><label class="row" title="Show the scene before, faintly"><input type="checkbox" data-a="onion"> Onion</label></div>
         <div class="sy-stage"><canvas class="sy-cv"></canvas></div>
         <input type="range" class="sy-scrub" min="0" max="1000" value="1000" title="Preview this scene at a moment" aria-label="Preview this scene at a moment">
@@ -135,6 +153,8 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
     if (!s) { g.fillStyle = '#8a8fa3'; g.font = '15px "Segoe UI"'; g.textAlign = 'center'; g.fillText('Add pictures or a text card to start.', r.width / 2, r.height / 2); return; }
     const t = Number(scrub.value) / 1000;
     const img = await pic(s);
+    /* the story closed while the picture was read: its pictures are freed */
+    if (closed || (img && !img.width)) return;
     if (s.kind === 'text' || !img || t < 1) {
       /* the scene as it will play, at the scrubbed moment */
       const W = r.width, H = (r.width * 9) / 16 > r.height ? r.height : (r.width * 9) / 16, w2 = (H * 16) / 9;
@@ -147,7 +167,8 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
     g.save(); g.translate(fit.dx, fit.dy); g.scale(k, k);
     if (onion && cur > 0) {
       const prev = await pic(st.scenes[cur - 1]);
-      if (prev) { g.globalAlpha = 0.25; g.drawImage(prev, 0, 0, img.width, img.height); g.globalAlpha = 1; }
+      if (closed || !img.width) { g.restore(); return; }
+      if (prev?.width) { g.globalAlpha = 0.25; g.drawImage(prev, 0, 0, img.width, img.height); g.globalAlpha = 1; }
     }
     g.globalAlpha = onion && cur > 0 ? 0.85 : 1;
     g.drawImage(img, 0, 0);
@@ -202,19 +223,69 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
   cv.addEventListener('pointercancel', end);
 
   /* ---------- scene list and properties ---------- */
+  /* a picture deleted or moved outside the story: said in the list, not just an empty frame */
+  const itemHtml = (s: Scene, i: number, miss: boolean) => `<div class="sy-item ${i === cur ? 'on' : ''}" data-i="${i}" draggable="true" tabindex="0" role="button" aria-current="${i === cur}" aria-label="Scene ${i + 1}">
+      <canvas width="160" height="90"></canvas><span>${i + 1}. ${esc(s.kind === 'text' ? s.title || 'Text' : s.caption || (s.ref?.file === LIVE ? 'This picture' : s.ref?.file) || '')}${miss ? ' <b class="sy-miss">· Picture missing</b>' : ''}</span><em>${s.seconds}s</em></div>`;
+  /* each scene's list item and small picture, kept between renders: only an item whose text changed is rebuilt (its
+     small picture moves into it), and a small picture is drawn again only when what it shows changed */
+  type Entry = { el: HTMLElement; html: string; look: string; drawn: string; want: string; miss: boolean };
+  let entries = new Map<string, Entry>();
+  let liveGen = 0;
+  const lookOf = (s: Scene) => JSON.stringify([s.kind, s.ref, s.title, s.caption, s.from, s.to, s.marks, s.cursor, st.theme, s.ref?.file === LIVE || keyOf(s) === liveKey ? liveGen : 0]);
+  /* small pictures are drawn two at a time, each from a full picture freed straight after */
+  const thumbJobs: (() => Promise<void>)[] = [];
+  let thumbsRunning = 0;
+  const pump = () => {
+    while (thumbsRunning < 2 && thumbJobs.length && !closed) {
+      const job = thumbJobs.shift()!; thumbsRunning++;
+      void job().catch(() => undefined).finally(() => { thumbsRunning--; pump(); });
+    }
+  };
+  const drawThumb = (e: Entry, s: Scene, look: string) => async () => {
+    const c = e.el.querySelector('canvas');
+    if (closed || !c?.isConnected || e.look !== look) return;
+    const key = keyOf(s), cached = cache.get(key);
+    const own = s.kind === 'picture' && !!s.ref && !(livePic && key === liveKey) && !cached;
+    const img = s.kind !== 'picture' || !s.ref ? null : livePic && key === liveKey ? livePic : await (cached ?? decode(s.ref));
+    try {
+      /* the story closed or the scene changed while the picture was read */
+      if (closed || !c.isConnected || e.look !== look || (img && !img.width)) return;
+      drawScene(c.getContext('2d')!, s, 160, 90, st.theme, 1, img);
+      e.drawn = look;
+      if (s.kind === 'picture' && !img && !e.miss) { e.miss = true; renderList(); }
+    } finally { if (own) img?.close(); }
+  };
   function renderList(): void {
-    list.innerHTML = st.scenes.map((s, i) => `<div class="sy-item ${i === cur ? 'on' : ''}" data-i="${i}" draggable="true" tabindex="0" role="button" aria-current="${i === cur}" aria-label="Scene ${i + 1}">
-      <canvas width="160" height="90"></canvas><span>${i + 1}. ${esc(s.kind === 'text' ? s.title || 'Text' : s.caption || (s.ref?.file === LIVE ? 'This picture' : s.ref?.file) || '')}</span><em>${s.seconds}s</em></div>`).join('')
-      || '<p class="sub" style="padding:10px">No scenes yet. Add pictures, or drop them here.</p>';
+    if (!st.scenes.length) {
+      entries = new Map();
+      list.innerHTML = '<p class="sub" style="padding:10px">No scenes yet. Add pictures, or drop them here.</p>';
+      return renderProps();
+    }
+    const next = new Map<string, Entry>(), els: HTMLElement[] = [];
     st.scenes.forEach((s, i) => {
-      const c = list.querySelector<HTMLCanvasElement>(`[data-i="${i}"] canvas`)!;
-      void pic(s).then(img => {
-        drawScene(c.getContext('2d')!, s, 160, 90, st.theme, 1, img);
-        /* a picture deleted or moved outside the story: said in the list, not just an empty frame */
-        const span = c.nextElementSibling;
-        if (s.kind === 'picture' && !img && span && !span.querySelector('.sy-miss')) span.insertAdjacentHTML('beforeend', ' <b class="sy-miss">· Picture missing</b>');
-      });
+      let id = s.id;
+      while (next.has(id)) id += '+';
+      let e = entries.get(id);
+      const look = lookOf(s);
+      if (e && e.look !== look) e.miss = false;
+      const html = itemHtml(s, i, !!e?.miss);
+      if (!e || e.html !== html) {
+        const t = document.createElement('template');
+        t.innerHTML = html.trim();
+        const el = t.content.firstElementChild as HTMLElement;
+        /* the small picture already drawn moves into the new item */
+        if (e) { el.querySelector('canvas')!.replaceWith(e.el.querySelector('canvas')!); if (e.el.isConnected) e.el.replaceWith(el); }
+        e = { el, html, look: e?.look ?? '', drawn: e?.drawn ?? '', want: e?.want ?? '', miss: !!e?.miss };
+      }
+      e.look = look;
+      if (e.drawn !== look && e.want !== look) { e.want = look; thumbJobs.push(drawThumb(e, s, look)); }
+      next.set(id, e); els.push(e.el);
     });
+    entries = next;
+    /* only a change in order (or in which scenes there are) puts the items in again */
+    const now = list.children;
+    if (now.length !== els.length || els.some((el, i) => now[i] !== el)) list.replaceChildren(...els);
+    pump();
     renderProps();
   }
   function renderTimeline(): void {
@@ -372,10 +443,13 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
 
   /* ---------- playing ---------- */
   let playing = false;
+  /* each Play gets its own number: a loop from an earlier Play (stopped, then started again) ends at its next frame */
+  let playId = 0;
   const playBtn = main.querySelector<HTMLElement>('[data-a="play"]')!;
   async function play(): Promise<void> {
     if (playing) { playing = false; return; }
     playing = true;
+    const me = ++playId;
     playBtn.innerHTML = `${icons.story} Stop`;
     const r = stage.getBoundingClientRect();
     const H = Math.min(r.height, (r.width * 9) / 16), W = (H * 16) / 9;
@@ -384,7 +458,7 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
     void audio?.play().catch(() => undefined);
     try {
       /* switching to Edit or Draw stops it (and the voiceover); scenes changed while it plays are followed each frame */
-      while (playing && isShown(cv) && st.scenes.length) {
+      while (playing && me === playId && isShown(cv) && st.scenes.length) {
         const t = (performance.now() - start) / 1000;
         if (t >= totalSeconds(st)) break;
         let acc = 0, i = 0;
@@ -396,11 +470,14 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
         await new Promise(requestAnimationFrame);
       }
     } finally {
-      playing = false;
       audio?.pause();
-      playBtn.innerHTML = `${icons.story} Play`;
-      settle();
-      if (!closed) void paint();
+      /* a newer Play is running: it owns the button and the picture */
+      if (me === playId) {
+        playing = false;
+        playBtn.innerHTML = `${icons.story} Play`;
+        settle();
+        if (!closed) void paint();
+      }
     }
   }
 
@@ -412,8 +489,9 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
     try {
       /* scenes whose picture is gone would export as empty frames: said once, before the first export */
       if (kind !== 'srt' && !warnedMissing) {
-        const pics = await Promise.all(st.scenes.map(s => pic(s)));
-        const gone = st.scenes.filter((s, i) => s.kind === 'picture' && !pics[i]).length;
+        /* one at a time: only a few full pictures are kept at once */
+        let gone = 0;
+        for (const s of st.scenes) if (s.kind === 'picture' && !(await pic(s))) gone++;
         if (gone) {
           warnedMissing = true;
           const d = await dialog('Picture missing', `<p style="margin:0">${gone} scene${gone === 1 ? ' has' : 's have'} no picture and will be empty.</p>`, [['', 'Cancel'], ['go', 'Export', 'primary']]);
@@ -542,12 +620,12 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
   if (onPic) {
     wireModeSwitch(main.querySelector<HTMLElement>('.sy-top')!);
     registerStory({
-      setPicture: b => { release(livePic); livePic = b; renderList(); void paint(); },
+      setPicture: b => { release(livePic); livePic = b; liveGen++; renderList(); void paint(); },
       dirty: () => dirty(),
     });
   } else guardLeave(() => isLive(cv) && dirty(), () => void api.recoveryClear('story'));
   /* when the story closes, its decoded pictures are freed (after an export still running ends) */
-  const shut = () => { if (closed) return; closed = true; ro.disconnect(); clearInterval(keep); life.abort(); playing = false; settle(); };
+  const shut = () => { if (closed) return; closed = true; thumbJobs.length = 0; ro.disconnect(); clearInterval(keep); life.abort(); playing = false; settle(); };
   const ro = new ResizeObserver(() => {
     if (!isLive(cv)) return shut();
     if (isShown(cv)) void paint();

@@ -12,11 +12,18 @@ export function el(html: string): HTMLElement {
 }
 
 /** "Dec 7 · 2:14 PM" for this year, "Dec 7, 2025 · 2:14 PM" otherwise. */
+/* made once: a formatter per call made a page of 2,000 pictures slow to open */
+let fmt: { day: Intl.DateTimeFormat; dayYear: Intl.DateTimeFormat; time: Intl.DateTimeFormat } | null = null;
 export function when(ms: number): string {
   if (!ms) return '';
-  const d = new Date(ms), now = new Date();
-  const day = d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', ...(d.getFullYear() !== now.getFullYear() ? { year: 'numeric' } : {}) });
-  return `${day} · ${d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}`;
+  fmt ??= {
+    day: new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }),
+    dayYear: new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' }),
+    time: new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }),
+  };
+  const d = new Date(ms);
+  const day = (d.getFullYear() !== new Date().getFullYear() ? fmt.dayYear : fmt.day).format(d);
+  return `${day} · ${fmt.time.format(d)}`;
 }
 
 export function size(b: number): string {
@@ -31,6 +38,17 @@ let dlgN = 0;
 /** Dialogs open now, so moving to another page can cancel them (a page's question has no page to answer once gone). */
 const openDialogs = new Set<() => void>();
 export function closeDialogs(): void { for (const cancel of [...openDialogs]) cancel(); }
+/** Another full-window layer (the picture viewer) joins the dialogs closed on leaving the page. Returns the way out. */
+export function trackDialog(cancel: () => void): () => void { openDialogs.add(cancel); return () => openDialogs.delete(cancel); }
+/** Tab and Shift+Tab stay inside `root`, going round from the last control to the first. */
+export function trapTab(root: HTMLElement, e: KeyboardEvent): void {
+  if (e.key !== 'Tab') return;
+  const f = [...root.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled),select,textarea,[tabindex="0"]')].filter(x => x.offsetParent !== null);
+  if (!f.length) { e.preventDefault(); return; }
+  const i = f.indexOf(document.activeElement as HTMLElement);
+  if (e.shiftKey && i <= 0) { e.preventDefault(); f[f.length - 1].focus(); }
+  else if (!e.shiftKey && (i === -1 || i === f.length - 1)) { e.preventDefault(); f[0].focus(); }
+}
 
 export function dialog(title: string, body: string, buttons: [string, string, string?][]): Promise<{ value: string; root: HTMLElement } | null> {
   return new Promise(resolve => {
@@ -43,8 +61,12 @@ export function dialog(title: string, body: string, buttons: [string, string, st
     const done = (v: string | null) => { openDialogs.delete(cancel); back.remove(); resolve(v === null ? null : { value: v, root: back }); if (before?.isConnected) before.focus(); };
     const cancel = () => done(null);
     openDialogs.add(cancel);
+    /* the backdrop closes it only for a single click that also started there: not the second click of the double-click
+       that opened it, nor a drag out of a text field let go outside */
+    let downOnBack = false;
+    back.addEventListener('mousedown', e => { downOnBack = e.target === back && e.detail < 2; });
     back.addEventListener('click', e => {
-      if (e.target === back) return done(null);
+      if (e.target === back) { if (downOnBack && e.detail < 2) done(null); return; }
       const b = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-v]');
       if (b) done(b.dataset.v!);
     });
@@ -58,13 +80,7 @@ export function dialog(title: string, body: string, buttons: [string, string, st
         back.querySelector<HTMLButtonElement>('button.primary')?.click();
       }
       /* Tab stays inside the dialog */
-      if (e.key === 'Tab') {
-        const f = [...back.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled),select,textarea,[tabindex="0"]')].filter(x => x.offsetParent !== null);
-        if (!f.length) return;
-        const i = f.indexOf(document.activeElement as HTMLElement);
-        if (e.shiftKey && i <= 0) { e.preventDefault(); f[f.length - 1].focus(); }
-        else if (!e.shiftKey && i === f.length - 1) { e.preventDefault(); f[0].focus(); }
-      }
+      trapTab(back, e);
     });
     setTimeout(() => {
       const f = back.querySelector<HTMLElement>('input,select,textarea,button.primary') ?? back.querySelector<HTMLElement>('button');

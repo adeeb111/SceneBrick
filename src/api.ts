@@ -99,6 +99,8 @@ export function toast(text: string, bad = false): void {
   document.querySelectorAll('.toast:not(.keep)').forEach(t => t.remove());
   const t = document.createElement('div');
   t.className = `toast${bad ? ' bad' : ''}`;
+  /* read out by screen readers: errors at once, the rest when they are free */
+  t.setAttribute('role', bad ? 'alert' : 'status');
   t.textContent = text;
   document.body.append(t);
   setTimeout(() => t.remove(), 2600);

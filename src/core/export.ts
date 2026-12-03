@@ -177,18 +177,19 @@ export async function toPdf(shots: Shot[], o: Options, fonts?: FontLoader): Prom
   let page = pdf.addPage([W, H]);
   let y = H - M;
   const ink = rgb(0.09, 0.09, 0.14), mute = rgb(0.54, 0.56, 0.64);
-  /* every text that goes in, so the fonts it needs are known before the first line */
-  const all = [o.title, ...shots.flatMap(s => [s.label, s.caption])].join(' ');
+  const ol = outline(o, shots.length);
+  /* every text that goes in, so the fonts it needs are known before the first line; control characters are dropped */
+  const all = xmlText([o.title, ...[...ol.before, ...ol.after].map(s => s.text),
+    ...shots.flatMap((s, i) => [s.label, s.caption, ol.heading(i, s), stamp(s.created)])].join(' '));
   const kit = await textKit(pdf, all, fonts);
   const lineH = (size: number) => size * 1.35;
   const text = (t: string, size: number, bold = false, color = ink) => {
-    for (const l of kit.wrap(t, size, bold, W - 2 * M)) {
+    for (const l of kit.wrap(xmlText(t), size, bold, W - 2 * M)) {
       if (y - size < M) { page = pdf.addPage([W, H]); y = H - M; }
       kit.draw(page, l, M, y - size, size, bold, color);
       y -= lineH(size);
     }
   };
-  const ol = outline(o, shots.length);
   const sec = (s: Section) => {
     if (s.kind === 'h1') { text(s.text, 22, true); y -= 8; }
     else if (s.kind === 'h2') { y -= 10; text(s.text, 15, true); y -= 2; }
@@ -196,15 +197,19 @@ export async function toPdf(shots: Shot[], o: Options, fonts?: FontLoader): Prom
     else text(s.text, 8, false, mute);
   };
   ol.before.forEach(sec);
+  let turn = performance.now();
   /* one picture at a time: cleaned, put in the PDF, then let go, so a long collection never sits in memory twice */
   for (const [i, s] of shots.entries()) {
     onProgress?.(i + 1, shots.length);
+    /* Studio gets a turn now and then, so it stays responsive during a long export; a turn costs a timer tick (up to
+       15 ms on Windows), so it is taken when the work has run 50 ms, not after every picture */
+    if (performance.now() - turn > 50) { await new Promise(r => setTimeout(r)); turn = performance.now(); }
     const { png, w: pw, h: ph } = await cleanPng(s.bytes, s.cursor, o.rings);
     const img = await pdf.embedPng(png);
     const k = Math.min(1, (W - 2 * M) / pw, (H - 2 * M - 60) / ph, 0.75);
     const iw = pw * k, ih = ph * k;
     /* the heading and the picture stay on one page: the heading's real height is measured first */
-    const head = ol.heading(i, s), headH = kit.wrap(head, 13, true, W - 2 * M).length * lineH(13);
+    const head = xmlText(ol.heading(i, s)), headH = kit.wrap(head, 13, true, W - 2 * M).length * lineH(13);
     if (y - ih - headH - 12 < M) { page = pdf.addPage([W, H]); y = H - M; }
     y -= 8;
     text(head, 13, true);

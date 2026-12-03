@@ -7,6 +7,7 @@ import { api, toast, errText, type Item } from '../api';
 import { icons } from '../ui/icons';
 import { esc } from '../ui/dom';
 import { settings } from '../studio/studio';
+import { onClose } from '../studio/workspace';
 import { drawCursorRing, weight } from '../core/marks';
 import type { Shot } from '../core/export';
 import type { Word } from '../core/ocr';
@@ -64,28 +65,64 @@ export async function tutorial(main: HTMLElement, arg: string): Promise<void> {
       }).join('')}</ol>`
         : `<div class="empty">${icons.steps}<p>No pictures yet. Turn on Steps mode, then take a screenshot of each step.</p></div>`}
     </div>`;
-    items.forEach((it, i) => void thumb(it, main.querySelectorAll<HTMLCanvasElement>('.tu-pic')[i]));
+    /* a step's small picture is read when it scrolls near; one read before is drawn again straight away */
+    io.disconnect();
+    main.querySelectorAll<HTMLCanvasElement>('.tu-pic').forEach((cv, i) => {
+      const it = items[i], b = it && thumbs.get(it.file);
+      if (b) drawThumb(cv, it, b);
+      else if (it && b !== null) { byCanvas.set(cv, it); io.observe(cv); }
+    });
   };
 
-  /* each thumbnail is read and drawn once; a toggle or a move redraws the page from these */
-  const thumbs = new Map<string, HTMLCanvasElement>();
-  async function thumb(it: Item, cv: HTMLCanvasElement | undefined): Promise<void> {
-    if (!cv) return;
-    const done = thumbs.get(it.file);
-    if (done) { cv.getContext('2d')!.drawImage(done, 0, 0); return; }
-    try {
-      const b = await createImageBitmap(new Blob([await api.read(coll, it.file, true) as BlobPart]));
-      const g = cv.getContext('2d')!, k = Math.min(cv.width / b.width, cv.height / b.height);
-      g.fillStyle = '#eef0f5'; g.fillRect(0, 0, cv.width, cv.height);
-      const dx = (cv.width - b.width * k) / 2, dy = (cv.height - b.height * k) / 2;
-      g.drawImage(b, dx, dy, b.width * k, b.height * k);
-      /* the thumbnail is smaller than the picture: the click is scaled the same way */
-      if (it.cursor && it.w) { const s = (b.width / it.w) * k; drawCursorRing(g as unknown as OffscreenCanvasRenderingContext2D, dx + it.cursor[0] * s, dy + it.cursor[1] * s, 3); }
-      b.close();
-      const keep = document.createElement('canvas'); keep.width = cv.width; keep.height = cv.height;
-      keep.getContext('2d')!.drawImage(cv, 0, 0);
-      thumbs.set(it.file, keep);
-    } catch { /* a picture that cannot be read keeps a blank thumbnail */ }
+  /* each thumbnail is read once and kept as a small picture until the page is left; a toggle or a move redraws the
+     page from these (null: it could not be read) */
+  const thumbs = new Map<string, ImageBitmap | null>();
+  const reading = new Map<string, Promise<ImageBitmap | null>>();
+  const byCanvas = new WeakMap<Element, Item>();
+  let left = false;
+  const io = new IntersectionObserver(es => {
+    for (const e of es) {
+      if (!e.isIntersecting) continue;
+      io.unobserve(e.target);
+      const it = byCanvas.get(e.target);
+      if (it) void thumb(it, e.target as HTMLCanvasElement);
+    }
+  }, { rootMargin: '400px 0px' });
+  onClose(() => {
+    left = true; io.disconnect();
+    thumbs.forEach(b => b?.close()); thumbs.clear();
+  });
+  function drawThumb(cv: HTMLCanvasElement, it: Item, b: ImageBitmap): void {
+    const g = cv.getContext('2d')!, k = Math.min(cv.width / b.width, cv.height / b.height);
+    g.fillStyle = '#eef0f5'; g.fillRect(0, 0, cv.width, cv.height);
+    const dx = (cv.width - b.width * k) / 2, dy = (cv.height - b.height * k) / 2;
+    g.drawImage(b, dx, dy, b.width * k, b.height * k);
+    /* the thumbnail is smaller than the picture: the click is scaled the same way */
+    if (it.cursor && it.w) { const s = (b.width / it.w) * k; drawCursorRing(g as unknown as OffscreenCanvasRenderingContext2D, dx + it.cursor[0] * s, dy + it.cursor[1] * s, 3); }
+  }
+  async function thumb(it: Item, cv: HTMLCanvasElement): Promise<void> {
+    let p = reading.get(it.file);
+    if (!p) {
+      p = (async () => {
+        try {
+          const full = await createImageBitmap(new Blob([await api.read(coll, it.file, true) as BlobPart]));
+          /* kept no bigger than it is drawn */
+          const k = Math.min(1, cv.width / full.width, cv.height / full.height);
+          if (k >= 1) return full;
+          const small = await createImageBitmap(full, { resizeWidth: Math.max(1, Math.round(full.width * k)), resizeHeight: Math.max(1, Math.round(full.height * k)), resizeQuality: 'medium' });
+          full.close();
+          return small;
+        } catch { return null; /* a picture that cannot be read keeps a blank thumbnail */ }
+      })();
+      reading.set(it.file, p);
+    }
+    const b = await p;
+    reading.delete(it.file);
+    if (left) { b?.close(); return; }
+    if (!thumbs.has(it.file)) thumbs.set(it.file, b);
+    else if (thumbs.get(it.file) !== b) b?.close();
+    const kept = thumbs.get(it.file);
+    if (kept && cv.isConnected) drawThumb(cv, it, kept);
   }
 
   const saveT = () => api.sceneWrite(coll, KEY, JSON.stringify(t)).catch(e => toast(errText(e), true));
@@ -150,6 +187,8 @@ export async function tutorial(main: HTMLElement, arg: string): Promise<void> {
     const { readWords } = await import('../core/ocr');
     let done = 0, got = 0;
     for (const it of todo) {
+      /* the page was left: stop, so nothing is written over a title typed later */
+      if (!main.isConnected) return;
       toast(`Reading ${++done} of ${todo.length}…`);
       try {
         /* every word, however unsure, is checked for private things, as the export does; only sure words make a title */
@@ -171,12 +210,18 @@ export async function tutorial(main: HTMLElement, arg: string): Promise<void> {
         const li = main.querySelector<HTMLElement>(`.tu-step[data-f="${CSS.escape(it.file)}"]`);
         const box = li?.querySelector<HTMLInputElement>('[data-k="title"]'), noteBox = li?.querySelector<HTMLTextAreaElement>('[data-k="note"]');
         if (split(it.caption)[0] || box?.value.trim()) continue;
+        /* the saved caption read again just before writing: a title typed meanwhile (here or elsewhere) is kept */
+        const now = (await api.items(coll)).items.find(i => i.file === it.file);
+        if (!main.isConnected) return;
+        if (now) it.caption = now.caption;
+        if (split(it.caption)[0] || box?.value.trim()) continue;
         it.caption = [title, noteBox ? noteBox.value.trim() : split(it.caption)[1]].filter(Boolean).join('\n');
         if (box) box.value = title;
         await api.caption(coll, it.file, it.caption);
         got++;
       } catch { /* a picture that cannot be read keeps its empty title */ }
     }
+    if (!main.isConnected) return;
     toast(got ? `${got} title${got === 1 ? '' : 's'} suggested. Change any you like.` : 'No words found under the clicks.');
     await keepTyping();
     render();

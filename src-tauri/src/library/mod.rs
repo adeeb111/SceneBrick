@@ -6,6 +6,7 @@
 // This file holds the shared parts (types, names, paths, the metadata file, pictures). The commands live in
 // `items.rs` (pictures and collections), `recycle.rs` (the Recycle bin and clean-up) and `folder.rs` (the folder).
 mod folder;
+mod history;
 mod items;
 mod recycle;
 
@@ -175,8 +176,7 @@ pub fn sha(bytes: &[u8]) -> String {
 fn make_thumb(dir: &Path, file: &str) -> Result<(), String> {
     let img = decode(&std::fs::read(dir.join(file)).map_err(|e| e.to_string())?)?;
     let t = img.thumbnail(480, 480).to_rgb8();
-    let td = dir.join(THUMBS);
-    std::fs::create_dir_all(&td).map_err(|e| e.to_string())?;
+    let td = sub_dir(dir, THUMBS, true)?;
     let tmp = td.join(format!(".{file}.jpg.tmp"));
     t.save_with_format(&tmp, image::ImageFormat::Jpeg).map_err(|e| e.to_string())?;
     std::fs::rename(tmp, td.join(format!("{file}.jpg"))).map_err(|e| e.to_string())
@@ -215,7 +215,26 @@ pub fn clean_name(s: &str) -> String {
         .join(" ");
     let out = out.trim_start_matches(['.', ' ']).trim_end_matches(['.', ' ']).to_string();
     let out = if reserved(&out) { format!("{out}_") } else { out };
-    out.chars().take(80).collect()
+    /* cut to 80, then no dot or space at the end again (Windows drops them, so the name would change) */
+    let out: String = out.chars().take(80).collect();
+    out.trim_end_matches(['.', ' ']).to_string()
+}
+
+/// A file name to offer when saving: the name and its extension are made safe separately, so a long name never loses
+/// its extension and a reserved one (CON, NUL …) gets its "_" before the dot. An empty name becomes `fallback`.
+pub fn clean_file_name(stem: &str, ext: &str, fallback: &str) -> String {
+    let stem = clean_name(stem);
+    let stem = if stem.is_empty() { fallback.to_string() } else { stem };
+    let ext: String = ext.chars().filter(|c| c.is_ascii_alphanumeric()).take(10).collect();
+    if ext.is_empty() { stem } else { format!("{stem}.{ext}") }
+}
+
+/// "Report.docx" into ("Report", "docx"); a name without a short extension is all name.
+pub fn split_ext(name: &str) -> (&str, &str) {
+    match name.rsplit_once('.') {
+        Some((a, b)) if !a.trim().is_empty() && (1..=10).contains(&b.len()) && b.chars().all(|c| c.is_ascii_alphanumeric()) => (a, b),
+        _ => (name, ""),
+    }
 }
 
 /// An existing file's name as given (not changed, so hand-named files still open), refused if it could point anywhere
@@ -275,6 +294,36 @@ pub fn inside(root: &Path, p: &Path) -> bool {
         (Ok(r), Ok(q)) => q.starts_with(r),
         _ => false,
     }
+}
+
+/// A link (a symbolic link or a Windows junction): a subfolder like `.thumbs` that is one could send writes and deletes
+/// anywhere on the PC, so it is never used.
+pub(super) fn is_link(p: &Path) -> bool {
+    let Ok(md) = std::fs::symlink_metadata(p) else { return false };
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        /* FILE_ATTRIBUTE_REPARSE_POINT: junctions and symbolic links */
+        if md.file_attributes() & 0x400 != 0 {
+            return true;
+        }
+    }
+    md.file_type().is_symlink()
+}
+
+/// One of the app's own subfolders (`.thumbs`, `.edits`, `.recycle`), made when `make` is set. Refused when it is a link.
+pub(super) fn sub_dir(dir: &Path, name: &str, make: bool) -> Result<PathBuf, String> {
+    let d = dir.join(name);
+    if is_link(&d) {
+        return Err(format!("{name} is a link to another folder, so it is not used."));
+    }
+    if make {
+        std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
+        if is_link(&d) {
+            return Err(format!("{name} is a link to another folder, so it is not used."));
+        }
+    }
+    Ok(d)
 }
 
 /// A collection's folder, made if it isn't there yet (for saving).
@@ -343,9 +392,8 @@ fn read_meta(dir: &Path) -> Result<Meta, String> {
     for i in &mut m.items {
         i.label = safe_label(&i.label, &i.file);
     }
-    if m.next == 0 {
-        m.next = m.items.iter().map(|i| i.num).max().unwrap_or(0) + 1;
-    }
+    /* the history decides what is an original and which numbers were used, whatever the list file says */
+    let hist = history::replay(&history::history_text(dir));
     /* pictures dropped into the folder by hand show up too, after the known ones (number 0: not made here) */
     if let Ok(rd) = std::fs::read_dir(dir) {
         let mut extra: Vec<String> = rd
@@ -362,8 +410,41 @@ fn read_meta(dir: &Path) -> Result<Meta, String> {
                 .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
                 .map(|d| d.as_millis() as u64)
                 .unwrap_or(0);
-            m.items.push(Item { file: f, label, renamed: true, created, ..Default::default() });
+            /* a picture the history knows (its list entry was lost) gets its number and SHA-256 back */
+            let (num, sha256, renamed) = match hist.files.get(&f.to_lowercase()) {
+                Some(r) => (r.num, r.sha.clone(), r.num == 0 || !label.eq_ignore_ascii_case(&format!("ss{}", r.num))),
+                None => (0, String::new(), true),
+            };
+            m.items.push(Item { file: f, label, num, sha256, renamed, created, ..Default::default() });
         }
+    }
+    for i in &mut m.items {
+        if let Some(r) = hist.files.get(&i.file.to_lowercase()) {
+            if r.original {
+                i.protected = true;
+                i.edited = false;
+                i.made = false;
+            }
+            if i.sha256.is_empty() {
+                i.sha256 = r.sha.clone();
+            }
+        }
+    }
+    /* the next number is past every number listed, in this collection's part of the Recycle bin and in the history,
+       and never wraps round to a used one */
+    let binned = dir.parent().and_then(|r| recycle::recycle_index(r).ok()).unwrap_or_default();
+    let name = dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let top = m
+        .items
+        .iter()
+        .map(|i| i.num)
+        .chain(binned.iter().filter(|b| clean_name(&b.collection).eq_ignore_ascii_case(&name)).map(|b| b.item.num))
+        .chain([hist.top])
+        .max()
+        .unwrap_or(0)
+        .saturating_add(1);
+    if m.next < top {
+        m.next = top;
     }
     /* a file gone from the folder: a plain picture leaves the list, an Evidence original stays listed as missing */
     m.items.retain_mut(|i| {
@@ -671,12 +752,271 @@ mod tests {
         std::fs::create_dir_all(&d).unwrap();
         log(&d, true, "taken", "ss1.png", "aaa", "").unwrap();
         log(&d, true, "edited copy of", "ss1.png", "bbb", "aaa").unwrap();
-        log(&d, true, "renamed", "Login.png", "ccc", "ss2.png").unwrap();
-        let r = items::recorded_hashes(&std::fs::read_to_string(d.join(HISTORY)).unwrap());
-        /* a hash written into the list file by hand is not in the history, so Verify reports the file as changed */
-        assert!(r["ss1.png"].contains("aaa") && !r["ss1.png"].contains("bbb"));
-        assert!(r["Login.png"].contains("ccc") && !r.contains_key("ss2.png"));
+        log(&d, true, "taken", "ss2.png", "ccc", "").unwrap();
+        log(&d, true, "renamed", "Login.png", "zzz", "ss2.png").unwrap();
+        log(&d, true, "edited copy updated", "ss1.png", "ddd", "aaa").unwrap();
+        let h = history::replay(&std::fs::read_to_string(d.join(HISTORY)).unwrap());
+        /* "edited copy of" carries the copy's hash; a rename keeps the hash the file had; an original never takes a new one */
+        assert_eq!(h.files["ss1.png"].sha, "aaa");
+        assert_eq!((h.files["login.png"].sha.as_str(), h.files["login.png"].num, h.files["login.png"].original), ("ccc", 2, true));
+        assert!(!h.files.contains_key("ss2.png") && h.top == 2);
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /* ---------- Evidence and Verify: the list file can be edited by hand, the history decides ---------- */
+
+    fn png(v: u8) -> Vec<u8> {
+        let mut out = vec![];
+        image::RgbaImage::from_pixel(4, 4, image::Rgba([v, v, v, 255])).write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png).unwrap();
+        out
+    }
+    fn tmp(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("sb-ev-{tag}-{}", now_ms()));
+        std::fs::create_dir_all(d.join("c")).unwrap();
+        d
+    }
+    /* save_png_locked without the AppHandle, in an Evidence collection */
+    fn cap(dir: &Path, png: &[u8]) -> Item {
+        let mut m = read_meta(dir).unwrap();
+        if m.created == 0 {
+            m.created = now_ms();
+            m.evidence = true;
+        }
+        let (w, h) = dims(png).unwrap();
+        let mut num = m.next.max(1);
+        let file = loop {
+            let f = format!("ss{num}.png");
+            if !dir.join(&f).exists() {
+                break f;
+            }
+            num += 1;
+        };
+        let item = Item { file: file.clone(), label: format!("ss{num}"), num, created: now_ms(), sha256: sha(png), w, h, protected: m.evidence, ..Default::default() };
+        write_logged(&dir.join(&file), png, || log(dir, m.evidence, "taken", &item.file, &item.sha256, "")).unwrap();
+        m.next = num.saturating_add(1);
+        m.items.push(item.clone());
+        write_meta(dir, &m).unwrap();
+        item
+    }
+    /* lib_rename's move and line */
+    fn rename(dir: &Path, file: &str, label: &str) {
+        let mut m = read_meta(dir).unwrap();
+        let ev = m.evidence;
+        let it = m.items.iter_mut().find(|i| i.file == file).unwrap();
+        let new_file = format!("{label}.png");
+        std::fs::rename(dir.join(&it.file), dir.join(&new_file)).unwrap();
+        it.file = new_file;
+        it.label = label.into();
+        let out = it.clone();
+        log(dir, ev || out.protected, "renamed", &out.file, &out.sha256, file).unwrap();
+        write_meta(dir, &m).unwrap();
+    }
+    fn del(root: &Path, dir: &Path, file: &str) {
+        let mut m = read_meta(dir).unwrap();
+        let mut idx = recycle::recycle_index(root).unwrap();
+        recycle::recycle_one(root, dir, "c", &mut m, &mut idx, file).unwrap();
+        write_meta(dir, &m).unwrap();
+    }
+    fn edit_list(dir: &Path, f: impl FnOnce(&mut serde_json::Value)) {
+        let mut j: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join(META)).unwrap()).unwrap();
+        f(&mut j);
+        std::fs::write(dir.join(META), serde_json::to_vec_pretty(&j).unwrap()).unwrap();
+    }
+    fn clean(v: &items::Verify) -> bool {
+        v.changed.is_empty() && v.missing.is_empty() && v.unrecorded.is_empty() && v.broken_at == 0
+    }
+
+    #[test]
+    fn a_hand_edited_list_does_not_hide_a_changed_original() {
+        let r = tmp("list");
+        let d = r.join("c");
+        cap(&d, &png(1));
+        cap(&d, &png(2));
+        assert!(clean(&items::verify_dir(&d).unwrap()));
+        std::fs::write(d.join("ss1.png"), png(99)).unwrap();
+        assert_eq!(items::verify_dir(&d).unwrap().changed, ["ss1.png"]);
+        edit_list(&d, |j| j["items"][0]["sha256"] = "".into());
+        assert_eq!(items::verify_dir(&d).unwrap().changed, ["ss1.png"]);
+        edit_list(&d, |j| {
+            j["evidence"] = false.into();
+            j["items"][0]["protected"] = false.into();
+            j["items"][0]["sha256"] = sha(&png(99)).into();
+        });
+        assert_eq!(items::verify_dir(&d).unwrap().changed, ["ss1.png"]);
+        /* and the list says it is an original again, so nothing in the app writes over it */
+        let m = read_meta(&d).unwrap();
+        assert!(m.items[0].protected);
+        let _ = std::fs::remove_dir_all(&r);
+    }
+
+    #[test]
+    fn a_damaged_or_deleted_history_fails_verify() {
+        let r = tmp("hist");
+        let d = r.join("c");
+        cap(&d, &png(1));
+        cap(&d, &png(2));
+        let p = d.join(HISTORY);
+        let mut b = std::fs::read(&p).unwrap();
+        b.push(0xFF);
+        std::fs::write(&p, &b).unwrap();
+        std::fs::write(d.join("ss1.png"), png(99)).unwrap();
+        edit_list(&d, |j| j["items"][0]["sha256"] = sha(&png(99)).into());
+        let v = items::verify_dir(&d).unwrap();
+        assert!(v.unreadable == 1 && v.broken_at == 3 && v.changed == ["ss1.png"]);
+        std::fs::remove_file(&p).unwrap();
+        let v = items::verify_dir(&d).unwrap();
+        assert!(v.broken_at == 1 && v.unrecorded.len() == 2, "{:?}", v.unrecorded);
+        let _ = std::fs::remove_dir_all(&r);
+    }
+
+    #[test]
+    fn removing_prev_breaks_the_chain() {
+        let r = tmp("prev");
+        let d = r.join("c");
+        for v in 1..=3 {
+            cap(&d, &png(v));
+        }
+        let text = std::fs::read_to_string(d.join(HISTORY)).unwrap();
+        let out: String = text
+            .lines()
+            .enumerate()
+            .map(|(i, l)| {
+                let mut j: serde_json::Value = serde_json::from_str(l).unwrap();
+                if i >= 1 {
+                    j.as_object_mut().unwrap().remove("prev");
+                }
+                format!("{j}\n")
+            })
+            .collect();
+        std::fs::write(d.join(HISTORY), out).unwrap();
+        assert_eq!(items::verify_dir(&d).unwrap().broken_at, 2);
+        /* lines from before the chain existed (none has prev) are still fine */
+        assert_eq!(items::check_chain("{\"action\":\"taken\"}\n{\"action\":\"taken\"}\n").0, 0);
+        let _ = std::fs::remove_dir_all(&r);
+    }
+
+    #[test]
+    fn cutting_the_last_lines_is_noticed() {
+        let r = tmp("trunc");
+        let d = r.join("c");
+        cap(&d, &png(1));
+        cap(&d, &png(2));
+        let text = std::fs::read_to_string(d.join(HISTORY)).unwrap();
+        std::fs::write(d.join(HISTORY), format!("{}\n", text.lines().next().unwrap())).unwrap();
+        std::fs::write(d.join("ss2.png"), png(99)).unwrap();
+        edit_list(&d, |j| j["items"][1]["sha256"] = sha(&png(99)).into());
+        assert_eq!(items::verify_dir(&d).unwrap().unrecorded, ["ss2.png"]);
+        let _ = std::fs::remove_dir_all(&r);
+    }
+
+    #[test]
+    fn a_name_used_twice_is_checked_against_its_latest_hash() {
+        let r = tmp("swap");
+        let d = r.join("c");
+        cap(&d, &png(1));
+        cap(&d, &png(2));
+        rename(&d, "ss1.png", "Login");
+        del(&r, &d, "Login.png");
+        rename(&d, "ss2.png", "Login");
+        assert!(clean(&items::verify_dir(&d).unwrap()));
+        std::fs::write(d.join("Login.png"), png(1)).unwrap();
+        edit_list(&d, |j| {
+            let it = j["items"].as_array_mut().unwrap().iter_mut().find(|i| i["file"] == "Login.png").unwrap();
+            it["sha256"] = sha(&png(1)).into();
+        });
+        assert_eq!(items::verify_dir(&d).unwrap().changed, ["Login.png"]);
+        let _ = std::fs::remove_dir_all(&r);
+    }
+
+    #[test]
+    fn an_original_renamed_with_evidence_off_keeps_its_line() {
+        let r = tmp("off");
+        let d = r.join("c");
+        cap(&d, &png(1));
+        log(&d, true, "Evidence turned off", "", "", "").unwrap();
+        edit_list(&d, |j| j["evidence"] = false.into());
+        rename(&d, "ss1.png", "Login");
+        assert!(std::fs::read_to_string(d.join(HISTORY)).unwrap().contains("renamed"));
+        std::fs::write(d.join("Login.png"), png(99)).unwrap();
+        edit_list(&d, |j| j["items"][0]["sha256"] = sha(&png(99)).into());
+        assert_eq!(items::verify_dir(&d).unwrap().changed, ["Login.png"]);
+        let _ = std::fs::remove_dir_all(&r);
+    }
+
+    #[test]
+    fn numbers_are_not_reused_after_the_list_falls_back_or_is_edited() {
+        let r = tmp("num");
+        let d = r.join("c");
+        for v in 1..=6 {
+            cap(&d, &png(v));
+        }
+        /* the list is damaged right after ss6: the .bak from before it is used */
+        std::fs::write(d.join(META), b"{ broken").unwrap();
+        let m = read_meta(&d).unwrap();
+        let s6 = m.items.iter().find(|i| i.file == "ss6.png").unwrap();
+        assert_eq!((s6.num, s6.sha256.clone(), s6.protected), (6, sha(&png(6)), true));
+        assert_eq!(m.next, 7);
+        write_meta(&d, &m).unwrap();
+        del(&r, &d, "ss6.png");
+        assert_eq!(cap(&d, &png(7)).file, "ss7.png");
+        del(&r, &d, "ss2.png");
+        for next in [0, 1] {
+            edit_list(&d, |j| j["next"] = next.into());
+            let it = cap(&d, &png(9));
+            assert!(it.num > 7, "{}", it.file);
+        }
+        /* the Recycle bin counts too, with no history at all */
+        let r2 = tmp("num2");
+        let d2 = r2.join("c");
+        let m = Meta { next: 1, evidence: false, created: 1, items: vec![] };
+        write_meta(&d2, &m).unwrap();
+        let idx = vec![Recycled { id: "x".into(), collection: "c".into(), item: Item { file: "ss40.png".into(), num: 40, ..Default::default() }, deleted: 1, evidence: false }];
+        std::fs::create_dir_all(r2.join(RECYCLE)).unwrap();
+        std::fs::write(r2.join(RECYCLE).join("index.json"), serde_json::to_vec(&idx).unwrap()).unwrap();
+        assert_eq!(read_meta(&d2).unwrap().next, 41);
+        let _ = std::fs::remove_dir_all(&r);
+        let _ = std::fs::remove_dir_all(&r2);
+    }
+
+    #[test]
+    fn a_hand_set_edited_flag_does_not_free_an_original() {
+        let r = tmp("edflag");
+        let d = r.join("c");
+        cap(&d, &png(1));
+        edit_list(&d, |j| {
+            j["items"][0]["edited"] = true.into();
+            j["items"][0]["protected"] = false.into();
+        });
+        let m = read_meta(&d).unwrap();
+        assert!(m.items[0].protected && !items::may_overwrite(&m, &m.items[0]));
+        /* even a line saying it was updated does not make the new bytes right */
+        let new = png(50);
+        log(&d, true, "edited copy updated", "ss1.png", &sha(&new), &sha(&png(1))).unwrap();
+        std::fs::write(d.join("ss1.png"), &new).unwrap();
+        assert_eq!(items::verify_dir(&d).unwrap().changed, ["ss1.png"]);
+        let _ = std::fs::remove_dir_all(&r);
+    }
+
+    #[test]
+    fn capture_names_ignore_capitals() {
+        assert!(items::capture_number("SS3") && items::capture_number("Ss3") && !items::capture_number("S3"));
+        assert!(items::named_number("SS3", false, 1).is_err());
+        assert_eq!(items::named_number("SS7", true, 3), Ok(("ss7".into(), 7)));
+    }
+
+    #[test]
+    fn a_deleted_original_is_listed_in_the_bin_and_comes_back_with_its_line() {
+        let r = tmp("bin");
+        let d = r.join("c");
+        cap(&d, &png(1));
+        del(&r, &d, "ss1.png");
+        let idx = recycle::recycle_index(&r).unwrap();
+        assert_eq!(idx.len(), 1);
+        assert!(r.join(RECYCLE).join(&idx[0].id).exists());
+        let h = history::replay(&std::fs::read_to_string(d.join(HISTORY)).unwrap());
+        assert!(h.files.is_empty());
+        assert!(clean(&items::verify_dir(&d).unwrap()));
+        let _ = std::fs::remove_dir_all(&r);
     }
 
     #[test]
@@ -810,5 +1150,91 @@ mod tests {
         assert_eq!(items::named_number("Map", false, 3), Ok(("Map".into(), 3)));
         assert_eq!(items::named_number("ss7", true, 3), Ok(("ss7".into(), 7)));
         assert_eq!(items::named_number("ss2", true, 3), Ok(("ss2 (imported)".into(), 3)));
+        /* a number far past this collection's own is kept as a name, so the numbers can't run out or wrap */
+        assert_eq!(items::named_number("ss4294967294", true, 3), Ok(("ss4294967294 (imported)".into(), 3)));
+        assert_eq!(items::named_number("ss1000003", true, 3), Ok(("ss1000003 (imported)".into(), 3)));
+        assert_eq!(items::named_number("ss1000002", true, 3), Ok(("ss1000002".into(), 1_000_002)));
     }
+
+    #[test]
+    fn the_next_number_never_wraps() {
+        let d = std::env::temp_dir().join(format!("sb-next-{}", now_ms()));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("ss1.png"), b"x").unwrap();
+        let m = Meta { next: 2, evidence: false, created: 1, items: vec![Item { file: "ss1.png".into(), label: "ss1".into(), num: u32::MAX, ..Default::default() }] };
+        std::fs::write(d.join(META), serde_json::to_vec(&m).unwrap()).unwrap();
+        assert_eq!(read_meta(&d).unwrap().next, u32::MAX);
+        let m = Meta { next: 0, items: vec![Item { num: 7, ..m.items[0].clone() }], ..m };
+        std::fs::write(d.join(META), serde_json::to_vec(&m).unwrap()).unwrap();
+        assert_eq!(read_meta(&d).unwrap().next, 8);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_new_collection_never_takes_a_long_name_in_use() {
+        let r = std::env::temp_dir().join(format!("sb-newc-{}", now_ms()));
+        for len in [70, 79, 80, 95] {
+            let name = "a".repeat(len);
+            let first = items::free_collection_name(&r, &name).unwrap();
+            std::fs::create_dir_all(r.join(&first)).unwrap();
+            std::fs::write(r.join(&first).join(META), b"{}").unwrap();
+            for _ in 0..3 {
+                let n = items::free_collection_name(&r, &name).unwrap();
+                /* the name tried is the name the folder gets */
+                assert_eq!(clean_name(&n), n);
+                assert!(!r.join(&n).join(META).exists(), "{n} is in use");
+                std::fs::create_dir_all(r.join(&n)).unwrap();
+                std::fs::write(r.join(&n).join(META), b"{}").unwrap();
+            }
+        }
+        assert!(items::free_collection_name(&r, "...").is_err());
+        let _ = std::fs::remove_dir_all(&r);
+    }
+
+    #[test]
+    fn saved_file_names_keep_their_extension() {
+        let long = "x".repeat(120);
+        let n = clean_file_name(&long, "docx", "export");
+        assert!(n.ends_with(".docx") && n.len() == 85, "{n}");
+        assert_eq!(clean_file_name("con", "pdf", "export"), "con_.pdf");
+        assert_eq!(clean_file_name("Report. ", "pdf", "export"), "Report.pdf");
+        assert_eq!(clean_file_name("", "webm", "video"), "video.webm");
+        assert_eq!(clean_file_name("a", "p/d f", "x"), "a.pdf");
+        assert_eq!(split_ext("Report.docx"), ("Report", "docx"));
+        assert_eq!(split_ext("v1.2 notes"), ("v1.2 notes", ""));
+        assert_eq!(split_ext(".png"), (".png", ""));
+        /* cut to 80, it does not end in a dot or a space */
+        assert_eq!(clean_name(&format!("{} .x", "b".repeat(79))), "b".repeat(79));
+    }
+
+    #[test]
+    fn a_linked_subfolder_is_never_used() {
+        let d = std::env::temp_dir().join(format!("sb-link-{}", now_ms()));
+        let outside = d.join("outside");
+        let coll = d.join("c");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::create_dir_all(&coll).unwrap();
+        assert!(sub_dir(&coll, EDITS_TEST, true).is_ok());
+        let link = coll.join(THUMBS);
+        #[cfg(windows)]
+        let made = std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(&link).arg(&outside).output().is_ok_and(|o| o.status.success());
+        #[cfg(unix)]
+        let made = std::os::unix::fs::symlink(&outside, &link).is_ok();
+        if made {
+            assert!(is_link(&link));
+            assert!(sub_dir(&coll, THUMBS, true).is_err());
+            assert!(sub_dir(&coll, THUMBS, false).is_err());
+            std::fs::write(outside.join(".old.tmp"), b"x").unwrap();
+            std::fs::File::options().write(true).open(outside.join(".old.tmp")).unwrap().set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(7200)).unwrap();
+            recycle::sweep_tmp(&coll);
+            assert!(outside.join(".old.tmp").exists(), "nothing is deleted through a link");
+            #[cfg(windows)]
+            let _ = std::fs::remove_dir(&link);
+            #[cfg(unix)]
+            let _ = std::fs::remove_file(&link);
+        }
+        assert!(!is_link(&coll.join(EDITS_TEST)));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+    const EDITS_TEST: &str = ".edits";
 }

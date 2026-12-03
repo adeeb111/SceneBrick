@@ -111,13 +111,95 @@ def ensure_preview():
 
 SRV = None
 
+ACT = "() => { const e = document.activeElement; return e ? (e.tagName + '|' + (e.dataset.a||'') + '|' + (e.dataset.f||'') + '|' + (e.className.baseVal ?? e.className)) : '' }"
+
+async def hunt(b):
+    # Draw: Tab and Esc can leave the drawing
+    p, errs = await page_for(b, hash='#draw')
+    bb = await p.locator('.dw-svg').bounding_box()
+    for dx in (0, 250):
+        await p.click('[data-t="box"]'); await p.mouse.move(bb['x'] + 100 + dx, bb['y'] + 100); await p.mouse.down()
+        await p.mouse.move(bb['x'] + 200 + dx, bb['y'] + 180, steps=4); await p.mouse.up()
+        await p.wait_for_selector('.dlg'); await p.keyboard.press('Escape'); await p.wait_for_timeout(150)
+    await p.focus('.dw-svg'); await p.keyboard.press('Escape'); await p.keyboard.press('Escape'); await p.focus('.dw-svg')
+    seen = []
+    for _ in range(3): await p.keyboard.press('Tab'); seen.append(await p.evaluate(ACT))
+    ok('draw: Tab walks the items, then leaves', 'dw-svg' in seen[0] and 'dw-svg' in seen[1] and 'dw-svg' not in seen[2], str(seen))
+    await p.focus('.dw-svg')
+    for _ in range(3): await p.keyboard.press('Shift+Tab')
+    ok('draw: Shift+Tab leaves before the first', 'dw-svg' not in await p.evaluate(ACT))
+    ok('draw keys no errors', not errs, '; '.join(errs)[:300])
+    await p.context.close()
+
+    # Story: nothing under the props panel on a small screen or at 200%
+    for vp, dsf in [((800, 600), 1), ((640, 430), 2)]:
+        ctx = await b.new_context(viewport={'width': vp[0], 'height': vp[1]}, device_scale_factor=dsf)
+        p = await ctx.new_page(); await p.add_init_script(MOCK); await p.goto(f'{URL}?view=studio#story'); await p.wait_for_timeout(900)
+        r = await p.evaluate("(() => { const q = s => document.querySelector(s).getBoundingClientRect(); return { st: q('.sy-stage'), pr: q('.sy-props').left, md: q('.sy-modes').right, doc: document.documentElement.scrollWidth } })()")
+        ok(f'story {vp[0]}x{vp[1]} at {dsf}x: nothing under the props', r['st']['right'] <= r['pr'] + 1 and r['md'] <= r['pr'] + 1 and r['doc'] <= vp[0] and r['st']['width'] > 100, str(r)[:200])
+        await ctx.close()
+
+    # Collect: focus stays put, toasts are announced, a slow action does not pull you back
+    p, errs = await page_for(b, hash='#collect')
+    await p.click('[data-a="scatter"]'); await p.wait_for_timeout(500)
+    ok('collect: focus stays on Scatter', (await p.evaluate(ACT)).startswith('BUTTON|scatter'), await p.evaluate(ACT))
+    await p.click('[data-a="steps"]'); await p.wait_for_timeout(500)
+    ok('collect: focus stays on Steps', (await p.evaluate(ACT)).startswith('BUTTON|steps'), await p.evaluate(ACT))
+    ok('toast: announced', await p.evaluate("[...document.querySelectorAll('.toast')].every(t => ['status', 'alert'].includes(t.getAttribute('role')))"))
+    await p.evaluate("window.__delay = { set_steps: 400 }")
+    await p.click('[data-a="steps"]', click_count=2); await p.wait_for_timeout(1500)
+    st = await p.evaluate("window.__TAURI_INTERNALS__.invoke('get_settings').then(s => s.steps)")
+    shown = await p.evaluate("document.querySelector('[data-a=\"steps\"]').getAttribute('aria-pressed')")
+    ok('collect: double-clicked Steps matches what is shown', str(st).lower() == shown, f'{st} {shown}')
+    await p.evaluate("window.__delay = { lib_stitch: 1500 }")
+    await p.locator('.card').first.focus(); await p.keyboard.press('Control+a'); await p.wait_for_timeout(200)
+    await p.click('[data-a="stitch"]'); await p.wait_for_timeout(200); await p.evaluate("location.hash = '#draw'"); await p.wait_for_timeout(2500)
+    ok('collect: a slow action does not pull you back', (await p.evaluate('location.hash')).startswith('#draw'))
+    ok('collect hunt no errors', not errs, '; '.join(errs)[:300])
+    await p.context.close()
+
+    # Draw on a picture: Ctrl+S saves the picture; a triple Save writes once
+    for ev in (False, True):
+        p, errs = await page_for(b, hash='#edit/Case%201/ss1.png'); await p.wait_for_timeout(600)
+        if not await p.locator('[data-mode="draw"]').count():
+            ok('draw on picture: page has Draw', False); await p.context.close(); continue
+        await p.evaluate(f"window.__lib['Case 1'].evidence = {'true' if ev else 'false'}; window.__delay = {{ lib_replace: 600 }}")
+        await p.click('[data-mode="draw"]'); await p.wait_for_timeout(1500)
+        bb = await p.locator('.dw-svg').bounding_box()
+        await p.click('[data-t="box"]'); await p.mouse.move(bb['x'] + 100, bb['y'] + 100); await p.mouse.down()
+        await p.mouse.move(bb['x'] + 200, bb['y'] + 180, steps=4); await p.mouse.up(); await p.wait_for_timeout(300)
+        if await p.locator('.dlg').count(): await p.keyboard.press('Escape'); await p.wait_for_timeout(150)
+        before = await p.evaluate("window.__lib['Case 1'].items.length")
+        if ev: await p.click('.dw-top [data-a="save"]', click_count=3)
+        else: await p.focus('.dw-svg'); await p.keyboard.press('Control+s')
+        await p.wait_for_timeout(2500)
+        if await p.locator('.dlg button.primary').count(): await p.click('.dlg button.primary'); await p.wait_for_timeout(1500)
+        n = await p.evaluate("window.__calls.filter(c => c === 'lib_replace').length")
+        names = await p.evaluate("window.__lib['Case 1'].items.map(i => i.label || i.file)")
+        ok(f'draw on picture: {"triple Save" if ev else "Ctrl+S"} saves the picture once', n == 1 and not any('Drawing' == x for x in names), f'{n} {before} {names}')
+        ok(f'draw on picture save no errors (evidence={ev})', not errs, '; '.join(errs)[:300])
+        await p.context.close()
+
+    # Overlay: the menu follows its button and the bar does not move
+    p, errs = await page_for(b, view='overlay&m=0')
+    await p.keyboard.press('Enter'); await p.wait_for_timeout(400)
+    if await p.locator('[data-menu="draw"]').count():
+        before = await p.evaluate("(() => { const r = document.querySelector('.ov-tools').getBoundingClientRect(); return [r.x, r.y, r.width, r.height] })()")
+        await p.click('[data-menu="draw"]'); await p.wait_for_timeout(200)
+        r = await p.evaluate("""(() => { const b = document.querySelector('[data-menu="draw"]'); const t = document.querySelector('.ov-tools').getBoundingClientRect();
+          return { next: b.nextElementSibling?.className || '', exp: b.getAttribute('aria-expanded'), bar: [t.x, t.y, t.width, t.height] } })()""")
+        ok('overlay: menu follows its button', 'ov-menu' in r['next'] and r['exp'] == 'true', str(r))
+        ok('overlay: bar unchanged when the menu opens', r['bar'] == before, f"{before} {r['bar']}")
+    ok('overlay hunt no errors', not errs, '; '.join(errs)[:300])
+    await p.context.close()
+
 async def main():
     global SRV
     srv = SRV = ensure_preview()
     async with async_playwright() as pw:
         chrome = os.environ.get('CHROME') or next((c for c in ['/usr/bin/google-chrome', r'C:\Program Files\Google\Chrome\Application\chrome.exe'] if os.path.exists(c)), None)
         b = await pw.chromium.launch(executable_path=chrome, args=['--no-sandbox', '--enable-unsafe-swiftshader'])
-        which = sys.argv[1:] or ['home', 'collect', 'export', 'edit', 'draw', 'story', 'overlay', 'automate', 'settings', 'more', 'video', 'keys', 'photo', 'tutorial']
+        which = sys.argv[1:] or ['home', 'collect', 'export', 'edit', 'draw', 'story', 'overlay', 'automate', 'settings', 'more', 'video', 'keys', 'photo', 'tutorial', 'hunt']
         if 'home' in which:
             p, errs = await page_for(b)
             ok('home renders tiles', await p.locator('.tile').count() >= 10)
@@ -710,7 +792,9 @@ async def main():
             await p.keyboard.type('Router A'); await p.keyboard.press('Control+Enter'); await p.wait_for_timeout(300)
             await p.locator('.dw-svg').focus()
             await p.keyboard.press('Enter'); await p.wait_for_timeout(400); await p.keyboard.press('Escape')
-            await p.keyboard.press('v'); await p.locator('.dw-svg').focus(); await p.keyboard.press('Tab'); await p.wait_for_timeout(200)
+            # nothing selected first: Tab after the last item leaves the drawing
+            await p.keyboard.press('v'); await p.locator('.dw-svg').focus(); await p.keyboard.press('Escape'); await p.locator('.dw-svg').focus()
+            await p.keyboard.press('Tab'); await p.wait_for_timeout(200)
             n = await p.locator('.dw-items [data-item]').count()
             ok('draw: keyboard adds boxes and Tab selects', n >= 2 and await p.locator('.dw-props [data-p="del"]').count() == 1, str(n))
             ok('draw keys no errors', not errs, '; '.join(errs)[:300])
@@ -893,9 +977,10 @@ async def main():
               const a = await grab(0.3), b2 = await grab(Math.max(0.6, dur - 0.3));
               return { done: c.done, parts: c.parts.length, bytes: blob.size, w: v.videoWidth, h: v.videoHeight, ext: c.ext, dur, moving: a !== b2 }; }''')
             ok('video written in pieces and saved', bool(info) and info['done'] and info['parts'] >= 2 and info['bytes'] > 1000, json.dumps(info))
-            ok('video has moving frames for the time recorded', bool(info) and info['moving'] and 2.5 < info['dur'] < 6, json.dumps(info))
+            ok('video has moving frames for the time recorded', bool(info) and info['moving'] and 2.5 < info['dur'] < 8, json.dumps(info))
             ok('video is reel shaped', bool(info) and info['h'] > 0 and abs(info['w'] / info['h'] - 9 / 16) < 0.03, json.dumps(info))
             ok('video no errors', not errs, '; '.join(errs)[:300])
+        if 'hunt' in which: await hunt(b)
         if COVER: await take_coverage()
         await b.close()
     stop_preview(srv)

@@ -49,6 +49,9 @@ let session: { main: HTMLElement; edit: Side<EditSide>; draw: Side<DrawSide> | n
 /* pages parked while another side is shown: they stay alive (their listeners check isLive) */
 const parked = new Set<Element>();
 let busy = false;
+/* a second Save while one runs waits for it: handing over again would count as a new change (and in Evidence the
+   next Save would write a second edited copy) */
+let drawSaving: Promise<void> | null = null;
 
 /** True while a page is shown, or parked in the session; false once it has been closed. */
 export const isLive = (el: Element) => el.isConnected || [...parked].some(p => p.contains(el));
@@ -78,7 +81,12 @@ export async function switchTo(kind: Kind): Promise<void> {
   busy = true;
   try {
     /* Draw's shapes always go back to Edit first: Edit holds the picture */
-    if (s.showing === 'draw' && s.draw) await handOver(s.edit.api, s.draw.api);
+    if (s.showing === 'draw' && s.draw) {
+      /* a save from Draw still running ends first, so its shapes are not handed over again as a new change */
+      if (drawSaving) await drawSaving.catch(() => undefined);
+      if (session !== s) return;
+      await handOver(s.edit.api, s.draw.api);
+    }
     const from = s.showing === 'edit' ? s.edit.host : s.showing === 'draw' ? s.draw!.host : s.story!.host;
     if (kind === 'edit') { park(from); unpark(s.main, s.edit.host); }
     if (kind === 'draw') {
@@ -123,11 +131,14 @@ export function pictureReshaped(): void {
 }
 
 /** Save from Draw: its shapes go to Edit first, and Edit saves the picture with both. */
-export async function saveFromDraw(): Promise<void> {
+export function saveFromDraw(): Promise<void> {
   const s = session;
-  if (!s?.draw) return;
-  await handOver(s.edit.api, s.draw.api);
-  await s.edit.api.save();
+  if (!s?.draw) return Promise.resolve();
+  drawSaving ??= (async () => {
+    await handOver(s.edit.api, s.draw!.api);
+    await s.edit.api.save();
+  })().finally(() => { drawSaving = null; });
+  return drawSaving;
 }
 
 /** Story is saving: the picture is saved first, so the story can point at it. */

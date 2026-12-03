@@ -8,7 +8,7 @@
 }
 :root[data-theme="dark"] {
   --bg: #15161d; --panel: #1d1f29; --panel2: #262935; --ink: #eceef5; --ink2: #b6bacb; --mute: #9a9fb3;
-  --line: #2f3241; --accent: #4fd1c5; --accentl: #163330; --on-accent: #0d1716; --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 6px 18px rgba(0, 0, 0, .25);
+  --line: #2f3241; --accent: #4fd1c5; --accentl: #163330; --on-accent: #0d1716; --danger: #f07a7a; --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 6px 18px rgba(0, 0, 0, .25);
 }
 /* the other accents (Settings, Look). Each keeps text on it readable: 4.5:1 or better in light and dark. */
 :root[data-accent="blue"] { --accent: #1f63d6; --accent2: #5b8ff0; --accentl: #e6eefc; }
@@ -51,7 +51,8 @@ input[type=text], input[type=search], textarea, select { font: inherit; color: i
   border-radius: 10px; box-shadow: var(--shadow); z-index: 1000; font-size: 13px;
   transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out); }
 @starting-style { .toast { opacity: 0; transform: translate(-50%, 8px); } }
-.toast.bad { background: var(--danger); }
+/* the toast and the cards are the same in both themes, so they keep the darker red that white text and white cards need */
+.toast.bad { background: #c93c3c; }
 .bar { height: 6px; border-radius: 3px; background: var(--panel2); overflow: hidden; }
 .bar > i { display: block; height: 100%; background: var(--accent2); }
 
@@ -88,8 +89,9 @@ body.overlay { background: #000; overflow: hidden; cursor: crosshair; user-selec
 /* ---- pin ---- */
 body.pin { background: transparent; overflow: hidden; }
 .pin-img { width: 100vw; height: 100vh; object-fit: contain; display: block; cursor: move; }
-.pin-bar { position: fixed; top: 6px; right: 6px; display: none; gap: 4px; }
-body.pin:hover .pin-bar { display: flex; }
+/* hidden until the mouse is over the pin or the keyboard is in the bar; never display:none, so Tab still reaches it */
+.pin-bar { position: fixed; top: 6px; right: 6px; display: flex; gap: 4px; opacity: 0; }
+body.pin:hover .pin-bar, .pin-bar:focus-within { opacity: 1; }
 .pin-bar button { width: 26px; height: 26px; border: 0; border-radius: 6px; background: rgba(20, 22, 36, .8); color: #fff; cursor: pointer;
   display: grid; place-items: center; }
 .pin-bar svg { width: 15px; height: 15px; }
@@ -239,14 +241,21 @@ body.pin:hover .pin-bar { display: flex; }
 /* Story */
 .sy{display:grid;grid-template-rows:auto 1fr;height:100vh}
 .sy-top{padding:8px 12px;background:var(--panel);border-bottom:1px solid var(--line);gap:6px}
-.sy-body{display:grid;grid-template-columns:200px 1fr 260px;min-height:0}
+.sy-body{display:grid;grid-template-columns:200px minmax(0,1fr) 260px;min-height:0}
 .sy-list{background:var(--panel);border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
 .sy-scenes{overflow:auto;flex:1;padding:8px;display:flex;flex-direction:column;gap:8px}
 .sy-item{border:2px solid transparent;border-radius:8px;cursor:pointer;font-size:12px;position:relative}
 .sy-item canvas{width:100%;border-radius:6px;display:block}.sy-miss{color:var(--danger)}.sy-item.on{border-color:var(--accent2)}
 .sy-item span{display:block;padding:3px 2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .sy-item em{position:absolute;top:4px;right:6px;font-style:normal;background:rgba(20,22,36,.75);color:#fff;padding:1px 5px;border-radius:5px;font-size:11px}
-.sy-mid{display:grid;grid-template-rows:auto 1fr auto auto;min-width:0;padding:8px;gap:6px}
+.sy-mid{display:grid;grid-template-rows:auto minmax(0,1fr) auto auto;min-width:0;min-height:0;padding:8px;gap:6px;overflow:hidden}
+.sy-top{flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden}.sy-top>*{flex:none}.sy-top>.spacer{flex:1}
+.sy-top>.sy-title{flex:0 1 auto;min-width:40px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sy-modes{flex-wrap:wrap}.sy-time{overflow-x:auto;overflow-y:hidden}
+/* the canvas follows the stage's size and never sets it, so the stage can narrow with the window */
+.sy-stage{min-width:0;overflow:hidden}.sy-cv{position:absolute;left:0;top:0}
+/* a small window or a big zoom: narrower side panels, so the stage and its tools are never under them */
+@media (max-width:900px){.sy-body{grid-template-columns:140px minmax(0,1fr) 200px}.sy-props{padding:8px}}
 .sy-modes{gap:4px}.sy-stage{position:relative;min-height:0;background:var(--panel2);border-radius:10px}.sy-cv{display:block;touch-action:none}
 .sy-scrub{width:100%}.sy-time{display:flex;gap:2px;height:26px;position:relative}
 .sy-time button{min-width:18px;border:0;border-radius:4px;background:var(--panel2);color:var(--ink2);font-size:11px;cursor:pointer}.sy-time button.on{background:var(--accent);color:var(--on-accent)}
@@ -295,7 +304,7 @@ body.pin:hover .pin-bar { display: flex; }
 .seg button svg{width:16px;height:16px}.seg button[aria-pressed="true"]{background:var(--panel);color:var(--accent);font-weight:600;box-shadow:0 1px 2px rgba(20,22,40,.08)}
 .btn.fmt{width:32px;justify-content:center;padding:0}.btn.fmt[aria-pressed="true"]{background:var(--accentl);color:var(--accent)}
 input[type=range],input[type=checkbox],input[type=radio]{accent-color:var(--accent)}
-.card.missing .ph{background:repeating-linear-gradient(45deg,var(--panel2),var(--panel2) 8px,var(--panel) 8px,var(--panel) 16px)}.card.missing .dt{color:var(--danger)}
+.card.missing .ph{background:repeating-linear-gradient(45deg,var(--panel2),var(--panel2) 8px,var(--panel) 8px,var(--panel) 16px)}.card.missing .dt{color:#c93c3c}
 /* Tutorial Studio */
 .tu-head{gap:10px;margin-bottom:6px}.tu-title{font-size:22px;font-weight:700;border:1px solid transparent;background:transparent;padding:4px 8px;flex:1;min-width:200px}
 .tu-title:hover,.tu-title:focus{border-color:var(--line);background:var(--panel)}
@@ -309,3 +318,9 @@ input[type=range],input[type=checkbox],input[type=radio]{accent-color:var(--acce
 .tu-acts{display:flex;flex-direction:column;align-items:flex-end;gap:4px}
 .tu-warn{display:flex;gap:6px;align-items:center;font-size:12px;color:var(--accent)}.tu-warn svg{width:14px;height:14px}.tu-hint{font-size:12px;color:var(--mute)}
 @media (max-width:820px){.tu-step{grid-template-columns:36px 1fr}.tu-pic{grid-column:2}.tu-text,.tu-acts{grid-column:2}.tu-acts{flex-direction:row;align-items:center}}
+/* Windows high contrast: colour choices keep their colours, and what is chosen shows with the system's highlight */
+@media (forced-colors: active) {
+  .dw-sw, .sy-sw, .ov-tools .sw, .swatches button, .ad-sw { forced-color-adjust: none; }
+  .on, [aria-pressed="true"], [aria-selected="true"], .card.sel { outline: 2px solid Highlight; outline-offset: 1px; }
+  .btn.primary, .ov-tools button.primary { border: 1px solid ButtonText; }
+}

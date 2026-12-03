@@ -5,17 +5,24 @@ use super::*;
 /// Saves a PNG into a collection as the next number. Returns the new item.
 pub fn save_png(app: &AppHandle, collection: &str, png: &[u8], cursor: Option<(i32, i32)>) -> Result<Item, String> {
     let _g = lock();
-    save_png_locked(app, collection, png, cursor, false, "taken")
+    save_png_locked(app, collection, png, cursor, false, "taken", "")
 }
 
 /// A picture that was not captured here (added from the PC, or several joined): saved like a capture, and recorded in
 /// the Evidence history under `action` instead of "taken".
 pub fn save_png_as(app: &AppHandle, collection: &str, png: &[u8], action: &str) -> Result<Item, String> {
     let _g = lock();
-    save_png_locked(app, collection, png, None, false, action)
+    save_png_locked(app, collection, png, None, false, action, "")
 }
 
-fn save_png_locked(app: &AppHandle, collection: &str, png: &[u8], cursor: Option<(i32, i32)>, edited: bool, action: &str) -> Result<Item, String> {
+/// Like `save_png_as`, for a file from the PC: `source` is the SHA-256 of the file as it was there (before any change to
+/// PNG), kept in the history line's `before`.
+pub fn save_png_from(app: &AppHandle, collection: &str, png: &[u8], action: &str, source: &str) -> Result<Item, String> {
+    let _g = lock();
+    save_png_locked(app, collection, png, None, false, action, source)
+}
+
+fn save_png_locked(app: &AppHandle, collection: &str, png: &[u8], cursor: Option<(i32, i32)>, edited: bool, action: &str, source: &str) -> Result<Item, String> {
     let dir = collection_dir(app, collection)?;
     let mut m = read_meta(&dir)?;
     if m.created == 0 {
@@ -29,11 +36,11 @@ fn save_png_locked(app: &AppHandle, collection: &str, png: &[u8], cursor: Option
         if !dir.join(&f).exists() {
             break f;
         }
-        num += 1;
+        num = num.checked_add(1).ok_or("This collection has no capture numbers left. Start a new collection.")?;
     };
     let item = Item { file: file.clone(), label: format!("ss{num}"), num, created: now_ms(), sha256: sha(png), w, h, cursor, edited, protected: m.evidence && !edited, ..Default::default() };
-    write_logged(&dir.join(&file), png, || log(&dir, m.evidence, if edited { "edited copy" } else { action }, &item.file, &item.sha256, ""))?;
-    m.next = num + 1;
+    write_logged(&dir.join(&file), png, || log(&dir, m.evidence, if edited { "edited copy" } else { action }, &item.file, &item.sha256, source))?;
+    m.next = num.saturating_add(1);
     m.items.push(item.clone());
     write_meta(&dir, &m)?;
     let _ = make_thumb(&dir, &file);
@@ -87,7 +94,7 @@ pub fn lib_read(app: AppHandle, collection: String, file: String, thumb: bool) -
     let p = item_path(&app, &collection, &file)?;
     if thumb {
         let dir = p.parent().unwrap_or(&p).to_path_buf();
-        let t = dir.join(THUMBS).join(format!("{file}.jpg"));
+        let t = sub_dir(&dir, THUMBS, false)?.join(format!("{file}.jpg"));
         if !t.exists() {
             let _ = make_thumb(&dir, &file);
         }
@@ -103,22 +110,39 @@ pub fn lib_read(app: AppHandle, collection: String, file: String, thumb: bool) -
 #[tauri::command(async)]
 pub fn lib_new_collection(app: AppHandle, name: String, evidence: bool) -> Result<String, String> {
     let _g = lock();
-    let base = clean_name(&name);
-    if base.is_empty() {
-        return Err("Give the collection a name.".into());
-    }
     let r = root(&app);
-    let mut n = base.clone();
-    let mut k = 2;
-    while r.join(&n).join(META).exists() || r.join(&n).read_dir().map(|mut d| d.next().is_some()).unwrap_or(false) {
-        n = format!("{base} ({k})");
-        k += 1;
-    }
+    let n = free_collection_name(&r, &name)?;
     let dir = collection_dir(&app, &n)?;
+    /* never over another collection's list: that would lose its labels, SHA-256 and Evidence setting */
+    if dir.join(META).exists() {
+        return Err("A collection with that name is already there. Pick another name.".into());
+    }
     let m = Meta { next: 1, evidence, created: now_ms(), items: vec![] };
     write_meta(&dir, &m)?;
     log(&dir, evidence, "collection made (Evidence)", "", "", "")?;
     Ok(dir.file_name().unwrap_or_default().to_string_lossy().to_string())
+}
+
+/// A collection name not in use yet: the name, or "name (2)", "name (3)" … The name is cut short enough that the
+/// number always fits, and each try is checked exactly as the folder will be named.
+pub(super) fn free_collection_name(r: &Path, name: &str) -> Result<String, String> {
+    let first = clean_name(name);
+    if first.is_empty() {
+        return Err("Give the collection a name.".into());
+    }
+    let taken = |n: &str| r.join(n).join(META).exists() || r.join(n).read_dir().map(|mut d| d.next().is_some()).unwrap_or(false);
+    if !taken(&first) {
+        return Ok(first);
+    }
+    let short: String = first.chars().take(70).collect();
+    let short = short.trim_end_matches(['.', ' ']);
+    for k in 2..100_000 {
+        let n = clean_name(&format!("{short} ({k})"));
+        if !n.is_empty() && !taken(&n) {
+            return Ok(n);
+        }
+    }
+    Err("Too many collections with that name. Pick another name.".into())
 }
 
 #[tauri::command(async)]
@@ -139,9 +163,16 @@ pub fn lib_set_evidence(app: AppHandle, collection: String, evidence: bool) -> R
     /* the switch itself is always in the history, so turning Evidence off and back on leaves a trace */
     log(&dir, true, if evidence { "Evidence turned on" } else { "Evidence turned off" }, "", "", "")?;
     m.evidence = evidence;
-    /* turning it on makes the pictures there originals; turning it off leaves originals protected */
+    /* turning it on makes the pictures there originals, each recorded in the history with its SHA-256 as it is now;
+       turning it off leaves originals protected */
     if evidence {
-        for i in m.items.iter_mut().filter(|i| !i.edited && !i.made) {
+        for i in m.items.iter_mut().filter(|i| !i.edited && !i.made && !i.missing) {
+            if i.sha256.is_empty() {
+                i.sha256 = std::fs::read(dir.join(&i.file)).map(|b| sha(&b)).unwrap_or_default();
+            }
+            if !i.protected && !i.sha256.is_empty() {
+                log(&dir, true, "original", &i.file, &i.sha256, "")?;
+            }
             i.protected = true;
         }
     }
@@ -161,7 +192,7 @@ pub fn lib_rename(app: AppHandle, collection: String, file: String, label: Strin
     }
     let it = m.items.iter_mut().find(|i| i.file == file).ok_or("That picture is gone.")?;
     /* "ss7" always means capture 7, even after it went to the Recycle bin: no other picture may take that name */
-    if capture_number(&label) && label != format!("ss{}", it.num) {
+    if capture_number(&label) && !label.eq_ignore_ascii_case(&format!("ss{}", it.num)) {
         return Err(format!("{label} is a capture number. Pick another name."));
     }
     let ext = it.file.rsplit_once('.').map(|(_, e)| e.to_string()).unwrap_or("png".into());
@@ -187,20 +218,23 @@ pub fn lib_rename(app: AppHandle, collection: String, file: String, label: Strin
             }
             return Err(e.to_string());
         }
-        let _ = std::fs::rename(dir.join(THUMBS).join(format!("{}.jpg", it.file)), dir.join(THUMBS).join(format!("{new_file}.jpg")));
+        if let Ok(td) = sub_dir(&dir, THUMBS, false) {
+            let _ = std::fs::rename(td.join(format!("{}.jpg", it.file)), td.join(format!("{new_file}.jpg")));
+        }
         it.file = new_file;
     }
     it.label = label;
     it.renamed = true;
     let out = it.clone();
-    log(&dir, m.evidence, "renamed", &out.file, &out.sha256, &file)?;
+    /* an original keeps its history under its new name, even with Evidence turned off */
+    log(&dir, m.evidence || out.protected, "renamed", &out.file, &out.sha256, &file)?;
     write_meta(&dir, &m)?;
     Ok(out)
 }
 
 /// "ss7" (any `ss<digits>`): a capture's own name, which no other picture may take.
 pub(super) fn capture_number(label: &str) -> bool {
-    label.strip_prefix("ss").is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+    label.get(..2).is_some_and(|p| p.eq_ignore_ascii_case("ss")) && !label[2..].is_empty() && label[2..].chars().all(|c| c.is_ascii_digit())
 }
 
 /// The label and number for a picture saved under its own name. "ss7" always means capture 7, even after it went to
@@ -213,8 +247,10 @@ pub(super) fn named_number(label: &str, imported: bool, next: u32) -> Result<(St
     if !imported {
         return Err(format!("{label} is a capture number. Pick another name."));
     }
-    match label[2..].parse::<u32>().ok().filter(|n| *n >= next && *n < u32::MAX) {
-        Some(n) => Ok((label.to_string(), n)),
+    /* a number far past this collection's own (a crafted "ss4294967294") would use up the numbers: it is kept as a name */
+    let near = |n: u32| u64::from(n) < u64::from(next) + 1_000_000;
+    match label[2..].parse::<u32>().ok().filter(|n| *n >= next && near(*n) && *n < u32::MAX) {
+        Some(n) => Ok((format!("ss{n}"), n)),
         None => Ok((format!("{label} (imported)"), next)),
     }
 }
@@ -275,7 +311,7 @@ fn replace_locked(app: &AppHandle, collection: &str, file: &str, png: &[u8]) -> 
     if !editable || !is_png {
         let before = pos.map(|p| m.items[p].sha256.clone()).unwrap_or_default();
         let protected = pos.map(|p| m.items[p].protected).unwrap_or(false);
-        let it = save_png_locked(app, collection, png, None, true, "")?;
+        let it = save_png_locked(app, collection, png, None, true, "", "")?;
         log(&dir, m.evidence || protected, "edited copy of", file, &it.sha256, &before)?;
         return Ok(it);
     }
@@ -303,7 +339,7 @@ pub async fn lib_replace(app: AppHandle, request: tauri::ipc::Request<'_>) -> Re
     let png = as_png(png)?;
     let _g = lock();
     if file.is_empty() {
-        return save_png_locked(&app, &collection, &png, None, true, "");
+        return save_png_locked(&app, &collection, &png, None, true, "", "");
     }
     replace_locked(&app, &collection, &file, &png)
 }
@@ -324,7 +360,8 @@ pub fn replace_by_path(app: &AppHandle, path: &Path, png: &[u8]) -> Result<Optio
 
 /// Saves a drawing or story picture under its own name. A name taken by a capture or another picture is refused, so a
 /// screenshot can never be replaced this way; the same drawing (it has a `.scene` beside it) is updated. Headers:
-/// x-collection, x-label, and x-created (ms) for imported pictures.
+/// x-collection, x-label, and for imported pictures x-created (ms), x-made ("1": a drawing or story, it has its
+/// `.scene`) and x-sha (the SHA-256 the project recorded; a picture that does not match says so in the history).
 #[tauri::command]
 pub async fn lib_save_named(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<Item, String> {
     let h = request.headers();
@@ -332,12 +369,17 @@ pub async fn lib_save_named(app: AppHandle, request: tauri::ipc::Request<'_>) ->
     let collection = get("x-collection");
     let label = clean_name(&get("x-label"));
     let created = get("x-created").parse::<u64>().ok().filter(|t| *t > 0);
+    let drawing = get("x-made") == "1";
+    let recorded = get("x-sha").to_ascii_lowercase();
+    let recorded = if recorded.len() == 64 && recorded.bytes().all(|b| b.is_ascii_hexdigit()) { recorded } else { String::new() };
     if label.is_empty() {
         return Err("Give it a name.".into());
     }
     let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else { return Err("No picture.".into()) };
     /* a picture with its own date comes from a project file: checked in full like any picture from outside */
     let png = if created.is_some() { as_png_checked(bytes)? } else { as_png(bytes)? };
+    /* the project recorded the SHA-256 of the file as it was there, before any change to PNG */
+    let mismatch = !recorded.is_empty() && sha(bytes) != recorded;
     let _g = lock();
     let dir = collection_dir(&app, &collection)?;
     let mut m = read_meta(&dir)?;
@@ -368,9 +410,16 @@ pub async fn lib_save_named(app: AppHandle, request: tauri::ipc::Request<'_>) ->
     if dir.join(&file).exists() {
         return Err(format!("A file named {file} is already here. Pick another name."));
     }
-    let it = Item { file: file.clone(), label, num, renamed: true, created: created.unwrap_or_else(now_ms), sha256: sha(&png), w, h: hh, made: !imported, protected: imported && m.evidence, ..Default::default() };
-    write_logged(&dir.join(&file), &png, || log(&dir, m.evidence, if imported { "imported" } else { "added" }, &it.file, &it.sha256, ""))?;
-    m.next = num + 1;
+    /* an imported drawing or story stays a drawing (its `.scene` comes with it); an imported picture is an original */
+    let made = !imported || drawing;
+    let it = Item { file: file.clone(), label, num, renamed: true, created: created.unwrap_or_else(now_ms), sha256: sha(&png), w, h: hh, made, protected: imported && !made && m.evidence, ..Default::default() };
+    let action = match (imported, mismatch) {
+        (false, _) => "added".to_string(),
+        (true, false) => if made { "imported drawing" } else { "imported" }.to_string(),
+        (true, true) => format!("{}, did not match the recorded SHA-256 {recorded}", if made { "imported drawing" } else { "imported" }),
+    };
+    write_logged(&dir.join(&file), &png, || log(&dir, m.evidence, &action, &it.file, &it.sha256, ""))?;
+    m.next = m.next.max(num.saturating_add(1));
     m.items.push(it.clone());
     write_meta(&dir, &m)?;
     let _ = make_thumb(&dir, &file);
@@ -435,52 +484,72 @@ pub struct Verify {
 
 #[tauri::command(async)]
 pub fn lib_verify(app: AppHandle, collection: String) -> Result<Verify, String> {
-    let dir = existing_dir(&app, &collection)?;
-    let m = { let _g = lock(); read_meta(&dir)? };
+    verify_dir(&existing_dir(&app, &collection)?)
+}
+
+/// Verify is driven by the history, not the list file (plain JSON anyone can edit): every file the history recorded
+/// must be there with the SHA-256 it last recorded for it (following renames), an original never changes, and an
+/// original in the list that the history never recorded is reported, not trusted.
+pub(super) fn verify_dir(dir: &Path) -> Result<Verify, String> {
+    let m = {
+        let _g = lock();
+        read_meta(dir)?
+    };
     let mut v = Verify::default();
-    let text = std::fs::read_to_string(dir.join(HISTORY)).unwrap_or_default();
-    let recorded = recorded_hashes(&text);
-    for i in m.items.iter().filter(|i| !i.sha256.is_empty() || i.protected) {
-        if i.sha256.is_empty() {
+    let text = history::history_text(dir);
+    let hist = history::replay(&text);
+    let mut recs: Vec<&history::Rec> = hist.files.values().collect();
+    recs.sort_by(|a, b| a.file.cmp(&b.file));
+    for r in recs {
+        let listed = m.items.iter().find(|i| i.file.eq_ignore_ascii_case(&r.file));
+        match std::fs::read(dir.join(&r.file)) {
+            Ok(b) => {
+                v.checked += 1;
+                let now = sha(&b);
+                /* a copy or drawing changed with Evidence off was not logged: its list entry may know the new hash */
+                let ok = now == r.sha || (!r.original && listed.is_some_and(|i| !i.sha256.is_empty() && i.sha256 == now));
+                if !ok {
+                    v.changed.push(r.file.clone());
+                }
+            }
+            /* a copy or drawing deleted with Evidence off left no line: only an original must be there */
+            Err(_) if r.original => v.missing.push(r.file.clone()),
+            Err(_) => {}
+        }
+    }
+    for i in &m.items {
+        if hist.files.contains_key(&i.file.to_lowercase()) {
+            continue;
+        }
+        if i.protected {
+            /* an original the history never recorded: its hash is only the list's word */
             v.unrecorded.push(i.file.clone());
             continue;
         }
-        if i.missing {
-            v.missing.push(i.file.clone());
+        if i.sha256.is_empty() || i.missing {
             continue;
         }
         v.checked += 1;
-        /* the list file is plain JSON: a file is only intact if it also matches what the chained history recorded */
-        let in_history = |h: &str| recorded.get(&i.file).is_none_or(|s| s.contains(h));
         match std::fs::read(dir.join(&i.file)) {
-            Ok(b) if sha(&b) == i.sha256 && in_history(&i.sha256) => {}
+            Ok(b) if sha(&b) == i.sha256 => {}
             Ok(_) => v.changed.push(i.file.clone()),
             Err(_) => v.missing.push(i.file.clone()),
         }
     }
     (v.broken_at, v.unreadable, v.lines) = check_chain(&text);
+    /* an Evidence collection, or one holding originals, with no history at all: it was deleted or emptied */
+    if v.lines == 0 && (m.evidence || m.items.iter().any(|i| i.protected)) {
+        v.broken_at = 1;
+    }
     v.fingerprint = text.lines().rfind(|l| !l.trim().is_empty()).map(|l| sha(l.as_bytes())).unwrap_or_default();
     Ok(v)
-}
-
-/// Every SHA-256 the history recorded for each file name. "edited copy of" names the original but carries the
-/// copy's hash, so it is left out.
-pub(super) fn recorded_hashes(text: &str) -> std::collections::HashMap<String, std::collections::HashSet<String>> {
-    let mut out: std::collections::HashMap<String, std::collections::HashSet<String>> = Default::default();
-    for j in text.lines().filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok()) {
-        let get = |k: &str| j.get(k).and_then(|v| v.as_str()).unwrap_or_default().to_string();
-        let (file, hash) = (get("file"), get("sha256"));
-        if !file.is_empty() && !hash.is_empty() && get("action") != "edited copy of" {
-            out.entry(file).or_default().insert(hash);
-        }
-    }
-    out
 }
 
 /// The history's chain: (first broken line or 0, unreadable lines, lines).
 pub(super) fn check_chain(text: &str) -> (usize, usize, usize) {
     let (mut broken, mut bad, mut lines) = (0, 0, 0);
     let mut last: Option<&str> = None;
+    let mut chained = false;
     for (n, l) in text.lines().filter(|l| !l.trim().is_empty()).enumerate() {
         lines += 1;
         match serde_json::from_str::<serde_json::Value>(l) {
@@ -490,9 +559,16 @@ pub(super) fn check_chain(text: &str) -> (usize, usize, usize) {
             }
             Ok(j) => {
                 /* lines written before the chain existed have no `prev`; from the first chained line on, each must match */
-                if let Some(prev) = j.get("prev").and_then(|p| p.as_str()) {
-                    let want = last.map(|p| hex_sha(p.as_bytes())).unwrap_or_default();
-                    if prev != want && broken == 0 { broken = n + 1; }
+                /* once one line is chained, every later line must be too: removing `prev` can't hide a change */
+                match j.get("prev").and_then(|p| p.as_str()) {
+                    Some(prev) => {
+                        chained = true;
+                        let want = last.map(|p| hex_sha(p.as_bytes())).unwrap_or_default();
+                        if prev != want && broken == 0 { broken = n + 1; }
+                    }
+                    None => {
+                        if chained && broken == 0 { broken = n + 1; }
+                    }
                 }
             }
         }
@@ -510,7 +586,13 @@ fn edits_path(app: &AppHandle, collection: &str, sha: &str, ext: &str) -> Result
     if sha.len() != 64 || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("Bad key.".into());
     }
-    Ok(existing_dir(app, collection)?.join(EDITS).join(format!("{}.{ext}", sha.to_ascii_lowercase())))
+    Ok(sub_dir(&existing_dir(app, collection)?, EDITS, false)?.join(format!("{}.{ext}", sha.to_ascii_lowercase())))
+}
+
+/// Makes the `.edits` folder a kept-edits file goes into, refused if it is a link to somewhere else.
+fn make_edits_dir(p: &Path) -> Result<(), String> {
+    let coll = p.parent().and_then(|d| d.parent()).ok_or("Bad key.")?;
+    sub_dir(coll, EDITS, true).map(|_| ())
 }
 
 /// Headers: x-collection, x-sha (the saved picture's SHA-256). Body: the picture before the edits, as PNG.
@@ -520,7 +602,7 @@ pub async fn lib_edits_base(app: AppHandle, request: tauri::ipc::Request<'_>) ->
     let get = |k: &str| pct_decode(h.get(k).and_then(|v| v.to_str().ok()).unwrap_or_default());
     let tauri::ipc::InvokeBody::Raw(png) = request.body() else { return Err("No picture.".into()) };
     let p = edits_path(&app, &get("x-collection"), &get("x-sha"), "png")?;
-    std::fs::create_dir_all(p.parent().unwrap_or(&p)).map_err(|e| e.to_string())?;
+    make_edits_dir(&p)?;
     write_atomic(&p, &as_png(png)?)
 }
 
@@ -530,7 +612,7 @@ pub fn lib_edits_write(app: AppHandle, collection: String, sha: String, json: St
         return Err("Too big.".into());
     }
     let p = edits_path(&app, &collection, &sha, "json")?;
-    std::fs::create_dir_all(p.parent().unwrap_or(&p)).map_err(|e| e.to_string())?;
+    make_edits_dir(&p)?;
     write_atomic(&p, json.as_bytes())
 }
 
@@ -551,7 +633,8 @@ pub fn lib_edits_png(app: AppHandle, collection: String, sha: String) -> Result<
 
 /// Kept edits whose picture no longer exists (changed, deleted, emptied from the Recycle bin) are removed.
 pub(super) fn prune_edits(dir: &Path, m: &Meta) {
-    let Ok(rd) = std::fs::read_dir(dir.join(EDITS)) else { return };
+    let Ok(d) = sub_dir(dir, EDITS, false) else { return };
+    let Ok(rd) = std::fs::read_dir(d) else { return };
     let keep: std::collections::HashSet<&str> = m.items.iter().map(|i| i.sha256.as_str()).collect();
     for e in rd.flatten() {
         let name = e.file_name().to_string_lossy().to_string();

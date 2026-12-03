@@ -2,7 +2,7 @@
 // name you gave it) and date on the white strip. Click to select, double-click to open, drag to reorder.
 import { api, toast, errText, type Item, type LibInfo, type Meta } from '../api';
 import { icons } from '../ui/icons';
-import { esc, when, size, dialog, ask, blobUrl } from '../ui/dom';
+import { esc, when, size, dialog, ask, blobUrl, trackDialog, trapTab } from '../ui/dom';
 import { settings, saveSettings, go } from './studio';
 import { onClose } from './workspace';
 import { exportDialog } from './exporter';
@@ -34,10 +34,11 @@ export async function collect(main: HTMLElement, arg: string): Promise<void> {
   const meta = await api.items(name);
   /* a selection belongs to one collection: ss1 here is not ss1 there */
   if (name !== shownName) { selected.clear(); shownName = name; query = ''; }
-  for (const f of [...selected]) if (!meta.items.some(i => i.file === f)) selected.delete(f);
+  const here = new Set(meta.items.map(i => i.file));
+  for (const f of [...selected]) if (!here.has(f)) selected.delete(f);
   const total = Math.max(1, info.bytes);
   const coll = info.collections.find(c => c.name === name);
-  main.innerHTML = `<div class="page">
+  main.innerHTML = `<div class="page">${meta.items.length ? cardSprite() : ''}
     ${cloudWarning(info)}
     <div class="row" style="margin-bottom:4px"><h1 style="margin:0">${esc(name)}</h1>
       ${meta.evidence ? `<span class="chip on" title="Evidence: originals are never changed or cleaned up">${icons.lock} Evidence</span>` : ''}
@@ -49,7 +50,7 @@ export async function collect(main: HTMLElement, arg: string): Promise<void> {
     <p class="sub">${meta.items.length} picture${meta.items.length === 1 ? '' : 's'}${name === info.active ? ' · new captures go here' : ''}</p>
     <div class="row">
       ${name === info.active ? '' : `<button class="btn" data-a="active">${icons.check} Capture into this</button>`}
-      <button class="btn ${settings.steps ? 'primary' : ''}" data-a="steps">${icons.steps} Steps ${settings.steps ? 'on' : 'off'}</button>
+      <button class="btn ${settings.steps ? 'primary' : ''}" data-a="steps" aria-pressed="${!!settings.steps}">${icons.steps} Steps ${settings.steps ? 'on' : 'off'}</button>
       <button class="btn" data-a="tutorial" ${meta.items.length ? '' : 'disabled'} title="Turn these pictures into a step-by-step tutorial">${icons.doc} Tutorial</button>
       <button class="btn" data-a="export" ${meta.items.length ? '' : 'disabled'}>${icons.doc} Export${selected.size ? ` ${selected.size}` : ''}</button>
       <button class="btn" data-a="compare" ${selected.size === 2 ? '' : 'disabled'} title="Select two pictures to compare">${icons.grid} Compare</button>
@@ -60,9 +61,9 @@ export async function collect(main: HTMLElement, arg: string): Promise<void> {
       <button class="btn" data-a="folder">${icons.folder} Open folder</button>
       <button class="btn" data-a="evidence">${icons.lock} ${meta.evidence ? 'Evidence' : 'Creative'}</button>
       <span class="spacer"></span>
-      <button class="btn ghost ${settings.scatter ? '' : 'on'}" data-a="neat" title="Neat" aria-label="Neat">${icons.grid}</button>
-      <button class="btn ghost ${settings.scatter ? 'on' : ''}" data-a="scatter" title="Scatter" aria-label="Scatter">${icons.scatter}</button>
-      <button class="btn ghost" data-a="recycle" title="Recycle bin">${icons.trash} ${info.recycled || ''}</button>
+      <button class="btn ghost ${settings.scatter ? '' : 'on'}" data-a="neat" title="Neat" aria-label="Neat" aria-pressed="${!settings.scatter}">${icons.grid}</button>
+      <button class="btn ghost ${settings.scatter ? 'on' : ''}" data-a="scatter" title="Scatter" aria-label="Scatter" aria-pressed="${!!settings.scatter}">${icons.scatter}</button>
+      <button class="btn ghost" data-a="recycle" title="Recycle bin" aria-label="Recycle bin${info.recycled ? ` (${info.recycled})` : ''}">${icons.trash} ${info.recycled || ''}</button>
     </div>
     <div class="row" style="margin-top:12px"><input type="search" class="find" aria-label="Search" placeholder="Search names, captions and the text in pictures" style="flex:1;max-width:460px" value="${esc(query)}">
       <button class="btn ghost" data-a="readall" title="Read the text in every picture so search finds it">${icons.ocr} Read all</button></div>
@@ -84,11 +85,21 @@ function cloudWarning(info: LibInfo): string {
     <span class="spacer"></span><button class="btn" data-a="pickroot">Pick another folder</button><button class="btn ghost" data-a="keepcloud">Keep it here</button></div>`;
 }
 
-const card = (meta: Meta) => (it: Item) => `<div class="card ${selected.has(it.file) ? 'sel' : ''} ${it.missing ? 'missing' : ''}" ${matches(it) ? '' : 'hidden'} draggable="true" tabindex="0" aria-label="${esc(it.label)}" data-f="${esc(it.file)}">
+/* The card icons are drawn once per page and each card points at them: 2,000 cards each holding nine copies of every
+   icon made a big collection slow to open. */
+const CARD_ICONS = ['lock', 'copy', 'ocr', 'grid', 'pin', 'phone', 'edit', 'text', 'trash'] as const;
+const ic = Object.fromEntries(CARD_ICONS.map(k => [k, `<svg><use href="#cic-${k}"/></svg>`])) as Record<typeof CARD_ICONS[number], string>;
+const cardSprite = () => `<svg class="cic" aria-hidden="true" width="0" height="0" style="position:absolute;width:0;height:0;overflow:hidden">${CARD_ICONS.map(k => {
+  const svg = icons[k];
+  /* the icon's own look (viewBox, stroke) moves onto the symbol, so each card's copy is only a pointer */
+  return `<symbol id="cic-${k}"${svg.slice(4, svg.indexOf('>'))}>${svg.slice(svg.indexOf('>') + 1, svg.lastIndexOf('</svg>'))}</symbol>`;
+}).join('')}</svg>`;
+
+const card = (meta: Meta) => (it: Item) => `<div class="card ${selected.has(it.file) ? 'sel' : ''} ${it.missing ? 'missing' : ''}" ${matches(it) ? '' : 'hidden'} draggable="true" tabindex="0" role="button" aria-pressed="${selected.has(it.file)}" aria-label="${esc(it.label)}" data-f="${esc(it.file)}">
   <div class="ph"></div>
-  <div class="strip">${meta.evidence ? `<span class="lock" title="Evidence">${icons.lock}</span>` : ''}<span class="lbl" title="${esc(it.label)}">${esc(it.label)}</span><span class="dt">${it.missing ? 'Missing' : esc(when(it.created))}</span></div>
-  <div class="acts"><button tabindex="-1" data-c="copy" title="Copy" aria-label="Copy">${icons.copy}</button><button data-c="ocr" title="Copy the text in it" aria-label="Copy the text in it">${icons.ocr}</button><button data-c="table" title="Copy a table in it, for a spreadsheet" aria-label="Copy a table in it, for a spreadsheet">${icons.grid}</button><button data-c="pin" title="Pin on screen" aria-label="Pin on screen">${icons.pin}</button><button data-c="phone" title="Send to phone" aria-label="Send to phone">${icons.phone}</button>
-  <button data-c="edit" title="Edit" aria-label="Edit">${icons.edit}</button><button data-c="rename" title="Rename" aria-label="Rename">${icons.text}</button><button data-c="delete" title="Delete" aria-label="Delete">${icons.trash}</button></div></div>`;
+  <div class="strip">${meta.evidence ? `<span class="lock" title="Evidence">${ic.lock}</span>` : ''}<span class="lbl" title="${esc(it.label)}">${esc(it.label)}</span><span class="dt">${it.missing ? 'Missing' : esc(when(it.created))}</span></div>
+  <div class="acts"><button tabindex="-1" data-c="copy" title="Copy" aria-label="Copy">${ic.copy}</button><button data-c="ocr" title="Copy the text in it" aria-label="Copy the text in it">${ic.ocr}</button><button data-c="table" title="Copy a table in it, for a spreadsheet" aria-label="Copy a table in it, for a spreadsheet">${ic.grid}</button><button data-c="pin" title="Pin on screen" aria-label="Pin on screen">${ic.pin}</button><button data-c="phone" title="Send to phone" aria-label="Send to phone">${ic.phone}</button>
+  <button data-c="edit" title="Edit" aria-label="Edit">${ic.edit}</button><button data-c="rename" title="Rename" aria-label="Rename">${ic.text}</button><button data-c="delete" title="Delete" aria-label="Delete">${ic.trash}</button></div></div>`;
 
 function loadThumbs(main: HTMLElement, name: string, items: Item[]): void {
   thumbsIo?.disconnect();
@@ -107,20 +118,29 @@ function loadThumbs(main: HTMLElement, name: string, items: Item[]): void {
       } catch { /* a picture removed outside the app: the card stays blank */ }
     }
   }, { root: main.closest('main'), rootMargin: '300px' });
-  items.forEach(it => { const c = main.querySelector(`.card[data-f="${CSS.escape(it.file)}"]`); if (c) io.observe(c); });
+  /* one pass over the cards (a search per picture made a big collection slow to open) */
+  const cards = new Map<string, Element>();
+  main.querySelectorAll<HTMLElement>('.card').forEach(c => { if (!cards.has(c.dataset.f!)) cards.set(c.dataset.f!, c); });
+  items.forEach(it => { const c = cards.get(it.file); if (c) io.observe(c); });
 }
 
 function wire(main: HTMLElement, name: string, meta: Meta): void {
-  const rerender = () => go('collect', name);
+  /* refreshed only while this collection is still shown: a late answer must not pull the person back from another page */
+  const rerender = () => (stillShown(name) ? go('collect', name) : Promise.resolve());
+  /* a refresh rebuilds the page: the focus goes back to the same button instead of falling to the page */
+  const again = async (a: string) => { await rerender(); document.querySelector<HTMLElement>(`.page [data-a="${a}"]`)?.focus(); };
   const find = main.querySelector<HTMLInputElement>('.find')!;
-  find.addEventListener('input', () => {
-    query = find.value;
+  /* the cards the search shows; also after the viewer closes, as a caption typed there may now match or not */
+  const applyFind = () => {
     const shown = new Set(meta.items.filter(matches).map(i => i.file));
     main.querySelectorAll<HTMLElement>('.card').forEach(c => { c.hidden = !shown.has(c.dataset.f!); });
     let dropped = false;
     for (const f of [...selected]) if (!shown.has(f)) { selected.delete(f); dropped = true; }
     if (dropped) updateSel(main);
-  });
+  };
+  find.addEventListener('input', () => { query = find.value; applyFind(); });
+  /* nothing the viewer changes (only captions, saved as typed) is on a card: the page is not rebuilt when it closes */
+  const afterViewer = async () => { if (stillShown(name) && main.isConnected) applyFind(); };
   main.querySelector<HTMLSelectElement>('.pick')!.addEventListener('change', e => go('collect', (e.target as HTMLSelectElement).value));
   /* the pictures an action is for: the selected ones, else the ones the search shows; a missing original is left out */
   const chosen = () => meta.items.filter(i => !i.missing && (selected.size ? selected.has(i.file) : matches(i)));
@@ -140,11 +160,20 @@ function wire(main: HTMLElement, name: string, meta: Meta): void {
         return go('collect', made);
       }
       if (a === 'active') { await api.setActive(name); toast(`New captures go into ${name}`); return rerender(); }
-      if (a === 'steps') { await api.setSteps(!settings.steps); settings.steps = !settings.steps; return rerender(); }
+      if (a === 'steps') {
+        if (busy) return;
+        busy = true;
+        try { const on = !settings.steps; await api.setSteps(on); settings.steps = on; } finally { busy = false; }
+        return await again(a);
+      }
       if (a === 'folder') return void api.openFolder(name);
-      if (a === 'compare') return await compare(name, meta.items.filter(i => selected.has(i.file)));
+      if (a === 'compare' || a === 'verify') {
+        /* a double-click opens it once */
+        if (busy) return;
+        busy = true;
+        try { return a === 'compare' ? await compare(name, meta.items.filter(i => selected.has(i.file))) : await verify(name); } finally { busy = false; }
+      }
       if (a === 'readall') return void readAll(name, meta);
-      if (a === 'verify') return await verify(name);
       if (a === 'tutorial') return go('tutorial', name);
       if (a === 'stitch') { if (busy) return; busy = true; try { toast('Joining…'); const files = meta.items.filter(i => selected.has(i.file)).map(i => i.file); const it = await api.stitch(name, files); toast(`Joined into ${it.label}`); selected.clear(); return rerender(); } finally { busy = false; } }
       if (a === 'pack') return await packProject(name, meta);
@@ -157,7 +186,7 @@ function wire(main: HTMLElement, name: string, meta: Meta): void {
         return rerender();
       }
       if (a === 'recycle') return go('recycle');
-      if (a === 'neat' || a === 'scatter') { await saveSettings({ scatter: a === 'scatter' }); return rerender(); }
+      if (a === 'neat' || a === 'scatter') { await saveSettings({ scatter: a === 'scatter' }); return await again(a); }
       if (a === 'evidence') {
         if (!meta.evidence) {
           const r = await dialog('Make this an Evidence collection?', '<p style="margin:0">Every picture here becomes a protected original with its SHA-256 recorded. Switching back later does not unprotect them.</p>', [['', 'Cancel'], ['ok', 'Make Evidence', 'primary']]);
@@ -167,7 +196,7 @@ function wire(main: HTMLElement, name: string, meta: Meta): void {
           if (r?.value !== 'ok') return;
         }
         await api.setEvidence(name, !meta.evidence);
-        return rerender();
+        return await again(a);
       }
       if (a === 'export') {
         const files = chosen();
@@ -239,33 +268,37 @@ function wire(main: HTMLElement, name: string, meta: Meta): void {
   });
   main.querySelector('.page')!.addEventListener('dblclick', e => {
     const f = (e.target as HTMLElement).closest<HTMLElement>('.card')?.dataset.f;
-    if (f && !(e.target as HTMLElement).closest('[data-c]')) void viewer(name, meta, f, rerender);
+    if (f && !(e.target as HTMLElement).closest('[data-c]')) void viewer(name, meta, f, afterViewer);
   });
   /* drag to reorder */
   let dragging = '';
-  main.querySelectorAll<HTMLElement>('.card').forEach(cd => {
-    cd.addEventListener('dragstart', () => { dragging = cd.dataset.f!; cd.classList.add('drag'); });
-    cd.addEventListener('dragend', () => { cd.classList.remove('drag'); dragging = ''; });
-    cd.addEventListener('dragover', ev => ev.preventDefault());
-    cd.addEventListener('drop', async ev => {
-      if (hasFiles(ev)) return;
-      ev.preventDefault();
-      const to = cd.dataset.f!, from = dragging;
-      dragging = '';
-      if (!from || from === to) return;
-      const files = meta.items.map(i => i.file).filter(x => x !== from);
-      files.splice(files.indexOf(to), 0, from);
-      await api.reorder(name, files);
-      rerender();
-    });
+  /* listened for once on the grid, not four times on each card */
+  const cardOf = (ev: Event) => (ev.target instanceof Element ? ev.target.closest<HTMLElement>('.card') : null);
+  const grid = main.querySelector<HTMLElement>('.cards');
+  grid?.addEventListener('dragstart', ev => { const cd = cardOf(ev); if (cd) { dragging = cd.dataset.f!; cd.classList.add('drag'); } });
+  grid?.addEventListener('dragend', ev => { cardOf(ev)?.classList.remove('drag'); dragging = ''; });
+  grid?.addEventListener('dragover', ev => { if (cardOf(ev)) ev.preventDefault(); });
+  grid?.addEventListener('drop', async ev => {
+    const cd = cardOf(ev);
+    if (!cd || hasFiles(ev)) return;
+    ev.preventDefault();
+    const to = cd.dataset.f!, from = dragging;
+    dragging = '';
+    if (!from || from === to) return;
+    const files = meta.items.map(i => i.file).filter(x => x !== from);
+    files.splice(files.indexOf(to), 0, from);
+    await api.reorder(name, files);
+    rerender();
   });
   /* pictures dropped from Explorer join the collection shown */
   main.addEventListener('dragover', ev => { if (hasFiles(ev)) ev.preventDefault(); });
   main.addEventListener('drop', async ev => {
     if (!hasFiles(ev)) return;
     ev.preventDefault();
-    const got = await importDropped(droppedFiles(ev), name);
-    if (got.length) { toast(`${got.length} added`); rerender(); }
+    const files = droppedFiles(ev);
+    const got = await importDropped(files, name);
+    /* one message, so a file that failed is not hidden by the count */
+    if (got.length) { toast(got.length < files.length ? `${got.length} added, ${files.length - got.length} could not be added` : `${got.length} added`, got.length < files.length); void rerender(); }
   });
   if (pageKeys) removeEventListener('keydown', pageKeys);
   pageKeys = function onKey(ev: KeyboardEvent) {
@@ -275,7 +308,7 @@ function wire(main: HTMLElement, name: string, meta: Meta): void {
     if (focused && ev.target === focused && (ev.key === 'Enter' || ev.key === ' ')) {
       ev.preventDefault();
       const f = focused.dataset.f!;
-      if (ev.key === 'Enter') return void viewer(name, meta, f, rerender);
+      if (ev.key === 'Enter') return void viewer(name, meta, f, afterViewer);
       if (selected.has(f)) selected.delete(f); else selected.add(f);
       return updateSel(main);
     }
@@ -287,6 +320,9 @@ function wire(main: HTMLElement, name: string, meta: Meta): void {
   };
   addEventListener('keydown', pageKeys);
 }
+
+/** Whether Collect still shows `name`: work that finishes late refreshes the page only then. */
+const stillShown = (name: string) => location.hash.slice(1).split('/')[0] === 'collect' && shownName === name;
 
 /** The arrow keys move between the cards shown, by position: left and right in order, up and down to the nearest card in the next row. */
 function moveFocus(main: HTMLElement, from: HTMLElement, key: string): void {
@@ -311,7 +347,7 @@ function moveFocus(main: HTMLElement, from: HTMLElement, key: string): void {
 
 /** Marks the selected cards and puts the count on the buttons that act on a selection. */
 function updateSel(main: HTMLElement): void {
-  main.querySelectorAll<HTMLElement>('.card').forEach(x => x.classList.toggle('sel', selected.has(x.dataset.f!)));
+  main.querySelectorAll<HTMLElement>('.card').forEach(x => { const on = selected.has(x.dataset.f!); x.classList.toggle('sel', on); x.setAttribute('aria-pressed', String(on)); });
   const ex = main.querySelector<HTMLElement>('[data-a="export"]');
   if (ex) ex.innerHTML = `${icons.doc} Export${selected.size ? ` ${selected.size}` : ''}`;
   const ph = main.querySelector<HTMLElement>('[data-a="phone"]');
@@ -334,7 +370,7 @@ async function verify(name: string): Promise<void> {
     ${list('Changed since taken', v.changed)}${list('Missing from the folder', v.missing)}${list('No SHA-256 recorded, so not checked', v.unrecorded)}
     <p style="margin:8px 0 0">History: ${v.lines} line${v.lines === 1 ? '' : 's'}, ${v.broken_at ? `changed at line ${v.broken_at}` : 'unbroken'}${v.unreadable ? `, ${v.unreadable} unreadable` : ''}.</p>
     ${v.fingerprint ? `<div class="row" style="margin-top:8px">${icons.lock}<span>Fingerprint <code title="${v.fingerprint}">${v.fingerprint.slice(0, 16)}</code></span><button class="btn ghost" data-copyfp title="Copy the whole fingerprint">${icons.copy} Copy</button></div>
-    <p class="sub" style="margin:4px 0 0">Keep it outside this PC. If it later differs for the same history, the history was rewritten.</p>` : ''}
+    <p class="sub" style="margin:4px 0 0">It changes with each new history line. Keep it outside this PC: if no line was added and it differs later, the history was rewritten.</p>` : ''}
     <p class="sub" style="margin:8px 0 0">This shows whether files or history changed after they were recorded. It does not prove who took them or when.</p>`,
     [['ok', 'OK', 'primary']]);
   document.querySelector('.dlg [data-copyfp]')?.addEventListener('click', () => void navigator.clipboard.writeText(v.fingerprint).then(() => toast('Fingerprint copied'), err => toast(errText(err), true)));
@@ -406,8 +442,10 @@ async function compare(name: string, two: Item[]): Promise<void> {
   const d = await pixelDiff(ba, bb);
   const ua = blobUrl(ba), ub = blobUrl(bb), ud = blobUrl(d.png);
   const pct = (100 * d.changed / d.total);
+  const back = document.activeElement as HTMLElement | null;
   const v = document.createElement('div');
   v.className = 'viewer';
+  v.setAttribute('role', 'dialog'); v.setAttribute('aria-modal', 'true'); v.setAttribute('aria-label', 'Compare');
   v.innerHTML = `<div style="display:flex;flex-direction:column;align-items:center;gap:10px;color:#fff;max-width:94vw">
     <div class="row"><b>${esc(a.label)}</b> → <b>${esc(b.label)}</b><span style="opacity:.75">${pct.toFixed(2)}% of pixels changed</span>
       <div class="bar" style="width:120px"><i style="width:${Math.min(100, pct)}%;background:#e5484d"></i></div>
@@ -418,8 +456,13 @@ async function compare(name: string, two: Item[]): Promise<void> {
   document.body.append(v);
   const cmp = v.querySelector<HTMLElement>('.cmp')!, dimg = v.querySelector<HTMLElement>('.cmp-d')!, pre = v.querySelector<HTMLElement>('.cmp-t')!;
   v.querySelector('input')!.addEventListener('input', e => { v.querySelector<HTMLElement>('.cmp-b')!.style.width = `${(e.target as HTMLInputElement).value}%`; });
-  const close = () => { [ua, ub, ud].forEach(URL.revokeObjectURL); v.remove(); removeEventListener('keydown', key, true); };
-  const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); close(); } };
+  const close = (stay = true) => {
+    [ua, ub, ud].forEach(URL.revokeObjectURL); v.remove(); removeEventListener('keydown', key, true); untrack();
+    /* back to the Compare button, so the keyboard keeps its place */
+    if (stay && back?.isConnected) back.focus();
+  };
+  const untrack = trackDialog(() => close(false));
+  const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); close(); } else trapTab(v, e); };
   addEventListener('keydown', key, true);
   v.querySelector<HTMLElement>('[data-v="close"]')!.focus();
   v.addEventListener('click', async e => {
@@ -448,6 +491,10 @@ async function remove(name: string, meta: Meta, files: string[]): Promise<void> 
   }
   if (busy) return;
   busy = true;
+  /* the card after the last one deleted (else the one before) takes the focus once the page is rebuilt */
+  const order = meta.items.filter(matches).map(i => i.file), gone = new Set(files);
+  const last = Math.max(...files.map(f => order.indexOf(f)));
+  const next = order.slice(last + 1).find(f => !gone.has(f)) ?? order.slice(0, Math.max(0, last)).reverse().find(f => !gone.has(f));
   try {
     await api.remove(name, files);
     toast(`${files.length} moved to the Recycle bin`);
@@ -456,7 +503,10 @@ async function remove(name: string, meta: Meta, files: string[]): Promise<void> 
     busy = false;
     /* some may have gone before an error: the page shows what is really there */
     files.forEach(f => selected.delete(f));
-    go('collect', name);
+    if (!stillShown(name)) return;
+    await go('collect', name);
+    const to = next && document.querySelector<HTMLElement>(`.card[data-f="${CSS.escape(next)}"]`);
+    if (to) to.focus(); else document.querySelector<HTMLElement>('.page [data-a="add"]')?.focus();
   }
 }
 
@@ -467,6 +517,7 @@ async function viewer(name: string, meta: Meta, file: string, after: () => unkno
   let i = list.findIndex(x => x.file === file);
   const v = document.createElement('div');
   v.className = 'viewer';
+  v.setAttribute('role', 'dialog'); v.setAttribute('aria-modal', 'true'); v.setAttribute('aria-label', 'Picture');
   document.body.append(v);
   let url = '', seq = 0;
   const back = document.activeElement as HTMLElement | null;
@@ -497,9 +548,10 @@ async function viewer(name: string, meta: Meta, file: string, after: () => unkno
       <img src="${url}" alt="${esc(it.label)}">
       <div class="row" style="color:#fff;gap:12px"><b>${esc(it.label)}</b><span style="opacity:.7">${esc(when(it.created))} · ${it.w} × ${it.h}</span>
       ${it.sha256 ? `<span style="opacity:.5;font:11px ui-monospace,monospace" title="SHA-256 of the original">${it.sha256.slice(0, 16)}…</span>` : ''}</div>
-      <textarea rows="2" style="width:min(700px,90vw)" placeholder="Caption: the first line is the step's title">${esc(it.caption)}</textarea>
+      <textarea rows="2" style="width:min(700px,90vw)" aria-label="Caption" placeholder="Caption: the first line is the step's title">${esc(it.caption)}</textarea>
       <div class="info" style="color:#fff;font-size:12px;opacity:.85;max-width:700px"></div>
       <div class="row"><button class="btn" data-v="info">Info</button><button class="btn" data-v="prev" aria-label="Previous">‹</button><button class="btn" data-v="next" aria-label="Next">›</button><button class="btn" data-v="close">Close</button></div></div>`;
+    v.setAttribute('aria-label', it.label);
     v.querySelector<HTMLElement>('[data-v="close"]')!.focus();
     const ta = v.querySelector('textarea')!;
     ta.addEventListener('change', () => void saveCaption(it, ta.value));
@@ -509,11 +561,14 @@ async function viewer(name: string, meta: Meta, file: string, after: () => unkno
     it.caption = text;
     return api.caption(name, it.file, text).catch(err => toast(errText(err), true));
   };
-  const close = async () => {
+  /* leaving the page closes it too, without refreshing Collect or taking the focus back there */
+  const untrack = trackDialog(() => void close(false));
+  const close = async (stay = true) => {
     /* a caption being typed is kept: Esc closes without the box ever firing "change" */
     const ta = v.querySelector('textarea'), open = list[i];
     if (ta && open && v.isConnected) void saveCaption(open, ta.value);
-    seq++; URL.revokeObjectURL(url); v.remove(); removeEventListener('keydown', key);
+    seq++; URL.revokeObjectURL(url); v.remove(); removeEventListener('keydown', key); untrack();
+    if (!stay) return;
     const f = list[i]?.file;
     await after();
     /* back to the card that was open, so the keyboard keeps its place */
@@ -521,6 +576,8 @@ async function viewer(name: string, meta: Meta, file: string, after: () => unkno
   };
   const key = (e: KeyboardEvent) => {
     if (e.key === 'Escape') { e.preventDefault(); void close(); return; }
+    /* Tab stays in the viewer, as in a dialog */
+    if (e.key === 'Tab') { trapTab(v, e); return; }
     if ((e.target as HTMLElement).tagName === 'TEXTAREA') return;
     if (e.key === 'ArrowRight' && i < list.length - 1) { i++; void show(); }
     if (e.key === 'ArrowLeft' && i > 0) { i--; void show(); }
@@ -528,7 +585,7 @@ async function viewer(name: string, meta: Meta, file: string, after: () => unkno
   addEventListener('keydown', key);
   v.addEventListener('click', e => {
     const b = (e.target as HTMLElement).closest<HTMLElement>('[data-v]')?.dataset.v;
-    if (e.target === v || b === 'close') close();
+    if (e.target === v || b === 'close') void close();
     if (b === 'next' && i < list.length - 1) { i++; void show(); }
     if (b === 'prev' && i > 0) { i--; void show(); }
     if (b === 'info') void (async () => {
