@@ -85,6 +85,36 @@ function cleanFrameHtml(html: string): string {
     .replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '').replace(/javascript:/gi, '');
 }
 
+/** Text from a file: a string as it is, a number written out, anything else (an object that could throw when printed) empty. */
+export const textOf = (v: unknown): string => (typeof v === 'string' ? v : typeof v === 'number' && Number.isFinite(v) ? String(v) : '');
+const SHAPES = new Set<Shape>(['box', 'circle', 'router', 'server', 'switch', 'cloud', 'stamp', 'diamond', 'slant']);
+/** A box's fields: only text values, at most 50 of them and 500 letters each. */
+function cleanProps(v: unknown): Record<string, string> | undefined {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined;
+  const out: Record<string, string> = {};
+  let n = 0;
+  for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
+    if (n >= 50) break;
+    if (typeof x !== 'string' || !k || k.length > 100 || k === '__proto__') continue;
+    out[k] = x.slice(0, 500); n++;
+  }
+  return n ? out : undefined;
+}
+const cleanLive = (v: unknown): LiveRef | undefined => {
+  const o = v as Record<string, unknown> | undefined, r = o?.range as Record<string, unknown> | undefined;
+  if (!o || typeof o !== 'object' || typeof o.book !== 'string' || typeof o.sheet !== 'string' || !r || typeof r !== 'object' || !['r', 'c', 'r2', 'c2'].every(k => Number.isInteger(r[k]))) return undefined;
+  return { book: o.book.slice(0, 200), sheet: o.sheet.slice(0, 200), ...(typeof o.sheetId === 'string' ? { sheetId: o.sheetId.slice(0, 100) } : {}), range: { r: r.r as number, c: r.c as number, r2: r.r2 as number, c2: r.c2 as number } };
+};
+/** The small fields every item may carry, checked: a layer is drawing or notes, flags are true or false. */
+const common = <T extends object>(x: T): T => {
+  const o = { ...x } as Record<string, unknown>;
+  if (o.layer !== undefined && o.layer !== 'drawing' && o.layer !== 'notes') delete o.layer;
+  for (const k of ['lock', 'b', 'i', 'mono', 'straight', 'radio']) if (o[k] !== undefined && typeof o[k] !== 'boolean') delete o[k];
+  if (o.live !== undefined) { const l = cleanLive(o.live); if (l) o.live = l; else delete o.live; }
+  return o as T;
+};
+const pick = <T extends string>(v: unknown, ok: readonly T[], dflt: T | undefined): T | undefined => (ok.includes(v as T) ? v as T : dflt);
+
 /** Light validation of JSON read from a file, so a damaged or crafted drawing cannot break the editor or run anything:
  *  rich text is cleaned, colours must be #rrggbb, sizes are kept positive and sane, and lists are capped. */
 export function sanitizePage(raw: unknown): DPage {
@@ -101,28 +131,44 @@ export function sanitizePage(raw: unknown): DPage {
   return {
     ...(typeof r.title === 'string' && r.title.trim() ? { title: r.title.slice(0, 60) } : {}),
     ...(r.legend && typeof r.legend === 'object' && num((r.legend as { x: unknown }).x) && num((r.legend as { y: unknown }).y) ? { legend: { x: (r.legend as { x: number }).x, y: (r.legend as { y: number }).y } } : {}),
-    boxes: boxes.map(b => cleanOrigin(size(colour(rotOut({ ...b, text: String(b.text ?? ''), shape: (b.shape || 'box') as Shape }), 'color', 'fill')))),
-    texts: arr<DText>('texts', x => str(x.id) && num(x.x) && num(x.y)).map(t => cleanOrigin(size(colour({ ...t, text: String(t.text ?? '') }, 'color')))),
-    notes: arr<DNote>('notes', x => str(x.id) && num(x.x) && num(x.y)).map(n => ({ ...n, text: String(n.text ?? '') })),
-    links: arr<DLink>('links', x => str(x.id) && ids.has(x.a as string) && ids.has(x.b as string)).map(l => colour({ ...l, label: typeof l.label === 'string' ? l.label.slice(0, 500) : undefined, em: num(l.em) ? l.em : undefined, lt: l.lt === undefined || (typeof l.lt === 'string' && /^[a-z0-9]{1,8}$/.test(l.lt)) ? l.lt : undefined, ja: port(l.ja), jb: port(l.jb), ...(l.width !== undefined ? { width: clamp(l.width, 0.25, 40) } : {}) }, 'color')),
+    boxes: boxes.map(b => {
+      const o: DBox = common({ ...b, text: textOf(b.text), shape: SHAPES.has(b.shape) ? b.shape : 'box' });
+      const props = cleanProps(b.props);
+      if (props) o.props = props; else delete o.props;
+      if (typeof o.icon !== 'string' || o.icon.length > 40) delete o.icon;
+      if (o.go !== undefined && !(Number.isInteger(o.go) && o.go > 0 && o.go < 100000)) delete o.go;
+      if (o.rot !== undefined && typeof o.rot !== 'number') delete o.rot;
+      return cleanOrigin(size(colour(rotOut(o), 'color', 'fill')));
+    }),
+    texts: arr<DText>('texts', x => str(x.id) && num(x.x) && num(x.y)).map(t => cleanOrigin(size(colour(common({ ...t, text: textOf(t.text) }), 'color')))),
+    notes: arr<DNote>('notes', x => str(x.id) && num(x.x) && num(x.y)).map(n => ({ ...n, text: textOf(n.text) })),
+    links: arr<DLink>('links', x => str(x.id) && ids.has(x.a as string) && ids.has(x.b as string)).map(l => colour({ ...common(l), dash: pick(l.dash, ['', 'dash', 'dot'] as const, undefined), arrow: pick(l.arrow, ['', 'to', 'from', 'both'] as const, undefined), curve: pick(l.curve, ['', 'elbow'] as const, undefined), label: typeof l.label === 'string' ? l.label.slice(0, 500) : undefined, em: num(l.em) ? l.em : undefined, lt: l.lt === undefined || (typeof l.lt === 'string' && /^[a-z0-9]{1,8}$/.test(l.lt)) ? l.lt : undefined, ja: port(l.ja), jb: port(l.jb), ...(l.width !== undefined ? { width: clamp(l.width, 0.25, 40) } : {}) }, 'color')),
     // every row as wide as the column list, so no cell is drawn outside the table
     tables: arr<DTable>('tables', x => str(x.id) && num(x.x) && num(x.y) && Array.isArray(x.rows) && Array.isArray(x.cols) && (x.cols as unknown[]).length > 0).map(t => {
       const cols = t.cols.slice(0, TABLE_MAX_COLS).map(w => (Number.isFinite(w) && w > 0 ? Number(w) : 80));
-      return cleanOrigin(size({ ...t, cols, rows: t.rows.slice(0, TABLE_MAX_ROWS).map(r => { const row = (Array.isArray(r) ? r : []).slice(0, cols.length).map(c => String(c ?? '')); while (row.length < cols.length) row.push(''); return row; }), header: !!t.header }));
+      return cleanOrigin(size(common({ ...t, cols, rows: t.rows.slice(0, TABLE_MAX_ROWS).map(r => { const row = (Array.isArray(r) ? r : []).slice(0, cols.length).map(textOf); while (row.length < cols.length) row.push(''); return row; }), header: !!t.header })));
     }),
-    pics: arr<DPic>('pics', x => str(x.id) && num(x.x) && num(x.y) && pos(x.w) && pos(x.h) && typeof x.src === 'string' && /^data:image\/(png|jpeg);base64,/.test(x.src as string)).map(cleanOrigin),
-    frames: arr<DFrame>('frames', x => str(x.id) && num(x.x) && num(x.y) && pos(x.w) && typeof x.html === 'string').map(f => colour({ ...f, html: cleanFrameHtml(f.html), h: Number.isFinite(f.h) && f.h > 0 ? f.h : 20 }, 'fill', 'border')),
-    covers: arr<DCover>('covers', x => str(x.id) && num(x.x) && num(x.y) && pos(x.w) && pos(x.h)).map(c => ({ ...c, fill: HEX.test(c.fill) ? c.fill : '#FFFFFF' })),
-    ink: arr<DInk>('ink', x => str(x.id) && Array.isArray(x.pts)).map(k => colour({ ...k, col: typeof k.col === 'string' && HEX.test(k.col) ? k.col : '#16181D', pts: k.pts.slice(0, INK_MAX_POINTS).filter(p => Array.isArray(p) && p.length >= 2 && p.every(Number.isFinite)).map(p => [p[0], p[1], clamp(p[2] ?? 2, 0.1, 200)!] as [number, number, number]) })),
+    pics: arr<DPic>('pics', x => str(x.id) && num(x.x) && num(x.y) && pos(x.w) && pos(x.h) && typeof x.src === 'string' && /^data:image\/(png|jpeg);base64,/.test(x.src as string)).map(p => cleanOrigin(common(p))),
+    frames: arr<DFrame>('frames', x => str(x.id) && num(x.x) && num(x.y) && pos(x.w) && typeof x.html === 'string').map(f => colour({ ...common(f), html: cleanFrameHtml(f.html), h: Number.isFinite(f.h) && f.h > 0 ? f.h : 20, flow: cleanFlow(f.flow) }, 'fill', 'border')),
+    covers: arr<DCover>('covers', x => str(x.id) && num(x.x) && num(x.y) && pos(x.w) && pos(x.h)).map(c => ({ ...c, fill: typeof c.fill === 'string' && HEX.test(c.fill) ? c.fill : '#FFFFFF' })),
+    ink: arr<DInk>('ink', x => str(x.id) && Array.isArray(x.pts)).map(k => colour({ ...common(k), kind: pick(k.kind, ['pen', 'marker', 'hl', 'arrow'] as const, 'pen')!, col: typeof k.col === 'string' && HEX.test(k.col) ? k.col : '#16181D', pts: k.pts.slice(0, INK_MAX_POINTS).filter(p => Array.isArray(p) && p.length >= 2 && p.every(Number.isFinite)).map(p => [p[0], p[1], clamp(p[2] ?? 2, 0.1, 200)!] as [number, number, number]) })),
   };
+}
+
+/** A document body's page settings, checked. */
+function cleanFlow(v: unknown): DFrame['flow'] {
+  if (!v || typeof v !== 'object') return undefined;
+  const o = v as Record<string, unknown>;
+  if (typeof o.margin !== 'number' || !Number.isFinite(o.margin)) return undefined;
+  return { margin: Math.min(400, Math.max(0, o.margin)), ...(typeof o.numbers === 'boolean' ? { numbers: o.numbers } : {}), ...(o.paper === 'a4' || o.paper === 'letter' ? { paper: o.paper } : {}), ...(typeof o.landscape === 'boolean' ? { landscape: o.landscape } : {}), ...(typeof o.bg === 'string' && HEX.test(o.bg) ? { bg: o.bg } : {}) };
 }
 
 /** Rotation as its own field: older files kept it in props.rot, where it was also printed in the box. */
 function rotOut(b: DBox): DBox {
   const out = { ...b };
-  let r = Number(out.rot ?? 0);
+  let r = typeof out.rot === 'number' ? out.rot : 0;
   if (out.props && typeof out.props === 'object' && 'rot' in out.props) {
-    if (!r) r = Number(out.props.rot);
+    if (!r) r = Number(textOf(out.props.rot));
     const { rot: _old, ...rest } = out.props;
     out.props = rest;
   }

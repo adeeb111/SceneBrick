@@ -8,7 +8,7 @@ import { esc, ask, dialog } from '../ui/dom';
 import { settings, guardLeave } from '../studio/studio';
 import { isLive, isShown, registerDraw, saveFromDraw, modeSwitch, wireModeSwitch, onClose } from '../studio/workspace';
 import { emptyPage, normalizePage, sanitizePage, uid, bbOf, parseTsv, type DPage, type DBox, type Shape, type DLink } from '../core/draw/model';
-import { toPrims, toSvg, type Prim } from '../core/draw/display';
+import { toPrims, toSvg, boxIndex, type Prim } from '../core/draw/display';
 import { GLYPH } from '../core/draw/glyphs';
 import { deviceGroups, packsFor, deviceName } from '../core/draw/device-sets';
 import { LINK_TYPES, LINK_GROUPS } from '../core/draw/linktypes';
@@ -37,8 +37,13 @@ export async function draw(main: HTMLElement, arg: string, onPic?: DrawOnPicture
   let page: DPage = emptyPage();
   let where: { collection: string; label: string } | null = null;
   if (arg === 'recover') {
-    const r = JSON.parse(await api.recoveryRead('draw'));
-    page = normalizePage(sanitizePage(r.page)); where = r.where ?? null;
+    /* a damaged recovery file opens an empty drawing, not a broken page */
+    try {
+      const r = JSON.parse(await api.recoveryRead('draw'));
+      page = normalizePage(sanitizePage(r?.page));
+      const w = r?.where;
+      where = w && typeof w.collection === 'string' && typeof w.label === 'string' ? { collection: w.collection, label: w.label } : null;
+    } catch { page = emptyPage(); where = null; toast('That drawing could not be read.', true); }
   } else if (arg.includes('/')) {
     const i = arg.indexOf('/');
     const collection = arg.slice(0, i), label = arg.slice(i + 1).replace(/\.png$/i, '');
@@ -75,7 +80,7 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
     <div class="dw-top row" style="flex-wrap:nowrap;height:52px;box-sizing:border-box;overflow-x:auto;overflow-y:hidden">
       ${onPic ? `<button class="btn ghost" data-a="back" title="Back" aria-label="Back"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
       ${modeSwitch('draw')}` : ''}
-      <b style="flex:0 1 auto;min-width:40px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(onPic?.name ?? where?.label ?? 'New drawing')}</b><span class="spacer"></span>
+      <b style="flex:0 .25 auto;min-width:72px;max-width:220px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(onPic?.name ?? where?.label ?? 'New drawing')}</b><span class="spacer"></span>
       <span class="dw-props row" style="flex:0 1 auto;flex-wrap:nowrap;min-width:0;overflow-x:auto;overflow-y:hidden;white-space:nowrap"></span>
       <button class="btn ghost" data-a="undo" title="Undo (Ctrl+Z)" aria-label="Undo (Ctrl+Z)">${icons.undo}</button>
       <button class="btn ghost" data-a="grid" title="Snap to grid" aria-label="Snap to grid">${icons.grid}</button>
@@ -123,13 +128,15 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
   const shown = new Map<string, { el: SVGGElement; html: string }>();
   function render(): void {
     const prims = toPrims(page, { notes: showNotes });
-    const by = new Map<string, Prim[]>();
-    for (const p of prims) by.set(p.id, [...(by.get(p.id) ?? []), p]);
+    const by = groupPrims(prims);
     const order = [...by.keys()];
     for (const [id, v] of shown) if (!by.has(id)) { v.el.remove(); shown.delete(id); }
     let prev: SVGGElement | null = null;
+    const ix = boxIndex(page);
     for (const id of order) {
-      const html = toSvg(by.get(id)!, sel) + rotTag(id);
+      /* worked out once per item, through the index (a search per item made a big drawing slow) */
+      const rt = rotOf(id, ix);
+      const html = toSvg(by.get(id)!, sel) + (rt ? `<!--${rt}-->` : '');
       let v = shown.get(id);
       if (!v) {
         const el = document.createElementNS('http://www.w3.org/2000/svg', 'g') as SVGGElement;
@@ -138,7 +145,6 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
         v = { el, html };
         shown.set(id, v);
       } else if (v.html !== html) { v.el.innerHTML = html; v.html = html; }
-      const rt = rotOf(id);
       if (rt) v.el.setAttribute('transform', rt); else v.el.removeAttribute('transform');
       const want: ChildNode | null = prev ? prev.nextSibling : itemsG.firstChild;
       if (want !== v.el) itemsG.insertBefore(v.el, want);
@@ -151,17 +157,25 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
   let queued = false;
   const renderSoon = () => { if (queued) return; queued = true; requestAnimationFrame(() => { queued = false; render(); }); };
   /* rotation lives in a box's own field (rot, degrees) and turns the whole item around its centre */
-  function rotOf(id: string): string {
-    const b = page.boxes.find(x => x.id === id);
+  function rotOf(id: string, ix: Map<string, DBox>): string {
+    const b = ix.get(id);
     const r = Number(b?.rot ?? 0);
     return b && r ? `rotate(${r} ${b.x} ${b.y})` : '';
   }
-  const rotTag = (id: string) => (rotOf(id) ? `<!--${rotOf(id)}-->` : '');
-  function itemsSvg(skipBase = false): string {
-    const prims = toPrims(page, { notes: showNotes });
+  /* primitives grouped by item, in drawing order (pushed in place: copying the list per primitive was slow) */
+  function groupPrims(prims: Prim[], skip?: string): Map<string, Prim[]> {
     const by = new Map<string, Prim[]>();
-    for (const p of prims) if (!(skipBase && p.id === BASE)) by.set(p.id, [...(by.get(p.id) ?? []), p]);
-    return [...by].map(([id, ps]) => { const r = rotOf(id); return r ? `<g transform="${r}">${toSvg(ps)}</g>` : toSvg(ps); }).join('');
+    for (const p of prims) {
+      if (p.id === skip) continue;
+      const g = by.get(p.id);
+      if (g) g.push(p); else by.set(p.id, [p]);
+    }
+    return by;
+  }
+  function itemsSvg(skipBase = false): string {
+    const by = groupPrims(toPrims(page, { notes: showNotes }), skipBase ? BASE : undefined);
+    const ix = boxIndex(page);
+    return [...by].map(([id, ps]) => { const r = rotOf(id, ix); return r ? `<g transform="${r}">${toSvg(ps)}</g>` : toSvg(ps); }).join('');
   }
   let showNotes = true;
   function applyView(): void { svg.setAttribute('viewBox', `${vb.x} ${vb.y} ${vb.w} ${vb.h}`); }
@@ -215,13 +229,15 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
     return null;
   };
   const boxAt = (p: { x: number; y: number }) => [...page.boxes].reverse().find(b => { const bb = bbOf(b); return p.x >= bb.left && p.x <= bb.right && p.y >= bb.top && p.y <= bb.bottom; });
-  function moveItem(id: string, dx: number, dy: number): void {
-    for (const b of page.boxes) if (b.id === id) { b.x += dx; b.y += dy; }
-    for (const t of page.texts) if (t.id === id) { t.x += dx; t.y += dy; }
-    for (const t of page.notes) if (t.id === id) { t.x += dx; t.y += dy; }
-    for (const t of page.tables) if (t.id === id) { t.x += dx; t.y += dy; }
-    for (const t of page.pics) if (t.id === id) { t.x += dx; t.y += dy; }
-    for (const k of page.ink) if (k.id === id) k.pts = k.pts.map(([x, y, w]) => [x + dx, y + dy, w]);
+  /* one item, or a whole selection in one pass over the page (not one pass per selected item) */
+  function moveItem(ids: string | Set<string>, dx: number, dy: number): void {
+    const has = typeof ids === 'string' ? (id: string) => id === ids : (id: string) => ids.has(id);
+    for (const b of page.boxes) if (has(b.id)) { b.x += dx; b.y += dy; }
+    for (const t of page.texts) if (has(t.id)) { t.x += dx; t.y += dy; }
+    for (const t of page.notes) if (has(t.id)) { t.x += dx; t.y += dy; }
+    for (const t of page.tables) if (has(t.id)) { t.x += dx; t.y += dy; }
+    for (const t of page.pics) if (has(t.id)) { t.x += dx; t.y += dy; }
+    for (const k of page.ink) if (has(k.id)) k.pts = k.pts.map(([x, y, w]) => [x + dx, y + dy, w]);
   }
   function removeItems(ids: Set<string>): void {
     ids.delete(BASE);
@@ -339,7 +355,7 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
       const dx = p.x - drag.last.x, dy = p.y - drag.last.y;
       if (!drag.moved && Math.hypot(p.x - drag.from.x, p.y - drag.from.y) < 3) return;
       if (!drag.moved) { snap(); drag.moved = true; }
-      sel.forEach(id => moveItem(id, dx, dy));
+      moveItem(sel, dx, dy);
       drag.last = p; renderSoon(); return;
     }
     if (drag.kind === 'resize') {
@@ -377,7 +393,7 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
     /* a cancelled pointer keeps what was done so far, but adds nothing new */
     if (e.type === 'pointercancel' && (d.kind === 'ink' || d.kind === 'link' || d.kind === 'band')) return;
     if (d.kind === 'move' && d.moved && gridSnap) {
-      for (const id of sel) { const b = page.boxes.find(x => x.id === id); if (b) { b.x = sn(b.x); b.y = sn(b.y); } }
+      for (const b of page.boxes) if (sel.has(b.id)) { b.x = sn(b.x); b.y = sn(b.y); }
       render();
     }
     if (d.kind === 'band') {
@@ -445,7 +461,7 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
   function renderProps(): void {
     const boxes = page.boxes.filter(b => sel.has(b.id)), links = page.links.filter(l => sel.has(l.id));
     let h = '';
-    if (boxes.length && !boxes.some(b => b.icon)) h += `<select data-p="shape">${shapes(boxes[0].shape).map(([s, n]) => `<option value="${s}" ${boxes[0].shape === s ? 'selected' : ''}>${n}</option>`).join('')}</select>`;
+    if (boxes.length && !boxes.some(b => b.icon)) h += `<select data-p="shape" aria-label="Shape">${shapes(boxes[0].shape).map(([s, n]) => `<option value="${s}" ${boxes[0].shape === s ? 'selected' : ''}>${n}</option>`).join('')}</select>`;
     if (boxes.length || links.length) h += `<label class="row" title="Fill" style="flex:none;flex-wrap:nowrap"><input type="checkbox" data-p="fill" ${boxes[0]?.fill ? 'checked' : ''}> Fill</label>`;
     if (links.length) {
       /* link types are network work: others see them only on a line that already has one */
@@ -454,7 +470,7 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
       h += `<select data-p="curve"><option value="">Straight</option><option value="elbow" ${links[0].curve === 'elbow' ? 'selected' : ''}>Elbow</option></select>`;
     }
     if (boxes.length > 1) h += `<button class="btn ghost" data-p="al">Align left</button><button class="btn ghost" data-p="at">Align top</button><button class="btn ghost" data-p="ac">Centre</button><button class="btn ghost" data-p="dh">Space across</button><button class="btn ghost" data-p="dv">Space down</button>`;
-    if (boxes.length) h += `<button class="btn ghost" data-p="rotl" title="Turn left">⟲</button><button class="btn ghost" data-p="rotr" title="Turn right">⟳</button>`;
+    if (boxes.length) h += `<button class="btn ghost" data-p="rotl" title="Turn left" aria-label="Turn left">⟲</button><button class="btn ghost" data-p="rotr" title="Turn right" aria-label="Turn right">⟳</button>`;
     if (boxes.length) h += `<button class="btn ghost" data-p="front">Front</button><button class="btn ghost" data-p="back">Back</button><button class="btn ghost" data-p="layer" title="Move to the notes layer, or back">${boxes[0].layer === 'notes' ? 'To drawing' : 'To notes'}</button>`;
     const pics = page.pics.filter(x => sel.has(x.id));
     /* the picture underneath (from Edit) can be read too, though it cannot be picked: offered when nothing is selected */
@@ -566,9 +582,15 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
     } catch (e) { toast(errText(e), true); }
   }
   /** A screenshot of a diagram: its text lines become boxes over it, to keep, move or delete. */
+  /* set while a picture is being read: a second press would add every box twice */
+  let readingPic = false;
   async function makeEditable(id: string): Promise<void> {
     const pic = page.pics.find(x => x.id === id);
-    if (!pic) return;
+    if (!pic || readingPic) return;
+    readingPic = true;
+    try { await readPic(pic); } finally { readingPic = false; }
+  }
+  async function readPic(pic: DPage['pics'][number]): Promise<void> {
     toast('Reading the picture…');
     /* nothing changes (no undo step, nothing to save) unless the picture was read */
     let words: Awaited<ReturnType<typeof import('../core/ocr')['readWords']>> | null = null, k = 1;
@@ -683,7 +705,7 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
     const b = bounds();
     const shifted = JSON.parse(JSON.stringify(page)) as DPage;
     const all = new Set([...page.boxes, ...page.texts, ...page.pics, ...page.tables, ...page.ink, ...page.notes].map(x => x.id));
-    all.forEach(x => { const save = page; page = shifted; moveItem(x, -b.x, -b.y); page = save; });
+    { const save = page; page = shifted; try { moveItem(all, -b.x, -b.y); } finally { page = save; } }
     const c = await drawLook(shifted, b.w, b.h, LOOKS.find(l => l.id === id)!, Math.min(2, 16000 / b.w, 16000 / b.h), { notes: showNotes });
     const blob = await new Promise<Blob | null>(r => c.toBlob(r, 'image/png'));
     if (!blob) throw new Error('The drawing is too big to make a picture of.');
@@ -793,18 +815,28 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
     if (e.ctrlKey && k === 'z' && e.shiftKey) { e.preventDefault(); back(redo, undo); return; }
     if (e.ctrlKey && k === 'z') { e.preventDefault(); back(undo, redo); return; }
     if (e.ctrlKey && k === 'y') { e.preventDefault(); back(redo, undo); return; }
-    if (e.ctrlKey && k === 's') { e.preventDefault(); void save(); return; }
+    /* on a picture from Edit, Ctrl+S saves the picture with its shapes, as the Save button does */
+    if (e.ctrlKey && k === 's') { e.preventDefault(); void (onPic ? saveFromDraw().catch(err => toast(errText(err), true)) : save()); return; }
     if (e.ctrlKey && k === 'a') { e.preventDefault(); [...page.boxes, ...page.texts, ...page.notes, ...page.links, ...page.pics, ...page.ink, ...page.tables].forEach(x => x.id !== BASE && sel.add(x.id)); render(); return; }
     if ((k === 'delete' || k === 'backspace') && !(e.target as HTMLElement).closest('button')) { if (sel.size) { snap(); removeItems(sel); sel.clear(); render(); } return; }
-    if (k === 'escape') { sel.clear(); setTool('select'); render(); return; }
+    if (k === 'escape') {
+      /* Esc with nothing to clear lets the keyboard leave the drawing, back to its tools */
+      const leave = e.target === svg && !sel.size && tool === 'select';
+      sel.clear(); setTool('select'); render();
+      if (leave) main.querySelector<HTMLElement>('.dw-tools button.on, .dw-tools button')?.focus();
+      return;
+    }
     if (k === ' ') { if ((e.target as HTMLElement).closest('button')) return; e.preventDefault(); spaceDown = true; svg.style.cursor = 'grab'; return; }
     /* keyboard drawing, while the drawing has the focus: Tab walks the items, Enter adds at the centre or edits */
     if (e.target === svg && k === 'tab') {
       const ids = [...page.boxes, ...page.texts, ...page.notes, ...page.links, ...page.pics, ...page.tables, ...page.ink].map(x => x.id).filter(x => x !== BASE);
       if (!ids.length) return;
-      e.preventDefault();
       const at = sel.size === 1 ? ids.indexOf([...sel][0]) : -1;
-      sel.clear(); sel.add(ids[(at + (e.shiftKey ? -1 : 1) + ids.length) % ids.length]);
+      const to = at === -1 ? (e.shiftKey ? ids.length - 1 : 0) : at + (e.shiftKey ? -1 : 1);
+      /* past the last item (or before the first) Tab goes on out of the drawing, as it does anywhere else */
+      if (to < 0 || to >= ids.length) { if (sel.size) { sel.clear(); render(); } return; }
+      e.preventDefault();
+      sel.clear(); sel.add(ids[to]);
       render(); return;
     }
     if (e.target === svg && k === 'enter') {
@@ -825,7 +857,7 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
       if (nudge.key === key && nudge.at === changes) changes++; else snap();
       nudge.key = key; nudge.at = changes;
       const d = e.shiftKey ? 10 : 1;
-      sel.forEach(id => moveItem(id, k === 'arrowleft' ? -d : k === 'arrowright' ? d : 0, k === 'arrowup' ? -d : k === 'arrowdown' ? d : 0));
+      moveItem(sel, k === 'arrowleft' ? -d : k === 'arrowright' ? d : 0, k === 'arrowup' ? -d : k === 'arrowdown' ? d : 0);
       render(); return;
     }
     const map: Record<string, Tool> = { v: 'select', r: 'box', t: 'text', c: 'link', d: 'device', p: 'pen', h: 'hl', e: 'erase', n: 'note' };

@@ -22,14 +22,20 @@ export function applyTheme(): void {
   applyLook(settings.theme, settings.accent || 'teal');
 }
 
-export async function saveSettings(patch: Partial<Settings>): Promise<void> {
-  /* start from what is saved now, so a change made elsewhere (the active collection, Steps) is not undone */
-  const now = await api.settings().catch(() => settings);
-  const next = { ...now, ...patch };
-  /* the page's copy changes only once the save worked */
-  await api.setSettings(next);
-  settings = next;
-  applyTheme();
+/* saves run one after another, so two quick changes cannot overwrite each other */
+let saving: Promise<unknown> = Promise.resolve();
+export function saveSettings(patch: Partial<Settings>): Promise<void> {
+  const run = saving.catch(() => undefined).then(async () => {
+    /* start from what is saved now, so a change made elsewhere (the active collection, Steps) is not undone */
+    const now = await api.settings().catch(() => settings);
+    const next = { ...now, ...patch };
+    /* the page's copy changes only once the save worked */
+    await api.setSettings(next);
+    settings = next;
+    applyTheme();
+  });
+  saving = run;
+  return run;
 }
 
 /* A page with unsaved work registers a check; leaving it then asks first. */
@@ -138,7 +144,9 @@ export async function studio(): Promise<void> {
     const coll = current === 'collect' && routeArg ? routeArg : (await api.info()).active;
     const got = await importDropped(files, coll);
     if (!got.length) return;
-    toast(`${got.length} added to ${coll}`);
+    /* one message, so a file that failed is not hidden by the count */
+    const left = files.length - got.length;
+    toast(left ? `${got.length} added to ${coll}, ${left} could not be added` : `${got.length} added to ${coll}`, left > 0);
     if (current === 'collect' || current === 'home') void render();
   });
   await listen('library-changed', () => { if (current === 'collect' || current === 'home') void render(); });
@@ -185,6 +193,8 @@ function editStart(main: HTMLElement): void {
   });
 }
 
+/* set while Steps is being turned on or off */
+let stepping = false;
 function home(main: HTMLElement): void {
   const tile = (a: string, ic: string, title: string, sub: string, cls = '') =>
     `<button class="tile ${cls}" data-a="${a}">${ic}<b>${esc(title)}</b><span>${esc(sub)}</span></button>`;
@@ -222,7 +232,14 @@ function home(main: HTMLElement): void {
     if (a === 'clip') { const { recordClip } = await import('./clip'); return void recordClip(); }
     if (a === 'recent') return go('collect', (e.target as HTMLElement).closest<HTMLElement>('[data-c]')!.dataset.c!);
     if (a === 'repeat') { void api.repeatLast(); return toast('Taken into the tray'); }
-    if (a === 'steps') { await api.setSteps(!settings.steps); settings.steps = !settings.steps; if (settings.steps) toast('Steps mode on: every capture is numbered'); return void render(); }
+    if (a === 'steps') {
+      /* a double-click turns it once */
+      if (stepping) return;
+      stepping = true;
+      try { const on = !settings.steps; await api.setSteps(on); settings.steps = on; } finally { stepping = false; }
+      if (settings.steps) toast('Steps mode on: every capture is numbered');
+      return void render();
+    }
     go(a as Page);
   });
 }

@@ -82,7 +82,7 @@ pub async fn clip_finish(app: AppHandle, name: String) -> Result<Saved, String> 
         return Err("Nothing was recorded.".into());
     }
     let ext = if part.to_string_lossy().contains(".mp4.") { "mp4" } else { "webm" };
-    let name = crate::library::clean_name(&format!("{name}.{ext}"));
+    let name = crate::library::clean_file_name(&name, ext, "video");
     let pick = app.dialog().file().set_file_name(&name).add_filter(ext.to_uppercase(), &[ext]).blocking_save_file().and_then(|p| p.into_path().ok());
     if let Some(dest) = pick {
         move_file(&part, &dest)?;

@@ -185,8 +185,10 @@ pub async fn write_start_file(app: AppHandle, request: tauri::ipc::Request<'_>) 
 pub async fn save_file(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<String, String> {
     use tauri_plugin_dialog::DialogExt;
     let name = request.headers().get("x-name").and_then(|v| v.to_str().ok()).unwrap_or("export").to_string();
-    let name = crate::library::clean_name(&crate::library::pct_decode(&name));
-    let ext = name.rsplit_once('.').map(|(_, e)| e.to_lowercase()).unwrap_or_default();
+    let raw = crate::library::pct_decode(&name);
+    let (stem, ext) = crate::library::split_ext(&raw);
+    let ext = ext.to_lowercase();
+    let name = crate::library::clean_file_name(stem, &ext, "export");
     let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else { return Err("Nothing to save.".into()) };
     let mut d = app.dialog().file().set_file_name(&name);
     if !ext.is_empty() {

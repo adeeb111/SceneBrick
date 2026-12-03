@@ -3,29 +3,40 @@ import { api, toast, errText } from '../api';
 import { icons } from '../ui/icons';
 import { esc, dialog, blobUrl } from '../ui/dom';
 import { go } from './studio';
+import { onClose } from './workspace';
 
 let urls: string[] = [];
+/** The thumbnails shown and what watches them: let go on each refresh and when the page is left (as Collect does). */
+let thumbsIo: IntersectionObserver | null = null, hooked = false;
+function dropThumbs(): void {
+  thumbsIo?.disconnect(); thumbsIo = null;
+  urls.forEach(URL.revokeObjectURL); urls = [];
+}
+/* set while a restore or delete runs, so a double-click does it once */
+let busy = false;
 
 export async function recycleBin(main: HTMLElement): Promise<void> {
+  if (!hooked) { hooked = true; onClose(() => { hooked = false; dropThumbs(); }); }
   const list = await api.recycle();
   const days = (ms: number) => Math.max(0, 30 - Math.floor((Date.now() - ms) / 86_400_000));
   main.innerHTML = `<div class="page"><div class="row"><h1 style="margin:0">Recycle bin</h1><span class="spacer"></span>
     <button class="btn" data-a="back">${icons.collect} Back</button>
     <button class="btn danger" data-a="empty" ${list.length ? '' : 'disabled'}>${icons.trash} Empty</button></div>
     <p class="sub">Pictures stay here for 30 days. Evidence stays until you delete it.</p>
-    <div class="surface">${list.length ? `<div class="cards">${list.map(r => `<div class="card" tabindex="0" aria-label="${esc(r.item.label)}" data-id="${esc(r.id)}"><div class="ph"></div>
+    <div class="surface">${list.length ? `<div class="cards">${list.map(r => `<div class="card" tabindex="0" role="group" aria-label="${esc(r.item.label)}" data-id="${esc(r.id)}"><div class="ph"></div>
       <div class="strip"><span class="lbl">${esc(r.item.label)}</span><span class="dt">${r.evidence ? 'Evidence' : `${days(r.deleted)} d left`}</span></div>
       <div class="acts" style="display:flex"><button data-c="restore" title="Restore" aria-label="Restore">${icons.restore}</button><button data-c="purge" title="Delete for good" aria-label="Delete for good">${icons.trash}</button></div></div>`).join('')}</div>`
       : `<div class="empty">${icons.trash}<p>Empty.</p></div>`}</div></div>`;
   /* pictures load as they scroll into view, and their memory is freed when the page is left */
-  urls.forEach(URL.revokeObjectURL); urls = [];
-  const io = new IntersectionObserver(entries => {
+  dropThumbs();
+  const io = thumbsIo = new IntersectionObserver(entries => {
     for (const en of entries) {
       if (!en.isIntersecting) continue;
       io.unobserve(en.target);
       const card = en.target as HTMLElement;
       api.recycleRead(card.dataset.id!).then(b => {
-        if (!card.isConnected) return;
+        /* the page was refreshed or left meanwhile */
+        if (!card.isConnected || thumbsIo !== io) return;
         const u = blobUrl(b); urls.push(u);
         card.querySelector<HTMLElement>('.ph')!.style.backgroundImage = `url("${u}")`;
       }).catch(() => undefined);
@@ -45,15 +56,18 @@ export async function recycleBin(main: HTMLElement): Promise<void> {
       }
       const id = t.closest<HTMLElement>('.card')?.dataset.id;
       const c = t.closest<HTMLElement>('[data-c]')?.dataset.c;
-      if (!id || !c) return;
-      if (c === 'restore') { await api.restore(id); toast('Restored'); }
-      if (c === 'purge') {
-        const r = list.find(x => x.id === id);
-        const ok = await dialog('Delete for good?', `<p style="margin:0">${esc(r?.item.label ?? 'This picture')}${r?.evidence || r?.item.protected ? ', an Evidence original,' : ''} can't be brought back.</p>`, [['', 'Cancel'], ['ok', 'Delete', 'primary']]);
-        if (ok?.value !== 'ok') return;
-        await api.purge([id]);
-      }
-      go('recycle');
+      if (!id || !c || busy) return;
+      busy = true;
+      try {
+        if (c === 'restore') { await api.restore(id); toast('Restored'); }
+        if (c === 'purge') {
+          const r = list.find(x => x.id === id);
+          const ok = await dialog('Delete for good?', `<p style="margin:0">${esc(r?.item.label ?? 'This picture')}${r?.evidence || r?.item.protected ? ', an Evidence original,' : ''} can't be brought back.</p>`, [['', 'Cancel'], ['ok', 'Delete', 'primary']]);
+          if (ok?.value !== 'ok') return;
+          await api.purge([id]);
+        }
+      } finally { busy = false; }
+      if (location.hash.slice(1).split('/')[0] === 'recycle') void go('recycle');
     } catch (err) { toast(errText(err), true); }
   });
 }

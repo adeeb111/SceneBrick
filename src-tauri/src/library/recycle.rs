@@ -3,7 +3,7 @@ use super::*;
 
 /// The bin's list. A damaged list is an error (so nothing writes over it), not an empty bin.
 pub(super) fn recycle_index(root: &Path) -> Result<Vec<Recycled>, String> {
-    match std::fs::read(root.join(RECYCLE).join("index.json")) {
+    match std::fs::read(sub_dir(root, RECYCLE, false)?.join("index.json")) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(vec![]),
         Err(e) => Err(e.to_string()),
         Ok(b) => serde_json::from_slice(&b).map_err(|_| "The Recycle bin's list is damaged.".to_string()),
@@ -11,17 +11,16 @@ pub(super) fn recycle_index(root: &Path) -> Result<Vec<Recycled>, String> {
 }
 
 fn write_recycle(root: &Path, v: &[Recycled]) -> Result<(), String> {
-    let d = root.join(RECYCLE);
-    std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
+    let d = sub_dir(root, RECYCLE, true)?;
     write_atomic(&d.join("index.json"), &serde_json::to_vec_pretty(v).map_err(|e| e.to_string())?)
 }
 
 /// Moves one picture (and a drawing's `.scene`) into the bin. The file moves first: if Windows refuses (the picture is
-/// open in another app), the list and the history are left as they were.
+/// open in another app), the list and the history are left as they were. The bin's list is written before the history
+/// line, so a picture is never in the bin without being listed there.
 pub(super) fn recycle_one(root: &Path, dir: &Path, collection: &str, m: &mut Meta, idx: &mut Vec<Recycled>, file: &str) -> Result<(), String> {
     let pos = m.items.iter().position(|i| i.file == file).ok_or("That picture is gone.")?;
-    let d = root.join(RECYCLE);
-    std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
+    let d = sub_dir(root, RECYCLE, true)?;
     let num = m.items[pos].num;
     let mut id = format!("{}-{num}", now_ms());
     let mut k = 1;
@@ -34,18 +33,24 @@ pub(super) fn recycle_one(root: &Path, dir: &Path, collection: &str, m: &mut Met
     let scene = dir.join(format!("{}.scene", item.label));
     let binned_scene = d.join(format!("{id}.scene"));
     let scene_moved = scene.exists() && std::fs::rename(&scene, &binned_scene).is_ok();
-    let _ = std::fs::remove_file(dir.join(THUMBS).join(format!("{}.jpg", item.file)));
+    if let Ok(td) = sub_dir(dir, THUMBS, false) {
+        let _ = std::fs::remove_file(td.join(format!("{}.jpg", item.file)));
+    }
     let evidence = m.evidence || item.protected;
-    if let Err(e) = log(dir, evidence, "deleted", &item.file, &item.sha256, "") {
-        /* no history line, no delete: the picture and its drawing file go back where they were */
-        let _ = std::fs::rename(d.join(&id), dir.join(&item.file));
+    let (sha256, name) = (item.sha256.clone(), item.file.clone());
+    idx.push(Recycled { id: id.clone(), collection: collection.to_string(), item, deleted: now_ms(), evidence });
+    let done = write_recycle(root, idx).and_then(|_| log(dir, evidence, "deleted", &name, &sha256, ""));
+    if let Err(e) = done {
+        /* no bin list or no history line, no delete: the picture and its drawing file go back where they were */
+        let _ = std::fs::rename(d.join(&id), dir.join(&name));
         if scene_moved {
             let _ = std::fs::rename(&binned_scene, &scene);
         }
-        m.items.insert(pos, item);
+        let back = idx.pop().map(|r| r.item).unwrap_or_default();
+        let _ = write_recycle(root, idx);
+        m.items.insert(pos, back);
         return Err(e);
     }
-    idx.push(Recycled { id, collection: collection.to_string(), item, deleted: now_ms(), evidence });
     Ok(())
 }
 
@@ -79,7 +84,7 @@ pub fn lib_recycle(app: AppHandle) -> Vec<Recycled> {
 #[tauri::command(async)]
 pub fn lib_recycle_read(app: AppHandle, id: String) -> Result<tauri::ipc::Response, String> {
     let r = root(&app);
-    let p = r.join(RECYCLE).join(check_file(&id)?);
+    let p = sub_dir(&r, RECYCLE, false)?.join(check_file(&id)?);
     if !inside(&r, &p) {
         return Err("Not in the Recycle bin.".into());
     }
@@ -92,6 +97,7 @@ pub fn lib_restore(app: AppHandle, id: String) -> Result<(), String> {
     let _g = lock();
     let r = root(&app);
     let mut idx = recycle_index(&r)?;
+    let bin = sub_dir(&r, RECYCLE, false)?;
     let pos = idx.iter().position(|x| x.id == id).ok_or("Already gone.")?;
     let rec = idx[pos].clone();
     /* the bin's list may have come from elsewhere: its names can't point outside the folder */
@@ -110,15 +116,21 @@ pub fn lib_restore(app: AppHandle, id: String) -> Result<(), String> {
         item.label = format!("{label}{tag}");
         k += 1;
     }
-    std::fs::rename(r.join(RECYCLE).join(&rec.id), dir.join(&item.file)).map_err(|e| e.to_string())?;
-    idx.remove(pos);
-    let scene = r.join(RECYCLE).join(format!("{}.scene", rec.id));
-    if scene.exists() {
-        let _ = std::fs::rename(&scene, dir.join(format!("{}.scene", item.label)));
+    std::fs::rename(bin.join(&rec.id), dir.join(&item.file)).map_err(|e| e.to_string())?;
+    let scene = bin.join(format!("{}.scene", rec.id));
+    let scene_to = dir.join(format!("{}.scene", item.label));
+    let scene_moved = scene.exists() && std::fs::rename(&scene, &scene_to).is_ok();
+    /* no history line, no restore: the picture goes back into the bin */
+    if let Err(e) = log(&dir, m.evidence || item.protected, "restored", &item.file, &item.sha256, "") {
+        let _ = std::fs::rename(dir.join(&item.file), bin.join(&rec.id));
+        if scene_moved {
+            let _ = std::fs::rename(&scene_to, &scene);
+        }
+        return Err(e);
     }
+    idx.remove(pos);
     insert_by_num(&mut m.items, item.clone());
     write_meta(&dir, &m)?;
-    log(&dir, m.evidence || item.protected, "restored", &item.file, &item.sha256, "")?;
     let _ = make_thumb(&dir, &item.file);
     write_recycle(&r, &idx)
 }
@@ -130,9 +142,11 @@ pub(super) fn insert_by_num(items: &mut Vec<Item>, item: Item) {
 }
 
 fn purge_files(r: &Path, id: &str) {
+    /* never through a link: that would delete files somewhere else */
+    let Ok(bin) = sub_dir(r, RECYCLE, false) else { return };
     if check_file(id).is_ok() {
-        let _ = std::fs::remove_file(r.join(RECYCLE).join(id));
-        let _ = std::fs::remove_file(r.join(RECYCLE).join(format!("{id}.scene")));
+        let _ = std::fs::remove_file(bin.join(id));
+        let _ = std::fs::remove_file(bin.join(format!("{id}.scene")));
     }
 }
 
@@ -141,11 +155,25 @@ fn purge_files(r: &Path, id: &str) {
 pub fn lib_purge(app: AppHandle, ids: Vec<String>, all: bool) -> Result<(), String> {
     let _g = lock();
     let r = root(&app);
-    let (gone, keep): (Vec<_>, Vec<_>) = recycle_index(&r)?.into_iter().partition(|x| all || ids.contains(&x.id));
+    let (gone, mut keep): (Vec<_>, Vec<_>) = recycle_index(&r)?.into_iter().partition(|x| all || ids.contains(&x.id));
+    let mut err = None;
     for g in gone {
+        /* an Evidence original deleted for good leaves a line in its collection's history; without it, it stays */
+        if g.evidence || g.item.protected {
+            let name = clean_name(&g.collection);
+            let dir = r.join(&name);
+            if !name.is_empty() && dir.join(META).exists() && inside(&r, &dir) {
+                if let Err(e) = log(&dir, true, "deleted for good", &g.item.file, &g.item.sha256, "") {
+                    err = Some(e);
+                    keep.push(g);
+                    continue;
+                }
+            }
+        }
         purge_files(&r, &g.id);
     }
-    write_recycle(&r, &keep)
+    write_recycle(&r, &keep)?;
+    err.map_or(Ok(()), Err)
 }
 
 /// Runs at start: empties the Recycle bin of anything older than 30 days, and (if the person turned it on) moves old
@@ -198,6 +226,9 @@ pub fn housekeeping(app: &AppHandle) {
 pub(crate) fn sweep_tmp(dir: &Path) {
     let hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
     for d in [dir.to_path_buf(), dir.join(THUMBS), dir.join(".edits")] {
+        if is_link(&d) {
+            continue;
+        }
         let Ok(rd) = std::fs::read_dir(&d) else { continue };
         for e in rd.flatten() {
             let n = e.file_name().to_string_lossy().to_string();

@@ -230,11 +230,14 @@ export async function overlay(m: number): Promise<void> {
     } else if (menu === 'more') {
       pop = `<div class="ov-menu ov-list">${more.map(([id, ic, tip]) => `<button data-act="${id}" title="${tip}">${ic}<span>${tip}</span></button>`).join('')}</div>`;
     }
-    tools.innerHTML = btn('data-menu', 'draw', cur ? cur[1] : icons.edit, cur ? `${cur[2]}: pick another tool or colour` : 'Mark up: arrows, boxes, text, black-out…', `${tool ? 'on' : ''} ${menu === 'draw' ? 'open' : ''}`)
-      + btn('data-menu', 'more', icons.more, 'More: copy text, private info, save as, scroll, pin, Studio', menu === 'more' ? 'open' : '')
+    /* each menu comes right after its button, so Tab reaches it next; it is placed absolutely, so the bar looks the same */
+    const opener = (id: 'draw' | 'more') => `aria-haspopup="true" aria-expanded="${menu === id}" data-menu`;
+    tools.innerHTML = btn(opener('draw'), 'draw', cur ? cur[1] : icons.edit, cur ? `${cur[2]}: pick another tool or colour` : 'Mark up: arrows, boxes, text, black-out…', `${tool ? 'on' : ''} ${menu === 'draw' ? 'open' : ''}`)
+      + (menu === 'draw' ? pop : '')
+      + btn(opener('more'), 'more', icons.more, 'More: copy text, private info, save as, scroll, pin, Studio', menu === 'more' ? 'open' : '')
+      + (menu === 'more' ? pop : '')
       + '<span class="sep"></span>'
-      + main.map(([id, ic, tip]) => btn('data-act', id, ic, tip, id === 'tray' ? 'primary' : '')).join('')
-      + pop;
+      + main.map(([id, ic, tip]) => btn('data-act', id, ic, tip, id === 'tray' ? 'primary' : '')).join('');
     tools.hidden = false;
     if (back) tools.querySelector<HTMLElement>(back)?.focus();
     place();

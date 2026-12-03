@@ -4,7 +4,7 @@
   const saved = (window.__saved = []);
   let settings = { root: '/home/test/Pictures/SceneBrick', active: 'Case 1', steps: false, autoclean_days: 0, hotkey: 'PrintScreen', job: 'network', default_mode: 'creative', scatter: false, cloud_ok: false, theme: 'light', accent: 'teal', ocr_lang: 'eng', recipes: null, keep_warm: false, autostart: false };
   const lib = (window.__lib = { 'Case 1': { next: 1, evidence: false, created: Date.now(), items: [], files: {}, scenes: {} } });
-  const recovery = {};
+  const recovery = (window.__recovery = {});
   let cbId = 1;
   const callbacks = (window.__cb = {});
   const pngOf = async (w, h, hue, text) => {
@@ -102,6 +102,8 @@
     invoke: async (cmd, args, opts) => {
       await window.__ready;
       log.push(cmd);
+      /* a check can make a command slow: window.__delay = { lib_replace: 600 } */
+      const d = (window.__delay || {})[cmd]; if (d) await new Promise(r => setTimeout(r, d));
       const f = H[cmd];
       if (!f) throw `mock: no command ${cmd}`;
       const isRaw = args instanceof Uint8Array || args instanceof ArrayBuffer;

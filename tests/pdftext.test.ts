@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync, existsSync } from 'node:fs';
 import { PDFDocument } from 'pdf-lib';
-import { textKit, needsUnicode, firstOfCollection, fontOfCollection } from '../src/core/pdftext';
+import { textKit, needsUnicode, firstOfCollection, fontOfCollection, wrapText, pdfText } from '../src/core/pdftext';
 
 const FONT = '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf';
 const CJK_TTC = '/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc';
@@ -38,7 +38,9 @@ describe('pdf text', () => {
     const pdf = await PDFDocument.create();
     const text = '設定を開く 打开设置 설정 열기';
     const kit = await textKit(pdf, text, async n => { asked.push(n); if (n === 'YuGothM.ttc') return ttc; throw new Error('none'); });
-    expect(asked.indexOf('YuGothM.ttc')).toBeLessThan(asked.indexOf('msyh.ttc'));
+    /* the Japanese font comes first, and the Chinese one is not read at all when the Japanese one has every letter */
+    expect(asked).toContain('YuGothM.ttc');
+    if (asked.includes('msyh.ttc')) expect(asked.indexOf('YuGothM.ttc')).toBeLessThan(asked.indexOf('msyh.ttc'));
     const page = pdf.addPage();
     kit.draw(page, text, 10, 10, 12, false, { type: 'RGB', red: 0, green: 0, blue: 0 } as never);
     const bytes = await pdf.save({ useObjectStreams: false });
@@ -70,6 +72,31 @@ describe('pdf text', () => {
     expect(raw).toMatch(/YuGothic|YaHei/);
     expect(raw).toContain('MalgunGothic');
   }, 60_000);
+  it('a word of thousands of letters is broken quickly, a few measures per line', () => {
+    let calls = 0;
+    /* a fake width: every letter is 10 wide, measured letter by letter like a real font */
+    const width = (t: string) => { calls++; return Array.from(t).length * 10; };
+    const word = Array.from({ length: 3000 }, (_, i) => String.fromCodePoint(0x4e00 + i)).join('');
+    const t0 = performance.now();
+    const lines = wrapText(`Plain ${word} end`, 455, width);
+    expect(performance.now() - t0).toBeLessThan(500);
+    expect(lines[0]).toBe('Plain');
+    expect(lines.slice(1, -1).every(l => Array.from(l).length === 45)).toBe(true);
+    expect(lines.join('').replace(/^Plain|end$/g, '').replace(/ /g, '')).toBe(word);
+    expect(lines[lines.length - 1]).toMatch(/ end$/);
+    expect(calls).toBeLessThan(3000 + 67 * 12 + 10);
+  });
+  it('a long word never loses or splits a letter, even when nothing fits', () => {
+    expect(wrapText('😀😀😀', 5, t => Array.from(t).length * 10)).toEqual(['😀', '😀', '😀']);
+    expect(wrapText('aaaa bb', 25, t => t.length * 10)).toEqual(['aa', 'aa', 'bb']);
+    expect(wrapText('  ', 100, t => t.length)).toEqual([]);
+  });
+  it('control characters are dropped, not drawn as ?', async () => {
+    expect(pdfText('a\u0000b\u0007c\u001bd\uFFFEe\uFFFF\u000Bf\tg\nh')).toBe('abcdef\tg\nh');
+    const pdf = await PDFDocument.create();
+    const kit = await textKit(pdf, 'show\u001b[0m done');
+    expect(kit.wrap('show\u001b[0m\u0007 done', 12, false, 500)).toEqual(['show[0m done']);
+  });
   it('plain text never asks for the large fonts', async () => {
     const asked: string[] = [];
     await textKit(await PDFDocument.create(), 'Ελληνικά', async n => { asked.push(n); throw new Error('none'); });
