@@ -392,6 +392,12 @@ async def main():
             await p.click('.dw-top [data-mode="edit"]'); await p.wait_for_timeout(800)
             await p.click('[data-a="more"]'); await p.wait_for_timeout(300)
             ok('edit: the turned drawing is kept as a layer', 'Drawing' in await p.locator('.ly-panel').inner_text())
+            # hiding a layer changes what is saved
+            p, errs = await page_for(b, hash='#edit/Case%201/ss1.png'); await p.wait_for_timeout(600)
+            await p.click('[data-a="more"]'); await p.wait_for_timeout(300)
+            await p.locator('[data-la="eye"]').first.click(); await p.wait_for_timeout(200)
+            await p.keyboard.press('Control+s'); await p.wait_for_timeout(1500)
+            ok('edit: hiding a layer is a change', 'lib_replace' in await p.evaluate('window.__calls'), await toasts(p))
             ok('edit privacy no errors', not errs, '; '.join(errs)[:300])
         if 'overlay' in which:
             p, errs = await page_for(b, view='overlay&m=0')
@@ -484,6 +490,14 @@ async def main():
             await odrag(p, (900, 600), (1100, 750))
             ok('overlay new region starts with menus closed', await p.locator('.ov-menu').count() == 0 and await p.locator('.ov-tools').is_visible())
             ok('overlay fixes no errors', not [e for e in errs if 'clipboard' not in e], '; '.join(errs)[:400])
+            # a scrolling capture would grab the live screen: with a black-out on, it is refused, even when asked twice
+            p, errs = await page_for(b, view='overlay&m=0'); await p.wait_for_timeout(800)
+            await odrag(p, (150, 120), (700, 500))
+            await p.keyboard.press('x'); await odrag(p, (250, 200), (400, 260)); await p.keyboard.press('Escape')
+            for _ in range(2):
+                await p.locator('[data-menu="more"]').click(); await p.wait_for_timeout(200)
+                await p.locator('[data-act="scroll"]').click(); await p.wait_for_timeout(300)
+            ok('overlay: no scrolling capture over a black-out', not any(s['name'] == 'capture-scroll' for s in await saved(p)))
         if 'automate' in which:
             p, errs = await page_for(b, hash='#automate')
             await p.wait_for_timeout(600)

@@ -43,6 +43,8 @@ export async function story(main: HTMLElement, arg: string, onPic?: StoryOnPictu
     st.title = `${onPic.name.replace(/\.\w+$/, '') || 'Picture'} story`;
     st.scenes.push({ id: sid(), kind: 'picture', ref: { collection: '', file: LIVE }, title: '', caption: '', seconds: 4, ease: 'ease', from: { ...FULL }, to: { ...FULL }, marks: [] });
   }
+  /* left while it loaded: a newer page is shown now, and must not be taken over */
+  if (!main.isConnected) return;
   run(main, st, where, arg === 'recover', onPic);
 }
 

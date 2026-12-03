@@ -276,7 +276,11 @@ pub async fn capture_finish(app: AppHandle, request: tauri::ipc::Request<'_>) ->
     }
     close_overlays(&app);
     if action == "scroll" && region.len() == 4 {
-        crate::scroll::start(&app, monitor, region[0], region[1], region[2].max(1) as u32, region[3].max(1) as u32);
+        /* the overlay is gone by now: a refusal is shown in Studio, never lost */
+        if let Err(e) = crate::scroll::start(&app, monitor, region[0], region[1], region[2].max(1) as u32, region[3].max(1) as u32) {
+            crate::studio::notify(&app, e.clone());
+            return Err(e);
+        }
         return Ok(String::new());
     }
     let cursor = if cursor.len() == 2 { Some((cursor[0], cursor[1])) } else { None };

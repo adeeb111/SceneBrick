@@ -127,12 +127,20 @@ export function drawScene(g: Ctx, s: Scene, W: number, H: number, theme: Story['
   if (s.cursor) { g.globalAlpha = 0.5 + 0.5 * Math.sin(t * Math.PI * 6); drawCursorRing(g, s.cursor[0], s.cursor[1], lw); g.globalAlpha = 1; }
   g.restore();
   if (s.caption) {
-    const shownText = s.caption.slice(0, Math.ceil(s.caption.length * Math.min(1, t * 2.2)));
     g.fillStyle = theme === 'dark' ? '#1d1f29' : '#ffffff';
     g.fillRect(0, H - capH, W, capH);
-    g.fillStyle = ink; g.textAlign = 'center'; g.textBaseline = 'middle';
-    g.font = `500 ${Math.round(capH * 0.36)}px "Segoe UI", sans-serif`;
-    g.fillText(shownText, W / 2, H - capH / 2, W * 0.92);
+    /* wrapped to two lines at most (smaller type first, then "…"), laid out once so the typing never reflows */
+    const fit = fitLines(g, s.caption, '500', capH * 0.36, capH * 0.26, W * 0.92, 2);
+    const total = fit.lines.reduce((a, l) => a + l.length, 0);
+    let left = Math.ceil(total * Math.min(1, t * 2.2));
+    const lh = fit.size * 1.2, y0 = H - capH / 2 - (lh * (fit.lines.length - 1)) / 2;
+    g.fillStyle = ink; g.textAlign = 'left'; g.textBaseline = 'middle';
+    for (const [i, l] of fit.lines.entries()) {
+      const part = l.slice(0, Math.max(0, left));
+      left -= l.length;
+      /* placed by the full line, so the words do not slide while they are typed */
+      if (part) g.fillText(part, W / 2 - Math.min(W * 0.92, g.measureText(l).width) / 2, y0 + i * lh, W * 0.92);
+    }
   }
   g.restore();
 }
@@ -145,8 +153,9 @@ export function toSrt(st: Story): string {
   let at = 0, i = 0;
   const out: string[] = [];
   for (const s of st.scenes) {
-    const text = s.kind === 'text' ? [s.title, s.caption].filter(Boolean).join('\n') : s.caption;
-    if (text.trim()) out.push(`${++i}\n${ts(at)} --> ${ts(at + s.seconds)}\n${text}\n`);
+    /* a blank line would end the cue early in a player */
+    const text = (s.kind === 'text' ? [s.title, s.caption].filter(Boolean).join('\n') : s.caption).replace(/\r/g, '').replace(/\n\s*\n+/g, '\n').trim();
+    if (text) out.push(`${++i}\n${ts(at)} --> ${ts(at + s.seconds)}\n${text}\n`);
     at += s.seconds;
   }
   return out.join('\n');

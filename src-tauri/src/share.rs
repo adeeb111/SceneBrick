@@ -27,12 +27,31 @@ fn clean_copies(app: &AppHandle, paths: &[std::path::PathBuf]) -> Result<Vec<std
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     paths
         .iter()
-        .map(|p| {
+        .zip(share_names(paths))
+        .map(|(p, name)| {
             let png = library::pixels_only(&std::fs::read(p).map_err(|e| e.to_string())?)?;
-            let name = p.with_extension("png").file_name().map(|n| n.to_os_string()).unwrap_or_default();
             let out = dir.join(name);
             std::fs::write(&out, png).map_err(|e| e.to_string())?;
             Ok(out)
+        })
+        .collect()
+}
+
+/// The copies' names: each picture's own name as PNG, with " (2)", " (3)" … when two would be the same (a.jpg and
+/// a.png both become a.png), so one never replaces another.
+fn share_names(paths: &[std::path::PathBuf]) -> Vec<String> {
+    let mut used = std::collections::HashSet::new();
+    paths
+        .iter()
+        .map(|p| {
+            let stem = p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or("picture".into());
+            let mut name = format!("{stem}.png");
+            let mut k = 2;
+            while !used.insert(name.to_lowercase()) {
+                name = format!("{stem} ({k}).png");
+                k += 1;
+            }
+            name
         })
         .collect()
 }
@@ -164,4 +183,13 @@ pub async fn lib_import_bytes(app: AppHandle, request: tauri::ipc::Request<'_>) 
         return Err(format!("{name} is too big."));
     }
     add_one(&app, &collection, &name, bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn shared_copies_never_share_a_name() {
+        let p = |n: &str| std::path::PathBuf::from(n);
+        assert_eq!(super::share_names(&[p("a.jpg"), p("a.png"), p("A.png"), p("b.png")]), ["a.png", "a (2).png", "A (3).png", "b.png"]);
+    }
 }

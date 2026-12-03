@@ -1,9 +1,9 @@
 // Finding private things in a picture's text: addresses (IPv4, IPv6, MAC), emails, phone numbers, card numbers,
-// tokens and keys, serial numbers, and whatever follows "password", "secret", "token" or "key". Only suggestions: the
+// tokens and keys, serial numbers, IBANs, and whatever follows "password", "secret", "token" or "key". Only suggestions: the
 // person reviews them before anything is blacked out.
 import type { Word } from './ocr';
 
-export type Kind = 'ip' | 'mac' | 'email' | 'phone' | 'card' | 'token' | 'serial' | 'secret' | 'url';
+export type Kind = 'ip' | 'mac' | 'email' | 'phone' | 'card' | 'token' | 'serial' | 'secret' | 'url' | 'iban';
 export interface Finding { kind: Kind; text: string; words: Word[]; x: number; y: number; w: number; h: number }
 
 const IPV4 = /^\(?\d{1,3}(\.\d{1,3}){3}(\/\d{1,2})?(:\d+)?[),.;]?$/;
@@ -13,9 +13,40 @@ const EMAIL = /^[\w.+-]+@[\w-]+(\.[\w-]+)+[,.;]?$/;
 const PHONE = /^\+?\(?\d[\d\s().-]{8,}\d$/;
 /* a link parameter whose name holds a secret-ish word: token, access_token, api_key, client_secret, X-Amz-Signature … */
 const URL_KEY = /[?&#][^=&#]*(token|key|sig|signature|secret|auth|session|pass|code)[^=&#]*=/i;
-/* labels that are only private when they label a value ("password: x", "psk=x"); key, pass and pin need the ":" or "=" */
-const STRONG_LABEL = /^(password|passwd|pwd|passcode|secret|token|apikey|api[-_]?key|community|psk|passphrase|client[-_]?secret|access[-_]?key|access[-_]?token|auth[-_]?token|secret[-_]?key|private[-_]?key|otp)$/i;
-const WEAK_LABEL = /^(key|pass|pin)$/i;
+/* labels that are only private when they label a value ("password: x", "psk=x"), compared without case, "_", "-" or
+   a trailing number; key, pass and pin need the ":" or "=" */
+const STRONG = new Set(['password', 'passwd', 'pwd', 'passcode', 'secret', 'token', 'apikey', 'community', 'psk', 'passphrase', 'clientsecret',
+  'accesskey', 'accesstoken', 'authtoken', 'secretkey', 'privatekey', 'otp', 'authorization']);
+/* labels whose value must hold a digit: "CVV: 123", "PIN code: 4821", "session=ab12…" */
+const DIGIT = new Set(['cvv', 'cvc', 'cvv2', 'cvc2', 'pincode', 'session', 'sessionid', 'otpcode', 'authcode', 'mfacode']);
+/* "Verification code", "one-time code": the word before "code" that makes it a secret */
+const CODE_KIND = new Set(['verification', 'security', 'time', 'auth', 'confirmation', 'pin', 'access', 'otp', 'sms', 'login', 'backup', 'recovery', 'mfa']);
+/* "Basic dXNlcjpwYXNz", "Bearer eyJ…": a value that looks like a credential */
+const SCHEME = new Set(['bearer', 'basic']);
+const WEAK = new Set(['key', 'pass', 'pin', 'pw']);
+type LabelKind = 'strong' | 'weak' | 'digit' | 'scheme';
+/* "MYSQL_ROOT_PASSWORD", "newPassword", "X-Api-Key", "Password1": the parts of a label, lower case, numbers dropped */
+const parts = (s: string) => s.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
+  .split(/[\s_.-]+/).map(p => p.toLowerCase().replace(/\d+$/, '')).filter(Boolean);
+
+/** What kind of label a word is, judged by its last part or last two ("DB_PASSWORD", "X-Api-Key"), or null. `prev` is
+ *  the word before it on its line, for "Verification code". */
+function labelKind(bare: string, prev = ''): LabelKind | null {
+  if (!/^[A-Za-z][A-Za-z0-9_.-]{0,39}$/.test(bare)) return null;
+  const p = parts(bare);
+  if (!p.length || p.length > 6) return null;
+  const last = p[p.length - 1], two = p.slice(-2).join('');
+  if (p.length === 1 && WEAK.has(last)) return 'weak';
+  if (STRONG.has(two) || STRONG.has(last)) return 'strong';
+  if (DIGIT.has(two) || DIGIT.has(last)) return 'digit';
+  if (SCHEME.has(last) && p.length === 1) return 'scheme';
+  const before = p.length > 1 ? p[p.length - 2] : parts(unwrap(prev)).pop() ?? '';
+  if (last === 'code' && CODE_KIND.has(before)) return 'digit';
+  /* "admin_pass", "user-pin"; a key only after a word that makes it one ("license_key", not "primaryKey") */
+  if (p.length > 1 && (last === 'pass' || last === 'pin' || last === 'pw')) return 'weak';
+  if (p.length > 1 && last === 'key' && KEY_KIND.test(before)) return 'strong';
+  return null;
+}
 /* brackets, quotes and trailing punctuation around a word, as OCR reads them in mail headers and code */
 const unwrap = (s: string) => s.replace(/^[<(\[{"'`]+/, '').replace(/[>)\]}"'`,.;]+$/, '');
 
@@ -46,6 +77,7 @@ export function classify(raw: string): Kind | null {
   if (/^https?:\/\//i.test(s) && URL_KEY.test(s)) return 'url';
   const digits = s.replace(/[\s()-]/g, '');
   if (/^\d{13,19}$/.test(digits) && luhn(digits)) return 'card';
+  if (iban(s)) return 'iban';
   /* a phone number written as one word: 613-555-1234, +16135551234, (613)555-1234 */
   if (PHONE.test(s) && /^\+?\d{10,15}$/.test(digits) && /[-()+.]/.test(s)) return 'phone';
   /* long runs of letters and digits mixed (keys, hashes, JWTs) */
@@ -62,20 +94,34 @@ function looksLikePath(s: string): boolean {
     || (s.includes('/') && !/[+=]/.test(s) && s.split('/').every(p => /^[A-Za-z0-9._-]*$/.test(p) && !/^[A-Za-z0-9]{20,}$/.test(p)));
 }
 
-/** "password=hunter2" in one word: the label, and the value after it (3 characters or more), or null. */
+/** "password=hunter2", "DB_PASSWORD=x" in one word: the value after the label, or null. A label that needs a digit
+ *  ("session=", "cvv=") gives no value without one. */
 function labelled(word: string): { value: string } | null {
-  const m = word.match(/^["'`]?([A-Za-z_-]{2,24})["'`]?\s*[:=]\s*(.*)$/);
-  if (!m || !(STRONG_LABEL.test(m[1]) || WEAK_LABEL.test(m[1]))) return null;
-  return { value: unwrap(m[2]) };
+  const m = word.match(/^["'`]?([A-Za-z][A-Za-z0-9_.-]{1,39})["'`]?\s*[:=]\s*(.*)$/);
+  const k = m ? labelKind(m[1]) : null;
+  if (!m || !k) return null;
+  const value = unwrap(m[2]);
+  if (k === 'digit' && value && !/\d/.test(value)) return null;
+  return { value };
 }
 
-/* "Password is hunter22", "PIN = 4821": the word between a label and its value */
-const LINK = /^(is|was|=|:|-|:=)$/i;
+/** A value with an IBAN's shape and check digits (DE89 3704 0044 0532 0130 00): letters and digits without spaces. */
+function iban(s: string): boolean {
+  if (!/^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$/.test(s)) return false;
+  let r = 0;
+  for (const ch of s.slice(4) + s.slice(0, 4)) for (const d of String(parseInt(ch, 36))) r = (r * 10 + Number(d)) % 97;
+  return r === 1;
+}
+
+/* "Password is hunter22", "PIN = 4821", "Password — hunter22": the word between a label and its value */
+const LINK = /^(is|was|=|:|-|–|—|:=)$/i;
 /* words after a label with no ":" that make it a sentence, not a value ("Password is required", "token to use") */
 const MESSAGE = /^(required|incorrect|invalid|wrong|too|not|missing|empty|correct|weak|strong|expired|optional|case|changed|saved|set|reset|hidden|shown|needed|the|a|an|to|for|and|or|of|in|on|at|by|with|from|must|should|will|can|cannot|has|have|does|do|manager|field|settings|policy|length|strength|hint|again|here|below|above)$/i;
 /* "API key", "license key": a weak label that is a strong one after these words */
 const KEY_KIND = /^(api|secret|private|access|license|licence|product|recovery|encryption|wifi|wi-fi|network|security|activation)$/i;
 const bareOf = (s: string) => unwrap(s).replace(/[:=]$/, '');
+/* the next label on a line ends a value: "token:", "Password", but not "secret123", which is a value */
+const nextLabel = (s: string) => labelKind(bareOf(s)) === 'strong' && (/[:=]$/.test(s) || !/\d/.test(s));
 
 /** The value after a label at i: every word after it on the same line, up to a gap wide enough to be another column
  *  or the next label. A "is" or "=" right after the label is skipped. */
@@ -87,10 +133,29 @@ function valueAfter(words: Word[], i: number): { words: Word[]; linked: boolean 
     if (n.line !== lab.line) break;
     if (out.length && n.x - (prev.x + prev.w) > 3 * Math.max(prev.h, n.h)) break;
     if (!out.length && !linked && LINK.test(unwrap(n.s) || n.s)) { linked = true; prev = n; continue; }
-    if (STRONG_LABEL.test(bareOf(n.s))) break;
+    if (nextLabel(n.s)) break;
     out.push(n); prev = n;
   }
   return { words: out, linked };
+}
+
+/** A label alone on its line ("Password" over a field): the words on the line directly below it, starting with one
+ *  under the label, within two line heights. */
+function valueBelow(words: Word[], i: number): Word[] {
+  const lab = words[i];
+  const below = words.filter(n => n.line !== lab.line && n.y > lab.y + lab.h / 2 && n.y - (lab.y + lab.h) <= 2 * lab.h);
+  if (!below.length) return [];
+  const line = below.reduce((a, b) => (b.y < a.y ? b : a)).line;
+  const row = below.filter(n => n.line === line).sort((a, b) => a.x - b.x);
+  const k = row.findIndex(n => n.x < lab.x + lab.w && n.x + n.w > lab.x);
+  if (k < 0) return [];
+  const out = [row[k]];
+  for (const n of row.slice(k + 1)) {
+    const prev = out[out.length - 1];
+    if (n.x - (prev.x + prev.w) > 3 * Math.max(prev.h, n.h) || nextLabel(n.s)) break;
+    out.push(n);
+  }
+  return out;
 }
 
 /** Everything private on the page, each with the box to black out. */
@@ -108,28 +173,47 @@ export function findPrivate(words: Word[]): Finding[] {
     const w = words[i];
     if (used.has(w)) continue;
     const lab = labelled(w.s);
+    const bare = bareOf(w.s);
+    const prevWord = words[i - 1];
+    const kind = labelKind(bare, prevWord && prevWord.line === w.line ? prevWord.s : '');
     const after = valueAfter(words, i);
-    const value = after.words.filter(x => !used.has(x));
-    const long = value.map(x => unwrap(x.s)).join(' ').length >= 3;
+    let value = after.words.filter(x => !used.has(x));
     /* "password=correct horse battery": the whole word goes, and the rest of the line with it */
     if (lab && lab.value.length >= 3) { secret([w, ...value]); continue; }
+    /* "Password" alone on its line, its value on the line under it */
+    if (!after.words.length && kind && kind !== 'weak') value = valueBelow(words, i).filter(x => !used.has(x));
+    const long = value.map(x => unwrap(x.s)).join(' ').length >= 3;
     /* "password: correct horse battery staple", "PSK hunter22", "Password is hunter22": every word after the label on
        its line. Key, pass and pin count only with a ":", "=" or "is" and a value with a digit or sign ("the key point",
        "Pin on screen" are not secrets), or a number right after ("PIN 4821"), or as "API key". */
-    const bare = bareOf(w.s);
     const sep = /[:=]$/.test(w.s) || (lab !== null && !lab.value);
     const first = value[0] ? unwrap(value[0].s) : '';
-    const prevWord = words[i - 1];
-    const weak = WEAK_LABEL.test(bare) && (
+    const text = value.map(x => x.s).join(' ');
+    const weak = kind === 'weak' && (
       sep
       || (after.linked && /[\d\W_]/.test(first))
       || (/^(pin|pass)$/i.test(bare) && /^\d{3,12}$/.test(first))
       || (!!prevWord && prevWord.line === w.line && KEY_KIND.test(unwrap(prevWord.s)) && /^key$/i.test(bare) && (after.linked || /\d/.test(first))));
-    const strong = STRONG_LABEL.test(bare) || (lab !== null && !lab.value);
+    /* without ":", "=" or "is", a value must hold a digit or a sign: "Secret Santa party" and "Token ring" are words */
+    const plain = sep || after.linked || /[\d\p{P}\p{S}]/u.test(first);
+    const strong = (kind === 'strong' && plain) || (kind === 'digit' && /\d/.test(text))
+      || (kind === 'scheme' && /^[A-Za-z0-9+/=_.~-]{8,}$/.test(first)) || (lab !== null && !lab.value && (kind !== 'digit' || /\d/.test(text)));
     const message = !sep && MESSAGE.test(first);
     if ((strong || weak) && value.length && long && !message) { secret(value); continue; }
     const k = classify(w.s);
     if (k) { out.push({ kind: k, text: w.s, words: [w], ...box([w]) }); used.add(w); continue; }
+    /* an IBAN in groups of four: "DE89 3704 0044 0532 0130 00", the whole run */
+    if (/^[A-Z]{2}\d{2}$/.test(w.s)) {
+      const run = [w];
+      for (let j = i + 1; j < words.length && run.length < 9; j++) {
+        const n = words[j], p = run[run.length - 1];
+        if (n.line !== w.line || used.has(n) || !/^[A-Z0-9]{1,4}$/.test(n.s) || n.x - (p.x + p.w) > 2 * Math.max(p.h, n.h)) break;
+        run.push(n);
+        if (n.s.length < 4) break;
+      }
+      const joined = run.map(x => x.s).join('');
+      if (iban(joined)) { out.push({ kind: 'iban', text: run.map(x => x.s).join(' '), words: run, ...box(run) }); run.forEach(x => used.add(x)); continue; }
+    }
     /* phone numbers and card numbers split over two to four words on one line */
     for (let n = 4; n >= 2; n--) {
       const ws = words.slice(i, i + n);

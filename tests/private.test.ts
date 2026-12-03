@@ -64,6 +64,56 @@ describe('private things', () => {
     expect(kinds([w('Change', 0), w('password', 60), w('to', 140), w('continue', 160)])).toEqual([]);
     expect(kinds([w('Pin', 0), w('to', 30), w('taskbar', 60)])).toEqual([]);
   });
+  it('finds labels inside longer names', () => {
+    /* a line of words as OCR gives them: x from the left, 8 points a letter */
+    const line = (s: string, ln = 0) => { let x = 0; return s.split(' ').map(t => { const r = w(t, x, ln); x += t.length * 8 + 8; return r; }); };
+    const texts = (s: string) => findPrivate(line(s)).map(x => x.text);
+    expect(texts('DB_PASSWORD=hunter22')).toEqual(['DB_PASSWORD=hunter22']);
+    expect(texts('MYSQL_ROOT_PASSWORD=hunter22')).toEqual(['MYSQL_ROOT_PASSWORD=hunter22']);
+    expect(texts('POSTGRES_PASSWORD: hunter22')).toEqual(['hunter22']);
+    expect(texts('user_password: hunter22')).toEqual(['hunter22']);
+    expect(texts('newPassword: hunter22')).toEqual(['hunter22']);
+    expect(texts('admin_pass=hunter22')).toEqual(['admin_pass=hunter22']);
+    expect(texts('Password1: hunter22')).toEqual(['hunter22']);
+    expect(texts('X-Api-Key: abcd1234')).toEqual(['abcd1234']);
+    expect(texts('PIN code: 4821')).toEqual(['4821']);
+    expect(texts('PIN-Code: 4821')).toEqual(['4821']);
+    expect(texts('CVV: 123')).toEqual(['123']);
+    expect(texts('Exp 12/26 CVV 123')).toEqual(['123']);
+    expect(texts('Verification code: 482193')).toEqual(['482193']);
+    expect(texts('session=abcdef0123456789')).toEqual(['session=abcdef0123456789']);
+    expect(texts('Authorization: Basic dXNlcjpwYXNz')).toEqual(['Basic dXNlcjpwYXNz']);
+    expect(texts('Authorization: Bearer abcdef1234567890xyz')).toEqual(['Bearer abcdef1234567890xyz']);
+    expect(texts('Password secret123')).toEqual(['secret123']);
+    expect(texts('Password — hunter22')).toEqual(['hunter22']);
+    /* names that only look like labels stay clear */
+    expect(texts('primaryKey: id')).toEqual([]);
+    expect(texts('Code: 404')).toEqual([]);
+    expect(texts('session=abcdef')).toEqual([]);
+  });
+  it('needs a digit or sign after a label with no ":" or "="', () => {
+    const line = (s: string) => { let x = 0; return s.split(' ').map(t => { const r = w(t, x); x += t.length * 8 + 8; return r; }); };
+    expect(findPrivate(line('Secret Santa party'))).toEqual([]);
+    expect(findPrivate(line('Token ring network'))).toEqual([]);
+    expect(findPrivate(line('Password hunter22')).map(x => x.text)).toEqual(['hunter22']);
+  });
+  it('pairs a label alone on its line with the value under it', () => {
+    expect(findPrivate([w('Password', 0, 0), w('hunter22', 0, 1)]).map(x => x.text)).toEqual(['hunter22']);
+    expect(findPrivate([w('API', 0, 0), w('token:', 32, 0), w('correct', 0, 1), w('horse', 64, 1)]).map(x => x.text)).toEqual(['correct horse']);
+    /* not a hint under a heading, not a value far below or off to the side */
+    expect(findPrivate([w('Password', 0, 0), w('Must', 0, 1), w('be', 40, 1), w('long', 60, 1)])).toEqual([]);
+    expect(findPrivate([w('Password', 0, 0), w('hunter22', 0, 4)])).toEqual([]);
+    expect(findPrivate([w('Password', 0, 0), w('hunter22', 300, 1)])).toEqual([]);
+  });
+  it('finds an IBAN, in groups or as one word', () => {
+    const line = (s: string) => { let x = 0; return s.split(' ').map(t => { const r = w(t, x); x += t.length * 8 + 8; return r; }); };
+    const f = findPrivate(line('IBAN DE89 3704 0044 0532 0130 00'));
+    expect(f.map(x => [x.kind, x.text])).toEqual([['iban', 'DE89 3704 0044 0532 0130 00']]);
+    expect(classify('DE89370400440532013000')).toBe('iban');
+    expect(classify('GB82WEST12345698765432')).toBe('iban');
+    /* the check digits must agree */
+    expect(findPrivate(line('DE88 3704 0044 0532 0130 00')).map(x => x.kind)).not.toContain('iban');
+  });
   it('keeps columns when turning words back into text', () => {
     const t = wordsToText([w('Port', 0), w('Up', 200), w('1/1/1', 0, 1), w('Yes', 200, 1)]);
     expect(t.split('\n')[0]).toMatch(/^Port {3,}Up$/);

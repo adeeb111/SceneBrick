@@ -33,6 +33,10 @@ describe('tutorial', () => {
     const pin = [w('PIN', 0), w('4821', 40), w('OK', 0, 1)];
     expect(titleWords(pin, findPrivate(pin)).map(x => x.s)).toEqual(['OK']);
   });
+  it('never offers a value under its label as a title', () => {
+    const all = [w('Open', 0, 0), w('Settings', 40, 0), w('Password', 0, 1), w('hunter22', 0, 2)];
+    expect(titleWords(all, findPrivate(all)).map(x => x.s)).toEqual(['Open', 'Settings']);
+  });
   it('tells a repeat from a changed field', () => {
     const W = 1024, H = 576;
     const a = { w: W, h: H, d: new Uint8Array(W * H).fill(240) };

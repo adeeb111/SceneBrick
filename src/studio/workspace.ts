@@ -83,22 +83,27 @@ export async function switchTo(kind: Kind): Promise<void> {
     if (kind === 'edit') { park(from); unpark(s.main, s.edit.host); }
     if (kind === 'draw') {
       const base = await s.edit.api.base();
+      /* the session may have ended while waiting (another page opened): nothing more to do */
+      if (session !== s) return;
       park(from);
       if (s.draw) { unpark(s.main, s.draw.host); s.draw.api.setBase(base.src, base.w, base.h); }
       else {
         const host = fresh(s.main);
         s.draw = { host, api: { setBase: () => undefined, overlay: async () => null, shapes: () => null, dirty: () => false, markSaved: () => undefined } };
         await s.open.draw(host, base, s.edit.api.shapes());
+        if (session !== s) return;
       }
     }
     if (kind === 'story') {
       const pic = await s.edit.api.full();
+      if (session !== s) { pic.close(); return; }
       park(from);
       if (s.story) { unpark(s.main, s.story.host); s.story.api.setPicture(pic); }
       else {
         const host = fresh(s.main);
         s.story = { host, api: { setPicture: () => undefined, dirty: () => false } };
         await s.open.story(host, pic);
+        if (session !== s) return;
       }
     }
     s.showing = kind;

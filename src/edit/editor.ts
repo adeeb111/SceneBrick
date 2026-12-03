@@ -62,6 +62,8 @@ export async function editor(main: HTMLElement, arg: string): Promise<void> {
   } else {
     src = { collection: '', file: '', evidence: false, name: 'Untitled' };
   }
+  /* left while it loaded: a newer page is shown now, and must not be taken over */
+  if (!main.isConnected) { bmp?.close(); return; }
   const W0 = bmp?.width ?? 1280, H0 = bmp?.height ?? 800;
   start(main, src, W0, H0, bmp, kept, keptOverlay, keptShapes);
   bmp?.close();
@@ -293,8 +295,15 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
       other = hist.docStep(layers, W, H, active, ph.state().masks, s.geo ? { overlay, shapes, box: overlayAt } : undefined);
       ph.putMasks(s.brush);
       layers.length = 0;
-      for (const x of s.layers) { x.layer.c = x.c; x.layer.mask = x.mask; x.layer.marks = x.marks as Mark[]; layers.push(x.layer); }
-      if (s.geo) { overlay = s.geo.overlay; shapes = s.geo.shapes; overlayAt = s.geo.box; }
+      for (const x of s.layers) {
+        x.layer.c = x.c; x.layer.mask = x.mask; x.layer.marks = x.marks as Mark[];
+        if (x.look.visible !== undefined) x.layer.visible = x.look.visible;
+        if (x.look.opacity !== undefined) x.layer.opacity = x.look.opacity;
+        if (x.look.blend) x.layer.blend = x.look.blend;
+        layers.push(x.layer);
+      }
+      /* Draw's shapes come back as they were: an open Draw page would hand back its own, so it starts again */
+      if (s.geo) { overlay = s.geo.overlay; shapes = s.geo.shapes; overlayAt = s.geo.box; pictureReshaped(); }
       const sized = s.w !== W || s.h !== H;
       W = s.w; H = s.h;
       active = layers.includes(s.active) ? s.active : layers[0];
@@ -879,7 +888,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     const row = t.closest<HTMLElement>('[data-l]');
     if (row) {
       const l = layers.find(x => x.id === Number(row.dataset.l))!;
-      if (t.closest('[data-la="eye"]')) l.visible = !l.visible; else active = l;
+      if (t.closest('[data-la="eye"]')) { l.visible = !l.visible; dirty = loose = true; } else active = l;
       renderSide(); paint(); return;
     }
     const adj = t.closest<HTMLElement>('[data-adj]')?.dataset.adj;
@@ -1190,9 +1199,12 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     if (!dirty || kept === hist.changes) return;
     kept = hist.changes;
     try {
-      const b = await new Promise<Blob>((res, rej) => flat().toBlob(x => (x ? res(x) : rej(new Error('too big'))), 'image/png'));
+      /* Draw's covers go into the kept picture: nothing they cover is written uncovered, even for a moment */
+      const f = flat();
+      if (overlay) f.getContext('2d')!.drawImage(overlay, overlayAt.x, overlayAt.y, overlayAt.w, overlayAt.h);
+      const b = await new Promise<Blob>((res, rej) => f.toBlob(x => (x ? res(x) : rej(new Error('too big'))), 'image/png'));
       const url = await new Promise<string>(res => { const f = new FileReader(); f.onload = () => res(String(f.result)); f.readAsDataURL(b); });
-      await api.recoveryWrite('edit', JSON.stringify({ src: { ...src, item: undefined, recovered: undefined }, png: url, photo: await ph.save(), overlay: overlay?.toDataURL('image/png'), shapes: overlay ? shapes ?? undefined : undefined, at: Date.now() }));
+      await api.recoveryWrite('edit', JSON.stringify({ src: { ...src, item: undefined, recovered: undefined }, png: url, photo: await ph.save(), at: Date.now() }));
     } catch { kept = -1; }
   };
   const keep = setInterval(() => { if (!isLive(cv)) return clearInterval(keep); void keepNow(); }, 30_000);
@@ -1228,7 +1240,8 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
       if (dirty || !src.file) { await save(); if (dirty) throw new Error('The picture could not be saved.'); }
       return { collection: src.collection, file: src.file };
     },
-    left: () => void api.recoveryClear('edit'),
+    /* the whole session was left: Draw's and Story's kept work goes too */
+    left: () => { void api.recoveryClear('edit'); void api.recoveryClear('draw'); void api.recoveryClear('story'); },
   }, {
     draw: async (host, base, kept) => {
       const { draw } = await import('../draw/draw');

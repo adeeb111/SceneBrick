@@ -1,10 +1,12 @@
 // Undo for Edit. A step keeps either one layer (pixels, mask and marks) or the whole picture (for crop, turn, resize
 // and straighten). Steps are dropped oldest first once they pass a memory budget, so a big picture cannot fill RAM.
 
-export interface LayerLike { c: HTMLCanvasElement; mask: HTMLCanvasElement | null; marks: unknown[] }
+export interface LayerLike { c: HTMLCanvasElement; mask: HTMLCanvasElement | null; marks: unknown[]; visible?: boolean; opacity?: number; blend?: GlobalCompositeOperation }
+/** How a layer is shown: kept with whole-picture steps, since some (AI cut-out) hide the other layers. */
+export type Look = { visible?: boolean; opacity?: number; blend?: GlobalCompositeOperation };
 type LayerStep<L> = { kind: 'layer'; layer: L; data: ImageData; mask: ImageData | null; marks: unknown[] };
 /** `geo`: Draw's shapes (as a picture, and as shapes) before a crop, turn or resize, which moves them too. */
-type DocStep<L> = { kind: 'doc'; layers: { layer: L; c: HTMLCanvasElement; mask: HTMLCanvasElement | null; marks: unknown[] }[]; w: number; h: number; active: L; brush: Map<string, HTMLCanvasElement>; geo?: Geo };
+type DocStep<L> = { kind: 'doc'; layers: { layer: L; c: HTMLCanvasElement; mask: HTMLCanvasElement | null; marks: unknown[]; look: Look }[]; w: number; h: number; active: L; brush: Map<string, HTMLCanvasElement>; geo?: Geo };
 export type Geo = { overlay: HTMLCanvasElement | null; shapes: string | null; box: { x: number; y: number; w: number; h: number } };
 /** The edit list (Adjust panel) as it was, with copies of its Brush masks. */
 type ListStep = { kind: 'list'; list: string; masks: Map<string, HTMLCanvasElement> };
@@ -37,7 +39,7 @@ export class History<L extends LayerLike> {
       n.getContext('2d')!.drawImage(c, 0, 0);
       return n;
     };
-    const all = layers.map(layer => ({ layer, c: copy(layer.c)!, mask: copy(layer.mask), marks: [...layer.marks] }));
+    const all = layers.map(layer => ({ layer, c: copy(layer.c)!, mask: copy(layer.mask), marks: [...layer.marks], look: { visible: layer.visible, opacity: layer.opacity, blend: layer.blend } }));
     const kept = new Map([...brush].map(([id, c]) => [id, copy(c)!]));
     const bytes = all.reduce((t, x) => t + w * h * 4 * (x.mask ? 2 : 1), 0) + [...kept.values()].reduce((t, c) => t + c.width * c.height * 4, 0)
       + (geo?.overlay ? geo.overlay.width * geo.overlay.height * 4 : 0);

@@ -18,7 +18,7 @@ fn write_recycle(root: &Path, v: &[Recycled]) -> Result<(), String> {
 
 /// Moves one picture (and a drawing's `.scene`) into the bin. The file moves first: if Windows refuses (the picture is
 /// open in another app), the list and the history are left as they were.
-fn recycle_one(root: &Path, dir: &Path, collection: &str, m: &mut Meta, idx: &mut Vec<Recycled>, file: &str) -> Result<(), String> {
+pub(super) fn recycle_one(root: &Path, dir: &Path, collection: &str, m: &mut Meta, idx: &mut Vec<Recycled>, file: &str) -> Result<(), String> {
     let pos = m.items.iter().position(|i| i.file == file).ok_or("That picture is gone.")?;
     let d = root.join(RECYCLE);
     std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
@@ -32,14 +32,16 @@ fn recycle_one(root: &Path, dir: &Path, collection: &str, m: &mut Meta, idx: &mu
     std::fs::rename(dir.join(file), d.join(&id)).map_err(|e| format!("{file} could not be moved (is it open in another app?): {e}"))?;
     let item = m.items.remove(pos);
     let scene = dir.join(format!("{}.scene", item.label));
-    if scene.exists() {
-        let _ = std::fs::rename(&scene, d.join(format!("{id}.scene")));
-    }
+    let binned_scene = d.join(format!("{id}.scene"));
+    let scene_moved = scene.exists() && std::fs::rename(&scene, &binned_scene).is_ok();
     let _ = std::fs::remove_file(dir.join(THUMBS).join(format!("{}.jpg", item.file)));
     let evidence = m.evidence || item.protected;
     if let Err(e) = log(dir, evidence, "deleted", &item.file, &item.sha256, "") {
-        /* no history line, no delete: the picture goes back where it was */
+        /* no history line, no delete: the picture and its drawing file go back where they were */
         let _ = std::fs::rename(d.join(&id), dir.join(&item.file));
+        if scene_moved {
+            let _ = std::fs::rename(&binned_scene, &scene);
+        }
         m.items.insert(pos, item);
         return Err(e);
     }
@@ -92,9 +94,13 @@ pub fn lib_restore(app: AppHandle, id: String) -> Result<(), String> {
     let mut idx = recycle_index(&r)?;
     let pos = idx.iter().position(|x| x.id == id).ok_or("Already gone.")?;
     let rec = idx[pos].clone();
+    /* the bin's list may have come from elsewhere: its names can't point outside the folder */
+    check_file(&rec.id)?;
+    check_file(&rec.item.file)?;
     let dir = collection_dir(&app, &rec.collection)?;
     let mut m = read_meta(&dir)?;
     let mut item = rec.item.clone();
+    item.label = safe_label(&item.label, &item.file);
     let (stem, ext) = item.file.rsplit_once('.').map(|(a, b)| (a.to_string(), b.to_string())).unwrap_or((item.file.clone(), "png".into()));
     let label = item.label.clone();
     let mut k = 1;

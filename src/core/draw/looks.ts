@@ -41,7 +41,7 @@ const hex = (h: string): RGB | null => { const m = /^#?([0-9a-f]{6})$/i.exec(h ?
 function seeded(s: string) { let h = 2166136261; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return () => { h = Math.imul(h ^ (h >>> 15), 2246822507); h = Math.imul(h ^ (h >>> 13), 3266489909); h ^= h >>> 16; return (h >>> 0) / 4294967296 - 0.5; }; }
 
 /** The drawing in a look, as a canvas `scale` times the page size in points. */
-export async function drawLook(page: DPage, W: number, H: number, look: Look, scale = 2): Promise<HTMLCanvasElement> {
+export async function drawLook(page: DPage, W: number, H: number, look: Look, scale = 2, opts: { notes?: boolean } = {}): Promise<HTMLCanvasElement> {
   await loadHand();
   // pictures are loaded first, so they are in the look
   const pics = new Map<string, HTMLImageElement>();
@@ -87,9 +87,9 @@ export async function drawLook(page: DPage, W: number, H: number, look: Look, sc
     line([{ x: b.x - s * Math.cos(ang - 0.45), y: b.y - s * Math.sin(ang - 0.45) }, b, { x: b.x - s * Math.cos(ang + 0.45), y: b.y - s * Math.sin(ang + 0.45) }], colour, w);
   };
   const soft = (orig: string | null | undefined, a: number) => { const o = orig ? hex(orig) : null; return o && !(o[0] > 245 && o[1] > 245 && o[2] > 245) ? css(o, a) : null; };
-  for (const p of toPrims(page) as Prim[]) {
+  const drawPrim = (p: Prim): void => {
     if (p.t === 'rect') {
-      if (p.stroke === 'none' && !p.fill) continue;
+      if (p.stroke === 'none' && !p.fill) return;
       const f = look.colour === 'fill' ? soft(p.fill && p.fill !== '#FFFFFF' ? p.fill : p.stroke, 0.18) : look.colour === 'keep' ? soft(p.fill, 0.35) : null;
       if (f) { c.fillStyle = f; c.fillRect(p.x + 1.5, p.y + 1.5, p.w - 3, p.h - 3); }
       if (p.sw > 0 && p.stroke !== 'none') {
@@ -105,8 +105,8 @@ export async function drawLook(page: DPage, W: number, H: number, look: Look, sc
       line(pts, ink(p.stroke), p.sw);
     } else if (p.t === 'poly') {
       // see-through strokes (highlighter, fading arcs) keep their own opacity through both passes
-      if (p.alpha && p.alpha < 1) { line(p.pts, ink(p.stroke), p.sw, p.dash, p.alpha); c.globalAlpha = 1; continue; }
-      if (p.stroke === '#FFFFFF') { line(p.pts, css(look.paper), p.sw); continue; }   /* the middle of a double line */
+      if (p.alpha && p.alpha < 1) { line(p.pts, ink(p.stroke), p.sw, p.dash, p.alpha); c.globalAlpha = 1; return; }
+      if (p.stroke === '#FFFFFF') { line(p.pts, css(look.paper), p.sw); return; }   /* the middle of a double line */
       const col = ink(p.stroke);
       // a filled outline (a diamond) is coloured the way boxes are in this look
       const pf = p.fill ? (look.colour === 'fill' ? soft(p.fill !== '#FFFFFF' ? p.fill : p.stroke, 0.18) : look.colour === 'keep' ? soft(p.fill, 0.35) : null) : null;
@@ -153,6 +153,15 @@ export async function drawLook(page: DPage, W: number, H: number, look: Look, sc
       const shown = wrapped.length > room ? [...wrapped.slice(0, room - 1), `${wrapped[room - 1]}…`] : wrapped;
       shown.forEach((l, i) => c.fillText(l, p.x + 2, p.y + 14 + i * 16));
     }
+  };
+  /* a turned box is drawn turned round its centre, as on screen; the notes layer only when it is shown */
+  const turned = new Map(page.boxes.filter(b => Number(b.rot)).map(b => [b.id, b]));
+  for (const p of toPrims(page, { notes: opts.notes !== false }) as Prim[]) {
+    const b = turned.get(p.id);
+    if (!b) { drawPrim(p); continue; }
+    c.save(); c.translate(b.x, b.y); c.rotate((Number(b.rot) * Math.PI) / 180); c.translate(-b.x, -b.y);
+    drawPrim(p);
+    c.restore();
   }
   return cv;
 }

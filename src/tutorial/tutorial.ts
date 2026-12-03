@@ -152,20 +152,27 @@ export async function tutorial(main: HTMLElement, arg: string): Promise<void> {
     for (const it of todo) {
       toast(`Reading ${++done} of ${todo.length}…`);
       try {
-        const all = await readWords(new Blob([await api.read(coll, it.file) as BlobPart]), settings.ocr_lang || 'eng');
+        /* every word, however unsure, is checked for private things, as the export does; only sure words make a title */
+        const all = await readWords(new Blob([await api.read(coll, it.file) as BlobPart]), settings.ocr_lang || 'eng', 0);
         /* words that are private (or labelled so, like "password:") never go into a title: titles are plain text */
         const { findPrivate } = await import('../core/private');
-        const words = titleWords(all, findPrivate(all));
+        const priv = findPrivate(all), hidden = new Set(priv.flatMap(f => f.words));
+        const words = titleWords(all, priv).filter(w => w.c >= 35);
         const [cx, cy] = it.cursor!;
         /* the word under the click, else the nearest one close by; then the rest of its line. A click on a private
            word, or on a line with one, gets no title: the person writes it. */
         const nearest = (ws: typeof all) => ws.map(w => ({ w, d: Math.hypot(Math.max(w.x - cx, 0, cx - (w.x + w.w)), Math.max(w.y - cy, 0, cy - (w.y + w.h))) })).filter(x => x.d < 60).sort((a, b) => a.d - b.d)[0];
-        const near = nearest(all);
+        const near = nearest(all.filter(w => w.c >= 35 || hidden.has(w)));
         if (!near || !words.includes(near.w)) continue;
         const line = words.filter(w => w.line === near.w.line && Math.abs(w.x - near.w.x) < 260).sort((a, b) => a.x - b.x).map(w => w.s).join(' ').replace(/\s+/g, ' ').trim().slice(0, 60);
         if (!line) continue;
         const title = `Click “${line}”`;
-        it.caption = [title, split(it.caption)[1]].filter(Boolean).join('\n');
+        /* a title typed while the words were read is kept: the saved one, or one still in its box */
+        const li = main.querySelector<HTMLElement>(`.tu-step[data-f="${CSS.escape(it.file)}"]`);
+        const box = li?.querySelector<HTMLInputElement>('[data-k="title"]'), noteBox = li?.querySelector<HTMLTextAreaElement>('[data-k="note"]');
+        if (split(it.caption)[0] || box?.value.trim()) continue;
+        it.caption = [title, noteBox ? noteBox.value.trim() : split(it.caption)[1]].filter(Boolean).join('\n');
+        if (box) box.value = title;
         await api.caption(coll, it.file, it.caption);
         got++;
       } catch { /* a picture that cannot be read keeps its empty title */ }

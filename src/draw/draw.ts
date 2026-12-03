@@ -51,6 +51,8 @@ export async function draw(main: HTMLElement, arg: string, onPic?: DrawOnPicture
   /* shapes kept with a saved picture come back as shapes, on the picture as it is now */
   if (onPic?.shapes) { try { page = normalizePage(sanitizePage(JSON.parse(onPic.shapes))); } catch { page = emptyPage(); } }
   if (onPic) page.pics.push({ id: BASE, x: 0, y: 0, w: onPic.base.w, h: onPic.base.h, src: onPic.base.src, lock: true });
+  /* left while it loaded: a newer page is shown now, and must not be taken over */
+  if (!main.isConnected) return;
   run(main, page, where, onPic);
 }
 
@@ -682,7 +684,7 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
     const shifted = JSON.parse(JSON.stringify(page)) as DPage;
     const all = new Set([...page.boxes, ...page.texts, ...page.pics, ...page.tables, ...page.ink, ...page.notes].map(x => x.id));
     all.forEach(x => { const save = page; page = shifted; moveItem(x, -b.x, -b.y); page = save; });
-    const c = await drawLook(shifted, b.w, b.h, LOOKS.find(l => l.id === id)!, Math.min(2, 16000 / b.w, 16000 / b.h));
+    const c = await drawLook(shifted, b.w, b.h, LOOKS.find(l => l.id === id)!, Math.min(2, 16000 / b.w, 16000 / b.h), { notes: showNotes });
     const blob = await new Promise<Blob | null>(r => c.toBlob(r, 'image/png'));
     if (!blob) throw new Error('The drawing is too big to make a picture of.');
     return new Uint8Array(await blob.arrayBuffer());
@@ -834,9 +836,10 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
   const onPaste = (e: ClipboardEvent) => {
     if ((e.target as HTMLElement).closest('input,textarea,.dlg') || !isShown(svg)) return;
     const img = [...(e.clipboardData?.items ?? [])].find(i => i.type.startsWith('image/'));
-    if (img) { e.preventDefault(); void placeImage(img.getAsFile()!); return; }
+    /* as with a drop: a picture that cannot be placed says so */
+    if (img) { e.preventDefault(); const f = img.getAsFile(); if (!f) return toast('That picture could not be read.', true); placeImage(f).catch(err => toast(errText(err), true)); return; }
     const t = e.clipboardData?.getData('text/plain');
-    if (t?.trim()) { e.preventDefault(); void pasteText(t); }
+    if (t?.trim()) { e.preventDefault(); pasteText(t).catch(err => toast(errText(err), true)); }
   };
   addEventListener('keydown', onKey, { signal: life.signal });
   addEventListener('keyup', onUp, { signal: life.signal });

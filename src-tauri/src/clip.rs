@@ -88,11 +88,53 @@ pub async fn clip_finish(app: AppHandle, name: String) -> Result<Saved, String> 
         move_file(&part, &dest)?;
         return Ok(Saved { path: dest.to_string_lossy().to_string(), kept: false });
     }
-    let dir = dirs::video_dir().or_else(|| dirs::home_dir().map(|h| h.join("Videos"))).ok_or("No Videos folder.")?.join("SceneBrick");
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let dest = dir.join(&name);
+    let dest = kept_path(&name)?;
     move_file(&part, &dest)?;
     Ok(Saved { path: dest.to_string_lossy().to_string(), kept: true })
+}
+
+/// Where a take goes when no place was picked: Videos\SceneBrick, under a name not taken yet.
+fn kept_path(name: &str) -> Result<PathBuf, String> {
+    let dir = dirs::video_dir().or_else(|| dirs::home_dir().map(|h| h.join("Videos"))).ok_or("No Videos folder.")?.join("SceneBrick");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(free_name(&dir, name))
+}
+
+/// `name`, or "name (2)", "name (3)" … when a file of that name is there: moving onto it would replace it.
+fn free_name(dir: &std::path::Path, name: &str) -> PathBuf {
+    let (stem, ext) = name.rsplit_once('.').map_or((name, String::new()), |(a, b)| (a, format!(".{b}")));
+    let mut p = dir.join(name);
+    let mut k = 2;
+    while p.exists() {
+        p = dir.join(format!("{stem} ({k}){ext}"));
+        k += 1;
+    }
+    p
+}
+
+/// Studio closed while recording: the take is closed and kept in Videos\SceneBrick (an empty one is removed), so
+/// nothing recorded is lost and the next recording can start.
+pub fn studio_gone() {
+    let Some((part, file, len)) = CURRENT.lock().unwrap_or_else(|e| e.into_inner()).take() else { return };
+    /* off the window's thread: a long take may have to be copied to another drive */
+    std::thread::spawn(move || {
+        let _ = file.sync_all();
+        drop(file);
+        if len == 0 {
+            let _ = std::fs::remove_file(&part);
+            return;
+        }
+        let ext = if part.to_string_lossy().contains(".mp4.") { "mp4" } else { "webm" };
+        if let Ok(dest) = kept_path(&format!("video {}.{ext}", stamp())) {
+            let _ = move_file(&part, &dest);
+        }
+    });
+}
+
+/// The local date and time for a file name, e.g. 2026-12-07-14-05-09.
+fn stamp() -> String {
+    let t = time::OffsetDateTime::now_local().unwrap_or_else(|_| time::OffsetDateTime::now_utc());
+    format!("{:04}-{:02}-{:02}-{:02}-{:02}-{:02}", t.year(), u8::from(t.month()), t.day(), t.hour(), t.minute(), t.second())
 }
 
 /// A take that never started properly (sharing stopped before the first piece): nothing to keep.
@@ -102,5 +144,20 @@ pub fn clip_abort() {
         if len == 0 {
             let _ = std::fs::remove_file(p);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_kept_take_never_replaces_another() {
+        let d = std::env::temp_dir().join(format!("sb-clip-{}", crate::library::now_ms()));
+        std::fs::create_dir_all(&d).unwrap();
+        assert_eq!(super::free_name(&d, "video 1.webm"), d.join("video 1.webm"));
+        std::fs::write(d.join("video 1.webm"), b"x").unwrap();
+        assert_eq!(super::free_name(&d, "video 1.webm"), d.join("video 1 (2).webm"));
+        std::fs::write(d.join("video 1 (2).webm"), b"x").unwrap();
+        assert_eq!(super::free_name(&d, "video 1.webm"), d.join("video 1 (3).webm"));
+        let _ = std::fs::remove_dir_all(&d);
     }
 }
