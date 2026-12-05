@@ -277,18 +277,23 @@ function wire(main: HTMLElement, name: string, meta: Meta): void {
   const grid = main.querySelector<HTMLElement>('.cards');
   /* the grip on a card drags the picture (or every selected one) out of the app: Windows takes the mouse from here.
      It starts once the mouse has moved with the button held: one that starts after the button is up drops at once. */
-  let out: { x: number; y: number; f: string } | null = null;
+  let out: { x: number; y: number; f: string; cd: HTMLElement } | null = null;
+  /* while the button is down on the grip the card is not draggable, so the page never starts moving it instead */
+  const release = () => { if (out) { out.cd.draggable = true; out = null; } };
   grid?.addEventListener('pointerdown', ev => {
     const grip = (ev.target as HTMLElement).closest('[data-c="dragout"]');
     const cd = grip && cardOf(ev);
     if (!cd || ev.button !== 0) return;
     ev.preventDefault();
-    out = { x: ev.clientX, y: ev.clientY, f: cd.dataset.f! };
+    out = { x: ev.clientX, y: ev.clientY, f: cd.dataset.f!, cd };
+    cd.draggable = false;
+    /* the release then comes back here wherever the mouse is */
+    grid.setPointerCapture(ev.pointerId);
   });
   const dragOut = () => {
     if (!out) return;
     const f = out.f;
-    out = null;
+    release();
     const files = selected.has(f) ? meta.items.filter(i => selected.has(i.file) && !i.missing).map(i => i.file).slice(0, 100) : [f];
     ownDrag(true);
     void api.dragItems(name, files).catch(e => { ownDrag(false); toast(errText(e), true); });
@@ -296,7 +301,8 @@ function wire(main: HTMLElement, name: string, meta: Meta): void {
   grid?.addEventListener('pointermove', ev => {
     if (out && (ev.buttons & 1) && Math.hypot(ev.clientX - out.x, ev.clientY - out.y) > 5) dragOut();
   });
-  grid?.addEventListener('pointerup', () => { out = null; });
+  grid?.addEventListener('pointerup', release);
+  grid?.addEventListener('pointercancel', release);
   grid?.addEventListener('dragstart', ev => {
     /* the grip is for dragging out, not for moving the card. The event names the card, not the grip, so it goes by
        where the button went down; the page's own drag starting also means the mouse has moved */
