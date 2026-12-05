@@ -1,11 +1,12 @@
 import asyncio, sys, json, zipfile, io, base64, os, socket, subprocess, tempfile, time
+sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 # Runs on Linux and Windows: builds nothing itself, but starts `vite preview` on port 4173 if it is not already up.
 # Browser: $CHROME, else the system Chrome, else Playwright's own Chromium (`python -m playwright install chromium`).
 TMP = os.path.join(tempfile.gettempdir(), '')
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from playwright.async_api import async_playwright
 URL = 'http://127.0.0.1:4173/index.html'
-MOCK = open(__import__('os').path.join(__import__('os').path.dirname(__file__), 'mock.js')).read()
+MOCK = open(__import__('os').path.join(__import__('os').path.dirname(__file__), 'mock.js'), encoding='utf-8').read()
 results = []
 COVER = bool(__import__('os').environ.get('COVERAGE'))
 sessions = []
@@ -21,7 +22,7 @@ DROP = """async ([sel, names]) => {
   const dt = new DataTransfer();
   for (const n of names) {
     let blob;
-    if (/\.png$/.test(n)) { const c = new OffscreenCanvas(40, 30); c.getContext('2d').fillRect(0, 0, 40, 30); blob = await c.convertToBlob(); }
+    if (/\\.png$/.test(n)) { const c = new OffscreenCanvas(40, 30); c.getContext('2d').fillRect(0, 0, 40, 30); blob = await c.convertToBlob(); }
     else blob = new Blob(['hello']);
     dt.items.add(new File([blob], n));
   }
@@ -67,6 +68,12 @@ async def wait_saved(p, n=1):
     for _ in range(50):
         if await p.evaluate('window.__saved.length') >= n: break
         await p.wait_for_timeout(100)
+
+async def saved_soon(p):
+    # Export reads every picture (OCR) for the blackout first: slow in a headless browser, so wait for the file itself
+    try: await p.wait_for_function('window.__saved?.length', timeout=60000)
+    except Exception: pass
+    await p.wait_for_timeout(300)
 
 COPYHOOK = "() => { const inv = window.__TAURI_INTERNALS__.invoke; window.__TAURI_INTERNALS__.invoke = async (c, a, o) => { if (c === 'copy_bytes') window.__copied = new Uint8Array(a); return inv(c, a, o); }; }"
 async def ed_map(p):
@@ -258,7 +265,7 @@ async def main():
                 await p.select_option('select[name="fmt"]', fmt)
                 if fmt == 'pretty': await p.check('input[name="win"]'); await p.select_option('select[name="device"]', 'laptop')
                 await p.locator('.dlg button[data-v="ok"]').click()
-                await p.wait_for_timeout(5000)
+                await saved_soon(p)
                 s = await saved(p)
                 good = bool(s)
                 if s:
@@ -267,7 +274,7 @@ async def main():
                 ok(f'export {fmt}', good and not errs, (s[-1]['name'] if s else 'nothing saved') + ' ' + '; '.join(errs)[:200])
             # validate docx structure fully
             p, errs = await page_for(b, hash='#collect'); await p.wait_for_timeout(500)
-            await p.locator('[data-a="export"]').click(); await p.select_option('select[name="fmt"]', 'docx'); await p.locator('.dlg button[data-v="ok"]').click(); await p.wait_for_timeout(4000)
+            await p.locator('[data-a="export"]').click(); await p.select_option('select[name="fmt"]', 'docx'); await p.locator('.dlg button[data-v="ok"]').click(); await saved_soon(p)
             data = await p.evaluate("Array.from(window.__saved[0].bytes)")
             z = zipfile.ZipFile(io.BytesIO(bytes(data)))
             ok('docx has document + 3 images', 'word/document.xml' in z.namelist() and len([n for n in z.namelist() if n.startswith('word/media/')]) == 3, ','.join(z.namelist()))
@@ -294,7 +301,7 @@ async def main():
             ok('the exported copy differs from the original; the original is untouched', ims[0].tobytes() != orig.tobytes() and await p.evaluate("window.__lib['Case 1'].items[0].sha256") != '')
             ok('export privacy no errors', not errs, '; '.join(errs)[:300])
             p, errs = await page_for(b, hash='#collect'); await p.wait_for_timeout(500)
-            await p.locator('[data-a="export"]').click(); await p.select_option('select[name="fmt"]', 'pptx'); await p.locator('.dlg button[data-v="ok"]').click(); await p.wait_for_timeout(4000)
+            await p.locator('[data-a="export"]').click(); await p.select_option('select[name="fmt"]', 'pptx'); await p.locator('.dlg button[data-v="ok"]').click(); await saved_soon(p)
             open(TMP + 'scenebrick-ui-out.pptx', 'wb').write(bytes(await p.evaluate("Array.from(window.__saved[0].bytes)")))
         if 'edit' in which:
             p, errs = await page_for(b, hash='#edit/Case%201/ss1.png')
