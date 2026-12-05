@@ -23,7 +23,7 @@ use tauri::AppHandle;
 
 const META: &str = ".scenebrick.json";
 const RECYCLE: &str = ".recycle";
-const THUMBS: &str = ".thumbs";
+pub const THUMBS: &str = ".thumbs";
 const RECYCLE_DAYS: u64 = 30;
 
 /// One change to the folder at a time: a capture landing while Automate or Studio saves can't drop either one.
@@ -721,6 +721,24 @@ mod tests {
         super::recycle::sweep_tmp(&d);
         assert!(!old.exists() && new.exists() && keep.exists());
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn batch_never_writes_over_a_file() {
+        let d = std::env::temp_dir().join(format!("sb-free-{}", now_ms()));
+        std::fs::create_dir_all(&d).unwrap();
+        assert_eq!(crate::studio::free_name(&d, "a.jpg"), d.join("a.jpg"));
+        std::fs::write(d.join("a.jpg"), b"x").unwrap();
+        std::fs::write(d.join("a (2).jpg"), b"x").unwrap();
+        assert_eq!(crate::studio::free_name(&d, "a.jpg"), d.join("a (3).jpg"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn folder_order_counts_numbers_as_numbers() {
+        let mut v = vec!["shot 10.png", "Shot 2.png", "shot 1.png", "a.png", "shot 02b.png"].into_iter().map(|s| s.to_lowercase()).collect::<Vec<_>>();
+        v.sort_by(|a, b| crate::studio::natural(a, b));
+        assert_eq!(v, ["a.png", "shot 1.png", "shot 2.png", "shot 02b.png", "shot 10.png"]);
     }
 
     #[test]

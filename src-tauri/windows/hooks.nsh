@@ -1,12 +1,29 @@
 ; SceneBrick's place in Windows, all per user (HKCU, no admin):
-;  - right-click on any picture: "Edit with SceneBrick"
+;  - right-click on any picture: Quick view, Edit, Add to the collection, Batch (several pictures at once too)
+;  - Send to > SceneBrick Batch
 ;  - "Open with" lists SceneBrick for pictures
 ;  - Default apps can offer SceneBrick as the picture editor (the person chooses it there)
 ;  - .scenebrick project files open in SceneBrick
 !macro NSIS_HOOK_POSTINSTALL
-  WriteRegStr HKCU "Software\Classes\SystemFileAssociations\image\shell\SceneBrick" "" "Edit with SceneBrick"
-  WriteRegStr HKCU "Software\Classes\SystemFileAssociations\image\shell\SceneBrick" "Icon" "$INSTDIR\${MAINBINARYNAME}.exe,0"
-  WriteRegStr HKCU "Software\Classes\SystemFileAssociations\image\shell\SceneBrick\command" "" '"$INSTDIR\${MAINBINARYNAME}.exe" "%1"'
+  !ifndef SB_IMG
+  !define SB_IMG "Software\Classes\SystemFileAssociations\image\shell"
+  !endif
+  WriteRegStr HKCU "${SB_IMG}\SceneBrick.View" "" "Quick view"
+  WriteRegStr HKCU "${SB_IMG}\SceneBrick.View" "Icon" "$INSTDIR\${MAINBINARYNAME}.exe,0"
+  WriteRegStr HKCU "${SB_IMG}\SceneBrick.View\command" "" '"$INSTDIR\${MAINBINARYNAME}.exe" --view "%1"'
+  WriteRegStr HKCU "${SB_IMG}\SceneBrick" "" "Edit with SceneBrick"
+  WriteRegStr HKCU "${SB_IMG}\SceneBrick" "Icon" "$INSTDIR\${MAINBINARYNAME}.exe,0"
+  WriteRegStr HKCU "${SB_IMG}\SceneBrick\command" "" '"$INSTDIR\${MAINBINARYNAME}.exe" --edit "%1"'
+  WriteRegStr HKCU "${SB_IMG}\SceneBrick.Add" "" "Add to SceneBrick"
+  WriteRegStr HKCU "${SB_IMG}\SceneBrick.Add" "Icon" "$INSTDIR\${MAINBINARYNAME}.exe,0"
+  ; one start for all the selected pictures, not one each
+  WriteRegStr HKCU "${SB_IMG}\SceneBrick.Add" "MultiSelectModel" "Player"
+  WriteRegStr HKCU "${SB_IMG}\SceneBrick.Add\command" "" '"$INSTDIR\${MAINBINARYNAME}.exe" --add "%1"'
+  WriteRegStr HKCU "${SB_IMG}\SceneBrick.Batch" "" "Batch with SceneBrick"
+  WriteRegStr HKCU "${SB_IMG}\SceneBrick.Batch" "Icon" "$INSTDIR\${MAINBINARYNAME}.exe,0"
+  WriteRegStr HKCU "${SB_IMG}\SceneBrick.Batch" "MultiSelectModel" "Player"
+  WriteRegStr HKCU "${SB_IMG}\SceneBrick.Batch\command" "" '"$INSTDIR\${MAINBINARYNAME}.exe" --batch "%1"'
+  CreateShortCut "$SENDTO\SceneBrick Batch.lnk" "$INSTDIR\${MAINBINARYNAME}.exe" "--batch" "$INSTDIR\${MAINBINARYNAME}.exe" 0
 
   WriteRegStr HKCU "Software\Classes\Applications\${MAINBINARYNAME}.exe" "FriendlyAppName" "SceneBrick"
   WriteRegStr HKCU "Software\Classes\Applications\${MAINBINARYNAME}.exe\shell\open\command" "" '"$INSTDIR\${MAINBINARYNAME}.exe" "%1"'
@@ -46,6 +63,10 @@
 
 !macro NSIS_HOOK_PREUNINSTALL
   DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\image\shell\SceneBrick"
+  DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\image\shell\SceneBrick.View"
+  DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\image\shell\SceneBrick.Add"
+  DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\image\shell\SceneBrick.Batch"
+  Delete "$SENDTO\SceneBrick Batch.lnk"
   DeleteRegKey HKCU "Software\Classes\Applications\${MAINBINARYNAME}.exe"
   DeleteRegKey HKCU "Software\Classes\SceneBrick.Image"
   DeleteRegKey HKCU "Software\Classes\SceneBrick.Project"

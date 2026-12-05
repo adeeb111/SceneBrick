@@ -15,7 +15,7 @@ import { go } from '../studio/studio';
 import { startEdit, isLive, isShown, savedBoth, modeSwitch, wireModeSwitch, onClose, pictureReshaped } from '../studio/workspace';
 import { takeDropped } from '../studio/drop';
 
-type T = 'persp' | 'select' | 'lasso' | 'magic' | 'pen' | 'move' | 'pencil' | 'brush' | 'eraser' | 'fill' | 'line' | 'arrow' | 'box' | 'ellipse' | 'text' | 'pick' | 'clone' | 'heal' | 'maskpaint';
+type T = 'view' | 'persp' | 'select' | 'lasso' | 'magic' | 'pen' | 'move' | 'pencil' | 'brush' | 'eraser' | 'fill' | 'line' | 'arrow' | 'box' | 'ellipse' | 'text' | 'pick' | 'clone' | 'heal' | 'maskpaint';
 interface Layer { id: number; name: string; c: HTMLCanvasElement; visible: boolean; opacity: number; blend: GlobalCompositeOperation; mask: HTMLCanvasElement | null; marks: Mark[] }
 interface Src { collection: string; file: string; item?: Item; evidence: boolean; name: string; path?: string; recovered?: boolean }
 
@@ -84,7 +84,8 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
   };
   addLayer(bmp ? 'Picture' : 'Background', bmp ?? undefined, !bmp);
   let active = layers[0];
-  let tool: T = 'brush';
+  /* a picture opened from Windows (the default viewer) opens to look at: no tool can mark it until one is picked */
+  let tool: T = src.path ? 'view' : 'brush';
   let color = COLORS[0], color2 = '#ffffff', size = 8, tolerance = 32;
   let zoom = 1, panX = 0, panY = 0;
   let selMask: HTMLCanvasElement | null = null;
@@ -114,7 +115,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     </div>
     <div class="ed-body">
       <div class="ed-tools">${([
-        ['select', I.select, 'Select (M)'], ['lasso', I.lasso, 'Lasso (L)'], ['magic', I.magic, 'Magic select (W)'], ['move', I.move, 'Move (V)'],
+        ['view', I.view, 'Look and pan (H)'], ['select', I.select, 'Select (M)'], ['lasso', I.lasso, 'Lasso (L)'], ['magic', I.magic, 'Magic select (W)'], ['move', I.move, 'Move (V)'],
         ['pencil', I.pencil, 'Pencil'], ['brush', I.brush, 'Brush (B)'], ['eraser', I.eraser, 'Eraser (E)'], ['fill', I.fill, 'Fill (G)'],
         ['line', I.line, 'Line'], ['arrow', icons.arrow, 'Arrow (A)'], ['box', icons.box, 'Box (R)'], ['ellipse', icons.ellipse, 'Circle (O)'],
         ['text', icons.text, 'Text (T)'], ['pick', I.pick, 'Colour picker (I)'],
@@ -521,9 +522,9 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     if (down || panning) return;
     cv.setPointerCapture(e.pointerId);
     const p = toImg(e);
-    if (e.button !== 1 && !spacePan && ph.down(p, e, zoom)) return;
+    if (e.button !== 1 && !spacePan && tool !== 'view' && ph.down(p, e, zoom)) return;
     down = p; last = p;
-    if (e.button === 1 || spacePan) { panning = true; down = { x: e.clientX, y: e.clientY }; return; }
+    if (e.button === 1 || spacePan || tool === 'view') { panning = true; down = { x: e.clientX, y: e.clientY }; return; }
     const col = e.button === 2 ? color2 : color;
     switch (tool) {
       case 'pick': {
@@ -1019,7 +1020,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     main.querySelectorAll<HTMLElement>('[data-t]').forEach(b => { b.classList.toggle('on', b.dataset.t === t); b.setAttribute('aria-pressed', String(b.dataset.t === t)); });
     main.querySelector<HTMLElement>('[data-tol]')!.hidden = !(t === 'fill' || t === 'magic');
     main.querySelector<HTMLElement>('[data-textstyle]')!.hidden = t !== 'text';
-    cv.style.cursor = t === 'move' ? 'move' : t === 'text' ? 'text' : 'crosshair';
+    cv.style.cursor = t === 'view' ? 'grab' : t === 'move' ? 'move' : t === 'text' ? 'text' : 'crosshair';
   }
   function syncColors(): void {
     main.querySelector<HTMLInputElement>('[data-a="color"]')!.value = color;
@@ -1183,13 +1184,23 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
       panX = cx - (cx - panX) * (nz / zoom); panY = cy - (cy - panY) * (nz / zoom); zoom = nz; paint();
       return;
     }
-    const map: Record<string, T> = { m: 'select', l: 'lasso', w: 'magic', v: 'move', b: 'brush', e: 'eraser', g: 'fill', a: 'arrow', r: 'box', o: 'ellipse', t: 'text', i: 'pick', p: 'pen' };
+    const map: Record<string, T> = { h: 'view', m: 'select', l: 'lasso', w: 'magic', v: 'move', b: 'brush', e: 'eraser', g: 'fill', a: 'arrow', r: 'box', o: 'ellipse', t: 'text', i: 'pick', p: 'pen' };
     if (!e.ctrlKey && map[k]) setTool(map[k]);
     if (k === '[') setSize(size - 2);
     if (k === ']') setSize(size + 2);
     /* the move tool's arrow keys nudge the selection (or the layer) by a pixel, Shift by ten */
     if (tool === 'move' && k.startsWith('arrow')) { e.preventDefault(); nudge(k, e.shiftKey ? 10 : 1); }
+    /* looking at pictures from a folder: left and right go to the one before and after (unsaved changes ask first) */
+    if (tool === 'view' && src.path && (k === 'arrowleft' || k === 'arrowright')) { e.preventDefault(); void step(k === 'arrowright' ? 1 : -1); }
   };
+  let folder: string[] | null = null;
+  async function step(d: 1 | -1): Promise<void> {
+    if (!src.path) return;
+    folder ??= await api.startSiblings(src.path).catch(() => [src.path!]);
+    const i = folder.indexOf(src.path);
+    const next = folder[(i + d + folder.length) % folder.length];
+    if (next && next !== src.path) go('edit', `file:${next}`);
+  }
   const onUp = (e: KeyboardEvent) => { if (e.key === ' ' && spacePan) { spacePan = false; setTool(tool, true); } if (e.key === '\\') ph.hold(false); };
   function nudge(k: string, n: number): void {
     const dx = k === 'arrowleft' ? -n : k === 'arrowright' ? n : 0, dy = k === 'arrowup' ? -n : k === 'arrowdown' ? n : 0;
@@ -1280,7 +1291,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
   onClose(() => { life.abort(); ro.disconnect(); clearInterval(keep); });
   wireModeSwitch(main.querySelector<HTMLElement>('.ed-top')!);
   function back(): void { void go(src.collection ? 'collect' : 'home', src.collection); }
-  setTool('brush');
+  setTool(tool);
   fit(); zoomFit();
   renderSide();
   void ph.load(keptPhoto).then(async () => {

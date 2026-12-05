@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-view-trash"
+description = "Enables the view_trash command without any pre-configured scope."
+commands.allow = ["view_trash"]
+
+[[permission]]
+identifier = "deny-view-trash"
+description = "Denies the view_trash command without any pre-configured scope."
+commands.deny = ["view_trash"]

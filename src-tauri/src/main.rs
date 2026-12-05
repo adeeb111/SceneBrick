@@ -11,21 +11,22 @@ mod settings;
 mod share;
 mod studio;
 mod tray;
+mod viewer;
+mod launch;
+mod note;
+mod jumplist;
 
 use tauri::{Emitter, Manager};
 
 fn main() {
     tauri::Builder::default()
-        // A second launch ("Edit with SceneBrick", Open with, the Start menu) hands its files to Studio and exits.
+        // A second launch (Explorer's right-click entries, Send to, the jump list, a double-clicked picture, the Start
+        // menu) hands what it was asked to the running SceneBrick and exits.
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
-            let files = studio::file_args(argv.into_iter().skip(1));
-            let any = !files.is_empty();
-            studio::PENDING.lock().unwrap().extend(files);
-            studio::open(app, None);
-            if any {
-                /* a Studio that is already open picks them up now; a new one takes them as it starts */
-                let _ = app.emit("open-files", ());
-            }
+            let args: Vec<String> = argv.into_iter().skip(1).collect();
+            /* --tray on a second start (signing in twice) means nothing new: show Studio as a start by hand would */
+            let act = match launch::parse(&args) { launch::Act::Tray => launch::Act::Studio(vec![]), a => a };
+            launch::run(app, act);
         }))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
@@ -65,11 +66,11 @@ fn main() {
                 clip::cleanup(&h2);
                 extra::cleanup_temp();
             });
-            studio::PENDING.lock().unwrap().extend(studio::file_args(std::env::args().skip(1)));
-            // opened by hand (Start menu, a picture's Open with): show Studio; started with Windows: stay in the tray
-            if !std::env::args().any(|a| a == "--tray") {
-                studio::open(&h, None);
-            }
+            // a double-clicked picture: Quick view only; a right-click entry: what it says; by hand: Studio; started with
+            // Windows: the tray only
+            let args: Vec<String> = std::env::args().skip(1).collect();
+            launch::run(&h, launch::parse(&args));
+            jumplist::set(&h);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -136,6 +137,17 @@ fn main() {
             studio::open_studio,
             studio::read_start_file,
             studio::start_files,
+            studio::start_siblings,
+            viewer::view_take,
+            launch::batch_take,
+            share::drag_items,
+            share::drag_file,
+            note::note_take,
+            note::note_act,
+            viewer::view_read,
+            viewer::view_edit,
+            viewer::view_trash,
+            studio::batch_write,
             studio::save_file,
             studio::write_start_file,
             studio::read_audio,
@@ -154,3 +166,4 @@ fn main() {
             let _ = app;
         });
 }
+

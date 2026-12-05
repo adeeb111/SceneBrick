@@ -36,6 +36,8 @@ pub struct FrameInfo {
     pub ocr_lang: String,
     /// The last region taken on this monitor (for "repeat last region").
     pub last: Option<(i32, i32, u32, u32)>,
+    /// When the key was pressed (ms since 1970): the overlay works out how long it took to show.
+    pub pressed: u64,
 }
 
 struct Frame {
@@ -60,6 +62,7 @@ pub type State = Mutex<CaptureState>;
 
 /// Grabs every monitor and opens the overlays. `mode` is "region", "window" or "screen".
 pub fn start(app: &AppHandle, mode: &str) {
+    let pressed = crate::library::now_ms();
     let st = app.state::<State>();
     {
         let mut s = st.lock().unwrap();
@@ -118,6 +121,7 @@ pub fn start(app: &AppHandle, mode: &str) {
             steps,
             ocr_lang: ocr_lang.clone(),
             last: last.filter(|l| l.0 == index).map(|l| (l.1, l.2, l.3, l.4)),
+            pressed,
         };
         frames.push((info, img.into_raw(), (x, y, w, h)));
     }
@@ -348,10 +352,12 @@ pub fn deliver(app: &AppHandle, action: &str, png: Vec<u8>, cursor: Option<(i32,
             // "tray" and "save": into the active collection, and on the clipboard too, the way people expect
             let item = library::save_png(app, &collection, &png, cursor)?;
             let _ = app.emit("library-changed", &collection);
-            Ok(match copy_png(&png) {
+            let msg = match copy_png(&png) {
                 Ok(()) => format!("{} saved in {collection} and copied", item.label),
                 Err(e) => format!("{} saved in {collection} (not copied: {e})", item.label),
-            })
+            };
+            crate::note::show(app, crate::note::Note { text: msg.clone(), collection: collection.clone(), file: item.file.clone() });
+            Ok(msg)
         }
     }
 }

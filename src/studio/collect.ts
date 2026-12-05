@@ -87,7 +87,7 @@ function cloudWarning(info: LibInfo): string {
 
 /* The card icons are drawn once per page and each card points at them: 2,000 cards each holding nine copies of every
    icon made a big collection slow to open. */
-const CARD_ICONS = ['lock', 'copy', 'ocr', 'grid', 'pin', 'phone', 'edit', 'text', 'trash'] as const;
+const CARD_ICONS = ['lock', 'copy', 'ocr', 'grid', 'pin', 'phone', 'edit', 'text', 'trash', 'dragout'] as const;
 const ic = Object.fromEntries(CARD_ICONS.map(k => [k, `<svg><use href="#cic-${k}"/></svg>`])) as Record<typeof CARD_ICONS[number], string>;
 const cardSprite = () => `<svg class="cic" aria-hidden="true" width="0" height="0" style="position:absolute;width:0;height:0;overflow:hidden">${CARD_ICONS.map(k => {
   const svg = icons[k];
@@ -98,7 +98,7 @@ const cardSprite = () => `<svg class="cic" aria-hidden="true" width="0" height="
 const card = (meta: Meta) => (it: Item) => `<div class="card ${selected.has(it.file) ? 'sel' : ''} ${it.missing ? 'missing' : ''}" ${matches(it) ? '' : 'hidden'} draggable="true" tabindex="0" role="button" aria-pressed="${selected.has(it.file)}" aria-label="${esc(it.label)}" data-f="${esc(it.file)}">
   <div class="ph"></div>
   <div class="strip">${meta.evidence ? `<span class="lock" title="Evidence">${ic.lock}</span>` : ''}<span class="lbl" title="${esc(it.label)}">${esc(it.label)}</span><span class="dt">${it.missing ? 'Missing' : esc(when(it.created))}</span></div>
-  <div class="acts"><button tabindex="-1" data-c="copy" title="Copy" aria-label="Copy">${ic.copy}</button><button data-c="ocr" title="Copy the text in it" aria-label="Copy the text in it">${ic.ocr}</button><button data-c="table" title="Copy a table in it, for a spreadsheet" aria-label="Copy a table in it, for a spreadsheet">${ic.grid}</button><button data-c="pin" title="Pin on screen" aria-label="Pin on screen">${ic.pin}</button><button data-c="phone" title="Send to phone" aria-label="Send to phone">${ic.phone}</button>
+  <div class="acts"><button tabindex="-1" data-c="dragout" title="Drag out to another app or a folder" aria-label="Drag out">${ic.dragout}</button><button tabindex="-1" data-c="copy" title="Copy" aria-label="Copy">${ic.copy}</button><button data-c="ocr" title="Copy the text in it" aria-label="Copy the text in it">${ic.ocr}</button><button data-c="table" title="Copy a table in it, for a spreadsheet" aria-label="Copy a table in it, for a spreadsheet">${ic.grid}</button><button data-c="pin" title="Pin on screen" aria-label="Pin on screen">${ic.pin}</button><button data-c="phone" title="Send to phone" aria-label="Send to phone">${ic.phone}</button>
   <button data-c="edit" title="Edit" aria-label="Edit">${ic.edit}</button><button data-c="rename" title="Rename" aria-label="Rename">${ic.text}</button><button data-c="delete" title="Delete" aria-label="Delete">${ic.trash}</button></div></div>`;
 
 function loadThumbs(main: HTMLElement, name: string, items: Item[]): void {
@@ -275,7 +275,21 @@ function wire(main: HTMLElement, name: string, meta: Meta): void {
   /* listened for once on the grid, not four times on each card */
   const cardOf = (ev: Event) => (ev.target instanceof Element ? ev.target.closest<HTMLElement>('.card') : null);
   const grid = main.querySelector<HTMLElement>('.cards');
-  grid?.addEventListener('dragstart', ev => { const cd = cardOf(ev); if (cd) { dragging = cd.dataset.f!; cd.classList.add('drag'); } });
+  /* the grip on a card drags the picture (or every selected one) out of the app: Windows takes the mouse from here */
+  grid?.addEventListener('pointerdown', ev => {
+    const grip = (ev.target as HTMLElement).closest('[data-c="dragout"]');
+    const cd = grip && cardOf(ev);
+    if (!cd || ev.button !== 0) return;
+    ev.preventDefault();
+    const f = cd.dataset.f!;
+    const files = selected.has(f) ? meta.items.filter(i => selected.has(i.file) && !i.missing).map(i => i.file).slice(0, 100) : [f];
+    void api.dragItems(name, files).catch(e => toast(errText(e), true));
+  });
+  grid?.addEventListener('dragstart', ev => {
+    /* the grip is for dragging out, not for moving the card */
+    if ((ev.target as HTMLElement).closest?.('[data-c="dragout"]')) { ev.preventDefault(); return; }
+    const cd = cardOf(ev); if (cd) { dragging = cd.dataset.f!; cd.classList.add('drag'); }
+  });
   grid?.addEventListener('dragend', ev => { cardOf(ev)?.classList.remove('drag'); dragging = ''; });
   grid?.addEventListener('dragover', ev => { if (cardOf(ev)) ev.preventDefault(); });
   grid?.addEventListener('drop', async ev => {

@@ -111,7 +111,7 @@ cd ..
 - `npm run test:ui` builds the app, starts a preview server on port 4173 by itself, and runs every UI check in
   Chrome. Chrome comes from `$env:CHROME`, else the installed Chrome, else Playwright's Chromium.
 - One section only: `python tests/ui/run.py photo` (sections: home, collect, export, edit, draw, story, overlay,
-  automate, settings, more, video, keys, photo, tutorial).
+  automate, settings, more, video, keys, photo, tutorial, hunt, viewer, batch, quick, note).
 - Coverage:
 
   ```powershell
@@ -159,6 +159,22 @@ Check each item by hand. Note anything that fails with the steps to reproduce it
 - [ ] In an Evidence collection, Verify reports the history chain as intact.
   - Edit `.history.jsonl` by hand: Verify reports the changed line.
   - Undo your change afterwards.
+
+**New since 0.2 (capture bar, Quick view, Batch, Windows entries)**
+- [ ] Capture: tools down the right of the selection, actions along the bottom; the last tool comes back next time;
+      double-click inside copies; Ctrl+Shift+C copies the text.
+- [ ] Settings shows capture speed and Quick view speed; both under 200 ms usually.
+- [ ] Double-click a picture in Explorer: Quick view opens (Studio does not); ← → go through the folder; T copies the
+      text; E opens Edit; Delete asks, then the file is in the Windows Recycle Bin and can be restored.
+- [ ] Settings > Pictures open in > Edit: a double-click opens Edit instead.
+- [ ] Settings > Default apps button opens SceneBrick's own page (Windows 11).
+- [ ] Right-click a picture: Quick view, Edit with SceneBrick, Add to SceneBrick (select 10: one note "10 added"),
+      Batch with SceneBrick (all selected pictures in Batch's list).
+- [ ] Send to > SceneBrick Batch with several pictures.
+- [ ] Taskbar icon right-click: Capture a region / window / screen, Open Studio.
+- [ ] Drag a card's grip from Collect into Outlook or a folder: a PNG arrives; drag a picture out of Quick view.
+- [ ] With Studio closed, Enter on a capture shows the note in the corner for 5 s; Edit on it opens the picture.
+- [ ] Batch: 1,000 pictures to a folder, memory stays flat (Task Manager); Stop works; nothing is overwritten.
 
 **Install (no admin)**
 - [ ] On a PC without internet, the installer still installs when WebView2 is already there (Windows 11 always has it).

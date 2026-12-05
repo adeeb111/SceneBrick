@@ -59,6 +59,25 @@ pub static PENDING: Mutex<Vec<String>> = Mutex::new(Vec::new());
 /// read may be saved over. A page can't make SceneBrick read or write any other file.
 static ALLOWED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static OPENED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// Folders picked in the app's own dialog as somewhere Batch may write its results.
+static OUT_DIRS: Mutex<Vec<std::path::PathBuf>> = Mutex::new(Vec::new());
+
+const PICTURE_EXTS: [&str; 6] = ["png", "jpg", "jpeg", "bmp", "gif", "webp"];
+
+/// The pictures straight inside a folder (not its subfolders), in name order, at most 5,000.
+fn pictures_in(dir: &std::path::Path) -> Result<Vec<String>, String> {
+    let mut list: Vec<String> = std::fs::read_dir(dir)
+        .map_err(|e| e.to_string())?
+        .flatten()
+        .filter(|e| e.file_type().map(|t| t.is_file()).unwrap_or(false))
+        .map(|e| e.path())
+        .filter(|p| p.extension().and_then(|x| x.to_str()).is_some_and(|x| PICTURE_EXTS.contains(&x.to_lowercase().as_str())))
+        .map(|p| p.to_string_lossy().to_string())
+        .take(5000)
+        .collect();
+    list.sort_by(|a, b| natural(&a.to_lowercase(), &b.to_lowercase()));
+    Ok(list)
+}
 /// Edited copies saved beside a picture in a collection folder outside the screenshots folder: only these may be
 /// saved over there.
 static EDITED: Mutex<Vec<String>> = Mutex::new(Vec::new());
@@ -74,6 +93,54 @@ pub fn start_files() -> Vec<String> {
     files
 }
 
+/// The pictures beside one the app was opened with, in the order Explorer shows them (names, numbers counted as
+/// numbers), so the arrow keys step through a folder like a picture viewer. Only for a file already opened.
+#[tauri::command(async)]
+pub fn start_siblings(path: String) -> Result<Vec<String>, String> {
+    if !allowed(&path) {
+        return Err("Open that file with Windows first.".into());
+    }
+    let list = pictures_in(std::path::Path::new(&path).parent().ok_or("No folder.")?)?;
+    allow(&list);
+    Ok(list)
+}
+
+/// "shot 2" before "shot 10": runs of digits compare as numbers.
+pub fn natural(a: &str, b: &str) -> std::cmp::Ordering {
+    let (mut x, mut y) = (a.chars().peekable(), b.chars().peekable());
+    loop {
+        match (x.peek().copied(), y.peek().copied()) {
+            (None, None) => return std::cmp::Ordering::Equal,
+            (None, _) => return std::cmp::Ordering::Less,
+            (_, None) => return std::cmp::Ordering::Greater,
+            (Some(c), Some(d)) if c.is_ascii_digit() && d.is_ascii_digit() => {
+                let n = |it: &mut std::iter::Peekable<std::str::Chars>| {
+                    let mut s = String::new();
+                    while let Some(&c) = it.peek() {
+                        if !c.is_ascii_digit() { break; }
+                        s.push(c);
+                        it.next();
+                    }
+                    s
+                };
+                let (p, q) = (n(&mut x), n(&mut y));
+                let (p0, q0) = (p.trim_start_matches('0'), q.trim_start_matches('0'));
+                let o = p0.len().cmp(&q0.len()).then_with(|| p0.cmp(q0));
+                if o != std::cmp::Ordering::Equal {
+                    return o;
+                }
+            }
+            (Some(c), Some(d)) => {
+                if c != d {
+                    return c.cmp(&d);
+                }
+                x.next();
+                y.next();
+            }
+        }
+    }
+}
+
 pub fn allowed(path: &str) -> bool {
     ALLOWED.lock().unwrap().iter().any(|p| p == path)
 }
@@ -83,10 +150,22 @@ pub fn allowed(path: &str) -> bool {
 #[tauri::command]
 pub async fn pick(app: AppHandle, kind: String, multiple: bool) -> Vec<String> {
     use tauri_plugin_dialog::DialogExt;
+    let folder = |title: &str| app.dialog().file().set_title(title).blocking_pick_folder().and_then(|p| p.into_path().ok());
     if kind == "folder" {
-        let p: Vec<String> = app.dialog().file().set_title("Where should screenshots go?").blocking_pick_folder().and_then(|p| p.into_path().ok()).map(|p| vec![p.to_string_lossy().to_string()]).unwrap_or_default();
+        let p: Vec<String> = folder("Where should screenshots go?").map(|p| vec![p.to_string_lossy().to_string()]).unwrap_or_default();
         allow(&p);
         return p;
+    }
+    /* Batch: every picture in a folder, or a folder for its results */
+    if kind == "pictures-folder" {
+        let p = folder("Pick a folder of pictures").and_then(|d| pictures_in(&d).ok()).unwrap_or_default();
+        allow(&p);
+        return p;
+    }
+    if kind == "output" {
+        let Some(d) = folder("Where should the results go?") else { return vec![] };
+        OUT_DIRS.lock().unwrap().push(d.clone());
+        return vec![d.to_string_lossy().to_string()];
     }
     let (title, name, ext): (&str, &str, &[&str]) = match kind.as_str() {
         "drawing" => ("Add a picture or an SVG", "Pictures and SVG", &["png", "jpg", "jpeg", "bmp", "gif", "webp", "svg"]),
@@ -199,6 +278,39 @@ pub async fn save_file(app: AppHandle, request: tauri::ipc::Request<'_>) -> Resu
     Ok(path.to_string_lossy().to_string())
 }
 
+/// One Batch result, written into a folder picked with `pick("output")`. Never over an existing file: "name (2).jpg"
+/// instead. PNG, JPEG and WebP only. Returns the file's name.
+#[tauri::command(async)]
+pub fn batch_write(request: tauri::ipc::Request<'_>) -> Result<String, String> {
+    let h = |k: &str| request.headers().get(k).and_then(|v| v.to_str().ok()).map(crate::library::pct_decode).unwrap_or_default();
+    let dir = std::path::PathBuf::from(h("x-dir"));
+    if !OUT_DIRS.lock().unwrap().contains(&dir) {
+        return Err("Pick the folder for the results again.".into());
+    }
+    let raw = h("x-name");
+    let (stem, ext) = crate::library::split_ext(&raw);
+    let ext = ext.to_lowercase();
+    if !["png", "jpg", "jpeg", "webp"].contains(&ext.as_str()) {
+        return Err("Results are PNG, JPEG or WebP.".into());
+    }
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else { return Err("Nothing to save.".into()) };
+    let path = free_name(&dir, &crate::library::clean_file_name(stem, &ext, "picture"));
+    crate::library::write_atomic(&path, bytes)?;
+    Ok(path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default())
+}
+
+/// `name` in `dir`, or "stem (2).ext", "stem (3).ext" … when it is taken.
+pub fn free_name(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
+    let (stem, ext) = crate::library::split_ext(name);
+    let mut p = dir.join(name);
+    let mut n = 1;
+    while p.exists() {
+        n += 1;
+        p = dir.join(if ext.is_empty() { format!("{stem} ({n})") } else { format!("{stem} ({n}).{ext}") });
+    }
+    p
+}
+
 /// One of Windows' own fonts, for PDFs with text the standard PDF fonts can't show (Bengali, Greek, Arabic …). Only
 /// these names are served, read from the Windows Fonts folder; nothing is downloaded.
 #[tauri::command(async)]
@@ -227,6 +339,3 @@ pub fn read_audio(path: String) -> Result<tauri::ipc::Response, String> {
     std::fs::read(&path).map(tauri::ipc::Response::new).map_err(|e| e.to_string())
 }
 
-pub fn file_args(args: impl Iterator<Item = String>) -> Vec<String> {
-    args.filter(|a| !a.starts_with("--") && std::path::Path::new(a).is_file()).collect()
-}

@@ -1,0 +1,23 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "viewer",
+  "description": "Quick view: one picture from the PC, the pictures beside it, Edit, delete to the Recycle Bin.",
+  "windows": [
+    "view"
+  ],
+  "permissions": [
+    "core:default",
+    "core:window:allow-set-title",
+    "core:window:allow-close",
+    "core:window:allow-set-fullscreen",
+    "core:window:allow-is-fullscreen",
+    "allow-view-take",
+    "allow-view-read",
+    "allow-view-edit",
+    "allow-view-trash",
+    "allow-read-start-file",
+    "allow-start-siblings",
+    "allow-get-settings",
+    "allow-drag-file"
+  ]
+}

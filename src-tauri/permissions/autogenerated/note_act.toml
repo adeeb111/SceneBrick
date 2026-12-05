@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-note-act"
+description = "Enables the note_act command without any pre-configured scope."
+commands.allow = ["note_act"]
+
+[[permission]]
+identifier = "deny-note-act"
+description = "Denies the note_act command without any pre-configured scope."
+commands.deny = ["note_act"]

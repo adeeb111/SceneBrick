@@ -7,10 +7,10 @@ import { endSession } from './workspace';
 import { hasFiles, importDropped, firstPicture, holdDropped, droppedFiles } from './drop';
 let drops = 0;
 
-export type Page = 'home' | 'collect' | 'edit' | 'draw' | 'story' | 'automate' | 'settings' | 'recycle' | 'tutorial';
+export type Page = 'home' | 'collect' | 'edit' | 'draw' | 'story' | 'automate' | 'batch' | 'settings' | 'recycle' | 'tutorial';
 const NAV: [Page, string, string][] = [
   ['home', icons.home, 'Home'], ['collect', icons.collect, 'Collect'], ['edit', icons.edit, 'Edit'], ['draw', icons.draw, 'Draw'],
-  ['story', icons.story, 'Story'], ['automate', icons.automate, 'Automate'],
+  ['story', icons.story, 'Story'], ['batch', icons.grid, 'Batch'], ['automate', icons.automate, 'Automate'],
 ];
 
 export let settings: Settings;
@@ -85,6 +85,7 @@ export async function render(keepScroll = false): Promise<void> {
       : page === 'draw' ? (await import('../draw/draw')).draw
       : page === 'story' ? (await import('../story/story')).story
       : page === 'automate' ? (await import('../automate/automate')).automate
+      : page === 'batch' ? (await import('../batch/batch')).batch
       : page === 'tutorial' ? (await import('../tutorial/tutorial')).tutorial
       : page === 'edit' ? (await import('../edit/editor')).editor
       : null;
@@ -93,7 +94,7 @@ export async function render(keepScroll = false): Promise<void> {
     /* the old page stays up until the new one is ready, so a refresh does not flash */
     const old = [...main.children];
     /* editors measure their canvas while starting, so they are shown at once */
-    const swap = page === 'collect' || page === 'recycle' || page === 'settings' || page === 'automate' || page === 'tutorial';
+    const swap = page === 'collect' || page === 'recycle' || page === 'settings' || page === 'automate' || page === 'batch' || page === 'tutorial';
     if (swap) { host.hidden = true; main.append(host); } else { main.replaceChildren(host); old.length = 0; }
     await run(host, arg);
     if (stale()) { host.remove(); return; }
@@ -134,6 +135,8 @@ export async function studio(): Promise<void> {
     if (!hasFiles(e) || e.defaultPrevented) return;
     e.preventDefault();
     const files = droppedFiles(e), many = files.length > 1;
+    /* Batch takes them into its list */
+    if (current === 'batch') { main.querySelector('.host')?.dispatchEvent(new CustomEvent('batch-drop', { detail: files })); return; }
     /* on Edit (or Home, for one picture) it opens in Edit; anywhere else it joins the active collection */
     if (current === 'edit' || (current === 'home' && !many)) {
       const f = firstPicture(files);
@@ -171,7 +174,7 @@ async function openFile(path: string): Promise<void> {
 
 function routeFrom(r: string): void {
   const [p, ...rest] = r.split('/');
-  const page = (['home', 'collect', 'edit', 'draw', 'story', 'automate', 'settings', 'recycle', 'tutorial'].includes(p) ? p : 'home') as Page;
+  const page = (['home', 'collect', 'edit', 'draw', 'story', 'automate', 'batch', 'settings', 'recycle', 'tutorial'].includes(p) ? p : 'home') as Page;
   const dec = (s: string) => { try { return decodeURIComponent(s); } catch { return s; } };
   go(page, rest.map(dec).join('/'));
 }
@@ -212,6 +215,7 @@ function home(main: HTMLElement): void {
     <div class="tiles">
       ${tile('steps', icons.steps, settings.steps ? 'Steps mode is on' : 'Create a guide', settings.steps ? 'Every capture is a step' : 'Number every capture')}
       ${tile('tutorial', icons.doc, 'Tutorial', 'Steps to PDF, a document or video')}
+      ${tile('batch', icons.grid, 'Batch', 'Resize, convert, watermark many')}
       ${tile('draw', icons.draw, 'New drawing', 'Diagrams and notes')}
       ${tile('story', icons.story, 'New story', 'Scenes to a video')}
       ${tile('cli', icons.doc, 'CLI to picture', 'Paste terminal output')}
