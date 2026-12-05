@@ -272,6 +272,22 @@ async def main():
             z = zipfile.ZipFile(io.BytesIO(bytes(data)))
             ok('docx has document + 3 images', 'word/document.xml' in z.namelist() and len([n for n in z.namelist() if n.startswith('word/media/')]) == 3, ','.join(z.namelist()))
             open(TMP + 'scenebrick-ui-out.docx', 'wb').write(bytes(data))
+            # private details blacked out in what leaves; the Evidence report as the last page
+            p, errs = await page_for(b, hash='#collect'); await p.wait_for_timeout(500)
+            await p.locator('[data-a="export"]').click(); await p.select_option('select[name="fmt"]', 'docx')
+            ok('export blacks out private details by default', await p.locator('.dlg [name="priv"]').is_checked())
+            await p.locator('.dlg [name="report"]').check(); await p.locator('.dlg button[data-v="ok"]').click()
+            await p.wait_for_function('window.__saved?.length', timeout=60000); await p.wait_for_timeout(300)
+            said = ' '.join(await p.locator('.toast').all_text_contents())
+            ok('export says what was blacked out', 'blacked out' in said, said[-160:])
+            z = zipfile.ZipFile(io.BytesIO(bytes(await p.evaluate("Array.from(window.__saved[0].bytes)"))))
+            doc = z.read('word/document.xml').decode()
+            ok('evidence report lists the check, each SHA-256 and how to check it', all(k in doc for k in ('Evidence report', 'every original matches', 'SHA-256', 'Get-FileHash', 'blacked out in')), doc[-300:])
+            from PIL import Image
+            ims = [Image.open(io.BytesIO(z.read(n))).convert('L') for n in sorted(n for n in z.namelist() if n.startswith('word/media/'))]
+            orig = Image.open(io.BytesIO(bytes(await p.evaluate("Array.from(window.__lib['Case 1'].files['ss1.png'])")))).convert('L')
+            ok('the exported copy differs from the original; the original is untouched', ims[0].tobytes() != orig.tobytes() and await p.evaluate("window.__lib['Case 1'].items[0].sha256") != '')
+            ok('export privacy no errors', not errs, '; '.join(errs)[:300])
             p, errs = await page_for(b, hash='#collect'); await p.wait_for_timeout(500)
             await p.locator('[data-a="export"]').click(); await p.select_option('select[name="fmt"]', 'pptx'); await p.locator('.dlg button[data-v="ok"]').click(); await p.wait_for_timeout(4000)
             open(TMP + 'scenebrick-ui-out.pptx', 'wb').write(bytes(await p.evaluate("Array.from(window.__saved[0].bytes)")))
@@ -797,6 +813,10 @@ async def main():
             ok('note goes with another key', await p.locator('.hk-note').count() == 0)
             await p.select_option('select[name="hotkey"]', 'PrintScreen'); await p.wait_for_timeout(400)
             ok('note comes back with Print Screen', await p.locator('.hk-note').count() == 1)
+            await p.locator('[data-a="ps-take"]').click(); await p.wait_for_timeout(300)
+            ok('one click takes Print Screen from Windows', await p.evaluate('window.__psTaken') is True and await p.locator('[data-a="ps-back"]').count() == 1)
+            await p.locator('[data-a="ps-back"]').click(); await p.wait_for_timeout(300)
+            ok('and one click gives it back', await p.evaluate('window.__psTaken') is False and await p.locator('[data-a="ps-take"]').count() == 1)
             # the screenshots folder comes from the app's own folder dialog
             await p.evaluate("window.__pick = ['/home/test/New place']")
             await p.locator('[data-a="root"]').click(); await p.wait_for_timeout(500)
@@ -1211,6 +1231,20 @@ async def main():
             ok('the look is on every result (Mono: no colour left)', len(out) == 3 and all(max(c) - min(c) <= 3 for c in px), str(px[:3]))
             ok('batch look no errors', not errs, '; '.join(errs)[:300])
         if 'tutorial' in which:
+            # Steps off after a few steps offers the tutorial; it opens with titles already suggested
+            p, errs = await page_for(b, hash='#collect'); await p.wait_for_timeout(600)
+            await p.click('[data-a="steps"]'); await p.wait_for_timeout(400)
+            await p.evaluate("(() => { const it = window.__lib['Case 1'].items; for (const i of it) { i.created = Date.now(); i.cursor = [200, 150]; } })()")
+            await p.click('[data-a="steps"]'); await p.wait_for_timeout(500)
+            ok('Steps off offers the tutorial', await p.locator('.dlg').count() == 1 and '3 steps captured' in (await p.locator('.dlg').text_content()))
+            await p.locator('.dlg button[data-v="ok"]').click(); await p.wait_for_timeout(800)
+            ok('and opens it', await p.locator('.tu-step').count() == 3)
+            for _ in range(40):
+                await p.wait_for_timeout(1000)
+                vals = await p.locator('.tu-step [data-k="title"]').evaluate_all('els => els.map(e => e.value)')
+                if any(v.startswith('Click') for v in vals) and await p.evaluate("[...document.querySelectorAll('.toast')].some(t => /repeat|same as/i.test(t.textContent))"): break
+            ok('titles are suggested as it opens, and repeats looked for', any(v.startswith('Click') for v in vals), str(vals))
+            ok('steps tutorial no errors', not errs, '; '.join(errs)[:300])
             p, errs = await page_for(b, hash='#tutorial/Case%201'); await p.wait_for_timeout(1200)
             ok('tutorial lists steps', await p.locator('.tu-step').count() == 3)
             await p.locator('[data-a="titles"]').click()

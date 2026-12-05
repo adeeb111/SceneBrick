@@ -72,7 +72,7 @@ export function adjustHtml(list: Adj[], sel: string | null): string {
   else if (a?.kind === 'grain') body = one('amount', 'Amount', a.amount, 0, 100, '%') + one('size', 'Size', a.size, 0, 100, '%');
   else if (a?.kind === 'lut') body = one('amount', 'Strength', a.amount, 0, 100, '%') + `<p class="ad-tip">${AI.lut} ${a.lut.size}×${a.lut.size}×${a.lut.size}</p>`;
   return `<div class="ad-head"><b>Edits</b><span class="ad-count">${list.length}</span><span class="spacer"></span>
-      <select data-act="add" aria-label="Add an edit"><option value="">Add…</option><option value="tune">Tune</option><option value="curves">Curves</option><option value="brush">Brush (one area)</option><option value="details">Details</option><option value="vignette">Vignette</option><option value="grain">Grain</option><option value="lut">LUT file (.cube)…</option><option value="frame">Frame</option></select></div>
+      <select data-act="add" aria-label="Add an edit"><option value="">Add…</option><option value="tune">Tune</option><option value="curves">Curves</option><option value="brush">Brush (one area)</option><option value="details">Details</option><option value="frame">Frame</option><optgroup label="More"><option value="lut">LUT file (.cube)…</option><option value="vignette">Vignette</option><option value="grain">Grain</option></optgroup></select></div>
     <div class="ad-list">${rows || `<p class="ad-tip">${AI.auto} Press Auto, pick a look, or add an edit.</p>`}</div>
     ${a ? `<div class="ad-body"><div class="ad-title"><b>${esc(adjName(a))}</b><span class="spacer"></span><button class="btn ghost" data-act="reset">Reset</button></div>${body}</div>` : ''}
     <div class="ad-hist" aria-hidden="true"></div>`;

@@ -42,6 +42,25 @@ export function saveSettings(patch: Partial<Settings>): Promise<void> {
 let leaveCheck: (() => boolean) | null = null, onLeave: (() => void) | null = null;
 export function guardLeave(check: (() => boolean) | null, left?: () => void): void { leaveCheck = check; onLeave = left ?? null; }
 
+/** Turns Steps mode on or off. Turned off after a few steps, it offers the tutorial made from them: true when the
+ *  person took it (the page is now the tutorial). */
+export async function toggleSteps(): Promise<boolean> {
+  const on = !settings.steps;
+  await api.setSteps(on);
+  settings.steps = on;
+  if (on) { try { localStorage.setItem('steps.from', String(Date.now())); } catch { /* no storage: no offer later */ } return false; }
+  let from = 0;
+  try { from = Number(localStorage.getItem('steps.from')) || 0; localStorage.removeItem('steps.from'); } catch { /* as above */ }
+  if (!from) return false;
+  const info = await api.info();
+  const n = (await api.items(info.active).catch(() => null))?.items.filter(i => i.created >= from && i.cursor && !i.missing).length ?? 0;
+  if (n < 2) return false;
+  const r = await dialog(`${n} steps captured`, `<p>Make them a tutorial? Titles come from your clicks; repeats are found.</p>`, [['', 'Not now'], ['ok', 'Make the tutorial', 'primary']]);
+  if (r?.value !== 'ok') return false;
+  await go('tutorial', info.active);
+  return true;
+}
+
 export async function go(page: Page, arg = ''): Promise<void> {
   const same = page === current && arg === routeArg;
   /* Edit, Draw and Story open their picture again even at the same address (a file opened twice): ask first */
@@ -242,7 +261,9 @@ function home(main: HTMLElement): void {
       /* a double-click turns it once */
       if (stepping) return;
       stepping = true;
-      try { const on = !settings.steps; await api.setSteps(on); settings.steps = on; } finally { stepping = false; }
+      let left = false;
+      try { left = await toggleSteps(); } finally { stepping = false; }
+      if (left) return;
       if (settings.steps) toast('Steps mode on: every capture is numbered');
       return void render();
     }

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-printscreen-state"
+description = "Enables the printscreen_state command without any pre-configured scope."
+commands.allow = ["printscreen_state"]
+
+[[permission]]
+identifier = "deny-printscreen-state"
+description = "Denies the printscreen_state command without any pre-configured scope."
+commands.deny = ["printscreen_state"]

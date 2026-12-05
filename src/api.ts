@@ -3,8 +3,9 @@ import { invoke } from '@tauri-apps/api/core';
 
 export interface Settings {
   root: string; active: string; steps: boolean; autoclean_days: number; hotkey: string; job: string;
-  default_mode: 'creative' | 'evidence'; scatter: boolean; cloud_ok: boolean; theme: 'system' | 'light' | 'dark'; accent: string; ocr_lang: string; recipes: unknown[] | null; looks?: unknown[] | null; batch?: unknown[] | null; open_with?: 'view' | 'edit'; note_after_save?: boolean; keep_warm: boolean; autostart: boolean;
+  default_mode: 'creative' | 'evidence'; scatter: boolean; cloud_ok: boolean; theme: 'system' | 'light' | 'dark'; accent: string; ocr_lang: string; recipes: unknown[] | null; looks?: unknown[] | null; batch?: unknown[] | null; open_with?: 'view' | 'edit'; note_after_save?: boolean; prtsc_asked?: boolean; keep_warm: boolean; autostart: boolean;
 }
+export interface PrintScreen { windows: boolean; taken: boolean }
 export interface Item {
   file: string; label: string; num: number; renamed: boolean; created: number; sha256: string; w: number; h: number;
   caption: string; cursor: [number, number] | null; text?: string | null; protected?: boolean; missing?: boolean; made?: boolean }
@@ -99,6 +100,10 @@ export const api = {
   pick: (kind: 'picture' | 'drawing' | 'project' | 'audio' | 'folder' | 'pictures-folder' | 'output', multiple = false) => invoke<string[]>('pick', { kind, multiple }),
   takeNotices: () => invoke<string[]>('take_notices'),
   hotkeyNote: () => invoke<string | null>('hotkey_note'),
+  /** Whether Windows' own capture tool has Print Screen, and whether SceneBrick took it (and can give it back). */
+  printScreen: () => invoke<PrintScreen>('printscreen_state'),
+  printScreenTake: () => invoke<PrintScreen>('printscreen_take'),
+  printScreenGiveBack: () => invoke<PrintScreen>('printscreen_give_back'),
   share: (collection: string, files: string[]) => invoke<void>('share_items', { collection, files }),
   importFiles: (collection: string, paths: string[]) => invoke<Item[]>('lib_import', { collection, paths }),
   importBytes: (collection: string, name: string, data: Uint8Array) => invoke<Item>('lib_import_bytes', data, { headers: { 'x-collection': encodeURIComponent(collection), 'x-name': encodeURIComponent(name) } }),

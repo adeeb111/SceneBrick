@@ -69,6 +69,7 @@ fn main() {
             let h = app.handle().clone();
             tray::build(&h)?;
             hotkey::register(&h);
+            hotkey::ask_once(&h);
             // the Recycle bin's 30 days and the optional clean-up, off the main thread
             let h2 = h.clone();
             std::thread::spawn(move || {
@@ -86,6 +87,9 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             settings::get_settings,
             hotkey::hotkey_note,
+            hotkey::printscreen_state,
+            hotkey::printscreen_take,
+            hotkey::printscreen_give_back,
             settings::set_settings,
             library::lib_info,
             library::lib_items,

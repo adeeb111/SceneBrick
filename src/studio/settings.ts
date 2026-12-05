@@ -11,7 +11,11 @@ const ACCENTS: [string, string, string][] = [['teal', 'Teal', '#0b7a75'], ['blue
 const JOBS: [string, string][] = [['network', 'Network'], ['it', 'IT and office'], ['developer', 'Developer'], ['teacher', 'Teacher'], ['creator', 'Designer or creator'], ['everyday', 'Everyday']];
 
 export async function settingsPage(main: HTMLElement): Promise<void> {
-  const [info, note] = await Promise.all([api.info(), api.hotkeyNote().catch(() => null)]);
+  const [info, ps0] = await Promise.all([api.info(), api.printScreen().catch(() => null)]);
+  /* Print Screen: one click to take it from Windows' own capture tool, one to give it back */
+  const psHtml = (ps: typeof ps0, key: string) => !ps || key !== 'PrintScreen' ? ''
+    : ps.windows ? `<span class="hk-note">${icons.capture} Windows' own capture tool has this key. <button class="btn" data-a="ps-take">Use Print Screen here</button></span>`
+      : ps.taken ? `<span class="hk-note">${icons.check} Print Screen opens SceneBrick. <button class="btn ghost" data-a="ps-back">Give it back to Windows</button></span>` : '';
   const sel = (name: string, opts: [string, string][], v: string) =>
     `<select name="${name}">${opts.map(([o, l]) => `<option value="${esc(o)}" ${o === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
   /* how fast the capture screen opens on this PC: from the overlay's own record of the last 200 captures */
@@ -32,7 +36,7 @@ export async function settingsPage(main: HTMLElement): Promise<void> {
   main.innerHTML = `<div class="page"><h1>Settings</h1><p class="sub">SceneBrick ${__APP_VERSION__}. Offline: nothing is sent anywhere.</p>
     <div class="tiles" style="grid-template-columns:repeat(auto-fill,minmax(300px,1fr))">
     ${q('Where do screenshots go?', `<span title="${esc(info.root)}">${esc(info.root)}</span><div class="row"><button class="btn" data-a="root">${icons.folder} Change</button><button class="btn" data-a="open">${icons.open} Open</button></div>`)}
-    ${q('Which key takes a screenshot?', sel('hotkey', KEYS.map(k => [k, k.replace('PrintScreen', 'Print Screen')]), settings.hotkey) + (note ? `<span class="hk-note">${esc(note)}</span>` : ''))}
+    ${q('Which key takes a screenshot?', sel('hotkey', KEYS.map(k => [k, k.replace('PrintScreen', 'Print Screen')]), settings.hotkey) + `<span class="hk-ps">${psHtml(ps0, settings.hotkey)}</span>`)}
     ${q('Clean up old captures?', sel('autoclean_days', [['0', 'Never'], ['7', 'After 7 days'], ['30', 'After 30 days'], ['90', 'After 90 days']], String(settings.autoclean_days)) + '<span>Evidence collections are never cleaned up. Clean-up goes to the Recycle bin first.</span>')}
     ${q('New collections start as', sel('default_mode', [['creative', 'Creative'], ['evidence', 'Evidence']], settings.default_mode))}
     ${q('What do you do?', sel('job', JOBS, settings.job || 'everyday') + '<span>Draw shows these icons first.</span>')}
@@ -54,11 +58,7 @@ export async function settingsPage(main: HTMLElement): Promise<void> {
       await saveSettings({ [s.name]: v } as never);
       toast('Saved');
       before = s.value;
-      if (s.name === 'hotkey') {
-        const n = await api.hotkeyNote().catch(() => null);
-        s.parentElement!.querySelector('.hk-note')?.remove();
-        if (n) s.insertAdjacentHTML('afterend', `<span class="hk-note">${esc(n)}</span>`);
-      }
+      if (s.name === 'hotkey') main.querySelector('.hk-ps')!.innerHTML = psHtml(await api.printScreen().catch(() => null), s.value);
     } catch (e) { s.value = before; toast(errText(e), true); }
   }); });
   main.querySelector('.page')!.addEventListener('click', async e => {
@@ -70,6 +70,14 @@ export async function settingsPage(main: HTMLElement): Promise<void> {
     }
     const a = (e.target as HTMLElement).closest<HTMLElement>('[data-a]')?.dataset.a;
     if (a === 'open') return void api.openFolder();
+    if (a === 'ps-take' || a === 'ps-back') {
+      try {
+        const ps = await (a === 'ps-take' ? api.printScreenTake() : api.printScreenGiveBack());
+        main.querySelector('.hk-ps')!.innerHTML = psHtml(ps, settings.hotkey);
+        toast(a === 'ps-take' ? 'Print Screen opens SceneBrick. If Windows still opens its tool, sign out and in once.' : 'Print Screen is back with Windows');
+      } catch (err) { toast(errText(err), true); }
+      return;
+    }
     if (a === 'ask-again') { try { localStorage.removeItem('view.noask'); } catch { /* storage off: nothing kept anyway */ } (e.target as HTMLElement).closest('button')?.remove(); return toast('Quick view asks again'); }
     if (a === 'defaults') return void api.openDefaultApps().catch(err => toast(errText(err), true));
     if (a === 'root') {

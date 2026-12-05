@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-printscreen-give-back"
+description = "Enables the printscreen_give_back command without any pre-configured scope."
+commands.allow = ["printscreen_give_back"]
+
+[[permission]]
+identifier = "deny-printscreen-give-back"
+description = "Denies the printscreen_give_back command without any pre-configured scope."
+commands.deny = ["printscreen_give_back"]

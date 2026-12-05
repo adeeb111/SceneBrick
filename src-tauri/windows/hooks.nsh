@@ -62,6 +62,18 @@
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL
+  ; Print Screen goes back to what Windows had before SceneBrick took it (kept in Software\SceneBrick, removed below)
+  Push $0
+  ReadRegStr $0 HKCU "Software\SceneBrick" "PrintScreenWas"
+  StrCmp $0 "" sb_prtsc_done
+  StrCmp $0 "unset" 0 sb_prtsc_value
+  DeleteRegValue HKCU "Control Panel\Keyboard" "PrintScreenKeyForSnippingEnabled"
+  Goto sb_prtsc_done
+  sb_prtsc_value:
+  IntOp $0 $0 + 0
+  WriteRegDWORD HKCU "Control Panel\Keyboard" "PrintScreenKeyForSnippingEnabled" $0
+  sb_prtsc_done:
+  Pop $0
   DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\image\shell\SceneBrick"
   DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\image\shell\SceneBrick.View"
   DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\image\shell\SceneBrick.Add"

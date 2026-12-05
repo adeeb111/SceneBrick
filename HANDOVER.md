@@ -177,6 +177,10 @@ Check each item by hand. Note anything that fails with the steps to reproduce it
       A plain click on the grip or the picture starts no drag; dropping a card's picture back on Studio adds nothing.
 - [ ] Quick view on a picture inside the screenshots folder: Delete says to delete it in Studio (nothing is removed).
 - [ ] Batch > Pick a folder inside the screenshots folder: refused with a message.
+- [ ] Print Screen, on a PC where Windows' capture tool has the key: the first start asks once. "Use Print Screen" makes
+      the key open SceneBrick (check whether it works at once or only after signing out and in; Ctrl+Shift+X must keep
+      working until the next start). Settings > "Give it back to Windows" restores it; so does uninstalling. Check an
+      update (installing a new version over the old) does NOT give the key back.
 - [ ] With Studio closed, Enter on a capture shows the note in the corner for 5 s; Edit on it opens the picture.
 - [ ] Batch: 1,000 pictures to a folder, memory stays flat (Task Manager); Stop works; nothing is overwritten.
 
