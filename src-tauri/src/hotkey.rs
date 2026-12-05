@@ -32,14 +32,6 @@ fn windows_capture_setting() -> Option<u32> {
     }
 }
 
-/// A line for Settings when Windows may take Print Screen for its own capture tool.
-#[tauri::command]
-pub fn hotkey_note(app: AppHandle) -> Option<String> {
-    keep_fallback(&crate::settings::load(&app).hotkey, windows_capture_setting()).then(|| {
-        format!("Windows opens its own capture tool on Print Screen. {FALLBACK} always works.")
-    })
-}
-
 /* ---------- Print Screen: one click to have it open SceneBrick, and one to give it back ---------- */
 /* Windows keeps "Use the Print screen key to open screen capture" in the person's own registry (no admin). What it was
    before is kept beside it, so giving the key back (or uninstalling, see hooks.nsh) puts it exactly as it was. */
@@ -90,7 +82,10 @@ pub fn printscreen_take(app: AppHandle) -> Result<PrintScreen, String> {
         kb.set_value(VALUE, &0u32).map_err(|e| e.to_string())?;
     }
     TOOK_THIS_RUN.store(true, std::sync::atomic::Ordering::Relaxed);
-    let _ = crate::settings::update(&app, |s| s.hotkey = "PrintScreen".into());
+    let _ = crate::settings::update(&app, |s| {
+        s.hotkey = "PrintScreen".into();
+        s.prtsc_taken = true;
+    });
     register(&app);
     Ok(printscreen_state())
 }
@@ -113,13 +108,22 @@ pub fn printscreen_give_back(app: AppHandle) -> Result<PrintScreen, String> {
             let _ = ours.delete_value(WAS);
         }
     }
+    let _ = crate::settings::update(&app, |s| s.prtsc_taken = false);
     register(&app);
     Ok(printscreen_state())
 }
 
 /// Asked once, on the first start where Windows has Print Screen: a small question, Yes takes the key.
 pub fn ask_once(app: &AppHandle) {
-    let s = crate::settings::load(app);
+    let mut s = crate::settings::load(app);
+    /* taken before, but an uninstall (as a reinstall over the top does) gave it back: ask again */
+    if s.prtsc_taken && was().is_none() && windows_capture_setting() != Some(0) {
+        s = crate::settings::update(app, |s| {
+            s.prtsc_taken = false;
+            s.prtsc_asked = false;
+        })
+        .unwrap_or(s);
+    }
     if s.prtsc_asked || !s.hotkey.eq_ignore_ascii_case("PrintScreen") || windows_capture_setting() == Some(0) {
         return;
     }

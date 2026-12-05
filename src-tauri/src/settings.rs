@@ -44,6 +44,8 @@ pub struct Settings {
     pub note_after_save: bool,
     /// The first-start question about Print Screen has been answered (it is asked once).
     pub prtsc_asked: bool,
+    /// SceneBrick took Print Screen from Windows (so a reinstall that gave it back can ask again).
+    pub prtsc_taken: bool,
 }
 
 impl Default for Settings {
@@ -68,6 +70,7 @@ impl Default for Settings {
             open_with: "view".into(),
             note_after_save: true,
             prtsc_asked: false,
+            prtsc_taken: false,
             autostart: false,
         }
     }

@@ -86,7 +86,6 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             settings::get_settings,
-            hotkey::hotkey_note,
             hotkey::printscreen_state,
             hotkey::printscreen_take,
             hotkey::printscreen_give_back,

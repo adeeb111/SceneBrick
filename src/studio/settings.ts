@@ -13,9 +13,10 @@ const JOBS: [string, string][] = [['network', 'Network'], ['it', 'IT and office'
 export async function settingsPage(main: HTMLElement): Promise<void> {
   const [info, ps0] = await Promise.all([api.info(), api.printScreen().catch(() => null)]);
   /* Print Screen: one click to take it from Windows' own capture tool, one to give it back */
-  const psHtml = (ps: typeof ps0, key: string) => !ps || key !== 'PrintScreen' ? ''
-    : ps.windows ? `<span class="hk-note">${icons.capture} Windows' own capture tool has this key. <button class="btn" data-a="ps-take">Use Print Screen here</button></span>`
-      : ps.taken ? `<span class="hk-note">${icons.check} Print Screen opens SceneBrick. <button class="btn ghost" data-a="ps-back">Give it back to Windows</button></span>` : '';
+  /* while SceneBrick holds the key it can always be given back, whichever key captures now */
+  const psHtml = (ps: typeof ps0, key: string) => !ps ? ''
+    : ps.taken && !ps.windows ? `<span class="hk-note">${icons.check} ${key === 'PrintScreen' ? 'Print Screen opens SceneBrick.' : 'SceneBrick still holds Print Screen.'} <button class="btn" data-a="ps-back">Give it back to Windows</button></span>`
+      : key === 'PrintScreen' && ps.windows ? `<span class="hk-note">${icons.capture} Windows' own capture tool has this key. <button class="btn" data-a="ps-take">Use Print Screen here</button></span>` : '';
   const sel = (name: string, opts: [string, string][], v: string) =>
     `<select name="${name}">${opts.map(([o, l]) => `<option value="${esc(o)}" ${o === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
   /* how fast the capture screen opens on this PC: from the overlay's own record of the last 200 captures */

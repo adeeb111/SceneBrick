@@ -99,7 +99,6 @@ export const api = {
   /** An Open dialog run by SceneBrick itself: only files picked here (or opened with Windows) can be read. */
   pick: (kind: 'picture' | 'drawing' | 'project' | 'audio' | 'folder' | 'pictures-folder' | 'output', multiple = false) => invoke<string[]>('pick', { kind, multiple }),
   takeNotices: () => invoke<string[]>('take_notices'),
-  hotkeyNote: () => invoke<string | null>('hotkey_note'),
   /** Whether Windows' own capture tool has Print Screen, and whether SceneBrick took it (and can give it back). */
   printScreen: () => invoke<PrintScreen>('printscreen_state'),
   printScreenTake: () => invoke<PrintScreen>('printscreen_take'),
