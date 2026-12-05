@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-drag-items"
+description = "Enables the drag_items command without any pre-configured scope."
+commands.allow = ["drag_items"]
+
+[[permission]]
+identifier = "deny-drag-items"
+description = "Denies the drag_items command without any pre-configured scope."
+commands.deny = ["drag_items"]

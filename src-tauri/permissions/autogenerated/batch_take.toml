@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-batch-take"
+description = "Enables the batch_take command without any pre-configured scope."
+commands.allow = ["batch_take"]
+
+[[permission]]
+identifier = "deny-batch-take"
+description = "Denies the batch_take command without any pre-configured scope."
+commands.deny = ["batch_take"]

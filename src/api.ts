@@ -3,7 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 
 export interface Settings {
   root: string; active: string; steps: boolean; autoclean_days: number; hotkey: string; job: string;
-  default_mode: 'creative' | 'evidence'; scatter: boolean; cloud_ok: boolean; theme: 'system' | 'light' | 'dark'; accent: string; ocr_lang: string; recipes: unknown[] | null; looks?: unknown[] | null; keep_warm: boolean; autostart: boolean;
+  default_mode: 'creative' | 'evidence'; scatter: boolean; cloud_ok: boolean; theme: 'system' | 'light' | 'dark'; accent: string; ocr_lang: string; recipes: unknown[] | null; looks?: unknown[] | null; batch?: unknown[] | null; open_with?: 'view' | 'edit'; note_after_save?: boolean; keep_warm: boolean; autostart: boolean;
 }
 export interface Item {
   file: string; label: string; num: number; renamed: boolean; created: number; sha256: string; w: number; h: number;
@@ -16,6 +16,8 @@ export interface WinRect { x: number; y: number; w: number; h: number; title: st
 export interface FrameInfo {
   index: number; x: number; y: number; w: number; h: number; scale: number; primary: boolean; windows: WinRect[];
   cursor: [number, number] | null; mode: 'region' | 'window' | 'screen'; steps: boolean; ocr_lang: string; last: [number, number, number, number] | null;
+  /** When the key was pressed (ms since 1970), for the capture-speed figure in Settings. */
+  pressed?: number;
 }
 
 const bytes = (v: unknown) => new Uint8Array(v as ArrayBuffer);
@@ -77,10 +79,24 @@ export const api = {
   setSteps: (on: boolean) => invoke<void>('set_steps', { on }),
   openStudio: (route?: string) => invoke<void>('open_studio', { route: route ?? null }),
   startFiles: () => invoke<string[]>('start_files'),
+  /** The pictures in the same folder as one opened from Windows, in name order, for stepping with the arrow keys. */
+  startSiblings: (path: string) => invoke<string[]>('start_siblings', { path }),
+  batchTake: () => invoke<string[]>('batch_take'),
+  noteTake: () => invoke<{ text: string; collection: string; file: string } | null>('note_take'),
+  noteAct: (action: 'edit' | 'show' | 'close', collection: string, file: string) => invoke<void>('note_act', { action, collection, file }),
+  /** Starts a drag of pictures out of the app (Windows takes the mouse from here). */
+  dragItems: (collection: string, files: string[]) => invoke<void>('drag_items', { collection, files }),
+  dragFile: (path: string) => invoke<void>('drag_file', { path }),
+  viewTake: () => invoke<[string, number] | null>('view_take'),
+  viewRead: async (path: string) => bytes(await invoke('view_read', { path })),
+  viewEdit: (path: string) => invoke<void>('view_edit', { path }),
+  viewTrash: (path: string) => invoke<void>('view_trash', { path }),
+  /** Writes one Batch result into a folder picked with pick('output'); never over a file. Returns the name used. */
+  batchWrite: (dir: string, name: string, bytes: Uint8Array) => invoke<string>('batch_write', bytes, { headers: { 'x-dir': encodeURIComponent(dir), 'x-name': encodeURIComponent(name) } }),
   saveFile: (bytes: Uint8Array, name: string) => invoke<string>('save_file', bytes, { headers: { 'x-name': encodeURIComponent(name) } }),
   readAudio: async (path: string) => bytes(await invoke('read_audio', { path })),
   /** An Open dialog run by SceneBrick itself: only files picked here (or opened with Windows) can be read. */
-  pick: (kind: 'picture' | 'drawing' | 'project' | 'audio' | 'folder', multiple = false) => invoke<string[]>('pick', { kind, multiple }),
+  pick: (kind: 'picture' | 'drawing' | 'project' | 'audio' | 'folder' | 'pictures-folder' | 'output', multiple = false) => invoke<string[]>('pick', { kind, multiple }),
   takeNotices: () => invoke<string[]>('take_notices'),
   hotkeyNote: () => invoke<string | null>('hotkey_note'),
   share: (collection: string, files: string[]) => invoke<void>('share_items', { collection, files }),

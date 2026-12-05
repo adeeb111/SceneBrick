@@ -25,7 +25,8 @@ export const COLORS = ['#e5484d', '#f2a33a', '#30a46c', '#3e63dd', '#1d1f29', '#
 
 /** Line width for a picture of this size, so marks look the same on a small crop and a 4K screen. */
 export function weight(w: number, h: number): number {
-  return Math.max(2, Math.round(Math.sqrt(w * h) / 260));
+  /* a little bolder than a hairline, so a mark reads at a glance even on a small capture */
+  return Math.max(3, Math.round(Math.sqrt(w * h) / 200));
 }
 
 /** Draws the marks. Black-outs go first and again last, and a magnifier reads from a copy that already has them, so a

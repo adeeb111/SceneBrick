@@ -12,6 +12,37 @@ fn item_paths(app: &AppHandle, collection: &str, files: &[String]) -> Result<Vec
     files.iter().map(|f| library::item_path(app, collection, f)).collect()
 }
 
+/// Drags pictures out of Collect into another app or a folder. Like Send to phone, what leaves is a pixels-only copy
+/// named like the picture. The drag itself runs on the main thread, where Windows wants it.
+#[tauri::command(async)]
+pub fn drag_items(app: AppHandle, window: WebviewWindow, collection: String, files: Vec<String>) -> Result<(), String> {
+    let paths = clean_copies(&app, &item_paths(&app, &collection, &files)?)?;
+    let icon = library::item_path(&app, &collection, &files[0]).ok().map(|p| p.with_file_name(library::THUMBS).join(format!("{}.jpg", files[0]))).filter(|p| p.exists()).unwrap_or_else(|| paths[0].clone());
+    drag(&app, window, paths, icon)
+}
+
+/// Drags the picture Quick view is showing: the file itself, as Explorer would.
+#[tauri::command(async)]
+pub fn drag_file(app: AppHandle, window: WebviewWindow, path: String) -> Result<(), String> {
+    if !crate::studio::allowed(&path) || !crate::viewer::is_picture(&path) {
+        return Err("Only the picture shown can be dragged.".into());
+    }
+    let p = std::path::PathBuf::from(&path);
+    drag(&app, window, vec![p.clone()], p)
+}
+
+fn drag(app: &AppHandle, window: WebviewWindow, paths: Vec<std::path::PathBuf>, icon: std::path::PathBuf) -> Result<(), String> {
+    app.run_on_main_thread(move || {
+        #[cfg(windows)]
+        let _ = drag::start_drag(&window, drag::DragItem::Files(paths), drag::Image::File(icon), |_, _| {}, drag::Options::default());
+        #[cfg(not(windows))]
+        if let Ok(w) = window.gtk_window() {
+            let _ = drag::start_drag(&w, drag::DragItem::Files(paths), drag::Image::File(icon), |_, _| {}, drag::Options::default());
+        }
+    })
+    .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 pub async fn share_items(app: AppHandle, window: WebviewWindow, collection: String, files: Vec<String>) -> Result<(), String> {
     let paths = clean_copies(&app, &item_paths(&app, &collection, &files)?)?;
@@ -162,7 +193,7 @@ fn picture_name(name: &str) -> Result<(), String> {
     }
 }
 
-fn add_one(app: &AppHandle, collection: &str, name: &str, bytes: &[u8]) -> Result<library::Item, String> {
+pub fn add_one(app: &AppHandle, collection: &str, name: &str, bytes: &[u8]) -> Result<library::Item, String> {
     let png = library::as_png_checked(bytes)?;
     /* the history keeps the SHA-256 of the file as it was on the PC, before it became a PNG */
     let it = library::save_png_from(app, collection, &png, "added from the PC", &library::sha(bytes))?;

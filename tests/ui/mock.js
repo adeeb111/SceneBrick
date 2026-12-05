@@ -32,6 +32,11 @@
     await add('Case 1', await pngOf(1280, 800, 140, 'Port  Admin  Oper\n1/1/1  Up  Up\n1/1/2  Up  Down'), '');
     await add('Case 1', await pngOf(1280, 800, 20, 'Step three'), '');
   };
+  /* a folder on the PC, for opening pictures from Windows (the default viewer) */
+  const folder = (window.__folder = {});
+  window.__seedFolder = async () => {
+    for (const [n, hue] of [['shot 10.png', 30], ['shot 2.png', 200], ['notes.txt', 0], ['shot 1.png', 120]]) if (!n.endsWith('.txt')) folder[`/pics/${n}`] = await pngOf(800, 500, hue, n);
+  };
   const frame = { w: 1600, h: 900 };
   const raw = (async () => {
     const c = new OffscreenCanvas(frame.w, frame.h), g = c.getContext('2d');
@@ -86,13 +91,26 @@
     save_file: (body, h) => { saved.push({ name: decodeURIComponent(h['x-name']), bytes: new Uint8Array(body) }); return `/tmp/${h['x-name']}`; },
     copy_bytes: () => {}, pin_bytes: () => {}, set_steps: () => {}, capture_start: () => {}, repeat_last: () => {},
     recovery_write: a => { recovery[a.key] = a.json; }, recovery_list: () => [], recovery_read: a => recovery[a.key], recovery_clear: a => { delete recovery[a.key]; },
-    start_files: () => [], take_notices: () => [], hotkey_note: () => settings.hotkey === 'PrintScreen' ? 'Windows may open its own capture tool on Print Screen.' : null, pick: a => (window.__pick ?? []).slice(0, a.multiple ? 99 : 1), open_in_pdfbrick: () => { throw "PDFBrick isn't installed on this PC."; },
-    capture_info: () => ({ index: 0, x: 0, y: 0, w: frame.w, h: frame.h, scale: 1, primary: true, windows: [{ x: 200, y: 150, w: 900, h: 500, title: 'Text editor', app: 'editor' }], cursor: [400, 300], mode: 'region', steps: true, ocr_lang: 'eng', last: null }),
+    start_files: async () => { if (window.__start) await window.__seedFolder(); return window.__start ?? []; },
+    batch_write: (body, h) => { const dir = decodeURIComponent(h['x-dir']); if (!(window.__outDirs ?? []).includes(dir)) throw 'Pick the folder for the results again.'; const name = decodeURIComponent(h['x-name']); const list = (window.__batch ??= []); let n = name, k = 1; while (list.some(x => x.name === n)) n = name.replace(/(\.\w+)$/, ` (${++k})$1`); list.push({ name: n, bytes: new Uint8Array(body) }); return n; },
+    start_siblings: a => { const dir = a.path.replace(/[^/]+$/, ''); return Object.keys(folder).filter(p => p.startsWith(dir)).sort((x, y) => x.localeCompare(y, undefined, { numeric: true })); },
+    read_start_file: a => { const b = folder[a.path]; if (!b) throw 'Open that file with Windows first.'; return b.buffer.slice(0); }, take_notices: () => [], hotkey_note: () => settings.hotkey === 'PrintScreen' ? 'Windows may open its own capture tool on Print Screen.' : null, pick: a => { if (a.kind === 'output') { const d = window.__pickDir ?? ''; if (d) (window.__outDirs ??= []).push(d); return d ? [d] : []; } if (a.kind === 'pictures-folder') return Object.keys(folder).sort((x, y) => x.localeCompare(y, undefined, { numeric: true })); return (window.__pick ?? []).slice(0, a.multiple ? 99 : 1); }, open_in_pdfbrick: () => { throw "PDFBrick isn't installed on this PC."; },
+    capture_info: () => ({ index: 0, x: 0, y: 0, w: frame.w, h: frame.h, scale: 1, primary: true, windows: [{ x: 200, y: 150, w: 900, h: 500, title: 'Text editor', app: 'editor' }], cursor: [400, 300], mode: 'region', steps: true, ocr_lang: 'eng', last: null, pressed: Date.now() - 90 }),
     capture_frame: () => raw, capture_ready: () => {}, capture_cancel: () => {},
     capture_finish: (body, h) => { saved.push({ name: `capture-${h['x-action']}`, bytes: new Uint8Array(body), headers: h }); return 'ok'; },
     'plugin:event|listen': a => cbId++, 'plugin:event|unlisten': () => {},
     'plugin:dialog|open': () => window.__open ?? null,
-    'plugin:window|hide': () => {}, 'plugin:window|close': () => {}, 'plugin:window|show': () => {}, 'plugin:window|set_focus': () => {},
+    'plugin:window|set_title': a => { window.__title = a.value ?? a.title; }, 'plugin:window|is_fullscreen': () => !!window.__full, 'plugin:window|set_fullscreen': a => { window.__full = a.value; },
+    batch_take: async () => { const b = window.__batchFiles ?? []; window.__batchFiles = []; if (b.length) await window.__seedFolder(); return b; },
+    note_take: () => { const n = window.__note ?? null; window.__note = null; return n; },
+    note_act: a => { window.__noteAct = a; },
+    drag_items: a => { window.__dragged = a.files; },
+    drag_file: a => { window.__dragged = [a.path]; },
+    view_take: async () => { if (!window.__view) return null; await window.__seedFolder(); const v = window.__view; window.__view = null; return v; },
+    view_read: a => { const b = folder[a.path]; if (!b) throw 'That picture is gone.'; return b.buffer.slice(0); },
+    view_edit: a => { window.__edited = a.path; },
+    view_trash: a => { if (!folder[a.path]) throw 'Only a picture shown here can be deleted.'; delete folder[a.path]; (window.__trashed ??= []).push(a.path); },
+    'plugin:window|hide': () => {}, 'plugin:window|close': () => { window.__closed = true; }, 'plugin:window|show': () => {}, 'plugin:window|set_focus': () => {},
   };
   window.__TAURI_INTERNALS__ = {
     metadata: { currentWindow: { label: 'studio' }, currentWebview: { windowLabel: 'studio', label: 'studio' } },

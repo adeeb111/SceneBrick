@@ -111,7 +111,8 @@ pub fn open_in_pdfbrick(request: tauri::ipc::Request) -> Result<(), String> {
 #[tauri::command]
 pub fn open_default_apps() -> Result<(), String> {
     #[cfg(windows)]
-    return std::process::Command::new("explorer").arg("ms-settings:defaultapps").spawn().map(|_| ()).map_err(|e| e.to_string());
+    /* Windows 11 opens SceneBrick's own page there (its name in RegisteredApplications); older Windows shows the list */
+    return std::process::Command::new("explorer").arg("ms-settings:defaultapps?registeredAppUser=SceneBrick").spawn().map(|_| ()).map_err(|e| e.to_string());
     #[cfg(not(windows))]
     Err("This is a Windows setting.".into())
 }

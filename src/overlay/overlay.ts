@@ -1,6 +1,7 @@
-// The capture overlay: the frozen screen of one monitor. Drag a region (or click a window), mark it up, then Copy,
-// Save, Add to tray, Pin or Edit. Keyboard: Enter adds to the tray, Ctrl+C copies, Ctrl+S saves as, Esc cancels,
-// Ctrl+Z undoes a mark, L takes the last region again, C copies the colour under the mouse.
+// The capture overlay: the frozen screen of one monitor. Drag a region (or click a window); the drawing tools sit down
+// its right side, the actions along its bottom. Keyboard: Ctrl+C (or a double-click) copies, Enter saves to the
+// collection, Ctrl+S saves as a file, Esc cancels, Ctrl+Z undoes a mark, L takes the last region again, C copies the
+// colour under the mouse.
 import { accentColor } from '../ui/dom';
 import { api, toast, errText, type FrameInfo } from '../api';
 import { icons } from '../ui/icons';
@@ -45,6 +46,7 @@ export async function overlay(m: number): Promise<void> {
   let drag: { from: { x: number; y: number }; h?: Handle; start?: Rect; mark?: Mark; moved: boolean; outside?: boolean } | null = null;
   /* the region and marks a new drag replaced, so Ctrl+Z can bring them back */
   let replaced: { sel: Rect; marks: Mark[] } | null = null;
+  let rest: ReturnType<typeof setTimeout> | undefined;
   /* set while a text box is open: commits what was typed */
   let openText: (() => void) | null = null;
   const commitText = () => openText?.();
@@ -83,14 +85,24 @@ export async function overlay(m: number): Promise<void> {
   loupe.append(lc, ltext);
   const hint = document.createElement('div'); hint.className = 'ov-hint';
   const tools = document.createElement('div'); tools.className = 'ov-tools'; tools.hidden = true;
+  const side = document.createElement('div'); side.className = 'ov-tools ov-side'; side.hidden = true;
+  side.setAttribute('role', 'toolbar'); side.setAttribute('aria-label', 'Mark up');
+  tools.setAttribute('role', 'toolbar'); tools.setAttribute('aria-label', 'Actions');
   /* a mouse click does not leave the focus on a toolbar button, so Enter still takes the picture; Tab still reaches them */
-  tools.addEventListener('pointerdown', e => { if ((e.target as HTMLElement).closest('button')) e.preventDefault(); });
-  document.body.append(sizeEl, loupe, hint, tools);
-  /* Enter takes the lit window, or the whole screen when none is lit */
+  for (const bar of [tools, side]) bar.addEventListener('pointerdown', e => { if ((e.target as HTMLElement).closest('button')) e.preventDefault(); });
+  document.body.append(sizeEl, loupe, hint, tools, side);
+  /* the last tool and colour come back next time, so a run of shots needs no clicks to mark up */
+  const store = (k: string, v?: string): string | null => { try { if (v !== undefined) localStorage.setItem(k, v); return localStorage.getItem(k); } catch { return null; } };
+  const remember = () => { store('ov.tool', tool && tool !== 'ruler' ? tool : ''); store('ov.color', color); };
+  const savedColor = store('ov.color');
+  if (savedColor && COLORS.includes(savedColor)) color = savedColor;
+  /* the hint is for the first few captures only; after that the screen stays clear */
+  const seen = Number(store('ov.hints') ?? 0);
+  if (m === 0) store('ov.hints', String(seen + 1));
   const setHint = () => {
-    hint.textContent = (info.mode === 'window' ? 'Click a window. Esc cancels.'
-      : `Drag a region or click a window. Enter takes ${hoverWin ? 'this window' : 'the screen'}.${info.last ? ' L: last region.' : ''} Esc cancels.`)
-      + (info.steps ? ' Steps mode is on.' : '');
+    hint.hidden = seen >= 3 && !info.steps && info.mode !== 'window';
+    hint.textContent = info.mode === 'window' ? 'Click a window · Esc cancels'
+      : seen >= 3 ? 'Steps mode is on' : `Drag a region or click a window · Enter: ${hoverWin ? 'this window' : 'whole screen'}${info.last ? ' · L: last region' : ''} · Esc cancels`;
   };
   setHint();
 
@@ -152,7 +164,8 @@ export async function overlay(m: number): Promise<void> {
   }
 
   function drawLoupe(): void {
-    const show = (stage === 'pick' || tool === 'ruler') && mouse.x >= 0;
+    /* only while choosing the edge of something: a drag, or measuring */
+    const show = ((stage === 'pick' && !!drag) || tool === 'ruler') && mouse.x >= 0;
     loupe.hidden = !show;
     if (!show) return;
     const lg = lc.getContext('2d')!;
@@ -161,12 +174,12 @@ export async function overlay(m: number): Promise<void> {
     lg.drawImage(shot, Math.floor(mouse.x) - 5, Math.floor(mouse.y) - 5, 11, 11, 0, 0, 11, 11);
     ltext.innerHTML = `<span>${Math.floor(mouse.x)}, ${Math.floor(mouse.y)}</span><span>${hex(mouse.x, mouse.y)}</span>`;
     const sx = mouse.x * k, sy = mouse.y * k;
-    loupe.style.left = `${sx + 160 > innerWidth ? sx - 150 : sx + 20}px`;
-    loupe.style.top = `${sy + 180 > innerHeight ? sy - 175 : sy + 20}px`;
+    loupe.style.left = `${sx + 150 > innerWidth ? sx - 140 : sx + 20}px`;
+    loupe.style.top = `${sy + 165 > innerHeight ? sy - 160 : sy + 20}px`;
   }
   /* a crosshair over the middle pixel */
   const cross = document.createElement('i');
-  cross.style.cssText = 'position:absolute;left:60px;top:60px;width:12px;height:12px;border:1px solid #fff;box-shadow:0 0 0 1px #000;pointer-events:none';
+  cross.style.cssText = 'position:absolute;left:54px;top:54px;width:12px;height:12px;border:1px solid #fff;box-shadow:0 0 0 1px #000;pointer-events:none';
   loupe.style.position = 'fixed';
   loupe.append(cross);
 
@@ -197,79 +210,91 @@ export async function overlay(m: number): Promise<void> {
     stage = 'edit';
     hint.hidden = true;
     menu = null;
+    const t = store('ov.tool');
+    if (t && TOOLS.some(x => x[0] === t)) tool = t as Tool;
     showTools();
     draw();
   }
 
-  /* the bar shows what is used most; the drawing tools and the rarer actions open from two buttons */
-  let menu: 'draw' | 'more' | null = null;
+  /* Two strips that hug the selection: the drawing tools down its right side (one click each, colour and undo at the
+     end) and the actions along its bottom (Copy first). Rarer actions open from "…". */
+  let menu: 'more' | 'color' | null = null;
+  const TOOLS: [Tool | 'ruler', string, string][] = [
+    ['pen', icons.pen, 'Pen (P)'], ['arrow', icons.arrow, 'Arrow (A)'], ['box', icons.box, 'Box (B)'], ['ellipse', icons.ellipse, 'Circle (O)'],
+    ['marker', icons.marker, 'Highlight (H)'], ['text', icons.text, 'Text (T)'], ['num', icons.num, 'Numbered step (N)'],
+    ['redact', icons.redact, 'Black out, for good (X)'], ['magnify', icons.magnify, 'Magnify (Z)'],
+  ];
+  const MORE: [string, string, string][] = [
+    ['private', icons.lock, 'Find private info'], ['ruler', icons.ruler, 'Measure (M)'],
+    ['scroll', icons.scrolldown, 'Scrolling capture'], ['saveas', icons.doc, 'Save as file… (Ctrl+S)'],
+  ];
+  const ACTS: [string, string, string][] = [
+    ['copy', icons.copy, 'Copy (Ctrl+C, or double-click)'], ['ocr', icons.ocr, 'Copy the text in it (Ctrl+Shift+C)'], ['tray', icons.save, 'Save to collection (Enter)'], ['pin', icons.pin, 'Pin on screen'],
+    ['edit', icons.open, 'Edit in Studio'],
+  ];
+  const btn = (attr: string, id: string, ic: string, tip: string, cls = '') => `<button ${attr}="${id}" title="${tip}" aria-label="${tip}" class="${cls}">${ic}</button>`;
   function showTools(): void {
     if (!sel) return;
-    const t: [Tool | 'ruler', string, string][] = [
-      ['arrow', icons.arrow, 'Arrow (A)'], ['box', icons.box, 'Box (B)'], ['ellipse', icons.ellipse, 'Circle (O)'], ['num', icons.num, 'Numbered step (N)'],
-      ['text', icons.text, 'Text (T)'], ['marker', icons.marker, 'Highlight (H)'], ['redact', icons.redact, 'Black out, for good (X)'],
-      ['pen', icons.pen, 'Pen (P)'], ['magnify', icons.magnify, 'Magnify (Z)'], ['ruler', icons.ruler, 'Measure (M)'],
-    ];
-    const more: [string, string, string][] = [
-      ['ocr', icons.ocr, 'Copy the text'], ['private', icons.lock, 'Find private info'], ['saveas', icons.save, 'Save as… (Ctrl+S)'],
-      ['scroll', icons.scrolldown, 'Scrolling capture'], ['pin', icons.pin, 'Pin on screen'], ['edit', icons.open, 'Open in Studio'],
-    ];
-    const main: [string, string, string][] = [
-      ['undo', icons.undo, 'Undo (Ctrl+Z)'], ['copy', icons.copy, 'Copy (Ctrl+C)'], ['tray', icons.tray, 'Add to tray (Enter)'], ['cancel', icons.close, 'Cancel (Esc)'],
-    ];
-    const btn = (attr: string, id: string, ic: string, tip: string, cls = '') => `<button ${attr}="${id}" title="${tip}" aria-label="${tip}" class="${cls}">${ic}</button>`;
-    const cur = t.find(x => x[0] === tool);
-    /* rebuilding the bar drops the focus: put it back on the same button */
+    /* rebuilding drops the focus: put it back on the same button */
     const f = document.activeElement as HTMLElement | null;
-    const keyOf = f && tools.contains(f) ? ['menu', 'tool', 'color', 'act'].find(a => f.dataset[a] !== undefined) : undefined;
+    const keyOf = f && (tools.contains(f) || side.contains(f)) ? ['menu', 'tool', 'color', 'act'].find(a => f.dataset[a] !== undefined) : undefined;
     const back = f && keyOf ? `[data-${keyOf}="${f.dataset[keyOf]}"]` : '';
-    let pop = '';
-    if (menu === 'draw') {
-      pop = `<div class="ov-menu ov-grid">${t.map(([id, ic, tip]) => btn('data-tool', id, ic, tip, tool === id ? 'on' : '')).join('')}`
-        + COLORS.slice(0, 5).map((c, i) => `<button data-color="${c}" title="${COLOR_NAMES[i]}" aria-label="${COLOR_NAMES[i]}" aria-pressed="${c === color}" class="${c === color ? 'on' : ''}"><span class="sw" style="background:${c}"></span></button>`).join('') + '</div>';
-    } else if (menu === 'more') {
-      pop = `<div class="ov-menu ov-list">${more.map(([id, ic, tip]) => `<button data-act="${id}" title="${tip}">${ic}<span>${tip}</span></button>`).join('')}</div>`;
-    }
-    /* each menu comes right after its button, so Tab reaches it next; it is placed absolutely, so the bar looks the same */
-    const opener = (id: 'draw' | 'more') => `aria-haspopup="true" aria-expanded="${menu === id}" data-menu`;
-    tools.innerHTML = btn(opener('draw'), 'draw', cur ? cur[1] : icons.edit, cur ? `${cur[2]}: pick another tool or colour` : 'Mark up: arrows, boxes, text, black-out…', `${tool ? 'on' : ''} ${menu === 'draw' ? 'open' : ''}`)
-      + (menu === 'draw' ? pop : '')
-      + btn(opener('more'), 'more', icons.more, 'More: copy text, private info, save as, scroll, pin, Studio', menu === 'more' ? 'open' : '')
-      + (menu === 'more' ? pop : '')
-      + '<span class="sep"></span>'
-      + main.map(([id, ic, tip]) => btn('data-act', id, ic, tip, id === 'tray' ? 'primary' : '')).join('');
-    tools.hidden = false;
-    if (back) tools.querySelector<HTMLElement>(back)?.focus();
+    const opener = (id: 'more' | 'color') => `aria-haspopup="true" aria-expanded="${menu === id}" data-menu`;
+    const ci = COLORS.indexOf(color);
+    side.innerHTML = TOOLS.map(([id, ic, tip]) => btn('data-tool', id, ic, tip, tool === id ? 'on' : '')).join('')
+      + `<button ${opener('color')}="color" title="Colour: ${COLOR_NAMES[ci] ?? ''}" aria-label="Colour: ${COLOR_NAMES[ci] ?? ''}" class="${menu === 'color' ? 'open' : ''}"><span class="sw" style="background:${color}"></span></button>`
+      + (menu === 'color' ? `<div class="ov-menu ov-colors">${COLORS.slice(0, 5).map((c, i) => `<button data-color="${c}" title="${COLOR_NAMES[i]}" aria-label="${COLOR_NAMES[i]}" aria-pressed="${c === color}" class="${c === color ? 'on' : ''}"><span class="sw" style="background:${c}"></span></button>`).join('')}</div>` : '')
+      + '<span class="sep"></span>' + btn('data-act', 'undo', icons.undo, 'Undo (Ctrl+Z)');
+    tools.innerHTML = ACTS.map(([id, ic, tip]) => btn('data-act', id, ic, tip, id === 'copy' ? 'primary' : '')).join('')
+      + btn(opener('more'), 'more', icons.more, 'More: private info, measure, scrolling capture, save as file', menu === 'more' ? 'open' : '')
+      + (menu === 'more' ? `<div class="ov-menu ov-list">${MORE.map(([id, ic, tip]) => `<button data-${id === 'ruler' ? 'tool' : 'act'}="${id}" title="${tip}">${ic}<span>${tip}</span></button>`).join('')}</div>` : '')
+      + '<span class="sep"></span>' + btn('data-act', 'cancel', icons.close, 'Close (Esc)');
+    tools.hidden = side.hidden = false;
+    if (back) (tools.querySelector<HTMLElement>(back) ?? side.querySelector<HTMLElement>(back))?.focus();
     place();
     const m = tools.querySelector<HTMLElement>('.ov-menu');
-    /* the menu opens below the bar, or above it when the screen ends first */
+    /* the menu opens below the row, or above it when the screen ends first */
     if (m) m.classList.toggle('up', tools.getBoundingClientRect().bottom + m.offsetHeight + 8 > innerHeight);
   }
 
   function place(): void {
     if (!sel) return;
     const s = { x: sel.x * k, y: sel.y * k, w: sel.w * k, h: sel.h * k };
-    const tw = tools.offsetWidth || 560, th = tools.offsetHeight || 40;
-    let left = Math.min(innerWidth - tw - 8, Math.max(8, s.x + s.w - tw));
+    const clampX = (v: number, w: number) => Math.max(8, Math.min(innerWidth - w - 8, v));
+    const clampY = (v: number, h: number) => Math.max(8, Math.min(innerHeight - h - 8, v));
+    /* actions: under the selection, ending at its right edge; above it when the screen ends; inside it as a last resort */
+    const tw = tools.offsetWidth || 260, th = tools.offsetHeight || 48;
     let top = s.y + s.h + 8;
     if (top + th > innerHeight - 8) top = s.y - th - 8;
-    if (top < 8) { top = s.y + s.h - th - 8; left = s.x + s.w - tw - 8; }
-    /* always wholly on screen */
-    left = Math.max(8, Math.min(innerWidth - tw - 8, left));
-    top = Math.max(8, Math.min(innerHeight - th - 8, top));
-    tools.style.left = `${left}px`; tools.style.top = `${top}px`;
+    if (top < 8) top = s.y + s.h - th - 8;
+    tools.style.left = `${clampX(s.x + s.w - tw, tw)}px`; tools.style.top = `${clampY(top, th)}px`;
+    /* tools: down the right side, ending at the selection's bottom; on the left side, or inside, when there is no room */
+    const sw = side.offsetWidth || 48, sh = side.offsetHeight || 480;
+    let left = s.x + s.w + 8;
+    if (left + sw > innerWidth - 8) left = s.x - sw - 8;
+    if (left < 8) left = s.x + s.w - sw - 8;
+    side.style.left = `${clampX(left, sw)}px`; side.style.top = `${clampY(s.y + s.h - sh, sh)}px`;
   }
 
-  tools.addEventListener('mousedown', e => e.stopPropagation());
-  tools.addEventListener('click', e => {
-    const b = (e.target as HTMLElement).closest('button');
-    if (!b) return;
-    commitText();
-    if (b.dataset.menu) { menu = menu === b.dataset.menu ? null : b.dataset.menu as 'draw' | 'more'; showTools(); return; }
-    if (b.dataset.tool) { const t = b.dataset.tool as Tool | 'ruler'; tool = tool === t ? null : t; ruler = null; menu = null; showTools(); draw(); }
-    if (b.dataset.color) { color = b.dataset.color; showTools(); }
-    if (b.dataset.act) { if (menu) { menu = null; showTools(); } void act(b.dataset.act); }
-  });
+  /* the colour list opens beside the colour button, on whichever side has room */
+  const sideMenu = () => {
+    const m = side.querySelector<HTMLElement>('.ov-menu');
+    if (m) m.classList.toggle('left', side.getBoundingClientRect().right + m.offsetWidth + 8 > innerWidth);
+  };
+
+  for (const bar of [tools, side]) {
+    bar.addEventListener('mousedown', e => e.stopPropagation());
+    bar.addEventListener('dblclick', e => e.stopPropagation());
+    bar.addEventListener('click', e => {
+      const b = (e.target as HTMLElement).closest('button');
+      if (!b) return;
+      commitText();
+      if (b.dataset.menu) { menu = menu === b.dataset.menu ? null : b.dataset.menu as 'more' | 'color'; showTools(); sideMenu(); return; }
+      if (b.dataset.tool) { const t = b.dataset.tool as Tool | 'ruler'; tool = tool === t ? null : t; ruler = null; menu = null; remember(); showTools(); draw(); }
+      if (b.dataset.color) { color = b.dataset.color; menu = null; remember(); showTools(); }
+      if (b.dataset.act) { if (menu) { menu = null; showTools(); } void act(b.dataset.act); }
+    });
+  }
 
   let finishing = false;
   /* set while text is being read: saving now would leave out the black-outs that are about to be added */
@@ -391,7 +416,7 @@ export async function overlay(m: number): Promise<void> {
       if (drag.outside && stage === 'edit' && sel && far > (marks.length ? 12 : 3)) {
         if (marks.length) { replaced = { sel, marks: marks.splice(0) }; toast('New region. Ctrl+Z brings the old one back.'); }
         else replaced = null;
-        stage = 'pick'; sel = null; tools.hidden = true; hint.hidden = true; menu = null; ruler = null;
+        stage = 'pick'; sel = null; tools.hidden = side.hidden = true; hint.hidden = true; menu = null; ruler = null;
       }
       if (ruler) { ruler.x2 = mouse.x; ruler.y2 = mouse.y; }
       else if (drag.mark) {
@@ -416,10 +441,13 @@ export async function overlay(m: number): Promise<void> {
         place();
       }
     } else if (stage === 'pick') {
-      const was = hoverWin;
-      hoverWin = winAt(mouse);
-      if (hoverWin === was || (hoverWin && was && hoverWin.x === was.x && hoverWin.y === was.y && hoverWin.w === was.w && hoverWin.h === was.h)) return draw(true);
-      if (!hoverWin !== !was) setHint();
+      /* a window lights up once the mouse rests on it, so starting a drag never flashes a window first */
+      clearTimeout(rest);
+      const now = winAt(mouse), was = hoverWin;
+      const same = !!now && !!was && now.x === was.x && now.y === was.y && now.w === was.w && now.h === was.h;
+      if (!same && was) { hoverWin = null; setHint(); draw(); }
+      if (!same && now) rest = setTimeout(() => { if (stage === 'pick' && !drag) { hoverWin = winAt(mouse); setHint(); draw(); } }, 120);
+      return draw(true);
     } else {
       const h = handleAt(e.clientX, e.clientY);
       cv.style.cursor = h && h !== 'move' ? `${h}-resize` : tool ? 'crosshair' : h === 'move' ? 'move' : 'crosshair';
@@ -428,6 +456,9 @@ export async function overlay(m: number): Promise<void> {
     }
     draw();
   });
+
+  /* double-click inside the selection: copy and close (with no tool picked, so it never ends a drawing) */
+  cv.addEventListener('dblclick', e => { if (stage === 'edit' && !tool && sel && inSel(toPic(e))) void act('copy'); });
 
   addEventListener('mouseup', () => {
     if (!drag) return;
@@ -477,11 +508,12 @@ export async function overlay(m: number): Promise<void> {
       return;
     }
     if (e.ctrlKey && key === 'z') { e.preventDefault(); void act('undo'); return; }
+    if (e.ctrlKey && e.shiftKey && key === 'c') { e.preventDefault(); void act('ocr'); return; }
     if (e.ctrlKey && key === 'c') { e.preventDefault(); void act('copy'); return; }
     if (e.ctrlKey && key === 's') { e.preventDefault(); void act('saveas'); return; }
     if (e.key === 'Enter') { e.preventDefault(); void act('tray'); return; }
     const map: Record<string, Tool | 'ruler'> = { z: 'magnify', a: 'arrow', b: 'box', o: 'ellipse', n: 'num', t: 'text', h: 'marker', x: 'redact', p: 'pen', m: 'ruler' };
-    if (!e.ctrlKey && map[key]) { tool = tool === map[key] ? null : map[key]; ruler = null; showTools(); draw(); }
+    if (!e.ctrlKey && map[key]) { tool = tool === map[key] ? null : map[key]; ruler = null; remember(); showTools(); draw(); }
   });
   addEventListener('resize', () => { fit(); place(); draw(); });
   /* right-click cancels only before any mark; after that it just puts the tool down */
@@ -495,4 +527,9 @@ export async function overlay(m: number): Promise<void> {
   if (info.mode === 'screen') { choose({ x: 0, y: 0, w: pw, h: ph }); paint(); }
   /* painted before the window is shown, so it never flashes blank */
   await api.captureReady(m);
+  /* how long from the key to a painted screen: kept here only (the last 200), shown in Settings */
+  if (info.pressed) {
+    const ms = Date.now() - info.pressed, list = JSON.parse(store('ov.speed') ?? '[]') as number[];
+    if (ms > 0 && ms < 60_000) store('ov.speed', JSON.stringify([...list, ms].slice(-200)));
+  }
 }

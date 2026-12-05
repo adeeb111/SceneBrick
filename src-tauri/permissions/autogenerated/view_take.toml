@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-view-take"
+description = "Enables the view_take command without any pre-configured scope."
+commands.allow = ["view_take"]
+
+[[permission]]
+identifier = "deny-view-take"
+description = "Denies the view_take command without any pre-configured scope."
+commands.deny = ["view_take"]

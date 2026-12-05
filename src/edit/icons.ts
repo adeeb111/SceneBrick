@@ -1,6 +1,7 @@
 // Edit's own tool icons, drawn in the same stroke as the app's icon set.
 const svgIcon = (d: string) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
 export const I = {
+  view: svgIcon('<path d="M8 13V5.5a1.5 1.5 0 013 0V12M11 11.5V4a1.5 1.5 0 013 0v7.5M14 11.5V6a1.5 1.5 0 013 0v7c0 4-2.5 7-6 7-2.5 0-4-1-5.5-3L4 13.5a1.5 1.5 0 012.5-1.6L8 13"/>'),
   select: svgIcon('<rect x="4" y="5" width="16" height="14" rx="1" stroke-dasharray="3 3"/>'),
   lasso: svgIcon('<path d="M7 17c-3-2-3-7 2-9s11-1 11 3-6 6-10 5"/><path d="M7 17l-1 4"/>'),
   magic: svgIcon('<path d="M4 20L15 9M14 4v2M18 6l-1 1M20 10h-2M17 14l-1-1"/>'),

@@ -34,6 +34,8 @@ html, body { margin: 0; height: 100%; background: var(--bg); }
 ::-webkit-scrollbar-track { background: transparent; }
 .card .dt, .bar + span, .ov-size { font-variant-numeric: tabular-nums; }
 button { font: inherit; color: inherit; }
+/* the hidden attribute always hides, whatever display a class gives */
+[hidden] { display: none !important; }
 .btn { display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border-radius: 8px; border: 1px solid var(--line);
   background: var(--panel); cursor: pointer; white-space: nowrap; min-height: 32px;
   transition: border-color 150ms ease, background-color 150ms ease, transform 160ms var(--ease-out); }
@@ -61,10 +63,10 @@ body.overlay { background: #000; overflow: hidden; cursor: crosshair; user-selec
 .ov-canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; }
 .ov-size { position: fixed; background: rgba(20, 22, 36, .88); color: #fff; font: 12px/1 ui-monospace, Consolas, monospace; padding: 4px 6px;
   border-radius: 5px; pointer-events: none; }
-.ov-loupe { position: fixed; width: 132px; border-radius: 10px; overflow: hidden; background: #1b1d27; color: #fff; pointer-events: none;
+.ov-loupe { position: fixed; width: 120px; border-radius: 10px; overflow: hidden; background: #1b1d27; color: #fff; pointer-events: none;
   box-shadow: 0 4px 14px rgba(0, 0, 0, .4); font: 11px/1.4 ui-monospace, Consolas, monospace; }
-.ov-loupe canvas { display: block; width: 132px; height: 132px; image-rendering: pixelated; }
-.ov-loupe div { padding: 4px 7px; display: flex; justify-content: space-between; }
+.ov-loupe canvas { display: block; width: 120px; height: 120px; image-rendering: pixelated; }
+.ov-loupe div { padding: 3px 6px; gap: 6px; display: flex; justify-content: space-between; }
 .ov-tools { position: fixed; display: flex; gap: 2px; padding: 4px; background: var(--panel); border-radius: 10px; box-shadow: var(--shadow);
   cursor: default; color: var(--ink); }
 .ov-tools button { border: 0; background: transparent; color: inherit; width: 40px; height: 40px; border-radius: 8px; display: grid; place-items: center;
@@ -75,6 +77,12 @@ body.overlay { background: #000; overflow: hidden; cursor: crosshair; user-selec
 .ov-tools button svg { width: 22px; height: 22px; }
 .ov-tools .sep { width: 1px; background: var(--line); margin: 6px 4px; }
 .ov-tools .sw { width: 20px; height: 20px; border-radius: 50%; border: 2px solid transparent; }
+/* the drawing tools: a column down the selection's right side */
+.ov-side { flex-direction: column; }
+.ov-side .sep { width: auto; height: 1px; margin: 4px 6px; }
+.ov-side .ov-menu { left: calc(100% + 6px); top: auto; bottom: 0; }
+.ov-side .ov-menu.left { left: auto; right: calc(100% + 6px); }
+.ov-colors { display: flex; flex-direction: column; gap: 2px; }
 .ov-menu { position: absolute; left: 0; top: calc(100% + 6px); padding: 4px; background: var(--panel); border-radius: 10px; box-shadow: var(--shadow); }
 .ov-menu.up { top: auto; bottom: calc(100% + 6px); }
 .ov-grid { display: grid; grid-template-columns: repeat(5, 40px); gap: 2px; }
@@ -324,3 +332,56 @@ input[type=range],input[type=checkbox],input[type=radio]{accent-color:var(--acce
   .on, [aria-pressed="true"], [aria-selected="true"], .card.sel { outline: 2px solid Highlight; outline-offset: 1px; }
   .btn.primary, .ov-tools button.primary { border: 1px solid ButtonText; }
 }
+
+/* Batch */
+.bt-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; align-items: start; }
+.bt .tile { gap: 10px; }
+.bt .tile > b { display: flex; align-items: center; gap: 8px; }
+.bt .tile > b svg { width: 18px; height: 18px; }
+.bt label { display: inline-flex; align-items: center; gap: 6px; }
+.bt-count { margin: 0; }
+.bt-names { margin: 0; padding-left: 18px; color: var(--ink2); font-size: 13px; }
+.bt-step { display: flex; flex-direction: column; gap: 6px; padding: 10px; border: 1px solid var(--line); border-radius: 8px; position: relative; }
+.bt-step .bt-move { position: absolute; top: 4px; right: 4px; gap: 0; }
+.bt-step .bt-move .btn { min-height: 28px; padding: 2px 8px; }
+.bt-dir { color: var(--ink2); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 240px; }
+.bt-out .sub svg { width: 14px; height: 14px; vertical-align: -2px; }
+.bt-run { margin: 16px 0 10px; }
+.bt-sum { margin-bottom: 8px; }
+.bt-sum .bad, .bt-table tr.bad { color: var(--danger); }
+.bt-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.bt-table td { padding: 5px 8px; border-top: 1px solid var(--line); }
+.bt-table td:first-child { width: 22px; }
+.bt-table svg { width: 15px; height: 15px; }
+.bt-table .bar, .bt-sum .bar { display: inline-block; vertical-align: middle; }
+
+/* Quick view: the picture on a dark stage, a thin bar of icons that hides when the mouse rests */
+body.viewer-win { margin: 0; background: #101218; color: #e9ecf3; overflow: hidden; height: 100vh; }
+.vw-stage { position: fixed; inset: 0; overflow: hidden; cursor: default; touch-action: none; }
+.vw-stage.zoomed { cursor: grab; }
+.vw-img { position: absolute; left: 50%; top: 50%; max-width: none; transform-origin: 50% 50%; image-rendering: auto; user-select: none; }
+.vw-msg { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; padding: 20px; text-align: center; color: #b9bfcf; }
+.vw-bar { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); display: flex; align-items: center; gap: 2px; padding: 4px 6px;
+  background: rgba(24, 26, 36, .92); border-radius: 10px; box-shadow: 0 4px 18px rgba(0, 0, 0, .35); white-space: nowrap; }
+.vw-bar.off { visibility: hidden; }
+.vw-bar button, .vw-ask button { border: 0; background: transparent; color: inherit; height: 36px; min-width: 36px; border-radius: 8px; display: inline-flex;
+  align-items: center; justify-content: center; gap: 6px; padding: 0 8px; cursor: pointer; font: 13px "Segoe UI", system-ui, sans-serif; }
+.vw-bar button:hover, .vw-ask button:hover { background: rgba(255, 255, 255, .1); }
+.vw-bar button.primary, .vw-ask button.primary { background: var(--accent2); color: #08201e; }
+.vw-bar svg, .vw-ask svg { width: 20px; height: 20px; }
+.vw-bar .sep { width: 1px; height: 22px; background: rgba(255, 255, 255, .15); margin: 0 4px; }
+.vw-pos, .vw-info { font: 12px ui-monospace, Consolas, monospace; color: #aeb4c4; padding: 0 6px; font-variant-numeric: tabular-nums; }
+.vw-ask { position: fixed; left: 50%; top: 18px; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; padding: 8px 10px;
+  background: #1d202b; border-radius: 10px; box-shadow: 0 4px 18px rgba(0, 0, 0, .4); font: 14px "Segoe UI", system-ui, sans-serif; }
+.vw-ask label { display: inline-flex; gap: 6px; align-items: center; color: #aeb4c4; font-size: 13px; }
+
+/* the saved note in the corner */
+body.note-win { margin: 0; background: var(--panel); color: var(--ink); overflow: hidden; font: 13px "Segoe UI", system-ui, sans-serif; }
+.nt { display: flex; align-items: center; gap: 10px; height: 100vh; padding: 0 8px 0 10px; box-sizing: border-box; }
+.nt img { width: 96px; height: 64px; object-fit: cover; border-radius: 6px; border: 1px solid var(--line); flex: none; }
+.nt-ic { width: 32px; height: 32px; display: grid; place-items: center; color: var(--accent); flex: none; }
+.nt p { margin: 0; flex: 1; line-height: 1.35; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
+.nt-acts { display: flex; flex-direction: column; gap: 2px; }
+.nt-acts button { border: 0; background: transparent; color: inherit; width: 30px; height: 26px; border-radius: 6px; display: grid; place-items: center; cursor: pointer; }
+.nt-acts button:hover { background: var(--panel2); }
+.nt svg { width: 18px; height: 18px; }

@@ -1,0 +1,148 @@
+// What a start of SceneBrick asks for, from its command line: Explorer's right-click entries, Send to, the taskbar's
+// jump list, a double-clicked picture, or the Start menu. The first start and every later one (handed over by the
+// single-instance plugin) go through here, so each entry behaves the same whether SceneBrick was running or not.
+use tauri::{AppHandle, Emitter};
+
+#[derive(Debug, PartialEq)]
+pub enum Act {
+    /// Quick view (or Edit, if Settings say pictures open there).
+    View(String),
+    Edit(Vec<String>),
+    /// Into the active collection, with a note saying so; Studio stays closed.
+    Add(Vec<String>),
+    Batch(Vec<String>),
+    Capture(String),
+    /// Studio, with any files it was given (projects, several pictures).
+    Studio(Vec<String>),
+    /// Started with Windows: the tray only.
+    Tray,
+}
+
+/// Reads the arguments after the program's own name.
+pub fn parse(args: &[String]) -> Act {
+    let flag = |f: &str| args.iter().any(|a| a == f);
+    let files: Vec<String> = args.iter().filter(|a| !a.starts_with("--") && std::path::Path::new(a.as_str()).is_file()).cloned().collect();
+    if let Some(i) = args.iter().position(|a| a == "--capture") {
+        let mode = args.get(i + 1).map(String::as_str).filter(|m| ["region", "window", "screen"].contains(m)).unwrap_or("region");
+        return Act::Capture(mode.to_string());
+    }
+    let pictures: Vec<String> = files.iter().filter(|f| crate::viewer::is_picture(f)).cloned().collect();
+    if flag("--batch") {
+        return Act::Batch(pictures);
+    }
+    if flag("--add") {
+        return Act::Add(pictures);
+    }
+    if flag("--edit") {
+        return Act::Edit(files);
+    }
+    if flag("--view") || (files.len() == 1 && pictures.len() == 1) {
+        if let Some(p) = pictures.into_iter().next() {
+            return Act::View(p);
+        }
+    }
+    if files.is_empty() && flag("--tray") {
+        return Act::Tray;
+    }
+    Act::Studio(files)
+}
+
+static ADD: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// Batch's list from Explorer, taken by the Batch page.
+pub static BATCH: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+#[tauri::command]
+pub fn batch_take() -> Vec<String> {
+    let files = std::mem::take(&mut *BATCH.lock().unwrap());
+    crate::studio::allow(&files);
+    files
+}
+
+pub fn run(app: &AppHandle, act: Act) {
+    match act {
+        Act::Tray => {}
+        Act::Capture(mode) => crate::capture::start(app, &mode),
+        Act::View(p) if crate::settings::load(app).open_with != "edit" => crate::viewer::open(app, p),
+        Act::View(p) => to_studio(app, vec![p]),
+        Act::Edit(files) | Act::Studio(files) => to_studio(app, files),
+        Act::Batch(files) => {
+            BATCH.lock().unwrap().extend(files);
+            crate::studio::open(app, Some("batch".into()));
+            let _ = app.emit("batch-files", ());
+        }
+        Act::Add(files) => {
+            /* Explorer starts SceneBrick once for each selected picture: the ones that arrive together are added
+               together, with one note, off the main thread */
+            let mut q = ADD.lock().unwrap();
+            let first = q.is_empty();
+            q.extend(files);
+            if first {
+                let a = app.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(500));
+                    let files = std::mem::take(&mut *ADD.lock().unwrap());
+                    add(&a, files);
+                });
+            }
+        }
+    }
+}
+
+fn to_studio(app: &AppHandle, files: Vec<String>) {
+    let any = !files.is_empty();
+    crate::studio::PENDING.lock().unwrap().extend(files);
+    crate::studio::open(app, None);
+    if any {
+        /* a Studio that is already open picks them up now; a new one takes them as it starts */
+        let _ = app.emit("open-files", ());
+    }
+}
+
+fn add(app: &AppHandle, files: Vec<String>) {
+    let coll = crate::library::active_name(app);
+    let (mut done, mut last, mut failed) = (0, String::new(), 0);
+    for f in files.iter().take(500) {
+        let name = std::path::Path::new(f).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        match std::fs::read(f).map_err(|e| e.to_string()).and_then(|b| crate::share::add_one(app, &coll, &name, &b)) {
+            Ok(it) => { done += 1; last = it.file; }
+            Err(_) => failed += 1,
+        }
+    }
+    let _ = app.emit("library-changed", &coll);
+    let text = match (done, failed) {
+        (0, _) => "Nothing could be added.".to_string(),
+        (1, 0) => format!("Added to {coll}"),
+        (n, 0) => format!("{n} added to {coll}"),
+        (n, f) => format!("{n} added to {coll}, {f} could not be"),
+    };
+    crate::note::show(app, crate::note::Note { text, collection: coll, file: if done == 1 { last } else { String::new() } });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_what_explorer_and_the_jump_list_send() {
+        let dir = std::env::temp_dir().join(format!("sb-launch-{}", crate::library::now_ms()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (a, b, p) = (dir.join("a.png"), dir.join("b.JPG"), dir.join("x.scenebrick"));
+        for f in [&a, &b, &p] {
+            std::fs::write(f, b"x").unwrap();
+        }
+        let s = |v: &[&std::path::Path]| v.iter().map(|p| p.to_string_lossy().to_string()).collect::<Vec<_>>();
+        let args = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(parse(&args(&["--capture", "window"])), Act::Capture("window".into()));
+        assert_eq!(parse(&args(&["--capture", "evil"])), Act::Capture("region".into()));
+        assert_eq!(parse(&s(&[&a])), Act::View(s(&[&a])[0].clone()));
+        assert_eq!(parse(&[vec!["--batch".to_string()], s(&[&a, &b, &p])].concat()), Act::Batch(s(&[&a, &b])));
+        assert_eq!(parse(&[vec!["--add".to_string()], s(&[&a, &p])].concat()), Act::Add(s(&[&a])));
+        assert_eq!(parse(&[vec!["--edit".to_string()], s(&[&a])].concat()), Act::Edit(s(&[&a])));
+        assert_eq!(parse(&s(&[&p])), Act::Studio(s(&[&p])));
+        assert_eq!(parse(&s(&[&a, &b])), Act::Studio(s(&[&a, &b])));
+        assert_eq!(parse(&args(&["--tray"])), Act::Tray);
+        assert_eq!(parse(&[]), Act::Studio(vec![]));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

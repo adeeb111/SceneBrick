@@ -14,6 +14,19 @@ export async function settingsPage(main: HTMLElement): Promise<void> {
   const [info, note] = await Promise.all([api.info(), api.hotkeyNote().catch(() => null)]);
   const sel = (name: string, opts: [string, string][], v: string) =>
     `<select name="${name}">${opts.map(([o, l]) => `<option value="${esc(o)}" ${o === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
+  /* how fast the capture screen opens on this PC: from the overlay's own record of the last 200 captures */
+  const speedTile = () => {
+    const read = (k: string) => { try { return (JSON.parse(localStorage.getItem(k) ?? '[]') as number[]).filter(Number.isFinite).sort((a, b) => a - b); } catch { return []; } };
+    const bar = (v: number) => `<span class="bar" style="width:120px" title="${v} ms"><i style="width:${Math.min(100, v / 4)}%${v > 200 ? ';background:var(--danger)' : ''}"></i></span>`;
+    const rows = (label: string, ms: number[]) => {
+      if (ms.length < 3) return '';
+      const at = (p: number) => ms[Math.min(ms.length - 1, Math.floor(p * ms.length))];
+      return `<span>${label}</span><div class="row">${bar(at(0.5))}<span>${at(0.5)} ms usually</span></div><div class="row">${bar(at(0.95))}<span>${at(0.95)} ms at the slowest</span></div>`;
+    };
+    const cap = rows('Key to capture screen', read('ov.speed')), view = rows('Double-click to picture', read('view.speed'));
+    if (!cap && !view) return '';
+    return q('Speed', `${cap}${view}<span>Under 200 ms feels instant.</span>`);
+  };
   const q = (title: string, body: string) => `<div class="tile" style="cursor:default"><b>${esc(title)}</b>${body}</div>`;
   main.innerHTML = `<div class="page"><h1>Settings</h1><p class="sub">SceneBrick ${__APP_VERSION__}. Offline: nothing is sent anywhere.</p>
     <div class="tiles" style="grid-template-columns:repeat(auto-fill,minmax(300px,1fr))">
@@ -25,7 +38,9 @@ export async function settingsPage(main: HTMLElement): Promise<void> {
     ${q('Text in pictures is in', sel('ocr_lang', OCR_LANGS, settings.ocr_lang || 'eng') + '<span>For Copy text and Find private info.</span>')}
     ${q('Start with Windows?', sel('autostart', [['false', 'No'], ['true', 'Yes, in the tray']], String(settings.autostart)) + '<span>Your key works right after you sign in.</span>')}
     ${q('Open Studio faster?', sel('keep_warm', [['false', 'No, close it fully'], ['true', 'Yes, keep it ready']], String(settings.keep_warm)) + '<span>Keeping it ready uses more memory.</span>')}
-    ${q('Make SceneBrick your picture editor', `<span>Windows asks you to choose it yourself.</span><div class="row"><button class="btn" data-a="defaults">${icons.open} Default apps</button></div>`)}
+    ${q('After a capture is saved', sel('note_after_save', [['true', 'Show a small note'], ['false', 'Nothing']], String(settings.note_after_save ?? true)) + '<span>Only when Studio is closed. Edit and Open are on it.</span>')}
+    ${speedTile()}
+    ${q('Pictures open in', sel('open_with', [['view', 'Quick view (fast)'], ['edit', 'Edit']], settings.open_with ?? 'view') + `<span>← → next picture, E edit, Delete to the Recycle Bin. To make SceneBrick your viewer, pick it in Windows:</span><div class="row"><button class="btn" data-a="defaults">${icons.open} Default apps</button></div>`)}
     ${q('Look', sel('theme', [['system', 'Like Windows'], ['light', 'Light'], ['dark', 'Dark']], settings.theme)
       + `<div class="swatches" role="group" aria-label="Accent colour">${ACCENTS.map(([id, name, c]) => `<button data-accent="${id}" title="${name}" aria-label="${name}" aria-pressed="${(settings.accent || 'teal') === id}" style="background:${c}"></button>`).join('')}</div>`)}
     </div></div>`;
@@ -33,7 +48,7 @@ export async function settingsPage(main: HTMLElement): Promise<void> {
   main.querySelectorAll<HTMLElement>('.tile').forEach(t => { const s = t.querySelector('select'), b = t.querySelector('b'); if (s && b && !s.hasAttribute('aria-label')) s.setAttribute('aria-label', b.textContent ?? ''); });
   main.querySelectorAll<HTMLSelectElement>('select').forEach(s => { let before = s.value; s.addEventListener('change', async () => {
     try {
-      const v = s.name === 'autoclean_days' ? Number(s.value) : s.name === 'keep_warm' || s.name === 'autostart' ? s.value === 'true' : s.value;
+      const v = s.name === 'autoclean_days' ? Number(s.value) : s.name === 'keep_warm' || s.name === 'autostart' || s.name === 'note_after_save' ? s.value === 'true' : s.value;
       if (s.name === 'autostart') await api.setAutostart(v as boolean);
       await saveSettings({ [s.name]: v } as never);
       toast('Saved');

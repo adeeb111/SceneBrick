@@ -33,9 +33,15 @@ pub struct Settings {
     pub recipes: Option<Vec<serde_json::Value>>,
     /// Looks the person saved in Edit (each a name and an edit list).
     pub looks: Option<Vec<serde_json::Value>>,
+    /// Batch presets: a name, the steps and where the results go.
+    pub batch: Option<Vec<serde_json::Value>>,
     /// Closing Studio hides it instead of closing it, so it opens at once next time (uses more memory).
     pub keep_warm: bool,
     pub autostart: bool,
+    /// A picture opened from Windows (double-click, Open with): "view" (Quick view) or "edit".
+    pub open_with: String,
+    /// A small note in the corner after a capture is saved while Studio is not on screen.
+    pub note_after_save: bool,
 }
 
 impl Default for Settings {
@@ -55,7 +61,10 @@ impl Default for Settings {
             ocr_lang: "eng".into(),
             recipes: None,
             looks: None,
+            batch: None,
             keep_warm: false,
+            open_with: "view".into(),
+            note_after_save: true,
             autostart: false,
         }
     }

@@ -1,0 +1,15 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "note",
+  "description": "The saved note: its text and thumbnail, Edit or Open, then it closes.",
+  "windows": [
+    "note"
+  ],
+  "permissions": [
+    "core:default",
+    "core:window:allow-close",
+    "allow-note-take",
+    "allow-note-act",
+    "allow-lib-read"
+  ]
+}
