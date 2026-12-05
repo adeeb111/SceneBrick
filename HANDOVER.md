@@ -203,18 +203,23 @@ git -c user.name=Adeeb -c user.email=orkoadeeb@gmail.com commit -m "Windows chec
 git push origin dev-1.0
 ```
 
-## 6. Release 0.2 (only when Adeeb says)
+## 6. Release 1.0 (Adeeb said: publish 1.0)
 
-1. Bump the version to 0.2.0 in `package.json`, `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml`.
-2. Commit and push to `dev-1.0`.
-3. Tag:
+Only once section 3 is green on Windows and the hand checks in section 4 pass (Print Screen takeover, jump list,
+Recycle Bin, drag-out and the right-click entries above all). Anything that fails: fix it (section 5) first.
+
+1. Bump the version to 1.0.0 in `package.json`, `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml`
+   (and `src-tauri/Cargo.lock` follows on the next `cargo build`).
+2. Commit and push to `dev-1.0`, and wait for CI to pass.
+3. A hidden test build first: tag `v1.0.0-beta.1`, install the setup .exe from that draft, run the hand checks once more.
+4. Then the public release:
 
 ```powershell
-git tag -a v0.2.0 -m "SceneBrick 0.2"
-git push origin v0.2.0
+git tag -a v1.0.0 -m "SceneBrick 1.0"
+git push origin v1.0.0
 ```
 
-CI builds the installer and publishes the release. For a hidden test build first, use the tag `v0.2.0-beta.1`.
+CI builds the installer and publishes the release.
 
 ## Map of the code
 
