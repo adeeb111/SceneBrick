@@ -3,6 +3,8 @@
   const log = (window.__calls = []);
   const saved = (window.__saved = []);
   let settings = { root: '/home/test/Pictures/SceneBrick', active: 'Case 1', steps: false, autoclean_days: 0, hotkey: 'PrintScreen', job: 'network', default_mode: 'creative', scatter: false, cloud_ok: false, theme: 'light', accent: 'teal', ocr_lang: 'eng', recipes: null, keep_warm: false, autostart: false };
+  /* a test can start with its own settings */
+  window.__setSettings = p => { settings = { ...settings, ...p }; };
   const lib = (window.__lib = { 'Case 1': { next: 1, evidence: false, created: Date.now(), items: [], files: {}, scenes: {} } });
   const recovery = (window.__recovery = {});
   let cbId = 1;

@@ -7,6 +7,10 @@ import { icons } from '../ui/icons';
 import { esc, size, ask } from '../ui/dom';
 import { settings, saveSettings, guardLeave } from '../studio/studio';
 import { onClose } from '../studio/workspace';
+import { allLooks, type Adj } from '../core/look/engine';
+
+/* an edit without its id (ids are made new each time a look is used), to compare two looks' edits */
+const strip = (a: Adj) => ({ ...a, id: '' });
 import { applySteps, encode, extFor, freeLabel, outName, newStep, sanitizePresets, STEP_NAMES, type Output, type Preset, type Step, type Ratio, type Corner } from '../core/batch';
 
 type Source = { name: string; path?: string; file?: File };
@@ -27,12 +31,21 @@ export async function batch(main: HTMLElement): Promise<void> {
   const results: Result[] = [];
   guardLeave(() => running, () => { stop = true; });
 
+  /* the looks to choose from. A preset keeps its look whole: when that look has since been changed or deleted, the
+     kept one is shown as its own choice, so the name never stands for edits other than those that will run */
+  const lookSel = (s: Extract<Step, { kind: 'look' }>) => {
+    const looks = allLooks(settings.looks), same = looks.find(l => l.id === s.id && JSON.stringify(l.list.map(strip)) === JSON.stringify(s.list.map(strip)));
+    const kept = s.id && !same ? `kept:${s.id}` : '';
+    const opts: [string, string][] = [['', 'Choose a look'], ...looks.map(l => [l.id, l.name] as [string, string]), ...(kept ? [[kept, `${s.name} (kept)`] as [string, string]] : [])];
+    return `<select data-k="look" aria-label="Look">${opts.map(([o, l]) => `<option value="${esc(o)}" ${o === (kept || s.id) ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
+  };
   const stepHtml = (s: Step, i: number) => {
-    const sel = (k: string, opts: [string, string][], v: string) => `<select data-k="${k}" aria-label="${k}">${opts.map(([o, l]) => `<option value="${o}" ${o === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
+    const sel = (k: string, opts: [string, string][], v: string) => `<select data-k="${k}" aria-label="${k}">${opts.map(([o, l]) => `<option value="${esc(o)}" ${o === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
     const body = s.kind === 'resize'
       ? `<label>Width <input type="number" min="0" max="16000" data-k="w" value="${s.w}" style="width:84px"></label><label>Height <input type="number" min="0" max="16000" data-k="h" value="${s.h}" style="width:84px"></label><span class="sub" style="margin:0">0 = any. Never made bigger.</span>`
       : s.kind === 'crop' ? sel('ratio', [['1:1', 'Square'], ['4:3', '4:3'], ['3:2', '3:2'], ['16:9', '16:9 wide'], ['9:16', '9:16 tall']], s.ratio) + '<span class="sub" style="margin:0">From the middle.</span>'
         : s.kind === 'rotate' ? sel('turn', [['0', 'No turn'], ['90', 'Right'], ['180', 'Upside down'], ['270', 'Left']], String(s.turn)) + sel('flip', [['', 'No flip'], ['h', 'Mirror'], ['v', 'Flip over']], s.flip)
+          : s.kind === 'look' ? lookSel(s) + '<span class="sub" style="margin:0">Made in Edit. Auto is set for each picture; a frame makes it larger.</span>'
           : s.kind === 'watermark' ? `<input type="text" data-k="text" value="${esc(s.text)}" maxlength="80" aria-label="Watermark text" style="width:180px">${sel('pos', [['br', 'Bottom right'], ['bl', 'Bottom left'], ['tr', 'Top right'], ['tl', 'Top left'], ['c', 'Middle']], s.pos)}<label>Strength <input type="range" min="0.1" max="1" step="0.05" data-k="opacity" value="${s.opacity}"></label>`
             : '<span class="sub" style="margin:0">IPs, emails, tokens and keys: read with OCR. Slower.</span>';
     return `<div class="bt-step" data-i="${i}"><b>${STEP_NAMES[s.kind]}</b><div class="row">${body}</div>
@@ -109,6 +122,7 @@ export async function batch(main: HTMLElement): Promise<void> {
     if (running) return;
     if (!state.inputs.length) return toast('Add pictures first.', true);
     if (state.out.to === 'folder' && !state.out.dir) return toast('Pick a folder for the results.', true);
+    if (state.steps.some(s => s.kind === 'look' && !s.list.length)) return toast('Choose a look for the Look step.', true);
     running = true; stop = false; results.length = 0; started = Date.now();
     const steps = state.steps.map(s => ({ ...s })), out = { ...state.out }, list = [...state.inputs];
     let target = '';
@@ -211,6 +225,13 @@ export async function batch(main: HTMLElement): Promise<void> {
     if (s.kind === 'watermark' && k === 'text') s.text = t.value.slice(0, 80);
     if (s.kind === 'watermark' && k === 'pos') s.pos = t.value as Corner;
     if (s.kind === 'watermark' && k === 'opacity') s.opacity = Number(t.value);
+    if (s.kind === 'look' && k === 'look') {
+      const l = allLooks(settings.looks).find(x => x.id === t.value);
+      /* a look no longer listed (kept in a preset) stays as it was */
+      if (l) Object.assign(s, { id: l.id, name: l.name, list: l.list });
+      else if (!t.value) Object.assign(s, { id: '', name: '', list: [] });
+      /* "kept:" is the preset's own copy: it stays as it is */
+    }
   });
   /* pictures dropped on this page join the list (Studio sends them here instead of to a collection) */
   main.addEventListener('batch-drop', e => {
