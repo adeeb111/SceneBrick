@@ -18,7 +18,17 @@ mod jumplist;
 
 use tauri::{Emitter, Manager};
 
+/// The app's id for Windows (the bundle identifier, which the installer's shortcuts carry): taskbar grouping and the
+/// jump list go by it.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub const APP_ID: &str = "io.github.adeeb111.scenebrick";
+
 fn main() {
+    /* set before any window, so the taskbar button, the pinned icon and the jump list are one */
+    #[cfg(windows)]
+    unsafe {
+        let _ = windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(&windows::core::HSTRING::from(APP_ID));
+    }
     tauri::Builder::default()
         // A second launch (Explorer's right-click entries, Send to, the jump list, a double-clicked picture, the Start
         // menu) hands what it was asked to the running SceneBrick and exits.

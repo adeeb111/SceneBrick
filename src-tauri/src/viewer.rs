@@ -16,8 +16,10 @@ pub fn is_picture(path: &str) -> bool {
 pub fn open(app: &AppHandle, path: String) {
     let asked = crate::library::now_ms();
     crate::studio::allow(std::slice::from_ref(&path));
+    /* always kept here: the page takes it when told, or when it has loaded if it was still loading */
+    *PENDING.lock().unwrap() = Some((path.clone(), asked));
     if let Some(w) = app.get_webview_window("view") {
-        let _ = w.emit("view-open", (path, asked));
+        let _ = w.emit("view-open", ());
         let _ = w.unminimize();
         let _ = w.show();
         let _ = w.set_focus();
@@ -31,7 +33,6 @@ pub fn open(app: &AppHandle, path: String) {
     let (w, h) = (pw as f64 / scale, ph as f64 / scale + 40.0);
     let k = (sw * 0.8 / w).min(sh * 0.8 / h).min(1.0);
     let title = std::path::Path::new(&path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-    *PENDING.lock().unwrap() = Some((path, asked));
     let _ = WebviewWindowBuilder::new(app, "view", WebviewUrl::App("index.html?view=viewer".into()))
         .title(title)
         .inner_size((w * k).max(520.0), (h * k).max(380.0))
@@ -75,11 +76,16 @@ pub fn view_edit(app: AppHandle, path: String) -> Result<(), String> {
     Ok(())
 }
 
-/// Moves a picture the viewer is showing to the Windows Recycle Bin (it can be put back from there).
+/// Moves a picture the viewer is showing to the Windows Recycle Bin (it can be put back from there). Never one in
+/// the screenshots folder or in any collection: those are deleted in Studio, which keeps the list (and Evidence) right.
 #[tauri::command(async)]
-pub fn view_trash(path: String) -> Result<(), String> {
+pub fn view_trash(app: AppHandle, path: String) -> Result<(), String> {
     if !crate::studio::allowed(&path) || !is_picture(&path) {
         return Err("Only a picture shown here can be deleted.".into());
+    }
+    let p = std::path::Path::new(&path);
+    if crate::library::in_collection_folder(p) || p.starts_with(crate::library::root(&app)) {
+        return Err("This picture is in a collection: delete it in Studio.".into());
     }
     recycle(&path)
 }

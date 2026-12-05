@@ -47,7 +47,8 @@ pub fn parse(args: &[String]) -> Act {
     Act::Studio(files)
 }
 
-static ADD: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+/// Pictures sent with "Add to SceneBrick", and when the last one arrived (set while a group is being gathered).
+static ADD: std::sync::Mutex<(Vec<String>, Option<std::time::Instant>)> = std::sync::Mutex::new((Vec::new(), None));
 
 /// Batch's list from Explorer, taken by the Batch page.
 pub static BATCH: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
@@ -72,17 +73,27 @@ pub fn run(app: &AppHandle, act: Act) {
             let _ = app.emit("batch-files", ());
         }
         Act::Add(files) => {
-            /* Explorer starts SceneBrick once for each selected picture: the ones that arrive together are added
-               together, with one note, off the main thread */
+            /* Explorer starts SceneBrick once for each selected picture: they are gathered until none has arrived for
+               half a second, then added together with one note, off the main thread */
+            if files.is_empty() {
+                return;
+            }
             let mut q = ADD.lock().unwrap();
-            let first = q.is_empty();
-            q.extend(files);
+            q.0.extend(files);
+            let first = q.1.is_none();
+            q.1 = Some(std::time::Instant::now());
             if first {
                 let a = app.clone();
-                std::thread::spawn(move || {
-                    std::thread::sleep(std::time::Duration::from_millis(500));
-                    let files = std::mem::take(&mut *ADD.lock().unwrap());
-                    add(&a, files);
+                std::thread::spawn(move || loop {
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                    let mut q = ADD.lock().unwrap();
+                    if q.1.is_some_and(|t| t.elapsed() >= std::time::Duration::from_millis(500)) {
+                        q.1 = None;
+                        let files = std::mem::take(&mut q.0);
+                        drop(q);
+                        add(&a, files);
+                        break;
+                    }
                 });
             }
         }

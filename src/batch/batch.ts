@@ -7,7 +7,7 @@ import { icons } from '../ui/icons';
 import { esc, size, ask } from '../ui/dom';
 import { settings, saveSettings, guardLeave } from '../studio/studio';
 import { onClose } from '../studio/workspace';
-import { applySteps, encode, extFor, outName, newStep, sanitizePresets, STEP_NAMES, type Output, type Preset, type Step, type Ratio, type Corner } from '../core/batch';
+import { applySteps, encode, extFor, freeLabel, outName, newStep, sanitizePresets, STEP_NAMES, type Output, type Preset, type Step, type Ratio, type Corner } from '../core/batch';
 
 type Source = { name: string; path?: string; file?: File };
 type Result = { name: string; to: string; before: number; after: number; err?: string };
@@ -21,7 +21,9 @@ const MAX = 5000;
 
 export async function batch(main: HTMLElement): Promise<void> {
   let presets = sanitizePresets(settings.batch);
-  let running = false, stop = false;
+  let running = false, stop = false, started = 0, chosen = '';
+  /* progress kept outside the page, so a redraw during a run shows it again */
+  let done = 0, total = 0;
   const results: Result[] = [];
   guardLeave(() => running, () => { stop = true; });
 
@@ -71,9 +73,9 @@ export async function batch(main: HTMLElement): Promise<void> {
       </div>
       <div class="row bt-run">
         ${running ? `<button class="btn" data-a="stop">${icons.stop} Stop</button>` : `<button class="btn primary" data-a="run">${icons.play} Run</button>`}
-        <span class="bar bt-bar" style="width:260px" hidden><i style="width:0%"></i></span><span class="bt-prog sub" style="margin:0"></span>
+        <span class="bar bt-bar" style="width:260px" ${running ? '' : 'hidden'}><i style="width:${total ? Math.round((done / total) * 100) : 0}%"></i></span><span class="bt-prog sub" style="margin:0">${running ? `${Math.min(done + 1, total)} of ${total}` : ''}</span>
         <span class="spacer"></span>
-        <select data-a="preset" aria-label="Presets"><option value="">Presets…</option>${presets.map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}</select>
+        <select data-a="preset" aria-label="Presets"><option value="">Presets…</option>${presets.map(p => `<option value="${esc(p.id)}" ${p.id === chosen ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>
         <button class="btn ghost" data-a="keep">${icons.plus} Keep as preset</button>
         ${presets.length ? `<button class="btn ghost" data-a="forget" title="Remove the chosen preset">${icons.trash}</button>` : ''}
       </div>
@@ -107,19 +109,22 @@ export async function batch(main: HTMLElement): Promise<void> {
     if (running) return;
     if (!state.inputs.length) return toast('Add pictures first.', true);
     if (state.out.to === 'folder' && !state.out.dir) return toast('Pick a folder for the results.', true);
-    running = true; stop = false; results.length = 0;
-    draw();
-    const bar = main.querySelector<HTMLElement>('.bt-bar')!, prog = main.querySelector<HTMLElement>('.bt-prog')!;
-    bar.hidden = false;
+    running = true; stop = false; results.length = 0; started = Date.now();
     const steps = state.steps.map(s => ({ ...s })), out = { ...state.out }, list = [...state.inputs];
     let target = '';
+    const used = new Set<string>();
+    done = 0; total = list.length;
+    draw();
     try {
       if (out.to === 'collection') target = await api.newCollection(`Batch ${new Date().toLocaleDateString()}`, false);
       const find = steps.some(s => s.kind === 'private') ? await finder() : undefined;
       for (const [i, s] of list.entries()) {
         if (stop) break;
-        prog.textContent = `${i + 1} of ${list.length}`;
-        bar.firstElementChild!.setAttribute('style', `width:${Math.round((i / list.length) * 100)}%`);
+        done = i;
+        /* looked up each time: a redraw during the run makes new ones */
+        const prog = main.querySelector<HTMLElement>('.bt-prog'), bar = main.querySelector<HTMLElement>('.bt-bar > i');
+        if (prog) prog.textContent = `${i + 1} of ${list.length}`;
+        bar?.setAttribute('style', `width:${Math.round((i / list.length) * 100)}%`);
         try {
           const bytes = s.path ? await api.readStartFile(s.path) : new Uint8Array(await s.file!.arrayBuffer());
           const bmp = await createImageBitmap(new Blob([bytes as BlobPart]), { imageOrientation: 'from-image' });
@@ -127,7 +132,7 @@ export async function batch(main: HTMLElement): Promise<void> {
           bmp.close();
           const ext = extFor(out.format, s.name), name = outName(out.name, s.name, i + 1, list.length, ext);
           const enc = await encode(c, ext, out.quality);
-          const to = out.to === 'folder' ? await api.batchWrite(out.dir, name, enc) : (await api.saveNamed(target, name.replace(/\.\w+$/, ''), enc)).label;
+          const to = out.to === 'folder' ? await api.batchWrite(out.dir, name, enc) : (await api.saveNamed(target, freeLabel(name.replace(/\.\w+$/, ''), used), enc)).label;
           results.push({ name: s.name, to, before: bytes.length, after: enc.length });
         } catch (e) { results.push({ name: s.name, to: '', before: 0, after: 0, err: errText(e) }); }
         /* let the page draw and the Stop button be pressed between pictures */
@@ -135,8 +140,8 @@ export async function batch(main: HTMLElement): Promise<void> {
       }
     } catch (e) { toast(errText(e), true); }
     running = false;
-    const bad = results.filter(r => r.err).length, done = results.length - bad;
-    toast(stop ? `Stopped: ${done} done` : bad ? `${done} done, ${bad} failed` : `${done} done${out.to === 'collection' ? ` in ${target}` : ''}`, bad > 0);
+    const bad = results.filter(r => r.err).length, ok = results.length - bad;
+    toast(stop ? `Stopped: ${ok} done` : bad ? `${ok} done, ${bad} failed` : `${ok} done${out.to === 'collection' ? ` in ${target}` : ''}`, bad > 0);
     draw();
   }
 
@@ -157,7 +162,8 @@ export async function batch(main: HTMLElement): Promise<void> {
     if (a === 'clear') { state.inputs = []; results.length = 0; return draw(); }
     if (a === 'dir') { const [d] = await api.pick('output'); if (d) { state.out.dir = d; draw(); } return; }
     if (a === 'run') return run();
-    if (a === 'stop') { stop = true; return; }
+    /* a double-click on Run lands its second click on Stop: ignore that one */
+    if (a === 'stop') { if (Date.now() - started > 400) stop = true; return; }
     if (a === 'up' && i > 0) [state.steps[i - 1], state.steps[i]] = [state.steps[i], state.steps[i - 1]];
     if (a === 'down' && i < state.steps.length - 1) [state.steps[i + 1], state.steps[i]] = [state.steps[i], state.steps[i + 1]];
     if (a === 'del') state.steps.splice(i, 1);
@@ -169,9 +175,10 @@ export async function batch(main: HTMLElement): Promise<void> {
       try { await saveSettings({ batch: presets }); toast('Kept'); } catch (err) { toast(errText(err), true); }
     }
     if (a === 'forget') {
-      const id = main.querySelector<HTMLSelectElement>('[data-a="preset"]')!.value;
+      const id = chosen;
       if (!id) return toast('Choose a preset first.');
       presets = presets.filter(p => p.id !== id);
+      chosen = '';
       try { await saveSettings({ batch: presets }); } catch (err) { toast(errText(err), true); }
     }
     draw();
@@ -180,9 +187,11 @@ export async function batch(main: HTMLElement): Promise<void> {
   main.addEventListener('change', e => {
     const t = e.target as HTMLInputElement | HTMLSelectElement;
     if (t.dataset.a === 'add' && t.value) { state.steps.push(newStep(t.value as Step['kind'])); return draw(); }
-    if (t.dataset.a === 'preset' && t.value) {
+    if (t.dataset.a === 'preset') {
+      chosen = t.value;
       const p = presets.find(x => x.id === t.value) as Preset | undefined;
-      if (p) { state.steps = p.steps.map(s => ({ ...s })); state.out = { ...p.out, dir: state.out.dir }; draw(); }
+      if (p) { state.steps = p.steps.map(s => ({ ...s })); state.out = { ...p.out, dir: state.out.dir }; }
+      draw();
       return;
     }
     if (t instanceof HTMLInputElement && t.name === 'to') { state.out.to = t.value as Output['to']; return draw(); }

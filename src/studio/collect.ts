@@ -7,7 +7,7 @@ import { settings, saveSettings, go } from './studio';
 import { onClose } from './workspace';
 import { exportDialog } from './exporter';
 import { drawCursorRing, weight } from '../core/marks';
-import { hasFiles, importDropped, droppedFiles } from './drop';
+import { hasFiles, importDropped, droppedFiles, ownDrag } from './drop';
 
 let urls: string[] = [];
 let query = '';
@@ -275,16 +275,25 @@ function wire(main: HTMLElement, name: string, meta: Meta): void {
   /* listened for once on the grid, not four times on each card */
   const cardOf = (ev: Event) => (ev.target instanceof Element ? ev.target.closest<HTMLElement>('.card') : null);
   const grid = main.querySelector<HTMLElement>('.cards');
-  /* the grip on a card drags the picture (or every selected one) out of the app: Windows takes the mouse from here */
+  /* the grip on a card drags the picture (or every selected one) out of the app: Windows takes the mouse from here.
+     It starts once the mouse has moved with the button held: one that starts after the button is up drops at once. */
+  let out: { x: number; y: number; f: string } | null = null;
   grid?.addEventListener('pointerdown', ev => {
     const grip = (ev.target as HTMLElement).closest('[data-c="dragout"]');
     const cd = grip && cardOf(ev);
     if (!cd || ev.button !== 0) return;
     ev.preventDefault();
-    const f = cd.dataset.f!;
-    const files = selected.has(f) ? meta.items.filter(i => selected.has(i.file) && !i.missing).map(i => i.file).slice(0, 100) : [f];
-    void api.dragItems(name, files).catch(e => toast(errText(e), true));
+    out = { x: ev.clientX, y: ev.clientY, f: cd.dataset.f! };
   });
+  grid?.addEventListener('pointermove', ev => {
+    if (!out || !(ev.buttons & 1) || Math.hypot(ev.clientX - out.x, ev.clientY - out.y) <= 5) return;
+    const f = out.f;
+    out = null;
+    const files = selected.has(f) ? meta.items.filter(i => selected.has(i.file) && !i.missing).map(i => i.file).slice(0, 100) : [f];
+    ownDrag(true);
+    void api.dragItems(name, files).catch(e => { ownDrag(false); toast(errText(e), true); });
+  });
+  grid?.addEventListener('pointerup', () => { out = null; });
   grid?.addEventListener('dragstart', ev => {
     /* the grip is for dragging out, not for moving the card */
     if ((ev.target as HTMLElement).closest?.('[data-c="dragout"]')) { ev.preventDefault(); return; }

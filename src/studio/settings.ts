@@ -27,6 +27,7 @@ export async function settingsPage(main: HTMLElement): Promise<void> {
     if (!cap && !view) return '';
     return q('Speed', `${cap}${view}<span>Under 200 ms feels instant.</span>`);
   };
+  const noAsk = (() => { try { return localStorage.getItem('view.noask') === '1'; } catch { return false; } })();
   const q = (title: string, body: string) => `<div class="tile" style="cursor:default"><b>${esc(title)}</b>${body}</div>`;
   main.innerHTML = `<div class="page"><h1>Settings</h1><p class="sub">SceneBrick ${__APP_VERSION__}. Offline: nothing is sent anywhere.</p>
     <div class="tiles" style="grid-template-columns:repeat(auto-fill,minmax(300px,1fr))">
@@ -40,7 +41,7 @@ export async function settingsPage(main: HTMLElement): Promise<void> {
     ${q('Open Studio faster?', sel('keep_warm', [['false', 'No, close it fully'], ['true', 'Yes, keep it ready']], String(settings.keep_warm)) + '<span>Keeping it ready uses more memory.</span>')}
     ${q('After a capture is saved', sel('note_after_save', [['true', 'Show a small note'], ['false', 'Nothing']], String(settings.note_after_save ?? true)) + '<span>Only when Studio is closed. Edit and Open are on it.</span>')}
     ${speedTile()}
-    ${q('Pictures open in', sel('open_with', [['view', 'Quick view (fast)'], ['edit', 'Edit']], settings.open_with ?? 'view') + `<span>← → next picture, E edit, Delete to the Recycle Bin. To make SceneBrick your viewer, pick it in Windows:</span><div class="row"><button class="btn" data-a="defaults">${icons.open} Default apps</button></div>`)}
+    ${q('Pictures open in', sel('open_with', [['view', 'Quick view (fast)'], ['edit', 'Edit']], settings.open_with ?? 'view') + `<span>← → next picture, E edit, Delete to the Recycle Bin. To make SceneBrick your viewer, pick it in Windows:</span><div class="row"><button class="btn" data-a="defaults">${icons.open} Default apps</button>${noAsk ? `<button class="btn ghost" data-a="ask-again" title="Quick view deletes without asking">${icons.trash} Ask before deleting</button>` : ''}</div>`)}
     ${q('Look', sel('theme', [['system', 'Like Windows'], ['light', 'Light'], ['dark', 'Dark']], settings.theme)
       + `<div class="swatches" role="group" aria-label="Accent colour">${ACCENTS.map(([id, name, c]) => `<button data-accent="${id}" title="${name}" aria-label="${name}" aria-pressed="${(settings.accent || 'teal') === id}" style="background:${c}"></button>`).join('')}</div>`)}
     </div></div>`;
@@ -69,6 +70,7 @@ export async function settingsPage(main: HTMLElement): Promise<void> {
     }
     const a = (e.target as HTMLElement).closest<HTMLElement>('[data-a]')?.dataset.a;
     if (a === 'open') return void api.openFolder();
+    if (a === 'ask-again') { try { localStorage.removeItem('view.noask'); } catch { /* storage off: nothing kept anyway */ } (e.target as HTMLElement).closest('button')?.remove(); return toast('Quick view asks again'); }
     if (a === 'defaults') return void api.openDefaultApps().catch(err => toast(errText(err), true));
     if (a === 'root') {
       const [dir] = await api.pick('folder');

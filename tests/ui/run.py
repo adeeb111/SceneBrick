@@ -586,6 +586,12 @@ async def main():
             await p.locator('[data-menu="more"]').click()
             await odrag(p, (900, 600), (1100, 750))
             ok('overlay new region starts with menus closed', await p.locator('.ov-menu').count() == 0 and await p.locator('.ov-tools:not(.ov-side)').is_visible())
+            # a whole-screen capture puts both strips inside it: the tools end above the actions, never on them
+            p2, _ = await page_for(b, view='overlay&m=0'); await p2.wait_for_timeout(800); await p2.keyboard.press('Enter'); await p2.wait_for_timeout(300)
+            sb2, ab2 = await p2.locator('.ov-side').bounding_box(), await p2.locator('.ov-tools:not(.ov-side)').bounding_box()
+            ok('whole screen: tools and actions do not overlap', sb2['y'] + sb2['height'] <= ab2['y'] or sb2['x'] + sb2['width'] <= ab2['x'], str([sb2, ab2]))
+            cb = await p2.locator('[data-act="cancel"]').bounding_box()
+            ok('whole screen: Close is not covered', await p2.evaluate(f"document.elementFromPoint({cb['x'] + cb['width'] / 2}, {cb['y'] + cb['height'] / 2})?.closest('button')?.dataset.act") == 'cancel')
             ok('overlay fixes no errors', not [e for e in errs if 'clipboard' not in e], '; '.join(errs)[:400])
             # a scrolling capture would grab the live screen: with a black-out on, it is refused, even when asked twice
             p, errs = await page_for(b, view='overlay&m=0'); await p.wait_for_timeout(800)
@@ -595,18 +601,22 @@ async def main():
                 await p.locator('[data-menu="more"]').click(); await p.wait_for_timeout(200)
                 await p.locator('[data-act="scroll"]').click(); await p.wait_for_timeout(300)
             ok('overlay: no scrolling capture over a black-out', not any(s['name'] == 'capture-scroll' for s in await saved(p)))
-            # the next capture starts with the tool and colour used last; the first-use hint goes after three captures
+            # the next capture starts with the colour used last (not the tool: a double-click must still copy); the
+            # first-use hint goes after three captures
             p, errs = await page_for(b, view='overlay&m=0'); await p.wait_for_timeout(800)
             ok('first captures show the hint', await p.locator('.ov-hint').is_visible())
             await odrag(p, (150, 120), (700, 500)); await p.locator('.ov-side [data-tool="arrow"]').click()
+            await p.locator('.ov-side [data-menu="color"]').click(); await p.locator('.ov-colors button').nth(2).click()
+            picked = await p.locator('.ov-side [data-menu="color"] .sw').get_attribute('style')
             for _ in range(3):
                 q = await p.context.new_page(); await q.add_init_script(MOCK); await q.goto(f'{URL}?view=overlay&m=0'); await q.wait_for_timeout(700)
             ok('after a few captures only the steps reminder stays', (await q.locator('.ov-hint').text_content()) == 'Steps mode is on', await q.locator('.ov-hint').text_content())
             await odrag(q, (150, 120), (700, 500))
-            ok('the last tool comes back', await q.locator('.ov-side [data-tool="arrow"].on').count() == 1)
-            # with no tool, a double-click inside the selection copies and closes
-            await q.keyboard.press('Escape'); await q.mouse.dblclick(400, 300); await q.wait_for_timeout(800)
-            ok('double-click copies', any(s['name'] == 'capture-copy' for s in await saved(q)), str([s['name'] for s in await saved(q)]))
+            ok('the last colour comes back, no tool is left on', await q.locator('.ov-side [data-menu="color"] .sw').get_attribute('style') == picked and await q.locator('.ov-side [data-tool].on').count() == 0)
+            # a double-click inside the selection copies and closes
+            await q.locator('.ov-tools:not(.ov-side)').wait_for(); await q.wait_for_timeout(600)
+            await q.locator('canvas.ov-canvas').dblclick(position={'x': 400, 'y': 300}); await q.wait_for_timeout(1000)
+            ok('double-click copies', any(s['name'] == 'capture-copy' for s in await saved(q)), str([s['name'] for s in await saved(q)]) + str(await q.evaluate('window.__calls.slice(-6)')))
             ok('capture speed is kept for Settings', await q.evaluate("JSON.parse(localStorage.getItem('ov.speed') || '[]').length") >= 1)
         if 'viewer' in which:
             # a picture opened from Windows (SceneBrick as the default viewer) opens to look at: no tool marks it, and
@@ -623,7 +633,10 @@ async def main():
             await p.locator('.ed-cv').click(); await p.keyboard.press('ArrowRight'); await p.wait_for_timeout(900)
             reads = [c for c in await p.evaluate('window.__calls') if c == 'read_start_file']
             ok('right arrow opens the next picture in the folder', len(reads) == 2 and 'shot 10' in (await p.locator('main').text_content()), str(reads))
-            await p.keyboard.press('ArrowLeft'); await p.keyboard.press('ArrowLeft'); await p.wait_for_timeout(1200)
+            await p.keyboard.press('ArrowLeft'); await p.wait_for_function("document.querySelector('main').textContent.includes('shot 2')", timeout=8000)
+            await p.keyboard.press('ArrowLeft')
+            try: await p.wait_for_function("document.querySelector('main').textContent.includes('shot 1')", timeout=8000)
+            except Exception: pass
             ok('left arrow goes back through the folder', 'shot 1' in (await p.locator('main').text_content()))
             await p.keyboard.press('b'); await p.mouse.move(cx - 80, cy); await p.mouse.down(); await p.mouse.move(cx + 80, cy, steps=5); await p.mouse.up()
             ok('picking a tool starts editing', await p.locator('[data-t="brush"].on').count() == 1)
@@ -659,12 +672,23 @@ async def main():
             await p.mouse.move(500, 300); await p.wait_for_timeout(50)
             ok('and comes back when it moves', await p.locator('.vw-bar.off').count() == 0)
             await p.mouse.move(500, 300)
-            await p.evaluate("(() => { const i = document.querySelector('.vw-img'); const r = i.getBoundingClientRect(); i.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, clientX: r.x + 20, clientY: r.y + 20 })); })()"); await p.wait_for_timeout(100)
+            ib = await p.locator('.vw-img').bounding_box(); ix, iy = ib['x'] + ib['width'] / 2, ib['y'] + ib['height'] / 2
+            await p.mouse.click(ix, iy); await p.wait_for_timeout(100)
+            ok('a click on the picture starts no drag', not await p.evaluate('window.__dragged'))
+            await p.mouse.move(ix, iy); await p.mouse.down(); await p.mouse.move(ix + 30, iy + 10, steps=4); await p.mouse.up(); await p.wait_for_timeout(100)
             ok('dragging the picture takes the file out', await p.evaluate('window.__dragged') == ['/pics/shot 2.png'])
             ok('quick view has a copy-text button', await p.locator('.vw-bar [data-a="text"]').count() == 1)
             await p.keyboard.press('t'); await p.wait_for_function("document.body.textContent.includes('words copied') || document.body.textContent.includes('No text')", timeout=60000)
             ok('T copies the text in the picture', 'shot 2' in (await p.evaluate('navigator.clipboard.readText()')), await p.evaluate('navigator.clipboard.readText()'))
             ok('quick view speed is kept for Settings', await p.evaluate("JSON.parse(localStorage.getItem('view.speed') || '[]').length") >= 1)
+            # opened again from Windows while open: read again (it may have changed), and the one waiting is taken
+            await p.evaluate("(async () => { window.__view = ['/pics/shot 2.png', Date.now()]; })()")
+            await p.evaluate("(async () => { const c = new OffscreenCanvas(300, 200); c.getContext('2d').fillRect(0, 0, 300, 200); window.__changed = new Uint8Array(await (await c.convertToBlob()).arrayBuffer()); })()")
+            await p.evaluate("window.__seedFolder = async () => { window.__folder['/pics/shot 2.png'] = window.__changed; }")
+            await p.evaluate("window.__emit('view-open')"); await p.wait_for_timeout(500)
+            ok('opening a changed picture again shows it as it is now', await p.evaluate("document.querySelector('.vw-img').naturalWidth") == 300)
+            await p.keyboard.press('Delete'); await p.wait_for_timeout(100); await p.keyboard.press('Shift+Tab'); await p.keyboard.press('Enter'); await p.wait_for_timeout(300)
+            ok('Enter in the delete question deletes', '/pics/shot 2.png' in (await p.evaluate('window.__trashed') or []))
             ok('quick view no errors', not errs, '; '.join(errs)[:300])
         if 'note' in which:
             p, errs = await page_for(b, view='note', before="window.__note = { text: 'ss4 saved in Case 1 and copied', collection: 'Case 1', file: 'ss1.png' }"); await p.wait_for_timeout(500)
@@ -678,8 +702,18 @@ async def main():
             ok('note no errors', not errs and not errs2, '; '.join(errs + errs2)[:300])
             # a card's grip drags the picture (or every selected one) out of the app
             p, errs = await page_for(b, hash='#collect'); await p.wait_for_timeout(500)
-            await p.evaluate("(() => { const g = document.querySelector('.card [data-c=\"dragout\"]'); g.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 })); })()"); await p.wait_for_timeout(200)
+            await p.locator('.card').first.hover(); await p.wait_for_timeout(100)
+            gb = await p.locator('.card [data-c="dragout"]').first.bounding_box(); gx, gy = gb['x'] + gb['width'] / 2, gb['y'] + gb['height'] / 2
+            await p.mouse.click(gx, gy); await p.wait_for_timeout(100)
+            ok('a click on the grip starts no drag', not await p.evaluate('window.__dragged'))
+            await p.mouse.move(gx, gy); await p.mouse.down(); await p.mouse.move(gx + 40, gy + 20, steps=4); await p.mouse.up(); await p.wait_for_timeout(200)
             ok('a card drags out from its grip', await p.evaluate('window.__dragged') == ['ss1.png'], str(await p.evaluate('window.__dragged')))
+            n0 = await p.locator('.card').count()
+            await p.evaluate("""(async () => { const dt = new DataTransfer(); const c = new OffscreenCanvas(40, 30); c.getContext('2d').fillRect(0, 0, 40, 30);
+              dt.items.add(new File([await c.convertToBlob()], 'ss1.png', { type: 'image/png' }));
+              document.querySelector('main').dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true })); })()"""); await p.wait_for_timeout(500)
+            ok('our own picture dropped back on Studio is not added again', await p.locator('.card').count() == n0)
+            await p.evaluate("window.__emit('drag-done')"); await p.wait_for_timeout(400)
             # Batch takes pictures sent from Explorer
             p, errs = await page_for(b, hash='#batch', before="window.__batchFiles = ['/pics/shot 1.png', '/pics/shot 2.png']"); await p.wait_for_timeout(500)
             ok('Batch takes pictures sent from Explorer', '2 pictures' in (await p.locator('.bt-count').text_content()))
@@ -710,7 +744,7 @@ async def main():
             ok('a second run never writes over the first', (await p.evaluate("window.__batch.map(x => x.name)"))[3] == '1-shot 1 (2).jpg')
             # Stop between pictures
             await p.evaluate("window.__delay = { read_start_file: 500 }")
-            await p.locator('[data-a="run"]').click(); await p.wait_for_timeout(300); await p.locator('[data-a="stop"]').click(); await p.wait_for_timeout(1500)
+            await p.locator('[data-a="run"]').click(); await p.wait_for_timeout(600); await p.locator('[data-a="stop"]').click(); await p.wait_for_timeout(1500)
             ok('Stop ends the run between pictures', await p.evaluate("window.__batch.length") < 9 and await p.locator('[data-a="run"]').is_visible(), str(await p.evaluate("window.__batch.length")))
             await p.evaluate("window.__delay = {}")
             # into a new collection, kept as PNG
@@ -726,6 +760,21 @@ async def main():
             await p.locator('.bt-step').nth(0).locator('[data-a="del"]').click(); await p.wait_for_timeout(100)
             await p.select_option('[data-a="preset"]', label='Web square'); await p.wait_for_timeout(200)
             ok('a preset brings its steps back', await p.locator('.bt-step').count() == 3)
+            ok('the chosen preset stays chosen', await p.locator('[data-a="preset"] option:checked').text_content() == 'Web square')
+            await p.locator('[data-a="forget"]').click(); await p.wait_for_timeout(300)
+            ok('a chosen preset can be removed', 'Web square' not in (await p.locator('[data-a="preset"]').text_content()))
+            # the same name for every result: a new collection numbers them instead of failing
+            await p.locator('[data-o="name"]').fill('holiday'); await p.wait_for_timeout(50)
+            await p.locator('[data-a="run"]').click(); await p.wait_for_function('document.querySelector(".bt-sum") && !document.querySelector("[data-a=stop]")', timeout=15000); await p.wait_for_timeout(300)
+            colls = await p.evaluate("Object.keys(window.__lib).filter(k => k.startsWith('Batch'))")
+            labels = sorted(await p.evaluate(f"window.__lib[{json.dumps(colls[-1])}].items.map(i => i.label)")) if colls else []
+            ok('one name for all: numbered, none fail', labels == ['holiday', 'holiday (2)', 'holiday (3)'] and await p.locator('.bt-sum .bad').count() == 0, str(labels))
+            # a double-click on Run is one run, not a run and a stop
+            await p.evaluate("window.__delay = { lib_save_named: 150 }")
+            await p.locator('[data-a="run"]').dblclick(); await p.wait_for_function('document.querySelector(".bt-sum") && !document.querySelector("[data-a=stop]")', timeout=15000); await p.wait_for_timeout(300)
+            ok('a double-click on Run is not a Stop', (await p.locator('.bt-sum b').text_content()).startswith('3 done'), await p.locator('.bt-sum').text_content())
+            await p.evaluate("window.__delay = {}")
+            await p.locator('[data-o="name"]').fill('{name}')
             # pictures dropped on the page join the list
             await p.evaluate("""(async () => { const dt = new DataTransfer(); const c = new OffscreenCanvas(40, 30); c.getContext('2d').fillRect(0, 0, 40, 30);
               dt.items.add(new File([await c.convertToBlob()], 'dropped.png', { type: 'image/png' })); dt.items.add(new File(['x'], 'notes.txt'));

@@ -98,7 +98,7 @@
     capture_info: () => ({ index: 0, x: 0, y: 0, w: frame.w, h: frame.h, scale: 1, primary: true, windows: [{ x: 200, y: 150, w: 900, h: 500, title: 'Text editor', app: 'editor' }], cursor: [400, 300], mode: 'region', steps: true, ocr_lang: 'eng', last: null, pressed: Date.now() - 90 }),
     capture_frame: () => raw, capture_ready: () => {}, capture_cancel: () => {},
     capture_finish: (body, h) => { saved.push({ name: `capture-${h['x-action']}`, bytes: new Uint8Array(body), headers: h }); return 'ok'; },
-    'plugin:event|listen': a => cbId++, 'plugin:event|unlisten': () => {},
+    'plugin:event|listen': a => { ((window.__listeners ??= {})[a.event] ??= []).push(a.handler); return cbId++; }, 'plugin:event|unlisten': () => {},
     'plugin:dialog|open': () => window.__open ?? null,
     'plugin:window|set_title': a => { window.__title = a.value ?? a.title; }, 'plugin:window|is_fullscreen': () => !!window.__full, 'plugin:window|set_fullscreen': a => { window.__full = a.value; },
     batch_take: async () => { const b = window.__batchFiles ?? []; window.__batchFiles = []; if (b.length) await window.__seedFolder(); return b; },
@@ -112,6 +112,8 @@
     view_trash: a => { if (!folder[a.path]) throw 'Only a picture shown here can be deleted.'; delete folder[a.path]; (window.__trashed ??= []).push(a.path); },
     'plugin:window|hide': () => {}, 'plugin:window|close': () => { window.__closed = true; }, 'plugin:window|show': () => {}, 'plugin:window|set_focus': () => {},
   };
+  /* an event from the app side, to every page listener for it */
+  window.__emit = (event, payload) => { for (const h of window.__listeners?.[event] ?? []) callbacks[h]?.({ event, id: 0, payload }); };
   window.__TAURI_INTERNALS__ = {
     metadata: { currentWindow: { label: 'studio' }, currentWebview: { windowLabel: 'studio', label: 'studio' } },
     transformCallback: (cb, once) => { const id = cbId++; callbacks[id] = cb; return id; },

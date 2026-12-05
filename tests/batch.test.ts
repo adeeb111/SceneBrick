@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { fitSize, cropBox, outName, extFor, sanitizePresets } from '../src/core/batch';
+import { fitSize, cropBox, outName, extFor, sanitizePresets, freeLabel } from '../src/core/batch';
 
 describe('Batch sizes', () => {
   it('fits inside the box and never grows', () => {
@@ -45,5 +45,15 @@ describe('Batch presets from the settings file', () => {
     expect(p.out).toEqual({ to: 'folder', format: 'same', quality: 1, name: '{name}' });
     expect(sanitizePresets('nope')).toEqual([]);
     expect(sanitizePresets([null, 3, 'x'])).toEqual([]);
+  });
+});
+
+describe('freeLabel', () => {
+  it('numbers a taken label, without case, within 80 characters', () => {
+    const used = new Set<string>();
+    expect([freeLabel('holiday', used), freeLabel('Holiday', used), freeLabel('holiday', used)]).toEqual(['holiday', 'Holiday (2)', 'holiday (3)']);
+    const long = 'x'.repeat(100);
+    expect(freeLabel(long, used)).toHaveLength(80);
+    expect(freeLabel(long, used)).toBe('x'.repeat(76) + ' (2)');
   });
 });

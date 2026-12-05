@@ -57,7 +57,8 @@ pub static PENDING: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 /// Paths the person chose (start files, a second launch, the Open dialog): only these may be read, and only those
 /// read may be saved over. A page can't make SceneBrick read or write any other file.
-static ALLOWED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/* a set: stepping through a folder of thousands allows the same names again and again */
+static ALLOWED: Mutex<std::collections::BTreeSet<String>> = Mutex::new(std::collections::BTreeSet::new());
 static OPENED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 /// Folders picked in the app's own dialog as somewhere Batch may write its results.
 static OUT_DIRS: Mutex<Vec<std::path::PathBuf>> = Mutex::new(Vec::new());
@@ -97,7 +98,8 @@ pub fn start_files() -> Vec<String> {
 /// numbers), so the arrow keys step through a folder like a picture viewer. Only for a file already opened.
 #[tauri::command(async)]
 pub fn start_siblings(path: String) -> Result<Vec<String>, String> {
-    if !allowed(&path) {
+    /* a picture file only: an allowed folder (the screenshots folder) would open up its parent */
+    if !allowed(&path) || !crate::viewer::is_picture(&path) || !std::path::Path::new(&path).is_file() {
         return Err("Open that file with Windows first.".into());
     }
     let list = pictures_in(std::path::Path::new(&path).parent().ok_or("No folder.")?)?;
@@ -142,7 +144,7 @@ pub fn natural(a: &str, b: &str) -> std::cmp::Ordering {
 }
 
 pub fn allowed(path: &str) -> bool {
-    ALLOWED.lock().unwrap().iter().any(|p| p == path)
+    ALLOWED.lock().unwrap().contains(path)
 }
 
 /// An Open dialog run here, so every path it gives back is one the person picked: only those may be read.
@@ -164,6 +166,11 @@ pub async fn pick(app: AppHandle, kind: String, multiple: bool) -> Vec<String> {
     }
     if kind == "output" {
         let Some(d) = folder("Where should the results go?") else { return vec![] };
+        /* never into a collection's own folder: its list and Evidence records would no longer match the files */
+        if crate::library::in_collection_folder(&d.join("x")) || d.starts_with(crate::library::root(&app)) {
+            app.dialog().message("Pick a folder outside the screenshots folder: results there would mix with collections.").title("Batch").blocking_show();
+            return vec![];
+        }
         OUT_DIRS.lock().unwrap().push(d.clone());
         return vec![d.to_string_lossy().to_string()];
     }

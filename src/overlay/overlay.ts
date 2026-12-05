@@ -93,7 +93,8 @@ export async function overlay(m: number): Promise<void> {
   document.body.append(sizeEl, loupe, hint, tools, side);
   /* the last tool and colour come back next time, so a run of shots needs no clicks to mark up */
   const store = (k: string, v?: string): string | null => { try { if (v !== undefined) localStorage.setItem(k, v); return localStorage.getItem(k); } catch { return null; } };
-  const remember = () => { store('ov.tool', tool && tool !== 'ruler' ? tool : ''); store('ov.color', color); };
+  /* only the colour carries over: a tool left on would make the next double-click draw instead of copy */
+  const remember = () => { store('ov.color', color); };
   const savedColor = store('ov.color');
   if (savedColor && COLORS.includes(savedColor)) color = savedColor;
   /* the hint is for the first few captures only; after that the screen stays clear */
@@ -210,8 +211,6 @@ export async function overlay(m: number): Promise<void> {
     stage = 'edit';
     hint.hidden = true;
     menu = null;
-    const t = store('ov.tool');
-    if (t && TOOLS.some(x => x[0] === t)) tool = t as Tool;
     showTools();
     draw();
   }
@@ -273,7 +272,11 @@ export async function overlay(m: number): Promise<void> {
     let left = s.x + s.w + 8;
     if (left + sw > innerWidth - 8) left = s.x - sw - 8;
     if (left < 8) left = s.x + s.w - sw - 8;
-    side.style.left = `${clampX(left, sw)}px`; side.style.top = `${clampY(s.y + s.h - sh, sh)}px`;
+    const sl = clampX(left, sw), tl = clampX(s.x + s.w - tw, tw), tt = clampY(top, th);
+    let st = clampY(s.y + s.h - sh, sh);
+    /* both inside the selection (a whole-screen capture): the tools end above the actions, never on top of them */
+    if (sl < tl + tw && tl < sl + sw && st < tt + th && tt < st + sh) st = Math.max(8, tt - sh - 8);
+    side.style.left = `${sl}px`; side.style.top = `${st}px`;
   }
 
   /* the colour list opens beside the colour button, on whichever side has room */
@@ -528,7 +531,8 @@ export async function overlay(m: number): Promise<void> {
   /* painted before the window is shown, so it never flashes blank */
   await api.captureReady(m);
   /* how long from the key to a painted screen: kept here only (the last 200), shown in Settings */
-  if (info.pressed) {
+  /* one sample per capture: only the first screen's overlay keeps it */
+  if (info.pressed && m === 0) {
     const ms = Date.now() - info.pressed, list = JSON.parse(store('ov.speed') ?? '[]') as number[];
     if (ms > 0 && ms < 60_000) store('ov.speed', JSON.stringify([...list, ms].slice(-200)));
   }
