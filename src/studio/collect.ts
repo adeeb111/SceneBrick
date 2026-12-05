@@ -285,18 +285,22 @@ function wire(main: HTMLElement, name: string, meta: Meta): void {
     ev.preventDefault();
     out = { x: ev.clientX, y: ev.clientY, f: cd.dataset.f! };
   });
-  grid?.addEventListener('pointermove', ev => {
-    if (!out || !(ev.buttons & 1) || Math.hypot(ev.clientX - out.x, ev.clientY - out.y) <= 5) return;
+  const dragOut = () => {
+    if (!out) return;
     const f = out.f;
     out = null;
     const files = selected.has(f) ? meta.items.filter(i => selected.has(i.file) && !i.missing).map(i => i.file).slice(0, 100) : [f];
     ownDrag(true);
     void api.dragItems(name, files).catch(e => { ownDrag(false); toast(errText(e), true); });
+  };
+  grid?.addEventListener('pointermove', ev => {
+    if (out && (ev.buttons & 1) && Math.hypot(ev.clientX - out.x, ev.clientY - out.y) > 5) dragOut();
   });
   grid?.addEventListener('pointerup', () => { out = null; });
   grid?.addEventListener('dragstart', ev => {
-    /* the grip is for dragging out, not for moving the card */
-    if ((ev.target as HTMLElement).closest?.('[data-c="dragout"]')) { ev.preventDefault(); return; }
+    /* the grip is for dragging out, not for moving the card. The event names the card, not the grip, so it goes by
+       where the button went down; the page's own drag starting also means the mouse has moved */
+    if (out) { ev.preventDefault(); dragOut(); return; }
     const cd = cardOf(ev); if (cd) { dragging = cd.dataset.f!; cd.classList.add('drag'); }
   });
   grid?.addEventListener('dragend', ev => { cardOf(ev)?.classList.remove('drag'); dragging = ''; });
