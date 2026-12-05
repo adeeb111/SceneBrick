@@ -16,7 +16,7 @@
   WriteRegStr HKCU "${SB_IMG}\SceneBrick\command" "" '"$INSTDIR\${MAINBINARYNAME}.exe" --edit "%1"'
   WriteRegStr HKCU "${SB_IMG}\SceneBrick.Add" "" "Add to SceneBrick"
   WriteRegStr HKCU "${SB_IMG}\SceneBrick.Add" "Icon" "$INSTDIR\${MAINBINARYNAME}.exe,0"
-  ; one start for all the selected pictures, not one each
+  ; shown for a selection of any size (Windows still starts SceneBrick once per picture: the running copy gathers them)
   WriteRegStr HKCU "${SB_IMG}\SceneBrick.Add" "MultiSelectModel" "Player"
   WriteRegStr HKCU "${SB_IMG}\SceneBrick.Add\command" "" '"$INSTDIR\${MAINBINARYNAME}.exe" --add "%1"'
   WriteRegStr HKCU "${SB_IMG}\SceneBrick.Batch" "" "Batch with SceneBrick"

@@ -171,8 +171,12 @@ Check each item by hand. Note anything that fails with the steps to reproduce it
 - [ ] Right-click a picture: Quick view, Edit with SceneBrick, Add to SceneBrick (select 10: one note "10 added"),
       Batch with SceneBrick (all selected pictures in Batch's list).
 - [ ] Send to > SceneBrick Batch with several pictures.
-- [ ] Taskbar icon right-click: Capture a region / window / screen, Open Studio.
+- [ ] Taskbar icon right-click: Capture a region / window / screen, Open Studio. Pin SceneBrick to the taskbar and
+      check the list is on the pinned icon too (the app id is set in main.rs and on the list).
 - [ ] Drag a card's grip from Collect into Outlook or a folder: a PNG arrives; drag a picture out of Quick view.
+      A plain click on the grip or the picture starts no drag; dropping a card's picture back on Studio adds nothing.
+- [ ] Quick view on a picture inside the screenshots folder: Delete says to delete it in Studio (nothing is removed).
+- [ ] Batch > Pick a folder inside the screenshots folder: refused with a message.
 - [ ] With Studio closed, Enter on a capture shows the note in the corner for 5 s; Edit on it opens the picture.
 - [ ] Batch: 1,000 pictures to a folder, memory stays flat (Task Manager); Stop works; nothing is overwritten.
 

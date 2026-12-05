@@ -735,6 +735,34 @@ mod tests {
     }
 
     #[test]
+    fn batch_names_stay_in_the_folder() {
+        let d = std::env::temp_dir().join(format!("sb-name-{}", now_ms()));
+        std::fs::create_dir_all(&d).unwrap();
+        for raw in ["..\\..\\x.png", "../../x.png", "C:\\Windows\\x.png", "CON.png", " .png"] {
+            let (stem, ext) = split_ext(raw);
+            let p = crate::studio::free_name(&d, &clean_file_name(stem, ext, "picture"));
+            assert_eq!(p.parent(), Some(d.as_path()), "{raw} left the folder: {p:?}");
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn folder_steps_only_from_a_picture() {
+        let d = std::env::temp_dir().join(format!("sb-sib-{}", now_ms()));
+        std::fs::create_dir_all(d.join("in")).unwrap();
+        std::fs::write(d.join("in").join("a.png"), b"x").unwrap();
+        let folder = d.join("in").to_string_lossy().to_string();
+        crate::studio::allow(std::slice::from_ref(&folder));
+        assert!(crate::studio::start_siblings(folder).is_err());
+        let pic = d.join("in").join("a.png").to_string_lossy().to_string();
+        assert!(crate::studio::start_siblings(pic.clone()).is_err(), "not opened yet");
+        crate::studio::allow(std::slice::from_ref(&pic));
+        crate::studio::allow(std::slice::from_ref(&pic));
+        assert_eq!(crate::studio::start_siblings(pic.clone()).unwrap(), vec![pic]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
     fn folder_order_counts_numbers_as_numbers() {
         let mut v = vec!["shot 10.png", "Shot 2.png", "shot 1.png", "a.png", "shot 02b.png"].into_iter().map(|s| s.to_lowercase()).collect::<Vec<_>>();
         v.sort_by(|a, b| crate::studio::natural(a, b));

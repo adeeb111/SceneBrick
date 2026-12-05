@@ -129,6 +129,7 @@ export async function viewer(): Promise<void> {
     toast('Moved to the Recycle Bin');
     const i = list.indexOf(gone);
     list = list.filter(p => p !== gone);
+    void urls.get(gone)?.then(URL.revokeObjectURL, () => undefined);
     urls.delete(gone);
     if (!list.length) return void win.close();
     void show(list[Math.min(i, list.length - 1)]);
@@ -154,7 +155,12 @@ export async function viewer(): Promise<void> {
   document.body.addEventListener('click', e => { const a = (e.target as HTMLElement).closest<HTMLElement>('button[data-a]')?.dataset.a; if (a) act(a); });
 
   addEventListener('keydown', e => {
-    if (!ask.hidden) { if (e.key === 'Escape') ask.hidden = true; return; }
+    if (!ask.hidden) {
+      if (e.key === 'Escape') ask.hidden = true;
+      /* Enter answers Delete even when the box or Cancel has the focus... unless Cancel is the one pressed */
+      if (e.key === 'Enter' && !(document.activeElement as HTMLElement | null)?.matches('[data-a="no"]')) { e.preventDefault(); act('yes'); }
+      return;
+    }
     const k = e.key.toLowerCase();
     if (k === 'arrowright' || k === 'pagedown' || k === ' ') { e.preventDefault(); step(1); }
     else if (k === 'arrowleft' || k === 'pageup') { e.preventDefault(); step(-1); }
@@ -182,14 +188,24 @@ export async function viewer(): Promise<void> {
     zoom = k; place();
   }, { passive: false });
   let drag: { x: number; y: number; px: number; py: number } | null = null;
+  /* at fit size, dragging the picture takes the file to another app or a folder; it starts only once the mouse has
+     moved, so a click or a double-click never starts one (a drag that starts after the button is up drops at once) */
+  let out: { x: number; y: number } | null = null;
   stage.addEventListener('pointerdown', e => {
     if (e.button !== 0) return;
     if (zoom) { drag = { x: e.clientX, y: e.clientY, px, py }; stage.setPointerCapture(e.pointerId); return; }
-    /* at fit size, dragging the picture takes the file to another app or a folder */
-    if (e.target === img && path) { e.preventDefault(); void api.dragFile(path).catch(err => toast(errText(err), true)); }
+    if (e.target === img && path) { e.preventDefault(); out = { x: e.clientX, y: e.clientY }; }
   });
-  stage.addEventListener('pointermove', e => { if (drag) { px = drag.px + e.clientX - drag.x; py = drag.py + e.clientY - drag.y; place(); } });
-  stage.addEventListener('pointerup', () => { drag = null; });
+  stage.addEventListener('pointermove', e => {
+    if (drag) { px = drag.px + e.clientX - drag.x; py = drag.py + e.clientY - drag.y; place(); return; }
+    if (out && (e.buttons & 1) && Math.hypot(e.clientX - out.x, e.clientY - out.y) > 5) {
+      out = null;
+      void api.dragFile(path).catch(err => toast(errText(err), true));
+    }
+  });
+  stage.addEventListener('pointerup', () => { drag = null; out = null; });
+  /* a file dropped here is never opened as a page */
+  for (const t of ['dragover', 'drop']) addEventListener(t, e => e.preventDefault());
   stage.addEventListener('dblclick', () => act('fit'));
   addEventListener('resize', () => { if (!zoom) place(); });
 
@@ -199,8 +215,15 @@ export async function viewer(): Promise<void> {
   addEventListener('pointermove', wake); addEventListener('keydown', wake); wake();
 
   /* the same window shows the next picture opened from Windows */
-  await listen<[string, number]>('view-open', e => { list = []; asked = e.payload[1]; void show(e.payload[0], asked); });
-  const first = await api.viewTake();
-  if (first) { asked = first[1]; await show(first[0], asked); }
-  else { msg.hidden = false; msg.textContent = 'No picture to show.'; }
+  /* the same window shows the next picture opened from Windows; the picture waits in the app, so one opened while this
+     page was still loading is not lost. Reopening reads it again: it may have changed on disk. */
+  const take = async () => {
+    const t = await api.viewTake().catch(() => null);
+    if (!t) return false;
+    list = []; keepOnly([]); asked = t[1];
+    await show(t[0], asked);
+    return true;
+  };
+  await listen('view-open', () => void take());
+  if (!await take() && !path) { msg.hidden = false; msg.textContent = 'No picture to show.'; }
 }

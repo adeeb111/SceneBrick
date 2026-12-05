@@ -4,8 +4,12 @@ import { api, toast, errText, type Item } from '../api';
 
 const PIC = /\.(png|jpe?g|bmp|gif|webp|ico)$/i;
 
-/** Whether a drag carries files from outside (not a card or scene dragged inside the page). */
-export const hasFiles = (e: DragEvent): boolean => !!e.dataTransfer?.types.includes('Files');
+/* set while a picture is being dragged out of Studio, so dropping it back on Studio does nothing */
+let own = false;
+export const ownDrag = (on: boolean): void => { own = on; };
+
+/** Whether a drag carries files from outside (not a card or scene dragged inside the page, nor our own drag out). */
+export const hasFiles = (e: DragEvent): boolean => !own && !!e.dataTransfer?.types.includes('Files');
 
 /** The dropped files. Read them before any await: the browser empties the list once the drop handler returns. */
 export const droppedFiles = (e: DragEvent): File[] => [...(e.dataTransfer?.files ?? [])];

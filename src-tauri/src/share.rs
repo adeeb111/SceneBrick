@@ -16,7 +16,7 @@ fn item_paths(app: &AppHandle, collection: &str, files: &[String]) -> Result<Vec
 /// named like the picture. The drag itself runs on the main thread, where Windows wants it.
 #[tauri::command(async)]
 pub fn drag_items(app: AppHandle, window: WebviewWindow, collection: String, files: Vec<String>) -> Result<(), String> {
-    let paths = clean_copies(&app, &item_paths(&app, &collection, &files)?)?;
+    let paths = clean_copies(&app, &item_paths(&app, &collection, &files)?, "drag")?;
     let icon = library::item_path(&app, &collection, &files[0]).ok().map(|p| p.with_file_name(library::THUMBS).join(format!("{}.jpg", files[0]))).filter(|p| p.exists()).unwrap_or_else(|| paths[0].clone());
     drag(&app, window, paths, icon)
 }
@@ -31,13 +31,23 @@ pub fn drag_file(app: AppHandle, window: WebviewWindow, path: String) -> Result<
     drag(&app, window, vec![p.clone()], p)
 }
 
+/// The page is told when the drag is over ("drag-done"), so a drop of our own file back onto SceneBrick is ignored.
 fn drag(app: &AppHandle, window: WebviewWindow, paths: Vec<std::path::PathBuf>, icon: std::path::PathBuf) -> Result<(), String> {
+    use tauri::Emitter;
     app.run_on_main_thread(move || {
+        let w = window.clone();
+        let done = move |_: drag::DragResult, _: drag::CursorPosition| {
+            let _ = w.emit_to(w.label(), "drag-done", ());
+        };
         #[cfg(windows)]
-        let _ = drag::start_drag(&window, drag::DragItem::Files(paths), drag::Image::File(icon), |_, _| {}, drag::Options::default());
+        let r = drag::start_drag(&window, drag::DragItem::Files(paths), drag::Image::File(icon), done, drag::Options::default());
         #[cfg(not(windows))]
-        if let Ok(w) = window.gtk_window() {
-            let _ = drag::start_drag(&w, drag::DragItem::Files(paths), drag::Image::File(icon), |_, _| {}, drag::Options::default());
+        let r = match window.gtk_window() {
+            Ok(g) => drag::start_drag(&g, drag::DragItem::Files(paths), drag::Image::File(icon), done, drag::Options::default()),
+            Err(_) => Err(drag::Error::FailedToStartDrag),
+        };
+        if r.is_err() {
+            let _ = window.emit_to(window.label(), "drag-done", ());
         }
     })
     .map_err(|e| e.to_string())
@@ -45,15 +55,16 @@ fn drag(app: &AppHandle, window: WebviewWindow, paths: Vec<std::path::PathBuf>, 
 
 #[tauri::command]
 pub async fn share_items(app: AppHandle, window: WebviewWindow, collection: String, files: Vec<String>) -> Result<(), String> {
-    let paths = clean_copies(&app, &item_paths(&app, &collection, &files)?)?;
+    let paths = clean_copies(&app, &item_paths(&app, &collection, &files)?, "share")?;
     show(&window, &collection, paths)
 }
 
 /// What is shared is a copy with the pixels only: a picture brought in from elsewhere can carry where and when it was
-/// taken, and that must not leave with it. The copies live in the app's own temporary folder, cleared each time.
-fn clean_copies(app: &AppHandle, paths: &[std::path::PathBuf]) -> Result<Vec<std::path::PathBuf>, String> {
+/// taken, and that must not leave with it. The copies live in the app's own temporary folder, cleared each time; drags
+/// and Share each have their own, so one never clears the copies the other is still handing over.
+fn clean_copies(app: &AppHandle, paths: &[std::path::PathBuf], sub: &str) -> Result<Vec<std::path::PathBuf>, String> {
     use tauri::Manager;
-    let dir = app.path().app_cache_dir().map_err(|e| e.to_string())?.join("share");
+    let dir = app.path().app_cache_dir().map_err(|e| e.to_string())?.join(sub);
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     paths

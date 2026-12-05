@@ -46,8 +46,17 @@ export function outName(pattern: string, name: string, n: number, total: number,
     .replaceAll('{name}', name.replace(/\.[^.]+$/, ''))
     .replaceAll('{n}', String(n).padStart(String(total).length, '0'))
     .replaceAll('{date}', d)
-    .replace(/[<>:"/\\|?*\u0000-\u001f]+/g, '_').slice(0, 120).replace(/^[.\s]+|[.\s]+$/g, '') || 'picture';
+    .replace(/[<>:"/\\|?*\u0000-\u001f]+/g, '_').slice(0, 80).replace(/^[.\s]+|[.\s]+$/g, '') || 'picture';
   return `${stem}.${ext}`;
+}
+
+/** A label not in `used` (compared without case): "name", then "name (2)", "name (3)" … kept within 80 characters. */
+export function freeLabel(stem: string, used: Set<string>): string {
+  for (let k = 1; ; k++) {
+    const tail = k === 1 ? '' : ` (${k})`;
+    const label = stem.slice(0, 80 - tail.length).replace(/[.\s]+$/, '') + tail;
+    if (!used.has(label.toLowerCase())) { used.add(label.toLowerCase()); return label; }
+  }
 }
 
 /** The extension a result gets: the chosen format, or the original's own when it is PNG, JPEG or WebP. */

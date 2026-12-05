@@ -4,7 +4,7 @@ import { api, toast, errText, type Settings } from '../api';
 import { icons } from '../ui/icons';
 import { el, esc, dialog, applyLook, closeDialogs } from '../ui/dom';
 import { endSession } from './workspace';
-import { hasFiles, importDropped, firstPicture, holdDropped, droppedFiles } from './drop';
+import { hasFiles, importDropped, firstPicture, holdDropped, droppedFiles, ownDrag } from './drop';
 let drops = 0;
 
 export type Page = 'home' | 'collect' | 'edit' | 'draw' | 'story' | 'automate' | 'batch' | 'settings' | 'recycle' | 'tutorial';
@@ -131,6 +131,8 @@ export async function studio(): Promise<void> {
   await listen('open-files', async () => { const f = await api.startFiles().catch(() => [] as string[]); if (f[0]) void openFile(f[0]); });
   /* a picture dropped where no page takes it goes into the active collection; nothing dropped ever opens as a page */
   addEventListener('dragover', e => { if (hasFiles(e)) e.preventDefault(); });
+  /* our own drag out is over: drops count again (a moment later, as the drop itself may still be on its way) */
+  await listen('drag-done', () => void setTimeout(() => ownDrag(false), 300));
   addEventListener('drop', async e => {
     if (!hasFiles(e) || e.defaultPrevented) return;
     e.preventDefault();
