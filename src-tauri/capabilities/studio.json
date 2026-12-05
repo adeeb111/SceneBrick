@@ -80,6 +80,9 @@
     "allow-pick",
     "allow-take-notices",
     "allow-hotkey-note",
+    "allow-printscreen-state",
+    "allow-printscreen-take",
+    "allow-printscreen-give-back",
     "allow-lib-import-bytes",
     "allow-drag-items"
   ]

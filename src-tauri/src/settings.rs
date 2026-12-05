@@ -42,6 +42,8 @@ pub struct Settings {
     pub open_with: String,
     /// A small note in the corner after a capture is saved while Studio is not on screen.
     pub note_after_save: bool,
+    /// The first-start question about Print Screen has been answered (it is asked once).
+    pub prtsc_asked: bool,
 }
 
 impl Default for Settings {
@@ -65,6 +67,7 @@ impl Default for Settings {
             keep_warm: false,
             open_with: "view".into(),
             note_after_save: true,
+            prtsc_asked: false,
             autostart: false,
         }
     }

@@ -13,7 +13,7 @@ import type { Shot } from '../core/export';
 import type { Word } from '../core/ocr';
 import type { Finding } from '../core/private';
 
-interface Tut { kind: 'tutorial'; v: 1; title: string; skip: string[]; zoom: boolean; hide: boolean }
+interface Tut { kind: 'tutorial'; v: 1; title: string; skip: string[]; zoom: boolean; hide: boolean; /** steps already given a suggested title on opening */ tried?: string[] }
 const KEY = 'Tutorial';
 
 export async function tutorial(main: HTMLElement, arg: string): Promise<void> {
@@ -23,7 +23,7 @@ export async function tutorial(main: HTMLElement, arg: string): Promise<void> {
   let t: Tut = { kind: 'tutorial', v: 1, title: coll, skip: [], zoom: true, hide: true };
   try {
     const j = JSON.parse((await api.sceneRead(coll, KEY)) ?? 'null');
-    if (j?.kind === 'tutorial') t = { ...t, ...j, skip: Array.isArray(j.skip) ? j.skip.map(String) : [] };
+    if (j?.kind === 'tutorial') t = { ...t, ...j, skip: Array.isArray(j.skip) ? j.skip.map(String) : [], tried: Array.isArray(j.tried) ? j.tried.map(String) : [] };
   } catch { /* a damaged settings file starts fresh */ }
   const items = meta.items.filter(i => !i.missing);
   /* a repeat step's file, and the file of the step it repeats; shown with that step's number as used */
@@ -179,8 +179,14 @@ export async function tutorial(main: HTMLElement, arg: string): Promise<void> {
     if (a === 'dupes') await findRepeats();
   });
 
-  /** For each step with a recorded click, the words on the line under it become "Click …". Titles typed already stay. */
-  async function suggestTitles(): Promise<void> {
+  /** For each step with a recorded click, the words on the line under it become "Click …". Titles typed already stay.
+   *  One run at a time: pressing the button while the run made on opening is going joins it. */
+  let suggesting: Promise<void> | null = null;
+  function suggestTitles(): Promise<void> {
+    suggesting ??= readTitles().finally(() => { suggesting = null; });
+    return suggesting;
+  }
+  async function readTitles(): Promise<void> {
     if (!items.length) return toast('No steps here yet.');
     const todo = items.filter(i => i.cursor && !split(i.caption)[0]);
     if (!todo.length) return toast('Every step with a click already has a title.');
@@ -356,6 +362,14 @@ export async function tutorial(main: HTMLElement, arg: string): Promise<void> {
   }
 
   render();
+  /* new steps with a click and no title get a suggested title, and repeats are found, as the page opens: each step is
+     tried once (a title cleared on purpose is not suggested again) */
+  const fresh = items.filter(i => i.cursor && !split(i.caption)[0] && !(t.tried ?? []).includes(i.file));
+  if (fresh.length) {
+    t.tried = [...new Set([...(t.tried ?? []), ...fresh.map(i => i.file)])].filter(f => items.some(i => i.file === f));
+    void saveT();
+    void suggestTitles().then(async () => { if (main.isConnected) await findRepeats(); });
+  }
 }
 
 /** A round, 2x zoomed bubble of the area around the click, placed where there is room, with a line back to it. */
