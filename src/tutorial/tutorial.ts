@@ -199,6 +199,8 @@ export async function tutorial(main: HTMLElement, arg: string): Promise<void> {
       try {
         /* every word, however unsure, is checked for private things, as the export does; only sure words make a title */
         const all = await readWords(new Blob([await api.read(coll, it.file) as BlobPart]), settings.ocr_lang || 'eng', 0);
+        /* read: not suggested again on opening, even if no title comes of it (one that could not be read is tried again) */
+        if (!(t.tried ??= []).includes(it.file)) t.tried.push(it.file);
         /* words that are private (or labelled so, like "password:") never go into a title: titles are plain text */
         const { findPrivate } = await import('../core/private');
         const priv = findPrivate(all), hidden = new Set(priv.flatMap(f => f.words));
@@ -227,14 +229,21 @@ export async function tutorial(main: HTMLElement, arg: string): Promise<void> {
         got++;
       } catch { /* a picture that cannot be read keeps its empty title */ }
     }
+    void saveT();
     if (!main.isConnected) return;
     toast(got ? `${got} title${got === 1 ? '' : 's'} suggested. Change any you like.` : 'No words found under the clicks.');
     await keepTyping();
     render();
   }
 
-  /** Steps whose picture is the same as the step used before it (nothing changed on screen) are marked. */
-  async function findRepeats(): Promise<void> {
+  /** Steps whose picture is the same as the step used before it (nothing changed on screen) are marked. One run at a
+   *  time, as with titles. */
+  let repeating: Promise<void> | null = null;
+  function findRepeats(): Promise<void> {
+    repeating ??= compareSteps().finally(() => { repeating = null; });
+    return repeating;
+  }
+  async function compareSteps(): Promise<void> {
     same.clear();
     const use = included();
     if (!use.length) return toast('No steps here yet.');
@@ -250,6 +259,7 @@ export async function tutorial(main: HTMLElement, arg: string): Promise<void> {
     };
     let prev: { file: string; g: Gray } | null = null;
     for (const [i, it] of use.entries()) {
+      if (!main.isConnected) return;
       toast(`Comparing ${i + 1} of ${use.length}…`);
       try {
         const g = await grey(it);
@@ -257,6 +267,7 @@ export async function tutorial(main: HTMLElement, arg: string): Promise<void> {
         prev = { file: it.file, g };
       } catch { prev = null; }
     }
+    if (!main.isConnected) return;
     toast(same.size ? `${same.size} step${same.size === 1 ? ' looks' : 's look'} the same as the one before` : 'No repeats found.');
     await keepTyping();
     render();
@@ -366,8 +377,7 @@ export async function tutorial(main: HTMLElement, arg: string): Promise<void> {
      tried once (a title cleared on purpose is not suggested again) */
   const fresh = items.filter(i => i.cursor && !split(i.caption)[0] && !(t.tried ?? []).includes(i.file));
   if (fresh.length) {
-    t.tried = [...new Set([...(t.tried ?? []), ...fresh.map(i => i.file)])].filter(f => items.some(i => i.file === f));
-    void saveT();
+    t.tried = (t.tried ?? []).filter(f => items.some(i => i.file === f));
     void suggestTitles().then(async () => { if (main.isConnected) await findRepeats(); });
   }
 }

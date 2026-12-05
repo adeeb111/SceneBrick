@@ -18,7 +18,7 @@ let busy = false;
 export async function exportDialog(collection: string, items: Item[]): Promise<void> {
   if (busy) return toast('An export is still running');
   const evidence = (await api.items(collection).catch(() => null))?.evidence || items.some(i => i.protected);
-  const r = await dialog(`Export ${items.length} picture${items.length === 1 ? '' : 's'}`, `
+  const asked = dialog(`Export ${items.length} picture${items.length === 1 ? '' : 's'}`, `
     <label class="sub" style="margin:0">Format</label>
     <select name="fmt" style="width:100%">${FORMATS.map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join('')}</select>
     <div data-doc><label class="sub" style="margin:0">Template</label>
@@ -37,6 +37,12 @@ export async function exportDialog(collection: string, items: Item[]): Promise<v
     <label class="row"><input type="checkbox" name="preview"> Preview before saving (PDF)</label>
     <label class="row"><input type="checkbox" name="pdfbrick"> Open the PDF in PDFBrick</label>`,
     [['', 'Cancel'], ['ok', 'Export', 'primary']]);
+  /* the Evidence report is a page: only Word, PDF and Markdown have pages to add it to */
+  const box = [...document.querySelectorAll<HTMLElement>('.dlg')].at(-1);
+  const fmtSel = box?.querySelector<HTMLSelectElement>('[name="fmt"]'), rep = box?.querySelector<HTMLInputElement>('[name="report"]');
+  const paged = () => { if (fmtSel && rep) rep.disabled = !['docx', 'pdf', 'md'].includes(fmtSel.value); };
+  fmtSel?.addEventListener('change', paged); paged();
+  const r = await asked;
   if (r?.value !== 'ok') return;
   const q = <T extends HTMLElement>(n: string) => r.root.querySelector<T>(`[name="${n}"]`)!;
   const fmt = q<HTMLSelectElement>('fmt').value;
@@ -55,12 +61,15 @@ export async function exportDialog(collection: string, items: Item[]): Promise<v
     /* private details are blacked out in what leaves, never in the originals */
     let hidden = 0, pics = 0;
     if (q<HTMLInputElement>('priv').checked && fmt !== 'manifest') {
-      const finder = await privateFinder();
-      for (const [i, s] of shots.entries()) {
-        toast(`Checking for private details ${i + 1} of ${shots.length}…`);
-        const r2 = await blackout(s.bytes, finder);
-        if (r2.n) { s.bytes = r2.bytes; hidden += r2.n; pics++; }
-      }
+      /* nothing leaves unchecked: if the pictures cannot be read, the export stops and says why */
+      try {
+        const finder = await privateFinder();
+        for (const [i, s] of shots.entries()) {
+          toast(`Checking for private details ${i + 1} of ${shots.length}…`);
+          const r2 = await blackout(s.bytes, finder);
+          if (r2.n) { s.bytes = r2.bytes; hidden += r2.n; pics++; }
+        }
+      } catch { return toast("Couldn't read the pictures to black out private details. Untick it to export anyway.", true); }
     }
     if (q<HTMLInputElement>('report').checked && (fmt === 'docx' || fmt === 'pdf' || fmt === 'md')) o.report = await evidenceReport(collection, items, pics);
     const base = (o.title || collection).replace(/[^\w .-]+/g, '_');
@@ -124,12 +133,16 @@ async function evidenceReport(collection: string, items: Item[], blacked: number
   const out: Section[] = [{ kind: 'h2', text: 'Evidence report' }];
   const v = await api.verify(collection).catch(() => null);
   const files = new Set(items.map(i => i.file));
-  if (v) {
-    const changed = v.changed.filter(f => files.has(f)), missing = v.missing.filter(f => files.has(f));
+  if (!v) out.push({ kind: 'p', text: 'The originals could not be checked.' });
+  else {
+    const changed = v.changed.filter(f => files.has(f)), missing = v.missing.filter(f => files.has(f)), unrecorded = v.unrecorded.filter(f => files.has(f));
     out.push({ kind: 'p', text: changed.length || missing.length
       ? `Checked ${when(Date.now())}: ${changed.length} changed and ${missing.length} missing since they were taken (${[...changed, ...missing].join(', ')}).`
-      : `Checked ${when(Date.now())}: every original matches the SHA-256 recorded when it was taken.` });
+      : unrecorded.length ? `Checked ${when(Date.now())}: the others match the SHA-256 recorded when they were taken.`
+        : `Checked ${when(Date.now())}: every original matches the SHA-256 recorded when it was taken.` });
+    if (unrecorded.length) out.push({ kind: 'p', text: `No SHA-256 was recorded for ${unrecorded.join(', ')}: these cannot be checked.` });
     if (v.broken_at) out.push({ kind: 'p', text: `The history was changed at line ${v.broken_at}.` });
+    if (v.unreadable) out.push({ kind: 'p', text: `${v.unreadable} history line${v.unreadable === 1 ? '' : 's'} could not be read.` });
     if (v.fingerprint) out.push({ kind: 'meta', text: `History fingerprint ${v.fingerprint}` });
   }
   if (blacked) out.push({ kind: 'p', text: `Private details are blacked out in ${blacked} picture${blacked === 1 ? '' : 's'} of this document. The originals are not changed.` });
@@ -142,7 +155,7 @@ async function evidenceReport(collection: string, items: Item[], blacked: number
   }
   out.push({ kind: 'h2', text: 'Check an original yourself' });
   out.push({ kind: 'p', text: 'The pictures in this document are copies. To check an original from the SceneBrick folder, run this in PowerShell and compare the result with its SHA-256 above:' });
-  out.push({ kind: 'p', text: 'Get-FileHash "<file>" -Algorithm SHA256' });
+  out.push({ kind: 'code', text: 'Get-FileHash "<file>" -Algorithm SHA256' });
   return out;
 }
 

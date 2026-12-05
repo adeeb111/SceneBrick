@@ -79,7 +79,6 @@
     "allow-read-audio",
     "allow-pick",
     "allow-take-notices",
-    "allow-hotkey-note",
     "allow-printscreen-state",
     "allow-printscreen-take",
     "allow-printscreen-give-back",

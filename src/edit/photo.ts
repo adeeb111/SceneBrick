@@ -196,6 +196,7 @@ export function photo(host: PhotoHost, panel: HTMLElement, strip: HTMLElement) {
         const a: Adj = { id: adjId(), on: true, kind: 'lut', lut, amount: 100 };
         list.push(a); sel = a.id;
         renderPanel(); commit();
+        toast(`Added ${lut.name}`);
       } catch (e) { toast(e instanceof Error ? e.message : String(e), true); }
     });
     inp.click();

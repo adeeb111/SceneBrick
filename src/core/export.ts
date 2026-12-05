@@ -52,7 +52,7 @@ async function drawPng(g: OffscreenCanvasRenderingContext2D, png: Uint8Array, x:
 /** Characters XML does not allow (Word's manual line break U+000B pasted into a caption, …) are dropped. */
 export const xmlText = (s: string) => s.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F￾￿]/g, '');
 
-export interface Section { kind: 'h1' | 'h2' | 'p' | 'hint' | 'meta'; text: string }
+export interface Section { kind: 'h1' | 'h2' | 'p' | 'hint' | 'meta' | 'code'; text: string }
 
 /** A caption's note: every line after the first, each kept as its own line; blank lines are dropped. */
 export const noteLines = (caption: string): string[] => caption.trim().split('\n').slice(1).map(l => l.trim()).filter(Boolean);
@@ -130,7 +130,7 @@ function picXml(rid: string, id: number, w: number, h: number): string {
 export async function toDocx(shots: Shot[], o: Options): Promise<Uint8Array> {
   const ol = outline(o, shots.length);
   const sec = (s: Section) => s.kind === 'h1' ? para(run(s.text), 'Title') : s.kind === 'h2' ? para(run(s.text), 'Heading1')
-    : s.kind === 'hint' ? para(run(s.text, '<w:i/><w:color w:val="8A8FA3"/>')) : s.kind === 'p' ? para(run(s.text)) : para(run(s.text, '<w:sz w:val="18"/><w:color w:val="8A8FA3"/>'));
+    : s.kind === 'hint' ? para(run(s.text, '<w:i/><w:color w:val="8A8FA3"/>')) : s.kind === 'p' ? para(run(s.text)) : s.kind === 'code' ? para(run(s.text, '<w:rFonts w:ascii="Consolas" w:hAnsi="Consolas"/>')) : para(run(s.text, '<w:sz w:val="18"/><w:color w:val="8A8FA3"/>'));
   let body = ol.before.map(sec).join('');
   const rels: string[] = [];
   const files: Record<string, Uint8Array> = {};
@@ -199,7 +199,7 @@ export async function toPdf(shots: Shot[], o: Options, fonts?: FontLoader): Prom
     if (s.kind === 'h1') { text(s.text, 22, true); y -= 8; }
     else if (s.kind === 'h2') { y -= 10; text(s.text, 15, true); y -= 2; }
     else if (s.kind === 'hint') { text(s.text, 11, false, mute); y -= 4; }
-    else if (s.kind === 'p') { text(s.text, 10); y -= 2; }
+    else if (s.kind === 'p' || s.kind === 'code') { text(s.text, 10); y -= 2; }
     else text(s.text, 8, false, mute);
   };
   ol.before.forEach(sec);
@@ -235,7 +235,7 @@ export async function toPdf(shots: Shot[], o: Options, fonts?: FontLoader): Prom
 export async function toMarkdownZip(shots: Shot[], o: Options): Promise<Uint8Array> {
   const ol = outline(o, shots.length);
   const one = (t: string) => mdText(t.replace(/\s*\n\s*/g, ' '));
-  const sec = (s: Section) => s.kind === 'h1' ? `# ${one(s.text)}\n` : s.kind === 'h2' ? `\n## ${one(s.text)}\n` : s.kind === 'hint' ? `\n_${one(s.text)}_\n` : s.kind === 'p' ? `\n${one(s.text)}\n` : `\n<sub>${one(s.text)}</sub>\n`;
+  const sec = (s: Section) => s.kind === 'h1' ? `# ${one(s.text)}\n` : s.kind === 'h2' ? `\n## ${one(s.text)}\n` : s.kind === 'hint' ? `\n_${one(s.text)}_\n` : s.kind === 'p' ? `\n${one(s.text)}\n` : s.kind === 'code' ? `\n\`${s.text.replace(/`/g, '')}\`\n` : `\n<sub>${one(s.text)}</sub>\n`;
   let md = ol.before.map(sec).join('');
   const zip = zipWriter(6);
   for (const [i, s] of shots.entries()) {
