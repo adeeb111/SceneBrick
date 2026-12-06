@@ -79,8 +79,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
+          # the setup's SHA-256 goes in the notes, so a download can be checked (Get-FileHash in PowerShell)
+          SUM="SHA-256 of $(cd setup && sha256sum *.exe | awk '{ sub(/^\*/, "", $2); print $2 ": " $1 }')"
           if [[ "$TAG" == *-* ]]; then
-            gh release create "$TAG" setup/*.exe -R "$GITHUB_REPOSITORY" --draft --prerelease --title "SceneBrick $TAG (beta)" --notes "Beta for testers. Not public."
+            gh release create "$TAG" setup/*.exe -R "$GITHUB_REPOSITORY" --draft --prerelease --title "SceneBrick $TAG (beta)" --notes "Beta for testers. Not public.
+
+          $SUM"
           else
-            gh release create "$TAG" setup/*.exe -R "$GITHUB_REPOSITORY" --latest --title "SceneBrick ${TAG#v}" --notes "SceneBrick ${TAG#v}: Capture. Create. Animate. Offline, no admin needed."
+            gh release create "$TAG" setup/*.exe -R "$GITHUB_REPOSITORY" --latest --title "SceneBrick ${TAG#v}" --notes "SceneBrick ${TAG#v}: Capture. Create. Animate. Offline, no admin needed.
+
+          $SUM"
           fi

@@ -167,7 +167,8 @@ pub async fn pick(app: AppHandle, kind: String, multiple: bool) -> Vec<String> {
     if kind == "output" {
         let Some(d) = folder("Where should the results go?") else { return vec![] };
         /* never into a collection's own folder: its list and Evidence records would no longer match the files */
-        if crate::library::in_collection_folder(&d.join("x")) || d.starts_with(crate::library::root(&app)) {
+        let root = crate::library::root(&app);
+        if crate::library::in_collection_folder(&d.join("x")) || d.starts_with(&root) || crate::library::inside(&root, &d) {
             app.dialog().message("Pick a folder outside the screenshots folder: results there would mix with collections.").title("Batch").blocking_show();
             return vec![];
         }
