@@ -105,6 +105,9 @@ npm run test:ui
 cd src-tauri
 cargo test
 cargo clippy --all-targets -- -D warnings
+cd ..\setup
+cargo test
+cargo clippy --all-targets -- -D warnings
 cd ..
 ```
 
@@ -177,13 +180,24 @@ Check each item by hand. Note anything that fails with the steps to reproduce it
       A plain click on the grip or the picture starts no drag; dropping a card's picture back on Studio adds nothing.
 - [ ] Quick view on a picture inside the screenshots folder: Delete says to delete it in Studio (nothing is removed).
 - [ ] Batch > Pick a folder inside the screenshots folder: refused with a message.
+- [ ] Print Screen, on a PC where Windows' capture tool has the key: the first start asks once. "Use Print Screen" makes
+      the key open SceneBrick (check whether it works at once or only after signing out and in; Ctrl+Shift+X must keep
+      working until the next start). Settings > "Give it back to Windows" restores it; so does uninstalling. Check an
+      update (installing a new version over the old) does NOT give the key back.
 - [ ] With Studio closed, Enter on a capture shows the note in the corner for 5 s; Edit on it opens the picture.
 - [ ] Batch: 1,000 pictures to a folder, memory stays flat (Task Manager); Stop works; nothing is overwritten.
+- [ ] AI apps (MCP): with Settings > "Let AI apps use SceneBrick?" on No, an AI app running `scenebrick.exe --mcp`
+      gets "not shared" on every tool. On Yes: list, look at, add (not into Evidence) and caption pictures; open_diagram
+      opens Draw. Evidence collections never show. The `--mcp` process has no window and ends when its input closes.
+- [ ] AI tools in Draw: add a tool program in Settings (SceneBrick's own `"…\scenebrick.exe" --mcp` works as one),
+      Draw's spark button lists its tools, a run brings pictures and text in, and no tool program is left running.
 
 **Install (no admin)**
 - [ ] On a PC without internet, the installer still installs when WebView2 is already there (Windows 11 always has it).
-- [ ] `npm run tauri build` makes the setup .exe under `src-tauri\target\release\bundle\nsis`.
-- [ ] Installing it as a normal user asks for no admin and starts from the Start menu.
+- [ ] `npm run tauri build` then `npm run setup:pack` makes `SceneBrick-<version>-setup.exe` under
+      `src-tauri\target\release\bundle\setup`: SceneBrick's own setup window (`setup/`) with the installer inside.
+- [ ] Running it as a normal user asks for no admin; Install, then Open SceneBrick; it starts from the Start menu.
+- [ ] Running a newer one over the old: the page says Update, SceneBrick closes and comes back, Print Screen stays taken.
 - [ ] "Start with Windows" puts it in the tray at sign-in.
 
 ## 5. Fix, commit, push
@@ -199,18 +213,29 @@ git -c user.name=Adeeb -c user.email=orkoadeeb@gmail.com commit -m "Windows chec
 git push origin dev-1.0
 ```
 
-## 6. Release 0.2 (only when Adeeb says)
+## 6. Release 1.0 (Adeeb said: publish 1.0)
 
-1. Bump the version to 0.2.0 in `package.json`, `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml`.
-2. Commit and push to `dev-1.0`.
-3. Tag:
+Only once section 3 is green on Windows and the hand checks in section 4 pass (Print Screen takeover, jump list,
+Recycle Bin, drag-out and the right-click entries above all). Anything that fails: fix it (section 5) first.
+
+1. Bump the version to 1.0.0 in `package.json`, `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml`
+   (and `src-tauri/Cargo.lock` follows on the next `cargo build`).
+2. Commit and push to `dev-1.0`, and wait for CI to pass.
+3. A hidden test build first: tag `v1.0.0-beta.1`, install the setup .exe from that draft, run the hand checks once more.
+4. Then the public release. CI makes it a draft; it goes public only once it is signed:
 
 ```powershell
-git tag -a v0.2.0 -m "SceneBrick 0.2"
-git push origin v0.2.0
+git tag -a v1.0.0 -m "SceneBrick 1.0"
+git push origin v1.0.0
+# when CI is done, on Adeeb's PC with the signing app logged in (code from the phone app):
+git checkout v1.0.0
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\finish-release.ps1 v1.0.0 -Publish
+git checkout dev-1.0
 ```
 
-CI builds the installer and publishes the release. For a hidden test build first, use the tag `v0.2.0-beta.1`.
+`finish-release.ps1` builds the tag here, signing as it goes (`scripts\sign.ps1`: the app, its uninstaller and the
+installer), packs and signs our setup, uploads it over CI's file, puts its SHA-256 in the notes, downloads it again to
+check, and with `-Publish` makes the release public. Code signing needs the phone code, so CI can't sign.
 
 ## Map of the code
 
@@ -230,4 +255,5 @@ CI builds the installer and publishes the release. For a hidden test build first
   - Evidence history chain.
   - Recycle bin.
   - Kept edits (`.edits/`).
+- `src-tauri/src/mcp.rs`: MCP both ways (server for `--mcp`, client for Draw's AI tools); `src/core/mcp.ts`: forms.
 - `tests/ui/mock.js` stands in for the Rust side in the UI suite. When a command is added in Rust, add it there too.

@@ -9,10 +9,15 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
 pub const FALLBACK: &str = "Ctrl+Shift+X";
 
+/* set once Print Screen is taken from Windows in this run (the sign-out mark below is the lasting one; this covers a PC
+   where it can't be written) */
+static TOOK_THIS_RUN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Whether the fallback is kept as well as the chosen key. `windows_capture` is Windows' Print Screen setting: Some(0)
-/// off, Some(1) on, None not set (on by default in Windows 11).
-pub fn keep_fallback(want: &str, windows_capture: Option<u32>) -> bool {
-    want.eq_ignore_ascii_case("PrintScreen") && windows_capture != Some(0)
+/// off, Some(1) on, None not set (on by default in Windows 11). `before_sign_out`: SceneBrick took the key in this
+/// sign-in, and Windows only lets go of it at the next one, so Print Screen does nothing until then.
+pub fn keep_fallback(want: &str, windows_capture: Option<u32>, before_sign_out: bool) -> bool {
+    want.eq_ignore_ascii_case("PrintScreen") && (windows_capture != Some(0) || before_sign_out)
 }
 
 /// Windows' "Use the Print screen key to open screen capture" setting, if it has been set.
@@ -28,12 +33,140 @@ fn windows_capture_setting() -> Option<u32> {
     }
 }
 
-/// A line for Settings when Windows may take Print Screen for its own capture tool.
+/* ---------- Print Screen: one click to have it open SceneBrick, and one to give it back ---------- */
+/* Windows keeps "Use the Print screen key to open screen capture" in the person's own registry (no admin). What it was
+   before is kept beside it, so giving the key back (or uninstalling, see hooks.nsh) puts it exactly as it was. */
+#[cfg_attr(not(windows), allow(dead_code))]
+const KEYBOARD: &str = "Control Panel\\Keyboard";
+#[cfg_attr(not(windows), allow(dead_code))]
+const VALUE: &str = "PrintScreenKeyForSnippingEnabled";
+#[cfg_attr(not(windows), allow(dead_code))]
+const OURS: &str = "Software\\SceneBrick";
+#[cfg_attr(not(windows), allow(dead_code))]
+const WAS: &str = "PrintScreenWas";
+/* a volatile key: Windows removes it at sign-out, which is when Print Screen starts reaching SceneBrick. Until then
+   Ctrl+Shift+X stays, even if SceneBrick is restarted or updated in between. */
+#[cfg_attr(not(windows), allow(dead_code))]
+const UNTIL_SIGN_OUT: &str = "Software\\SceneBrick\\UntilSignOut";
+
+#[cfg(windows)]
+fn mark_until_sign_out() {
+    use winreg::enums::*;
+    let _ = winreg::RegKey::predef(HKEY_CURRENT_USER).create_subkey_with_options_flags(UNTIL_SIGN_OUT, REG_OPTION_VOLATILE, KEY_WRITE);
+}
+
+fn before_sign_out() -> bool {
+    #[cfg(windows)]
+    if winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER).open_subkey(UNTIL_SIGN_OUT).is_ok() {
+        return true;
+    }
+    TOOK_THIS_RUN.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// What Settings shows: whether Windows has the key, whether SceneBrick took it (so it can give it back), and whether
+/// it still waits for a sign-out before Print Screen reaches SceneBrick.
+#[derive(serde::Serialize)]
+pub struct PrintScreen {
+    windows: bool,
+    taken: bool,
+    waiting: bool,
+}
+
 #[tauri::command]
-pub fn hotkey_note(app: AppHandle) -> Option<String> {
-    keep_fallback(&crate::settings::load(&app).hotkey, windows_capture_setting()).then(|| {
-        format!("Windows may open its own capture tool on Print Screen. {FALLBACK} always works, or turn that off in Windows Settings, Accessibility, Keyboard.")
-    })
+pub fn printscreen_state() -> PrintScreen {
+    let windows = windows_capture_setting() != Some(0);
+    PrintScreen { windows, taken: was().is_some(), waiting: !windows && before_sign_out() }
+}
+
+#[cfg(windows)]
+fn was() -> Option<String> {
+    let k = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER).open_subkey(OURS).ok()?;
+    k.get_value::<String, _>(WAS).ok()
+}
+#[cfg(not(windows))]
+fn was() -> Option<String> {
+    None
+}
+
+/// Print Screen opens SceneBrick: Windows' setting is turned off, and what it was is kept.
+#[tauri::command]
+pub fn printscreen_take(app: AppHandle) -> Result<PrintScreen, String> {
+    #[cfg(windows)]
+    {
+        use winreg::{enums::*, RegKey};
+        let cu = RegKey::predef(HKEY_CURRENT_USER);
+        let before = windows_capture_setting().map(|v| v.to_string()).unwrap_or_else(|| "unset".into());
+        if was().is_none() {
+            let (ours, _) = cu.create_subkey(OURS).map_err(|e| e.to_string())?;
+            ours.set_value(WAS, &before).map_err(|e| e.to_string())?;
+        }
+        let (kb, _) = cu.create_subkey(KEYBOARD).map_err(|e| e.to_string())?;
+        kb.set_value(VALUE, &0u32).map_err(|e| e.to_string())?;
+        if before != "0" {
+            mark_until_sign_out();
+        }
+    }
+    TOOK_THIS_RUN.store(true, std::sync::atomic::Ordering::Relaxed);
+    let _ = crate::settings::update(&app, |s| {
+        s.hotkey = "PrintScreen".into();
+        s.prtsc_taken = true;
+    });
+    register(&app);
+    Ok(printscreen_state())
+}
+
+/// Windows' setting as it was before SceneBrick took the key.
+#[tauri::command]
+pub fn printscreen_give_back(app: AppHandle) -> Result<PrintScreen, String> {
+    #[cfg(windows)]
+    if let Some(before) = was() {
+        use winreg::{enums::*, RegKey};
+        let cu = RegKey::predef(HKEY_CURRENT_USER);
+        let kb = cu.open_subkey_with_flags(KEYBOARD, KEY_SET_VALUE).map_err(|e| e.to_string())?;
+        match before.as_str() {
+            "unset" => {
+                let _ = kb.delete_value(VALUE);
+            }
+            v => kb.set_value(VALUE, &v.parse::<u32>().unwrap_or(1)).map_err(|e| e.to_string())?,
+        }
+        if let Ok(ours) = cu.open_subkey_with_flags(OURS, KEY_ALL_ACCESS) {
+            let _ = ours.delete_value(WAS);
+            let _ = ours.delete_subkey("UntilSignOut");
+        }
+    }
+    let _ = crate::settings::update(&app, |s| s.prtsc_taken = false);
+    register(&app);
+    Ok(printscreen_state())
+}
+
+/// Asked once, on the first start where Windows has Print Screen: a small question, Yes takes the key.
+pub fn ask_once(app: &AppHandle) {
+    let mut s = crate::settings::load(app);
+    /* taken before, but an uninstall (as a reinstall over the top does) gave it back: ask again */
+    if s.prtsc_taken && was().is_none() && windows_capture_setting() != Some(0) {
+        s = crate::settings::update(app, |s| {
+            s.prtsc_taken = false;
+            s.prtsc_asked = false;
+        })
+        .unwrap_or(s);
+    }
+    if s.prtsc_asked || !s.hotkey.eq_ignore_ascii_case("PrintScreen") || windows_capture_setting() == Some(0) {
+        return;
+    }
+    let _ = crate::settings::update(app, |s| s.prtsc_asked = true);
+    let a = app.clone();
+    std::thread::spawn(move || {
+        use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
+        let yes = a
+            .dialog()
+            .message(format!("Print Screen opens Windows' own capture tool now. Use it for SceneBrick instead?\n\nIt works after you sign out and in once; {FALLBACK} works until then. You can give it back in Settings at any time."))
+            .title("SceneBrick")
+            .buttons(MessageDialogButtons::OkCancelCustom("Use Print Screen".into(), "Not now".into()))
+            .blocking_show();
+        if yes {
+            let _ = printscreen_take(a);
+        }
+    });
 }
 
 pub fn register(app: &AppHandle) {
@@ -55,7 +188,8 @@ pub fn register(app: &AppHandle) {
     if valid && take(&want) {
         used.push(&want);
     }
-    if (used.is_empty() || keep_fallback(&want, windows_capture_setting())) && take(FALLBACK) {
+    let keep = keep_fallback(&want, windows_capture_setting(), before_sign_out());
+    if (used.is_empty() || keep) && take(FALLBACK) {
         used.push(FALLBACK);
     }
     let shown: Vec<String> = used.iter().map(|k| k.replace("PrintScreen", "Print Screen")).collect();
@@ -75,9 +209,17 @@ mod tests {
 
     #[test]
     fn print_screen_keeps_a_second_key_while_windows_may_take_it() {
-        assert!(keep_fallback("PrintScreen", None));
-        assert!(keep_fallback("PrintScreen", Some(1)));
-        assert!(!keep_fallback("PrintScreen", Some(0)));
-        assert!(!keep_fallback("Ctrl+Alt+S", None));
+        assert!(keep_fallback("PrintScreen", None, false));
+        assert!(keep_fallback("PrintScreen", Some(1), false));
+        assert!(!keep_fallback("PrintScreen", Some(0), false));
+        assert!(!keep_fallback("Ctrl+Alt+S", None, false));
+    }
+
+    #[test]
+    fn taken_print_screen_keeps_the_second_key_until_the_next_sign_in() {
+        /* Windows' setting is already off, but it only lets go of the key at sign-in: a restart or an update before
+           then must not leave SceneBrick with no key that works */
+        assert!(keep_fallback("PrintScreen", Some(0), true));
+        assert!(!keep_fallback("Ctrl+Alt+S", Some(0), true));
     }
 }

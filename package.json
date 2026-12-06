@@ -1,6 +1,6 @@
 {
   "name": "scenebrick",
-  "version": "0.2.0",
+  "version": "1.0.0",
   "description": "SceneBrick: Capture. Create. Animate. Offline, on your own computer.",
   "license": "Apache-2.0",
   "private": true,
@@ -13,11 +13,12 @@
     "tauri": "tauri",
     "check:comments": "node scripts/trailing-comments.mjs",
     "test:ui": "vite build && python tests/ui/run.py",
-    "coverage:ui": "node scripts/ui-coverage.mjs"
+    "coverage:ui": "node scripts/ui-coverage.mjs",
+    "setup:pack": "node scripts/setup-pack.mjs"
   },
   "dependencies": {
     "@pdf-lib/fontkit": "^1.1.1",
-    "@tauri-apps/api": "~2.13.0",
+    "@tauri-apps/api": "~2.12.0",
     "exifr": "^7.1.3",
     "fflate": "^0.8.3",
     "gifenc": "^1.0.3",

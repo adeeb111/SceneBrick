@@ -78,7 +78,23 @@
   DeleteRegValue HKCU "Software\Classes\.gif\OpenWithProgids" "SceneBrick.Image"
   DeleteRegValue HKCU "Software\Classes\.webp\OpenWithProgids" "SceneBrick.Image"
   DeleteRegValue HKCU "Software\RegisteredApplications" "SceneBrick"
-  DeleteRegKey HKCU "Software\SceneBrick"
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "SceneBrick"
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
+!macroend
+
+; after the files are gone (and past the "is it running?" question, which can still cancel the uninstall)
+!macro NSIS_HOOK_POSTUNINSTALL
+  ; Print Screen goes back to what Windows had before SceneBrick took it (kept in Software\SceneBrick, removed after it)
+  Push $0
+  ReadRegStr $0 HKCU "Software\SceneBrick" "PrintScreenWas"
+  StrCmp $0 "" sb_prtsc_done
+  StrCmp $0 "unset" 0 sb_prtsc_value
+  DeleteRegValue HKCU "Control Panel\Keyboard" "PrintScreenKeyForSnippingEnabled"
+  Goto sb_prtsc_done
+  sb_prtsc_value:
+  IntOp $0 $0 + 0
+  WriteRegDWORD HKCU "Control Panel\Keyboard" "PrintScreenKeyForSnippingEnabled" $0
+  sb_prtsc_done:
+  Pop $0
+  DeleteRegKey HKCU "Software\SceneBrick"
 !macroend

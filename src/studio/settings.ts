@@ -1,7 +1,9 @@
 // Settings as a few plain questions. Every change saves at once.
 import { api, toast, errText } from '../api';
 import { icons } from '../ui/icons';
-import { esc } from '../ui/dom';
+import { esc, dialog } from '../ui/dom';
+import { splitCommand, joinCommand } from '../core/mcp';
+import type { McpServer } from '../api';
 import { settings, saveSettings, go } from './studio';
 import { OCR_LANGS } from '../core/ocr-langs';
 
@@ -11,13 +13,21 @@ const ACCENTS: [string, string, string][] = [['teal', 'Teal', '#0b7a75'], ['blue
 const JOBS: [string, string][] = [['network', 'Network'], ['it', 'IT and office'], ['developer', 'Developer'], ['teacher', 'Teacher'], ['creator', 'Designer or creator'], ['everyday', 'Everyday']];
 
 export async function settingsPage(main: HTMLElement): Promise<void> {
-  const [info, note] = await Promise.all([api.info(), api.hotkeyNote().catch(() => null)]);
+  const [info, ps0, mcpCmd] = await Promise.all([api.info(), api.printScreen().catch(() => null), api.mcpCommand().catch(() => '')]);
+  let servers: McpServer[] = [...(settings.mcp_servers ?? [])];
+  /* the tool programs Draw's AI tools start: each one a name and its command line */
+  const serversHtml = () => servers.map((v, i) => `<div class="row"><span title="${esc(joinCommand([v.command, ...v.args]))}"><b>${esc(v.name)}</b> ${esc(joinCommand([v.command, ...v.args]))}</span><span class="spacer"></span><button class="btn ghost" data-a="mcp-del" data-i="${i}" title="Remove ${esc(v.name)}" aria-label="Remove ${esc(v.name)}">${icons.trash}</button></div>`).join('');
+  /* Print Screen: one click to take it from Windows' own capture tool, one to give it back */
+  /* while SceneBrick holds the key it can always be given back, whichever key captures now */
+  const psHtml = (ps: typeof ps0, key: string) => !ps ? ''
+    : ps.taken && !ps.windows ? `<span class="hk-note">${icons.check} ${key !== 'PrintScreen' ? 'SceneBrick still holds Print Screen.' : ps.waiting ? 'Print Screen opens SceneBrick after you sign out and in once. Ctrl+Shift+X works until then.' : 'Print Screen opens SceneBrick.'} <button class="btn" data-a="ps-back">Give it back to Windows</button></span>`
+      : key === 'PrintScreen' && ps.windows ? `<span class="hk-note">${icons.capture} Windows' own capture tool has this key. <button class="btn" data-a="ps-take">Use Print Screen here</button></span>` : '';
   const sel = (name: string, opts: [string, string][], v: string) =>
     `<select name="${name}">${opts.map(([o, l]) => `<option value="${esc(o)}" ${o === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
   /* how fast the capture screen opens on this PC: from the overlay's own record of the last 200 captures */
   const speedTile = () => {
     const read = (k: string) => { try { return (JSON.parse(localStorage.getItem(k) ?? '[]') as number[]).filter(Number.isFinite).sort((a, b) => a - b); } catch { return []; } };
-    const bar = (v: number) => `<span class="bar" style="width:120px" title="${v} ms"><i style="width:${Math.min(100, v / 4)}%${v > 200 ? ';background:var(--danger)' : ''}"></i></span>`;
+    const bar = (v: number) => `<span class="bar" style="width:120px" title="${v} ms"><i style="width:${Math.min(100, v / 10)}%"></i></span>`;
     const rows = (label: string, ms: number[]) => {
       if (ms.length < 3) return '';
       const at = (p: number) => ms[Math.min(ms.length - 1, Math.floor(p * ms.length))];
@@ -25,14 +35,14 @@ export async function settingsPage(main: HTMLElement): Promise<void> {
     };
     const cap = rows('Key to capture screen', read('ov.speed')), view = rows('Double-click to picture', read('view.speed'));
     if (!cap && !view) return '';
-    return q('Speed', `${cap}${view}<span>Under 200 ms feels instant.</span>`);
+    return q('Speed', `${cap}${view}<span>Only the tray runs between captures, so each window starts fresh.</span>`);
   };
   const noAsk = (() => { try { return localStorage.getItem('view.noask') === '1'; } catch { return false; } })();
   const q = (title: string, body: string) => `<div class="tile" style="cursor:default"><b>${esc(title)}</b>${body}</div>`;
   main.innerHTML = `<div class="page"><h1>Settings</h1><p class="sub">SceneBrick ${__APP_VERSION__}. Offline: nothing is sent anywhere.</p>
     <div class="tiles" style="grid-template-columns:repeat(auto-fill,minmax(300px,1fr))">
     ${q('Where do screenshots go?', `<span title="${esc(info.root)}">${esc(info.root)}</span><div class="row"><button class="btn" data-a="root">${icons.folder} Change</button><button class="btn" data-a="open">${icons.open} Open</button></div>`)}
-    ${q('Which key takes a screenshot?', sel('hotkey', KEYS.map(k => [k, k.replace('PrintScreen', 'Print Screen')]), settings.hotkey) + (note ? `<span class="hk-note">${esc(note)}</span>` : ''))}
+    ${q('Which key takes a screenshot?', sel('hotkey', KEYS.map(k => [k, k.replace('PrintScreen', 'Print Screen')]), settings.hotkey) + `<span class="hk-ps">${psHtml(ps0, settings.hotkey)}</span>`)}
     ${q('Clean up old captures?', sel('autoclean_days', [['0', 'Never'], ['7', 'After 7 days'], ['30', 'After 30 days'], ['90', 'After 90 days']], String(settings.autoclean_days)) + '<span>Evidence collections are never cleaned up. Clean-up goes to the Recycle bin first.</span>')}
     ${q('New collections start as', sel('default_mode', [['creative', 'Creative'], ['evidence', 'Evidence']], settings.default_mode))}
     ${q('What do you do?', sel('job', JOBS, settings.job || 'everyday') + '<span>Draw shows these icons first.</span>')}
@@ -42,6 +52,8 @@ export async function settingsPage(main: HTMLElement): Promise<void> {
     ${q('After a capture is saved', sel('note_after_save', [['true', 'Show a small note'], ['false', 'Nothing']], String(settings.note_after_save ?? true)) + '<span>Only when Studio is closed. Edit and Open are on it.</span>')}
     ${speedTile()}
     ${q('Pictures open in', sel('open_with', [['view', 'Quick view (fast)'], ['edit', 'Edit']], settings.open_with ?? 'view') + `<span>← → next picture, E edit, Delete to the Recycle Bin. To make SceneBrick your viewer, pick it in Windows:</span><div class="row"><button class="btn" data-a="defaults">${icons.open} Default apps</button>${noAsk ? `<button class="btn ghost" data-a="ask-again" title="Quick view deletes without asking">${icons.trash} Ask before deleting</button>` : ''}</div>`)}
+    ${q('Let AI apps use SceneBrick?', sel('mcp_server', [['false', 'No'], ['true', 'Yes']], String(settings.mcp_server ?? false)) + `<span>An AI app on this PC can look at, add and caption pictures, and open diagrams in Draw. Evidence stays hidden. In the AI app, add this command (MCP):</span><div class="row"><code class="mcp-cmd" style="overflow-wrap:anywhere">${esc(mcpCmd)}</code><button class="btn ghost" data-a="mcp-copy" title="Copy" aria-label="Copy the command">${icons.copy}</button></div>`)}
+    ${q('AI tools in Draw?', sel('mcp_client', [['false', 'No'], ['true', 'Yes']], String(settings.mcp_client ?? false)) + `<span>Tool programs (MCP) you add here can make pictures and diagrams. SceneBrick stays offline; a tool you add may not.</span><div class="mcp-list">${serversHtml()}</div><div class="row"><button class="btn" data-a="mcp-add">${icons.plus} Add a tool program</button></div>`)}
     ${q('Look', sel('theme', [['system', 'Like Windows'], ['light', 'Light'], ['dark', 'Dark']], settings.theme)
       + `<div class="swatches" role="group" aria-label="Accent colour">${ACCENTS.map(([id, name, c]) => `<button data-accent="${id}" title="${name}" aria-label="${name}" aria-pressed="${(settings.accent || 'teal') === id}" style="background:${c}"></button>`).join('')}</div>`)}
     </div></div>`;
@@ -49,16 +61,12 @@ export async function settingsPage(main: HTMLElement): Promise<void> {
   main.querySelectorAll<HTMLElement>('.tile').forEach(t => { const s = t.querySelector('select'), b = t.querySelector('b'); if (s && b && !s.hasAttribute('aria-label')) s.setAttribute('aria-label', b.textContent ?? ''); });
   main.querySelectorAll<HTMLSelectElement>('select').forEach(s => { let before = s.value; s.addEventListener('change', async () => {
     try {
-      const v = s.name === 'autoclean_days' ? Number(s.value) : s.name === 'keep_warm' || s.name === 'autostart' || s.name === 'note_after_save' ? s.value === 'true' : s.value;
+      const v = s.name === 'autoclean_days' ? Number(s.value) : ['keep_warm', 'autostart', 'note_after_save', 'mcp_server', 'mcp_client'].includes(s.name) ? s.value === 'true' : s.value;
       if (s.name === 'autostart') await api.setAutostart(v as boolean);
       await saveSettings({ [s.name]: v } as never);
       toast('Saved');
       before = s.value;
-      if (s.name === 'hotkey') {
-        const n = await api.hotkeyNote().catch(() => null);
-        s.parentElement!.querySelector('.hk-note')?.remove();
-        if (n) s.insertAdjacentHTML('afterend', `<span class="hk-note">${esc(n)}</span>`);
-      }
+      if (s.name === 'hotkey') main.querySelector('.hk-ps')!.innerHTML = psHtml(await api.printScreen().catch(() => null), s.value);
     } catch (e) { s.value = before; toast(errText(e), true); }
   }); });
   main.querySelector('.page')!.addEventListener('click', async e => {
@@ -70,7 +78,33 @@ export async function settingsPage(main: HTMLElement): Promise<void> {
     }
     const a = (e.target as HTMLElement).closest<HTMLElement>('[data-a]')?.dataset.a;
     if (a === 'open') return void api.openFolder();
+    if (a === 'ps-take' || a === 'ps-back') {
+      try {
+        const ps = await (a === 'ps-take' ? api.printScreenTake() : api.printScreenGiveBack());
+        main.querySelector('.hk-ps')!.innerHTML = psHtml(ps, settings.hotkey);
+        toast(a === 'ps-take' ? 'Sign out and in once, then Print Screen opens SceneBrick' : 'Print Screen is back with Windows');
+      } catch (err) { toast(errText(err), true); }
+      return;
+    }
     if (a === 'ask-again') { try { localStorage.removeItem('view.noask'); } catch { /* storage off: nothing kept anyway */ } (e.target as HTMLElement).closest('button')?.remove(); return toast('Quick view asks again'); }
+    if (a === 'mcp-copy') return void navigator.clipboard.writeText(mcpCmd).then(() => toast('Copied'), () => toast('Could not copy', true));
+    if (a === 'mcp-add' || a === 'mcp-del') {
+      const next = [...servers];
+      if (a === 'mcp-del') next.splice(Number((e.target as HTMLElement).closest<HTMLElement>('[data-i]')?.dataset.i), 1);
+      else {
+        const r = await dialog('Add a tool program', `<label class="col">Name <input name="name" placeholder="Pictures"></label>
+          <label class="col">Command line <input name="cmd" placeholder="C:\\Tools\\maker.exe --stdio"></label>
+          <p class="sub">It starts when you use it in Draw and ends right after.</p>`, [['', 'Cancel'], ['ok', 'Add', 'primary']]);
+        if (r?.value !== 'ok') return;
+        const name = r.root.querySelector<HTMLInputElement>('[name=name]')!.value.trim();
+        const [command, ...args] = splitCommand(r.root.querySelector<HTMLInputElement>('[name=cmd]')!.value.trim());
+        next.push({ name, command: command ?? '', args });
+      }
+      try { await api.mcpSetServers(next); } catch (err) { return toast(errText(err), true); }
+      servers = next; settings.mcp_servers = next;
+      main.querySelector('.mcp-list')!.innerHTML = serversHtml();
+      return toast('Saved');
+    }
     if (a === 'defaults') return void api.openDefaultApps().catch(err => toast(errText(err), true));
     if (a === 'root') {
       const [dir] = await api.pick('folder');

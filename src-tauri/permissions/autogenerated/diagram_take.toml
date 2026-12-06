@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-diagram-take"
+description = "Enables the diagram_take command without any pre-configured scope."
+commands.allow = ["diagram_take"]
+
+[[permission]]
+identifier = "deny-diagram-take"
+description = "Denies the diagram_take command without any pre-configured scope."
+commands.deny = ["diagram_take"]

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { fitSize, cropBox, outName, extFor, sanitizePresets, freeLabel } from '../src/core/batch';
+import { fitSize, cropBox, outName, extFor, sanitizePresets, freeLabel, newStep } from '../src/core/batch';
 
 describe('Batch sizes', () => {
   it('fits inside the box and never grows', () => {
@@ -55,5 +55,16 @@ describe('freeLabel', () => {
     const long = 'x'.repeat(100);
     expect(freeLabel(long, used)).toHaveLength(80);
     expect(freeLabel(long, used)).toBe('x'.repeat(76) + ' (2)');
+  });
+});
+
+describe('Look step', () => {
+  it('is kept whole in a preset, with its edits checked', () => {
+    const [p] = sanitizePresets([{ id: 'p', name: 'P', steps: [{ kind: 'look', id: 'warm', name: 'Warm', list: [{ kind: 'tune', tune: { warmth: 400 } }, { kind: 'nope' }] }], out: {} }]);
+    expect(p.steps).toHaveLength(1);
+    const s = p.steps[0];
+    expect(s.kind).toBe('look');
+    if (s.kind === 'look') { expect(s.list).toHaveLength(1); expect(s.list[0]).toMatchObject({ kind: 'tune', tune: { warmth: 100 } }); }
+    expect(newStep('look')).toEqual({ kind: 'look', id: '', name: '', list: [] });
   });
 });

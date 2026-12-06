@@ -4,7 +4,9 @@ const COMMANDS: &[&str] = &[
     "generate_handler",
     "get_settings",
     "lib_import_bytes",
-    "hotkey_note",
+    "printscreen_state",
+    "printscreen_take",
+    "printscreen_give_back",
     "set_settings",
     "lib_info",
     "lib_items",
@@ -81,6 +83,11 @@ const COMMANDS: &[&str] = &[
     "read_audio",
     "pick",
     "take_notices",
+    "diagram_take",
+    "mcp_command",
+    "mcp_tools",
+    "mcp_call",
+    "mcp_set_servers",
 ];
 
 fn main() {

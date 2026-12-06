@@ -79,7 +79,14 @@
     "allow-read-audio",
     "allow-pick",
     "allow-take-notices",
-    "allow-hotkey-note",
+    "allow-diagram-take",
+    "allow-mcp-command",
+    "allow-mcp-tools",
+    "allow-mcp-call",
+    "allow-mcp-set-servers",
+    "allow-printscreen-state",
+    "allow-printscreen-take",
+    "allow-printscreen-give-back",
     "allow-lib-import-bytes",
     "allow-drag-items"
   ]

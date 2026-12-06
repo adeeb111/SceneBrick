@@ -2,13 +2,13 @@
 // preview. The picture's layers are never changed by these edits: they are drawn over a copy at screen size while
 // working, and at full size only when saving.
 import { toast } from '../api';
-import { ask } from '../ui/dom';
+import { ask, esc } from '../ui/dom';
 import { settings, saveSettings } from '../studio/studio';
 import {
-  LOOKS, adjId, applyPixels, autoAdj, cloneList, drawFrame, flatCurves, frameBox, frameOf, render, sanitizeList, zeroTune,
+  adjId, allLooks as looksOf, applyPixels, lookAuto, autoAdj, cloneList, drawFrame, flatCurves, frameBox, frameOf, newAdj, parseCube, render, sanitizeList, zeroTune,
   FRAME_DEFAULT, type Adj, type Curve, type Look,
 } from '../core/look/engine';
-import { adjustHtml, curvesWidget, drawHistogram } from './adjust';
+import { adjustHtml, curvesWidget, drawHistogram, num } from './adjust';
 
 export interface PhotoHost {
   W(): number; H(): number;
@@ -71,7 +71,7 @@ export function photo(host: PhotoHost, panel: HTMLElement, strip: HTMLElement) {
     const bg = before.getContext('2d', { willReadFrequently: true })!;
     bg.scale(rs, rs); host.drawLayers(bg); bg.setTransform(1, 0, 0, 1, 0, 0);
     const img = bg.getImageData(0, 0, pw, ph);
-    applyPixels(img, list, a => maskAt(a, pw, ph));
+    applyPixels(img, list, a => maskAt(a, pw, ph), rs);
     bins = new Uint32Array(32);
     for (let i = 0; i < img.data.length; i += 16) bins[Math.min(31, (0.2126 * img.data[i] + 0.7152 * img.data[i + 1] + 0.0722 * img.data[i + 2]) >> 3)]++;
     let out = document.createElement('canvas'); out.width = pw; out.height = ph;
@@ -173,15 +173,33 @@ export function photo(host: PhotoHost, panel: HTMLElement, strip: HTMLElement) {
     if (now !== framed) { framed = now; host.refit(); }
   }
   function add(kind: Adj['kind']): void {
+    if (kind === 'lut') return void addLut();
+    if (kind === 'auto') return auto();
     host.snap();
-    const id = adjId();
-    const a: Adj = kind === 'tune' ? { id, on: true, kind, tune: zeroTune() }
-      : kind === 'curves' ? { id, on: true, kind, curves: flatCurves() }
-      : kind === 'frame' ? { id, on: true, kind, frame: { ...FRAME_DEFAULT } }
-      : { id, on: true, kind: 'brush', tune: { ...zeroTune(), exposure: 20 }, name: `area ${list.filter(x => x.kind === 'brush').length + 1}` };
-    list.push(a); sel = id;
+    const a: Adj = kind === 'brush' ? { id: adjId(), on: true, kind: 'brush', tune: { ...zeroTune(), exposure: 20 }, name: `area ${list.filter(x => x.kind === 'brush').length + 1}` } : newAdj(kind);
+    list.push(a); sel = a.id;
     if (kind === 'brush') toast('Paint where it should apply');
     renderPanel(); commit();
+  }
+  /* a .cube file, read here: nothing is uploaded and the file itself is not kept, only its table */
+  function addLut(): void {
+    const inp = document.createElement('input');
+    inp.type = 'file'; inp.accept = '.cube';
+    inp.addEventListener('change', async () => {
+      const f = inp.files?.[0];
+      if (!f) return;
+      if (f.size > 12 * 1024 * 1024) return toast('That file is too big for a colour table.', true);
+      try {
+        toast('Reading the colour table…');
+        const lut = parseCube(await f.text(), f.name);
+        host.snap();
+        const a: Adj = { id: adjId(), on: true, kind: 'lut', lut, amount: 100 };
+        list.push(a); sel = a.id;
+        renderPanel(); commit();
+        toast(`Added ${lut.name}`);
+      } catch (e) { toast(e instanceof Error ? e.message : String(e), true); }
+    });
+    inp.click();
   }
   function auto(): void {
     const ex = list.find(a => a.kind === 'auto');
@@ -206,19 +224,20 @@ export function photo(host: PhotoHost, panel: HTMLElement, strip: HTMLElement) {
 
   /* ---------- Looks ---------- */
   let lookOn = '';
-  const saved = (): Look[] => (Array.isArray(settings.looks) ? settings.looks as Look[] : []).map(l => ({ id: String(l.id), name: String(l.name).slice(0, 30), list: sanitizeList(l.list) }));
-  const allLooks = () => [...LOOKS(), ...saved()];
+  /* the built-in looks and the saved ones, made safe (Settings is a file anyone can edit) */
+  const allLooks = () => looksOf(settings.looks);
+  const saved = (): Look[] => allLooks().filter(l => l.id.startsWith('u'));
   function applyLook(id: string): void {
     host.snap();
     list = list.filter(a => !a.look);
     const look = allLooks().find(l => l.id === id);
     if (look) {
       const at = list.filter(a => a.kind === 'auto').length;
-      const fresh = cloneList(look.list).map(a => ({ ...a, id: adjId(), look: id }));
+      const fresh: Adj[] = cloneList(look.list).map(a => ({ ...a, id: adjId(), look: id }));
       /* a saved look with Auto works out Auto again for this picture */
       for (const [k, a] of fresh.entries()) if (a.kind === 'auto') {
         const c = host.small(1024), d = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data;
-        fresh[k] = { ...autoAdj(d, c.width, c.height), amount: a.amount, look: id };
+        fresh[k] = lookAuto(a, autoAdj(d, c.width, c.height));
       }
       list.splice(at, 0, ...fresh.filter(a => a.kind !== 'auto' || !list.some(x => x.kind === 'auto')));
     }
@@ -239,12 +258,14 @@ export function photo(host: PhotoHost, panel: HTMLElement, strip: HTMLElement) {
   function renderStrip(thumbs: boolean): void {
     const looks = [{ id: '', name: 'Original', list: [] as Adj[] }, ...allLooks()];
     if (thumbs || !strip.childElementCount) {
-      strip.innerHTML = looks.map(l => `<button class="ed-look ${l.id === lookOn ? 'on' : ''}" data-look="${l.id}" aria-pressed="${l.id === lookOn}"><canvas width="96" height="60"></canvas><span>${l.name.replace(/[<&]/g, '')}</span></button>`).join('')
+      strip.innerHTML = looks.map(l => `<button class="ed-look ${l.id === lookOn ? 'on' : ''}" data-look="${esc(l.id)}" aria-pressed="${l.id === lookOn}"><canvas width="96" height="60"></canvas><span>${esc(l.name)}</span></button>`).join('')
         + `<button class="ed-look add" data-look="+" aria-label="Save these edits as a look"><span class="ed-look-plus" aria-hidden="true">+</span><span>Save look</span></button>`;
-      const small = host.small(160);
-      for (const l of looks) {
-        const cv = strip.querySelector<HTMLCanvasElement>(`[data-look="${l.id}"] canvas`)!;
-        const out = render(small, small.width, small.height, l.list.filter(a => a.kind !== 'auto'));
+      const small = host.small(160), scale = small.width / W();
+      const cvs = strip.querySelectorAll<HTMLCanvasElement>('[data-look] canvas');
+      for (const [i, l] of looks.entries()) {
+        const cv = cvs[i];
+        /* drawn at the small picture's own scale, so grain and sharpening look as they will */
+        const out = render(small, small.width, small.height, l.list.filter(a => a.kind !== 'auto'), undefined, scale);
         const g = cv.getContext('2d')!, k = Math.max(96 / out.width, 60 / out.height);
         g.drawImage(out, (96 - out.width * k) / 2, (60 - out.height * k) / 2, out.width * k, out.height * k);
       }
@@ -291,6 +312,48 @@ export function photo(host: PhotoHost, panel: HTMLElement, strip: HTMLElement) {
       } else if (e.key === 'Delete') { e.preventDefault(); e.stopPropagation(); remove(list[i].id); panel.querySelector<HTMLElement>('.ad-pick')?.focus(); }
     }
   });
+  /* drag an edit by its grip to change the order (Alt+Up or Down does the same from the keyboard) */
+  let moving: { from: number; to: number } | null = null;
+  const rowsOf = () => [...panel.querySelectorAll<HTMLElement>('.ad-item')];
+  panel.addEventListener('pointerdown', e => {
+    const grip = (e.target as HTMLElement).closest('.ad-grip'), row = grip?.closest<HTMLElement>('.ad-item');
+    if (!row || e.button !== 0) return;
+    e.preventDefault();
+    const from = list.findIndex(a => a.id === row.dataset.id);
+    if (from < 0) return;
+    moving = { from, to: from };
+    addEventListener('keydown', escMove, true);
+    panel.setPointerCapture(e.pointerId);
+    row.classList.add('moving');
+  });
+  panel.addEventListener('pointermove', e => {
+    if (!moving) return;
+    const rows = rowsOf();
+    /* its place once taken out of the list: how many of the other edits sit above the pointer */
+    const to = rows.filter((r, i) => i !== moving!.from && e.clientY > r.getBoundingClientRect().top + r.getBoundingClientRect().height / 2).length;
+    moving.to = to;
+    rows.forEach((r, i) => { r.classList.toggle('drop-above', i === to && to < moving!.from); r.classList.toggle('drop-below', i === to && to > moving!.from); });
+  });
+  /* Escape lets go without moving anything: listened for only while a drag is on */
+  const escMove = (e: KeyboardEvent) => {
+    if (e.key !== 'Escape' || !moving) return;
+    e.preventDefault(); e.stopPropagation();
+    moving = null; removeEventListener('keydown', escMove, true);
+    rowsOf().forEach(r => r.classList.remove('moving', 'drop-above', 'drop-below'));
+  };
+  const endMove = () => {
+    removeEventListener('keydown', escMove, true);
+    if (!moving) return;
+    const { from, to } = moving;
+    moving = null;
+    if (from === to) { rowsOf().forEach(r => r.classList.remove('moving', 'drop-above', 'drop-below')); return; }
+    host.snap();
+    const [a] = list.splice(from, 1);
+    list.splice(to, 0, a);
+    renderPanel(); commit();
+  };
+  panel.addEventListener('pointerup', endMove);
+  panel.addEventListener('pointercancel', endMove);
   panel.addEventListener('change', e => {
     const t = e.target as HTMLInputElement | HTMLSelectElement;
     if (t.dataset.act === 'add') { const v = t.value as Adj['kind']; t.value = ''; if (v) add(v); return; }
@@ -303,14 +366,15 @@ export function photo(host: PhotoHost, panel: HTMLElement, strip: HTMLElement) {
     if (!gesture) { host.snap(); gesture = true; }
     setKey(t.dataset.k, Number(t.value));
     const shown = panel.querySelector(`[data-val="${t.dataset.k}"]`);
-    if (shown) { const v = Number(t.value), k = t.dataset.k; shown.textContent = k === 'amount' || k.endsWith('.pad') ? `${v}%` : k.endsWith('.radius') ? String(v) : v > 0 ? `+${v}` : v < 0 ? `−${-v}` : '0'; }
-    if (t.dataset.k === 'amount') { const bar = panel.querySelector<HTMLElement>(`[data-id="${sel}"] .ad-amt i`); if (bar) bar.style.width = `${t.value}%`; }
+    if (shown) { const v = Number(t.value), k = t.dataset.k; shown.textContent = t.hasAttribute('data-unit') ? (t.dataset.unit ? `${v}${t.dataset.unit}` : num(v)) : k === 'amount' || k.endsWith('.pad') ? `${v}%` : k.endsWith('.radius') ? String(v) : num(v); }
+    if (t.dataset.k === 'amount' && selected()?.kind === 'auto') { const bar = panel.querySelector<HTMLElement>(`[data-id="${sel}"] .ad-amt i`); if (bar) bar.style.width = `${t.value}%`; }
   });
   function setKey(k: string, v: number | boolean | string): void {
     const a = selected();
     if (!a) return;
     const [scope, key] = k.includes('.') ? k.split('.') : ['', k];
-    if (!scope && a.kind === 'auto') a.amount = Number(v);
+    /* a number of the edit itself (Auto's strength, Details, Vignette, Grain, LUT) */
+    if (!scope && key in a && typeof (a as unknown as Record<string, unknown>)[key] === 'number') (a as unknown as Record<string, number>)[key] = Number(v);
     else if (scope === 'tune' && 'tune' in a) (a.tune as unknown as Record<string, number>)[key] = Number(v);
     else if (scope === 'frame') { const f = a.kind === 'frame' ? a.frame : a.kind === 'auto' ? a.frame : null; if (f) (f as unknown as Record<string, unknown>)[key] = v; }
     dirty = true; host.repaint();
@@ -344,6 +408,8 @@ export function photo(host: PhotoHost, panel: HTMLElement, strip: HTMLElement) {
       if (a.kind === 'curves') a.curves = flatCurves();
       if (a.kind === 'frame') a.frame = { ...FRAME_DEFAULT };
       if (a.kind === 'auto') a.amount = 80;
+      if (a.kind === 'details' || a.kind === 'vignette' || a.kind === 'grain') Object.assign(a, { ...newAdj(a.kind), id: a.id, on: a.on, look: a.look });
+      if (a.kind === 'lut') a.amount = 100;
       if (a.kind === 'brush') { masks.delete(a.id); scaledMasks.delete(a.id); maskVer.set(a.id, (maskVer.get(a.id) ?? 0) + 1); }
       renderPanel(); commit();
     }

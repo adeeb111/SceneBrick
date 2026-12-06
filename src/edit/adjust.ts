@@ -1,4 +1,5 @@
-// The Adjust panel of Edit, as markup and one small widget: the edit list (Auto, Tune, Curves, Brush, Frame), the
+// The Adjust panel of Edit, as markup and one small widget: the edit list (Auto, Tune, Curves, Brush, Frame, Details,
+// Vignette, Grain, LUT), the
 // chosen edit's controls, and the curves editor. Edit owns the list and calls back here to draw it.
 import { esc } from '../ui/dom';
 import { icons } from '../ui/icons';
@@ -11,6 +12,11 @@ export const AI = {
   curves: svg('<path d="M4 20C10 20 10 4 20 4"/><rect x="3" y="3" width="18" height="18" rx="2" stroke-dasharray="2 3"/>'),
   brush: svg('<path d="M14 4l6 6-8 8-6-6z"/><path d="M6 12c-2 0-3 2-3 4s-1 4-1 4 4 0 6-2 2-4 2-4"/>'),
   frame: svg('<rect x="3" y="3" width="18" height="18" rx="3"/><rect x="7" y="7" width="10" height="10" rx="1.5"/>'),
+  details: svg('<path d="M12 3l2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5z"/>'),
+  vignette: svg('<rect x="3" y="5" width="18" height="14" rx="2"/><ellipse cx="12" cy="12" rx="5" ry="3.5"/>'),
+  grain: svg('<circle cx="6" cy="7" r="1"/><circle cx="12" cy="5" r="1"/><circle cx="18" cy="8" r="1"/><circle cx="8" cy="13" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="6" cy="19" r="1"/><circle cx="12" cy="18" r="1"/><circle cx="18" cy="17" r="1"/>'),
+  lut: svg('<path d="M12 3a9 9 0 100 18 9 9 0 000-18z"/><path d="M12 3v18M3.5 9h17M3.5 15h17"/>'),
+  grip: svg('<circle cx="9" cy="6" r="1"/><circle cx="15" cy="6" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="9" cy="18" r="1"/><circle cx="15" cy="18" r="1"/>', 14),
   eye: svg('<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>'),
   eyeOff: svg('<path d="M3 3l18 18M10.6 5.1A10 10 0 0112 5c6 0 10 7 10 7a17 17 0 01-3.2 3.9M6.6 6.6C3.8 8.4 2 12 2 12s4 7 10 7a9.7 9.7 0 005.4-1.6"/>'),
   back: svg('<path d="M15 5l-7 7 7 7"/>', 20),
@@ -18,9 +24,13 @@ export const AI = {
 };
 export const FRAME_BGS = ['#dde3ec', '#ffffff', '#e3ece5', '#f3e9dc', '#d9e9e7', '#1d1f29'];
 
-const NAMES: Record<Adj['kind'], string> = { auto: 'Auto', tune: 'Tune', curves: 'Curves', brush: 'Brush', frame: 'Frame' };
-export const adjName = (a: Adj) => (a.look ? `${NAMES[a.kind]} · ${a.look.startsWith('u') ? 'my look' : a.look}` : a.kind === 'brush' ? `Brush · ${a.name}` : a.kind === 'auto' ? `Auto · ${a.screenshot ? 'screenshot' : 'photo'}` : NAMES[a.kind]);
-const num = (v: number) => (v > 0 ? `+${Math.round(v)}` : v < 0 ? `−${Math.round(-v)}` : '0');
+const NAMES: Record<Adj['kind'], string> = { auto: 'Auto', tune: 'Tune', curves: 'Curves', brush: 'Brush', frame: 'Frame', details: 'Details', vignette: 'Vignette', grain: 'Grain', lut: 'LUT' };
+export const adjName = (a: Adj) => (a.kind === 'lut' ? `LUT · ${a.lut.name}` : a.look ? `${NAMES[a.kind]} · ${a.look.startsWith('u') ? 'my look' : a.look}` : a.kind === 'brush' ? `Brush · ${a.name}` : a.kind === 'auto' ? `Auto · ${a.screenshot ? 'screenshot' : 'photo'}` : NAMES[a.kind]);
+
+/** One slider. `unit` shows after the number ('%'), or a sign is shown for a −100..100 range. */
+const one = (k: string, label: string, v: number, min: number, max: number, unit = '') =>
+  `<label class="ad-sl"><span>${label}<b data-val="${k}">${unit ? `${Math.round(v)}${unit}` : num(v)}</b></span><input type="range" min="${min}" max="${max}" step="1" value="${Math.round(v)}" data-k="${k}" data-unit="${unit}" aria-label="${label}"></label>`;
+export const num = (v: number) => (v > 0 ? `+${Math.round(v)}` : v < 0 ? `−${Math.round(-v)}` : '0');
 
 function sliders(t: Tune, scope: string): string {
   return TUNE_KEYS.map(([k, l]) => `<label class="ad-sl"><span>${l}<b data-val="${scope}.${k}">${num(t[k])}</b></span>
@@ -39,6 +49,7 @@ function frameControls(f: NonNullable<Extract<Adj, { kind: 'frame' }>['frame']>,
 export function adjustHtml(list: Adj[], sel: string | null): string {
   const a = list.find(x => x.id === sel) ?? null;
   const rows = list.map((x, i) => `<div class="ad-item ${x.id === sel ? 'on' : ''} ${x.on ? '' : 'off'}" data-id="${x.id}">
+      <span class="ad-grip" data-act="grip" title="Drag to move" aria-hidden="true">${AI.grip}</span>
       <button class="ad-pick" data-act="pick" aria-pressed="${x.id === sel}" title="Alt+Up or Down moves it, Delete removes it">${AI[x.kind]}<span>${esc(adjName(x))}</span></button>
       ${x.kind === 'auto' ? `<span class="ad-amt" aria-hidden="true"><i style="width:${x.amount}%"></i></span>` : ''}
       <button class="ad-ic" data-act="eye" aria-label="${x.on ? 'Hide' : 'Show'} ${esc(adjName(x))}" aria-pressed="${!x.on}">${x.on ? AI.eye : AI.eyeOff}</button>
@@ -56,8 +67,12 @@ export function adjustHtml(list: Adj[], sel: string | null): string {
     body = `<div class="ad-row" role="group" aria-label="Channel">${(['rgb', 'r', 'g', 'b'] as const).map(c => `<button class="btn ${c === 'rgb' ? 'primary' : ''}" data-act="chan" data-v="${c}" aria-pressed="${c === 'rgb'}">${c === 'rgb' ? 'All' : c.toUpperCase()}</button>`).join('')}</div>
       <canvas class="ad-curve" width="256" height="256" tabindex="0" aria-label="Curve. Drag points; click adds one; double-click removes. Arrow keys move the chosen point."></canvas>`;
   } else if (a?.kind === 'frame') body = frameControls(a.frame, 'frame');
+  else if (a?.kind === 'details') body = one('sharpen', 'Sharpen', a.sharpen, 0, 100, '%') + one('clarity', 'Clarity', a.clarity, -100, 100);
+  else if (a?.kind === 'vignette') body = one('amount', 'Amount', a.amount, -100, 100) + one('size', 'Size', a.size, 0, 100, '%') + one('soft', 'Softness', a.soft, 0, 100, '%');
+  else if (a?.kind === 'grain') body = one('amount', 'Amount', a.amount, 0, 100, '%') + one('size', 'Size', a.size, 0, 100, '%');
+  else if (a?.kind === 'lut') body = one('amount', 'Strength', a.amount, 0, 100, '%') + `<p class="ad-tip">${AI.lut} ${a.lut.size}×${a.lut.size}×${a.lut.size}</p>`;
   return `<div class="ad-head"><b>Edits</b><span class="ad-count">${list.length}</span><span class="spacer"></span>
-      <select data-act="add" aria-label="Add an edit"><option value="">Add…</option><option value="tune">Tune</option><option value="curves">Curves</option><option value="brush">Brush (one area)</option><option value="frame">Frame</option></select></div>
+      <select data-act="add" aria-label="Add an edit"><option value="">Add…</option><option value="tune">Tune</option><option value="curves">Curves</option><option value="brush">Brush (one area)</option><option value="details">Details</option><option value="frame">Frame</option><optgroup label="More"><option value="lut">LUT file (.cube)…</option><option value="vignette">Vignette</option><option value="grain">Grain</option></optgroup></select></div>
     <div class="ad-list">${rows || `<p class="ad-tip">${AI.auto} Press Auto, pick a look, or add an edit.</p>`}</div>
     ${a ? `<div class="ad-body"><div class="ad-title"><b>${esc(adjName(a))}</b><span class="spacer"></span><button class="btn ghost" data-act="reset">Reset</button></div>${body}</div>` : ''}
     <div class="ad-hist" aria-hidden="true"></div>`;

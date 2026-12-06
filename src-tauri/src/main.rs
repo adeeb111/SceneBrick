@@ -15,6 +15,7 @@ mod viewer;
 mod launch;
 mod note;
 mod jumplist;
+mod mcp;
 
 use tauri::{Emitter, Manager};
 
@@ -24,6 +25,11 @@ use tauri::{Emitter, Manager};
 pub const APP_ID: &str = "io.github.adeeb111.scenebrick";
 
 fn main() {
+    let ctx = tauri::generate_context!();
+    /* an AI app's SceneBrick: no window, no tray, no hotkey; it answers on its input and output and ends with them */
+    if std::env::args().nth(1).as_deref() == Some("--mcp") {
+        return mcp::run(ctx);
+    }
     /* set before any window, so the taskbar button, the pinned icon and the jump list are one */
     #[cfg(windows)]
     unsafe {
@@ -69,6 +75,7 @@ fn main() {
             let h = app.handle().clone();
             tray::build(&h)?;
             hotkey::register(&h);
+            hotkey::ask_once(&h);
             // the Recycle bin's 30 days and the optional clean-up, off the main thread
             let h2 = h.clone();
             std::thread::spawn(move || {
@@ -85,7 +92,9 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             settings::get_settings,
-            hotkey::hotkey_note,
+            hotkey::printscreen_state,
+            hotkey::printscreen_take,
+            hotkey::printscreen_give_back,
             settings::set_settings,
             library::lib_info,
             library::lib_items,
@@ -163,8 +172,13 @@ fn main() {
             studio::read_audio,
             studio::pick,
             studio::take_notices,
+            launch::diagram_take,
+            mcp::mcp_command,
+            mcp::mcp_tools,
+            mcp::mcp_call,
+            mcp::mcp_set_servers,
         ])
-        .build(tauri::generate_context!())
+        .build(ctx)
         .expect("SceneBrick could not start")
         .run(|app, ev| {
             // closing Studio or a capture leaves the tray running; only Quit ends the app

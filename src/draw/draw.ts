@@ -18,6 +18,7 @@ import { LOOKS, drawLook } from '../core/draw/looks';
 import { smooth } from '../core/draw/geometry';
 import { svgShapes, shapesBounds, wordsToBoxes } from './import';
 import { hasFiles } from '../studio/drop';
+import { fieldsOf, valuesOf, partBlob, type Field, type McpTool } from '../core/mcp';
 
 type Tool = 'select' | 'box' | 'text' | 'link' | 'pen' | 'hl' | 'device' | 'erase' | 'note';
 const SHAPES: [Shape, string][] = [['box', 'Box'], ['circle', 'Circle'], ['diamond', 'Decision'], ['slant', 'Input / output'], ['cloud', 'Cloud'], ['router', 'Router'], ['switch', 'Switch'], ['server', 'Server'], ['stamp', 'Stamp']];
@@ -33,8 +34,9 @@ export interface DrawOnPicture { base: { src: string; w: number; h: number }; na
 const BASE = 'DP:base';
 
 export async function draw(main: HTMLElement, arg: string, onPic?: DrawOnPicture): Promise<void> {
-  /* arg: "<collection>/<label>" to open a saved drawing; empty for a new one */
+  /* arg: "<collection>/<label>" to open a saved drawing; "diagram" for an AI app's diagram; empty for a new one */
   let page: DPage = emptyPage();
+  const startText = arg === 'diagram' ? await api.diagramTake().catch(() => '') : '';
   let where: { collection: string; label: string } | null = null;
   if (arg === 'recover') {
     /* a damaged recovery file opens an empty drawing, not a broken page */
@@ -58,10 +60,10 @@ export async function draw(main: HTMLElement, arg: string, onPic?: DrawOnPicture
   if (onPic) page.pics.push({ id: BASE, x: 0, y: 0, w: onPic.base.w, h: onPic.base.h, src: onPic.base.src, lock: true });
   /* left while it loaded: a newer page is shown now, and must not be taken over */
   if (!main.isConnected) return;
-  run(main, page, where, onPic);
+  run(main, page, where, onPic, startText);
 }
 
-function run(main: HTMLElement, startPage: DPage, startWhere: { collection: string; label: string } | null, onPic?: DrawOnPicture): void {
+function run(main: HTMLElement, startPage: DPage, startWhere: { collection: string; label: string } | null, onPic?: DrawOnPicture, startText = ''): void {
   let page = startPage, where = startWhere;
   let tool: Tool = 'select', shape: Shape = 'box', color = COLS[0], linkType = '', device = '';
   const sel = new Set<string>();
@@ -99,6 +101,7 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
         <button data-x="pic" title="Picture or screenshot" aria-label="Picture or screenshot">${icons.collect}</button>
         ${network() ? `<button data-x="kit" title="Network kit pieces" aria-label="Network kit pieces">${icons.grid}</button>` : ''}
         <button data-x="paste" title="Paste CLI, a table or Mermaid" aria-label="Paste CLI, a table or Mermaid">${icons.doc}</button>
+        ${settings.mcp_client ? `<button data-x="ai" title="AI tools" aria-label="AI tools">${icons.spark}</button>` : ''}
         <span class="dw-sep"></span>
         ${COLS.map(c => `<button data-c="${c}" title="Colour" aria-label="Colour ${c}"><span class="dw-sw" style="background:${c}"></span></button>`).join('')}
       </div>
@@ -557,6 +560,7 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
     if (b.dataset.x === 'kit') showPop('kit');
     if (b.dataset.x === 'pic') await addPicture();
     if (b.dataset.x === 'paste') await pasteDialog();
+    if (b.dataset.x === 'ai') { b.setAttribute('disabled', ''); try { await aiTools(); } finally { b.removeAttribute('disabled'); } }
   });
 
   /* a picture or SVG dropped from Explorer goes into the drawing, as with the Picture button */
@@ -673,6 +677,48 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
     if (r?.value !== 'ok') return;
     const t = r.root.querySelector('textarea')!.value;
     if (t.trim()) await pasteText(t);
+  }
+
+  /* ---------- AI tools (MCP): a program added in Settings makes pictures or text, which come into the drawing ---------- */
+  async function aiTools(): Promise<void> {
+    let found: { tools: McpTool[]; errors: string[] };
+    toast('Asking the AI tools…');
+    try { found = await api.mcpTools(); } catch (e) { return toast(errText(e), true); }
+    if (found.errors.length) toast(found.errors.join(' · '), true);
+    if (!found.tools.length) { if (!found.errors.length) toast('No AI tools yet. Add one in Settings.'); return; }
+    const name = (t: McpTool) => `${t.server}: ${t.title || t.name}`;
+    const pick = await dialog('AI tools', `<label class="col">Tool <select name="tool">${found.tools.map((t, i) => `<option value="${i}" title="${esc(t.description ?? '')}">${esc(name(t))}</option>`).join('')}</select></label>
+      <p class="sub">Pictures it makes are placed in the drawing; a Mermaid diagram becomes boxes and lines; other text, a text box.</p>`, [['', 'Cancel'], ['ok', 'Next', 'primary']]);
+    if (pick?.value !== 'ok') return;
+    const tool = found.tools[Number(pick.root.querySelector<HTMLSelectElement>('select')!.value)];
+    if (!tool) return;
+    const fields = fieldsOf(tool.inputSchema);
+    const input = (f: Field) => {
+      const d = f.def === undefined || f.def === null ? '' : typeof f.def === 'string' ? f.def : JSON.stringify(f.def);
+      return f.kind === 'bool' ? `<input type="checkbox" name="${esc(f.key)}" ${f.def === true ? 'checked' : ''}>`
+        : f.kind === 'choice' ? `<select name="${esc(f.key)}">${f.required ? '' : '<option value=""></option>'}${f.options!.map(o => `<option ${o === f.def ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>`
+        : f.kind === 'number' ? `<input type="number" name="${esc(f.key)}" value="${esc(d)}" step="any">`
+        : `<textarea name="${esc(f.key)}" rows="${f.kind === 'json' ? 4 : 3}" style="width:100%">${esc(d)}</textarea>`;
+    };
+    let args: Record<string, unknown> = {};
+    for (;;) {
+      const form = await dialog(tool.title || tool.name, `${tool.description ? `<p class="sub">${esc(tool.description.slice(0, 600))}</p>` : ''}
+        ${fields.map(f => `<label class="col"${f.hint ? ` title="${esc(f.hint)}"` : ''}>${esc(f.label)}${f.required ? ' *' : ''} ${input(f)}</label>`).join('')}`, [['', 'Cancel'], ['ok', 'Run', 'primary']]);
+      if (form?.value !== 'ok') return;
+      const el = (k: string) => form.root.querySelector<HTMLInputElement>(`[name="${CSS.escape(k)}"]`);
+      const got = valuesOf(fields, k => { const x = el(k); return x?.type === 'checkbox' ? x.checked : x?.value ?? ''; });
+      if ('error' in got) { toast(got.error, true); continue; }
+      args = got.args;
+      break;
+    }
+    toast(`${tool.title || tool.name}: working…`);
+    let parts;
+    try { parts = await api.mcpCall(tool.server, tool.name, args); } catch (e) { return toast(errText(e), true); }
+    for (const p of parts) {
+      const b = partBlob(p);
+      if (b) await placeImage(b);
+      else if (p.type === 'text' && p.text?.trim()) await pasteText(p.text);
+    }
   }
 
   /* ---------- export and save ---------- */
@@ -890,4 +936,6 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
   fitView();
   setTool('select');
   render();
+  /* an AI app's diagram (see mcp.rs): boxes and lines if it is Mermaid, a text box if not */
+  if (startText) pasteText(startText).catch(err => toast(errText(err), true));
 }

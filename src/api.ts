@@ -1,10 +1,15 @@
 // Every call to the Rust side goes through here, so the names live in one place.
+import type { McpTool, McpPart } from './core/mcp';
 import { invoke } from '@tauri-apps/api/core';
 
 export interface Settings {
   root: string; active: string; steps: boolean; autoclean_days: number; hotkey: string; job: string;
-  default_mode: 'creative' | 'evidence'; scatter: boolean; cloud_ok: boolean; theme: 'system' | 'light' | 'dark'; accent: string; ocr_lang: string; recipes: unknown[] | null; looks?: unknown[] | null; batch?: unknown[] | null; open_with?: 'view' | 'edit'; note_after_save?: boolean; keep_warm: boolean; autostart: boolean;
+  default_mode: 'creative' | 'evidence'; scatter: boolean; cloud_ok: boolean; theme: 'system' | 'light' | 'dark'; accent: string; ocr_lang: string; recipes: unknown[] | null; looks?: unknown[] | null; batch?: unknown[] | null; open_with?: 'view' | 'edit'; note_after_save?: boolean; prtsc_asked?: boolean; keep_warm: boolean; autostart: boolean;
+  mcp_server?: boolean; mcp_client?: boolean; mcp_servers?: McpServer[];
 }
+/** A tool program added in Settings (MCP): what to start, and with what. */
+export interface McpServer { name: string; command: string; args: string[] }
+export interface PrintScreen { windows: boolean; taken: boolean; waiting?: boolean }
 export interface Item {
   file: string; label: string; num: number; renamed: boolean; created: number; sha256: string; w: number; h: number;
   caption: string; cursor: [number, number] | null; text?: string | null; protected?: boolean; missing?: boolean; made?: boolean }
@@ -98,7 +103,18 @@ export const api = {
   /** An Open dialog run by SceneBrick itself: only files picked here (or opened with Windows) can be read. */
   pick: (kind: 'picture' | 'drawing' | 'project' | 'audio' | 'folder' | 'pictures-folder' | 'output', multiple = false) => invoke<string[]>('pick', { kind, multiple }),
   takeNotices: () => invoke<string[]>('take_notices'),
-  hotkeyNote: () => invoke<string | null>('hotkey_note'),
+  /** An AI app's diagram for Draw (empty when there is none). */
+  diagramTake: () => invoke<string>('diagram_take'),
+  /** What an AI app runs to use SceneBrick. */
+  mcpCommand: () => invoke<string>('mcp_command'),
+  /** Every tool of the programs added in Settings; a program that could not be asked is in errors. */
+  mcpTools: () => invoke<{ tools: McpTool[]; errors: string[] }>('mcp_tools'),
+  mcpCall: (server: string, tool: string, args: Record<string, unknown>) => invoke<McpPart[]>('mcp_call', { server, tool, args }),
+  mcpSetServers: (servers: McpServer[]) => invoke<void>('mcp_set_servers', { servers }),
+  /** Whether Windows' own capture tool has Print Screen, and whether SceneBrick took it (and can give it back). */
+  printScreen: () => invoke<PrintScreen>('printscreen_state'),
+  printScreenTake: () => invoke<PrintScreen>('printscreen_take'),
+  printScreenGiveBack: () => invoke<PrintScreen>('printscreen_give_back'),
   share: (collection: string, files: string[]) => invoke<void>('share_items', { collection, files }),
   importFiles: (collection: string, paths: string[]) => invoke<Item[]>('lib_import', { collection, paths }),
   importBytes: (collection: string, name: string, data: Uint8Array) => invoke<Item>('lib_import_bytes', data, { headers: { 'x-collection': encodeURIComponent(collection), 'x-name': encodeURIComponent(name) } }),
