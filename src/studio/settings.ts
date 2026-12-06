@@ -15,7 +15,7 @@ export async function settingsPage(main: HTMLElement): Promise<void> {
   /* Print Screen: one click to take it from Windows' own capture tool, one to give it back */
   /* while SceneBrick holds the key it can always be given back, whichever key captures now */
   const psHtml = (ps: typeof ps0, key: string) => !ps ? ''
-    : ps.taken && !ps.windows ? `<span class="hk-note">${icons.check} ${key === 'PrintScreen' ? 'Print Screen opens SceneBrick.' : 'SceneBrick still holds Print Screen.'} <button class="btn" data-a="ps-back">Give it back to Windows</button></span>`
+    : ps.taken && !ps.windows ? `<span class="hk-note">${icons.check} ${key !== 'PrintScreen' ? 'SceneBrick still holds Print Screen.' : ps.waiting ? 'Print Screen opens SceneBrick after you sign out and in once. Ctrl+Shift+X works until then.' : 'Print Screen opens SceneBrick.'} <button class="btn" data-a="ps-back">Give it back to Windows</button></span>`
       : key === 'PrintScreen' && ps.windows ? `<span class="hk-note">${icons.capture} Windows' own capture tool has this key. <button class="btn" data-a="ps-take">Use Print Screen here</button></span>` : '';
   const sel = (name: string, opts: [string, string][], v: string) =>
     `<select name="${name}">${opts.map(([o, l]) => `<option value="${esc(o)}" ${o === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
@@ -75,7 +75,7 @@ export async function settingsPage(main: HTMLElement): Promise<void> {
       try {
         const ps = await (a === 'ps-take' ? api.printScreenTake() : api.printScreenGiveBack());
         main.querySelector('.hk-ps')!.innerHTML = psHtml(ps, settings.hotkey);
-        toast(a === 'ps-take' ? 'Print Screen opens SceneBrick. If Windows still opens its tool, sign out and in once.' : 'Print Screen is back with Windows');
+        toast(a === 'ps-take' ? 'Sign out and in once, then Print Screen opens SceneBrick' : 'Print Screen is back with Windows');
       } catch (err) { toast(errText(err), true); }
       return;
     }
