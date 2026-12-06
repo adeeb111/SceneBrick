@@ -22,7 +22,7 @@ export async function settingsPage(main: HTMLElement): Promise<void> {
   /* how fast the capture screen opens on this PC: from the overlay's own record of the last 200 captures */
   const speedTile = () => {
     const read = (k: string) => { try { return (JSON.parse(localStorage.getItem(k) ?? '[]') as number[]).filter(Number.isFinite).sort((a, b) => a - b); } catch { return []; } };
-    const bar = (v: number) => `<span class="bar" style="width:120px" title="${v} ms"><i style="width:${Math.min(100, v / 4)}%${v > 200 ? ';background:var(--danger)' : ''}"></i></span>`;
+    const bar = (v: number) => `<span class="bar" style="width:120px" title="${v} ms"><i style="width:${Math.min(100, v / 10)}%"></i></span>`;
     const rows = (label: string, ms: number[]) => {
       if (ms.length < 3) return '';
       const at = (p: number) => ms[Math.min(ms.length - 1, Math.floor(p * ms.length))];
@@ -30,7 +30,7 @@ export async function settingsPage(main: HTMLElement): Promise<void> {
     };
     const cap = rows('Key to capture screen', read('ov.speed')), view = rows('Double-click to picture', read('view.speed'));
     if (!cap && !view) return '';
-    return q('Speed', `${cap}${view}<span>Under 200 ms feels instant.</span>`);
+    return q('Speed', `${cap}${view}<span>Only the tray runs between captures, so each window starts fresh.</span>`);
   };
   const noAsk = (() => { try { return localStorage.getItem('view.noask') === '1'; } catch { return false; } })();
   const q = (title: string, body: string) => `<div class="tile" style="cursor:default"><b>${esc(title)}</b>${body}</div>`;

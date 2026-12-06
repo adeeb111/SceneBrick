@@ -3,7 +3,7 @@
 // collection, Ctrl+S saves as a file, Esc cancels, Ctrl+Z undoes a mark, L takes the last region again, C copies the
 // colour under the mouse.
 import { accentColor } from '../ui/dom';
-import { api, toast, errText, type FrameInfo } from '../api';
+import { api, toast, errText } from '../api';
 import { icons } from '../ui/icons';
 import { COLORS, drawMarks, flatten, weight, type Mark, type Tool } from '../core/marks';
 
@@ -13,8 +13,8 @@ type Handle = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw' | 'move';
 
 export async function overlay(m: number): Promise<void> {
   document.body.className = 'overlay';
-  const info: FrameInfo = await api.captureInfo(m);
-  const raw = await api.captureFrame(m);
+  /* both at once: the key was pressed a moment ago and every millisecond shows */
+  const [info, raw] = await Promise.all([api.captureInfo(m), api.captureFrame(m)]);
   const dv = new DataView(raw.buffer, raw.byteOffset, 8);
   const pw = dv.getUint32(0, true), ph = dv.getUint32(4, true);
   const pic = new OffscreenCanvas(pw, ph);
