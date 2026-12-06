@@ -827,6 +827,8 @@ async def main():
             ok('note comes back with Print Screen', await p.locator('.hk-note').count() == 1)
             await p.locator('[data-a="ps-take"]').click(); await p.wait_for_timeout(300)
             ok('one click takes Print Screen from Windows', await p.evaluate('window.__psTaken') is True and await p.locator('[data-a="ps-back"]').count() == 1)
+            note = await p.locator('.hk-note').text_content()
+            ok('until a sign-out it says Print Screen works only after one, and the second key until then', 'sign out' in note and 'Ctrl+Shift+X' in note, note)
             await p.select_option('select[name="hotkey"]', 'Ctrl+Shift+S'); await p.wait_for_timeout(400)
             ok('while SceneBrick holds Print Screen, it can be given back with any key', await p.locator('[data-a="ps-back"]').count() == 1)
             await p.locator('[data-a="ps-back"]').click(); await p.wait_for_timeout(300)

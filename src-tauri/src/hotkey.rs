@@ -63,16 +63,19 @@ fn before_sign_out() -> bool {
     TOOK_THIS_RUN.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-/// What Settings shows: whether Windows has the key, and whether SceneBrick took it (so it can give it back).
+/// What Settings shows: whether Windows has the key, whether SceneBrick took it (so it can give it back), and whether
+/// it still waits for a sign-out before Print Screen reaches SceneBrick.
 #[derive(serde::Serialize)]
 pub struct PrintScreen {
     windows: bool,
     taken: bool,
+    waiting: bool,
 }
 
 #[tauri::command]
 pub fn printscreen_state() -> PrintScreen {
-    PrintScreen { windows: windows_capture_setting() != Some(0), taken: was().is_some() }
+    let windows = windows_capture_setting() != Some(0);
+    PrintScreen { windows, taken: was().is_some(), waiting: !windows && before_sign_out() }
 }
 
 #[cfg(windows)]
@@ -156,7 +159,7 @@ pub fn ask_once(app: &AppHandle) {
         use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
         let yes = a
             .dialog()
-            .message(format!("Print Screen opens Windows' own capture tool now. Use it for SceneBrick instead?\n\nYou can give it back in Settings at any time. {FALLBACK} always works."))
+            .message(format!("Print Screen opens Windows' own capture tool now. Use it for SceneBrick instead?\n\nIt works after you sign out and in once; {FALLBACK} works until then. You can give it back in Settings at any time."))
             .title("SceneBrick")
             .buttons(MessageDialogButtons::OkCancelCustom("Use Print Screen".into(), "Not now".into()))
             .blocking_show();
