@@ -17,6 +17,7 @@ Tauri 2 (Rust) + TypeScript + Vite, the same stack as PDFBrick. Apache-2.0. Wind
 ## Layout
 - `src-tauri/src`: `capture.rs` (monitors, overlays, finish, pins), `library.rs` (folder, collections, Recycle bin),
   `tray.rs`, `hotkey.rs`, `studio.rs`, `settings.rs`.
+- `setup/`: SceneBrick's own setup window (plain Win32). `npm run setup:pack` appends the installer `tauri build` made.
 - `src/overlay`: the capture overlay. `src/pin`: pinned pictures. `src/studio`: Studio pages.
 - `src/core`: shared engines (marks, export; TopoDraw, OCR and the object model arrive here). This folder becomes the
   `brick-core` repo when PDFBrick moves onto it.
