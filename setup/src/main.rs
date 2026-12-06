@@ -107,14 +107,39 @@ fn locate(len: u64, tail: &[u8; 16]) -> Result<(u64, u64), String> {
     Ok((len - 16 - n, n))
 }
 
+/// Where the packed part of the file ends. A code signature is added after it, at the very end, and the exe's header
+/// says where (the certificate table): then the trailer is just before the signature, not at the end of the file.
+fn signed_end(head: &[u8], len: u64) -> u64 {
+    let u16_at = |o: usize| head.get(o..o + 2).map(|b| u16::from_le_bytes([b[0], b[1]]));
+    let u32_at = |o: usize| head.get(o..o + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+    let Some(pe) = u32_at(0x3c).map(|v| v as usize) else { return len };
+    if head.get(pe..pe + 4) != Some(b"PE\0\0") {
+        return len;
+    }
+    let opt = pe + 24;
+    let dirs = match u16_at(opt) {
+        Some(0x20b) => opt + 112,
+        Some(0x10b) => opt + 96,
+        _ => return len,
+    };
+    /* the fifth entry: the certificate table, as a place in the file and a size */
+    match (u32_at(dirs + 4 * 8), u32_at(dirs + 4 * 8 + 4)) {
+        (Some(at), Some(size)) if at > 0 && size > 0 && at as u64 + size as u64 == len => at as u64,
+        _ => len,
+    }
+}
+
 /// The installer appended to this exe, written to a folder of its own under %TEMP%.
 fn extract() -> Result<(PathBuf, PathBuf), String> {
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
     let mut f = std::fs::File::open(&me).map_err(|e| e.to_string())?;
-    let len = f.metadata().map_err(|e| e.to_string())?.len();
+    let full = f.metadata().map_err(|e| e.to_string())?.len();
+    let mut head = vec![0u8; 4096.min(full as usize)];
+    f.read_exact(&mut head).map_err(|e| e.to_string())?;
+    let len = signed_end(&head, full);
     let mut tail = [0u8; 16];
     if len >= 16 {
-        f.seek(SeekFrom::End(-16)).map_err(|e| e.to_string())?;
+        f.seek(SeekFrom::Start(len - 16)).map_err(|e| e.to_string())?;
         f.read_exact(&mut tail).map_err(|e| e.to_string())?;
     }
     let (start, n) = locate(len, &tail)?;
@@ -453,6 +478,28 @@ mod tests {
     #[test]
     fn finds_the_installer_after_the_window() {
         assert_eq!(locate(1000 + 500 + 16, &tail(500)), Ok((1000, 500)));
+    }
+
+    /// A PE header with the certificate table at `at`, `size` long.
+    fn header(magic: u16, at: u32, size: u32) -> Vec<u8> {
+        let mut h = vec![0u8; 1024];
+        h[0x3c..0x40].copy_from_slice(&0x80u32.to_le_bytes());
+        h[0x80..0x84].copy_from_slice(b"PE\0\0");
+        let opt = 0x80 + 24;
+        h[opt..opt + 2].copy_from_slice(&magic.to_le_bytes());
+        let d = opt + if magic == 0x20b { 112 } else { 96 } + 32;
+        h[d..d + 4].copy_from_slice(&at.to_le_bytes());
+        h[d + 4..d + 8].copy_from_slice(&size.to_le_bytes());
+        h
+    }
+
+    #[test]
+    fn a_signed_setup_finds_its_installer_before_the_signature() {
+        assert_eq!(signed_end(&header(0x20b, 9000, 1000), 10_000), 9000);
+        assert_eq!(signed_end(&header(0x10b, 9000, 1000), 10_000), 9000, "32-bit too");
+        assert_eq!(signed_end(&header(0x20b, 0, 0), 10_000), 10_000, "not signed");
+        assert_eq!(signed_end(&header(0x20b, 5000, 1000), 10_000), 10_000, "a signature not at the end is not trusted");
+        assert_eq!(signed_end(&[0u8; 10], 10), 10, "not an exe header");
     }
 
     #[test]
