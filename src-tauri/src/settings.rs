@@ -46,6 +46,12 @@ pub struct Settings {
     pub prtsc_asked: bool,
     /// SceneBrick took Print Screen from Windows (so a reinstall that gave it back can ask again).
     pub prtsc_taken: bool,
+    /// AI apps on this PC may use SceneBrick (`scenebrick.exe --mcp`). Off until the person turns it on.
+    pub mcp_server: bool,
+    /// Draw offers the tools of the programs below. Off until the person turns it on.
+    pub mcp_client: bool,
+    /// The tool programs the person added (only `mcp_set_servers` changes them).
+    pub mcp_servers: Vec<crate::mcp::Server>,
 }
 
 impl Default for Settings {
@@ -72,6 +78,9 @@ impl Default for Settings {
             prtsc_asked: false,
             prtsc_taken: false,
             autostart: false,
+            mcp_server: false,
+            mcp_client: false,
+            mcp_servers: vec![],
         }
     }
 }
@@ -129,8 +138,9 @@ pub fn set_settings(app: AppHandle, settings: Settings) -> Result<(), String> {
     let mut old_hotkey = String::new();
     let saved = update(&app, |s| {
         old_hotkey = s.hotkey.clone();
-        /* the page's copy can be out of date on what other commands own: the folder, the active collection and Steps */
-        *s = Settings { root: s.root.clone(), active: s.active.clone(), steps: s.steps, ..settings };
+        /* the page's copy can be out of date on what other commands own: the folder, the active collection, Steps and the
+           AI tool programs */
+        *s = Settings { root: s.root.clone(), active: s.active.clone(), steps: s.steps, mcp_servers: s.mcp_servers.clone(), ..settings };
     })?;
     if old_hotkey != saved.hotkey {
         crate::hotkey::register(&app);

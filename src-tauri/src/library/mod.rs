@@ -28,8 +28,24 @@ const RECYCLE_DAYS: u64 = 30;
 
 /// One change to the folder at a time: a capture landing while Automate or Studio saves can't drop either one.
 static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-pub fn lock() -> std::sync::MutexGuard<'static, ()> {
-    LOCK.lock().unwrap_or_else(|e| e.into_inner())
+
+/// Held while the folder changes. Across processes too: an AI app's SceneBrick (`--mcp`, see mcp.rs) can save while the
+/// app does, and a capture number must never be given out twice.
+pub struct Lock {
+    _file: Option<std::fs::File>,
+    _g: std::sync::MutexGuard<'static, ()>,
+}
+
+pub fn lock() -> Lock {
+    let g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let file = dirs::config_dir()
+        .map(|d| d.join(crate::APP_ID))
+        .and_then(|d| {
+            let _ = std::fs::create_dir_all(&d);
+            std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(d.join("library.lock")).ok()
+        })
+        .filter(|f| f.lock().is_ok());
+    Lock { _file: file, _g: g }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
