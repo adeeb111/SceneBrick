@@ -105,6 +105,9 @@ npm run test:ui
 cd src-tauri
 cargo test
 cargo clippy --all-targets -- -D warnings
+cd ..\setup
+cargo test
+cargo clippy --all-targets -- -D warnings
 cd ..
 ```
 
@@ -186,8 +189,10 @@ Check each item by hand. Note anything that fails with the steps to reproduce it
 
 **Install (no admin)**
 - [ ] On a PC without internet, the installer still installs when WebView2 is already there (Windows 11 always has it).
-- [ ] `npm run tauri build` makes the setup .exe under `src-tauri\target\release\bundle\nsis`.
-- [ ] Installing it as a normal user asks for no admin and starts from the Start menu.
+- [ ] `npm run tauri build` then `npm run setup:pack` makes `SceneBrick-<version>-setup.exe` under
+      `src-tauri\target\release\bundle\setup`: SceneBrick's own setup window (`setup/`) with the installer inside.
+- [ ] Running it as a normal user asks for no admin; Install, then Open SceneBrick; it starts from the Start menu.
+- [ ] Running a newer one over the old: the page says Update, SceneBrick closes and comes back, Print Screen stays taken.
 - [ ] "Start with Windows" puts it in the tray at sign-in.
 
 ## 5. Fix, commit, push
