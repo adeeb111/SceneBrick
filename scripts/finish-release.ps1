@@ -11,7 +11,8 @@
 #   -> downloaded again and checked -> with -Publish, a final (not beta) release goes public
 #
 # CI keeps every release a draft, so nothing unsigned is ever public.
-param([string]$Tag = "", [switch]$Publish)
+# -NoBuild after a failed upload: uses the signed installer this tag's build left here (no 10-minute rebuild).
+param([string]$Tag = "", [switch]$Publish, [switch]$NoBuild)
 $ErrorActionPreference = "Stop"
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 $root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
@@ -36,15 +37,32 @@ if (-not ($rel.assets | Where-Object name -eq $name)) { throw "$Tag's release ha
 $cert = Get-ChildItem Cert:\CurrentUser\My | Where-Object Thumbprint -eq "28E4CAFF833777959D0FDFDEC450006CD6CA94F2"
 if (-not $cert -or -not $cert.HasPrivateKey) { throw "the signing certificate isn't connected: log in to the signing app by the clock first" }
 
+$inner = "src-tauri\target\release\bundle\nsis\SceneBrick_${version}_x64-setup.exe"
 Write-Host "2/7 Building, signing as it goes ..."
+if ($NoBuild) {
+    # only a build made after the tag's commit can be this tag's
+    $made = [DateTimeOffset]::FromUnixTimeSeconds([long](git log -1 --format=%ct $Tag)).LocalDateTime
+    if (-not (Test-Path $inner) -or (Get-Item $inner).LastWriteTime -lt $made) { throw "no build of $Tag is here: run without -NoBuild" }
+    Write-Host "  using the build already here"
+} else {
 $cfg = Join-Path $env:TEMP "scenebrick-sign-$PID.json"
 $signArgs = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $root "scripts\sign.ps1"), "%1")
 [IO.File]::WriteAllText($cfg, (@{ bundle = @{ windows = @{ signCommand = @{ cmd = "powershell"; args = $signArgs } } } } | ConvertTo-Json -Depth 6))
 try { & npx tauri build --config $cfg; if ($LASTEXITCODE -ne 0) { throw "the build failed: nothing was uploaded" } }
 finally { Remove-Item $cfg -ErrorAction SilentlyContinue; git checkout -- src-tauri/permissions 2>$null }
-$app = "src-tauri\target\release\scenebrick.exe"
-$inner = "src-tauri\target\release\bundle\nsis\SceneBrick_${version}_x64-setup.exe"
-foreach ($f in @($app, $inner)) { if (-not (Signed $f)) { throw "$f is not signed: nothing was uploaded" } }
+}
+if (-not (Signed $inner)) { throw "$inner is not signed: nothing was uploaded" }
+# the app inside the installer: Tauri signs it before packing, then puts the unsigned one back in target\release, so that
+# copy says nothing. Unpacked with 7-Zip when it is here.
+$z = @("$env:ProgramFiles\7-Zip\7z.exe", "${env:ProgramFiles(x86)}\7-Zip\7z.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+if ($z) {
+    $un = Join-Path $env:TEMP "scenebrick-inner-$PID"
+    try {
+        & $z x -y "-o$un" $inner scenebrick.exe *> $null
+        if (-not (Signed (Join-Path $un "scenebrick.exe"))) { throw "scenebrick.exe inside the installer is not signed: nothing was uploaded" }
+        Write-Host "  scenebrick.exe inside the installer: signed"
+    } finally { Remove-Item -Recurse -Force $un -ErrorAction SilentlyContinue }
+} else { Write-Host "  7-Zip isn't here, so the app inside the installer wasn't checked: check the installed one" }
 
 Write-Host "3/7 Packing and signing our setup ..."
 & npm run setup:pack; if ($LASTEXITCODE -ne 0) { throw "packing failed: nothing was uploaded" }
