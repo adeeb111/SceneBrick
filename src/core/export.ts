@@ -7,7 +7,11 @@ import { drawCursorRing, weight } from './marks';
 
 export interface Shot { label: string; caption: string; created: number; sha256: string; w: number; h: number; cursor: [number, number] | null; bytes: Uint8Array }
 export type Template = 'howto' | 'bug' | 'case' | 'lesson';
-export interface Options { title: string; template: Template; captions: boolean; rings: boolean; numbered: boolean }
+export interface Options {
+  title: string; template: Template; captions: boolean; rings: boolean; numbered: boolean;
+  /** Pages added at the end (the Evidence report), in Word, PDF and Markdown. */
+  report?: Section[];
+}
 
 export const TEMPLATES: [Template, string][] = [['howto', 'How-to guide'], ['bug', 'Bug report'], ['case', 'Case report'], ['lesson', 'Lesson handout']];
 
@@ -48,7 +52,7 @@ async function drawPng(g: OffscreenCanvasRenderingContext2D, png: Uint8Array, x:
 /** Characters XML does not allow (Word's manual line break U+000B pasted into a caption, …) are dropped. */
 export const xmlText = (s: string) => s.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F￾￿]/g, '');
 
-interface Section { kind: 'h1' | 'h2' | 'p' | 'hint' | 'meta'; text: string }
+export interface Section { kind: 'h1' | 'h2' | 'p' | 'hint' | 'meta' | 'code'; text: string }
 
 /** A caption's note: every line after the first, each kept as its own line; blank lines are dropped. */
 export const noteLines = (caption: string): string[] => caption.trim().split('\n').slice(1).map(l => l.trim()).filter(Boolean);
@@ -126,7 +130,7 @@ function picXml(rid: string, id: number, w: number, h: number): string {
 export async function toDocx(shots: Shot[], o: Options): Promise<Uint8Array> {
   const ol = outline(o, shots.length);
   const sec = (s: Section) => s.kind === 'h1' ? para(run(s.text), 'Title') : s.kind === 'h2' ? para(run(s.text), 'Heading1')
-    : s.kind === 'hint' ? para(run(s.text, '<w:i/><w:color w:val="8A8FA3"/>')) : para(run(s.text, '<w:sz w:val="18"/><w:color w:val="8A8FA3"/>'));
+    : s.kind === 'hint' ? para(run(s.text, '<w:i/><w:color w:val="8A8FA3"/>')) : s.kind === 'p' ? para(run(s.text)) : s.kind === 'code' ? para(run(s.text, '<w:rFonts w:ascii="Consolas" w:hAnsi="Consolas"/>')) : para(run(s.text, '<w:sz w:val="18"/><w:color w:val="8A8FA3"/>'));
   let body = ol.before.map(sec).join('');
   const rels: string[] = [];
   const files: Record<string, Uint8Array> = {};
@@ -144,6 +148,7 @@ export async function toDocx(shots: Shot[], o: Options): Promise<Uint8Array> {
     if (ol.meta) body += sec({ kind: 'meta', text: `${s.label} · ${stamp(s.created)}${s.sha256 ? ` · original SHA-256 ${s.sha256}` : ''}` });
   }
   body += ol.after.map(sec).join('');
+  if (o.report?.length) body += `<w:p><w:r><w:br w:type="page"/></w:r></w:p>` + o.report.map(sec).join('');
   const doc = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" `
     + `xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing">`
     + `<w:body>${body}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1080" w:right="1080" w:bottom="1080" w:left="1080" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>`;
@@ -180,7 +185,7 @@ export async function toPdf(shots: Shot[], o: Options, fonts?: FontLoader): Prom
   const ol = outline(o, shots.length);
   /* every text that goes in, so the fonts it needs are known before the first line; control characters are dropped */
   const all = xmlText([o.title, ...[...ol.before, ...ol.after].map(s => s.text),
-    ...shots.flatMap((s, i) => [s.label, s.caption, ol.heading(i, s), stamp(s.created)])].join(' '));
+    ...shots.flatMap((s, i) => [s.label, s.caption, ol.heading(i, s), stamp(s.created)]), ...(o.report ?? []).map(s => s.text)].join(' '));
   const kit = await textKit(pdf, all, fonts);
   const lineH = (size: number) => size * 1.35;
   const text = (t: string, size: number, bold = false, color = ink) => {
@@ -194,6 +199,7 @@ export async function toPdf(shots: Shot[], o: Options, fonts?: FontLoader): Prom
     if (s.kind === 'h1') { text(s.text, 22, true); y -= 8; }
     else if (s.kind === 'h2') { y -= 10; text(s.text, 15, true); y -= 2; }
     else if (s.kind === 'hint') { text(s.text, 11, false, mute); y -= 4; }
+    else if (s.kind === 'p' || s.kind === 'code') { text(s.text, 10); y -= 2; }
     else text(s.text, 8, false, mute);
   };
   ol.before.forEach(sec);
@@ -221,6 +227,7 @@ export async function toPdf(shots: Shot[], o: Options, fonts?: FontLoader): Prom
     if (ol.meta) text(`${s.label} · ${stamp(s.created)}${s.sha256 ? ` · original SHA-256 ${s.sha256}` : ''}`, 7, false, mute);
   }
   ol.after.forEach(sec);
+  if (o.report?.length) { page = pdf.addPage([W, H]); y = H - M; o.report.forEach(sec); }
   return pdf.save();
 }
 
@@ -228,7 +235,7 @@ export async function toPdf(shots: Shot[], o: Options, fonts?: FontLoader): Prom
 export async function toMarkdownZip(shots: Shot[], o: Options): Promise<Uint8Array> {
   const ol = outline(o, shots.length);
   const one = (t: string) => mdText(t.replace(/\s*\n\s*/g, ' '));
-  const sec = (s: Section) => s.kind === 'h1' ? `# ${one(s.text)}\n` : s.kind === 'h2' ? `\n## ${one(s.text)}\n` : s.kind === 'hint' ? `\n_${one(s.text)}_\n` : `\n<sub>${one(s.text)}</sub>\n`;
+  const sec = (s: Section) => s.kind === 'h1' ? `# ${one(s.text)}\n` : s.kind === 'h2' ? `\n## ${one(s.text)}\n` : s.kind === 'hint' ? `\n_${one(s.text)}_\n` : s.kind === 'p' ? `\n${one(s.text)}\n` : s.kind === 'code' ? `\n\`${s.text.replace(/`/g, '')}\`\n` : `\n<sub>${one(s.text)}</sub>\n`;
   let md = ol.before.map(sec).join('');
   const zip = zipWriter(6);
   for (const [i, s] of shots.entries()) {
@@ -242,6 +249,7 @@ export async function toMarkdownZip(shots: Shot[], o: Options): Promise<Uint8Arr
     if (ol.meta) md += `\n<sub>${one(`${s.label} · ${stamp(s.created)}${s.sha256 ? ` · original SHA-256 ${s.sha256}` : ''}`)}</sub>\n`;
   }
   md += ol.after.map(sec).join('');
+  if (o.report?.length) md += '\n---\n' + o.report.map(sec).join('');
   await zip.add('README.md', strToU8(md));
   return zip.finish();
 }

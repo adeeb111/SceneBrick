@@ -1,11 +1,12 @@
 import asyncio, sys, json, zipfile, io, base64, os, socket, subprocess, tempfile, time
+sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 # Runs on Linux and Windows: builds nothing itself, but starts `vite preview` on port 4173 if it is not already up.
 # Browser: $CHROME, else the system Chrome, else Playwright's own Chromium (`python -m playwright install chromium`).
 TMP = os.path.join(tempfile.gettempdir(), '')
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from playwright.async_api import async_playwright
 URL = 'http://127.0.0.1:4173/index.html'
-MOCK = open(__import__('os').path.join(__import__('os').path.dirname(__file__), 'mock.js')).read()
+MOCK = open(__import__('os').path.join(__import__('os').path.dirname(__file__), 'mock.js'), encoding='utf-8').read()
 results = []
 COVER = bool(__import__('os').environ.get('COVERAGE'))
 sessions = []
@@ -21,7 +22,7 @@ DROP = """async ([sel, names]) => {
   const dt = new DataTransfer();
   for (const n of names) {
     let blob;
-    if (/\.png$/.test(n)) { const c = new OffscreenCanvas(40, 30); c.getContext('2d').fillRect(0, 0, 40, 30); blob = await c.convertToBlob(); }
+    if (/\\.png$/.test(n)) { const c = new OffscreenCanvas(40, 30); c.getContext('2d').fillRect(0, 0, 40, 30); blob = await c.convertToBlob(); }
     else blob = new Blob(['hello']);
     dt.items.add(new File([blob], n));
   }
@@ -67,6 +68,12 @@ async def wait_saved(p, n=1):
     for _ in range(50):
         if await p.evaluate('window.__saved.length') >= n: break
         await p.wait_for_timeout(100)
+
+async def saved_soon(p):
+    # Export reads every picture (OCR) for the blackout first: slow in a headless browser, so wait for the file itself
+    try: await p.wait_for_function('window.__saved?.length', timeout=60000)
+    except Exception: pass
+    await p.wait_for_timeout(300)
 
 COPYHOOK = "() => { const inv = window.__TAURI_INTERNALS__.invoke; window.__TAURI_INTERNALS__.invoke = async (c, a, o) => { if (c === 'copy_bytes') window.__copied = new Uint8Array(a); return inv(c, a, o); }; }"
 async def ed_map(p):
@@ -203,7 +210,7 @@ async def main():
     async with async_playwright() as pw:
         chrome = os.environ.get('CHROME') or next((c for c in ['/usr/bin/google-chrome', r'C:\Program Files\Google\Chrome\Application\chrome.exe'] if os.path.exists(c)), None)
         b = await pw.chromium.launch(executable_path=chrome, args=['--no-sandbox', '--enable-unsafe-swiftshader'])
-        which = sys.argv[1:] or ['home', 'collect', 'export', 'edit', 'draw', 'story', 'overlay', 'automate', 'settings', 'more', 'video', 'keys', 'photo', 'tutorial', 'hunt', 'viewer', 'batch', 'quick', 'note']
+        which = sys.argv[1:] or ['home', 'collect', 'export', 'edit', 'draw', 'story', 'overlay', 'automate', 'settings', 'more', 'video', 'keys', 'photo', 'adjust', 'tutorial', 'hunt', 'viewer', 'batch', 'quick', 'note']
         if 'home' in which:
             p, errs = await page_for(b)
             ok('home renders tiles', await p.locator('.tile').count() >= 10)
@@ -258,7 +265,7 @@ async def main():
                 await p.select_option('select[name="fmt"]', fmt)
                 if fmt == 'pretty': await p.check('input[name="win"]'); await p.select_option('select[name="device"]', 'laptop')
                 await p.locator('.dlg button[data-v="ok"]').click()
-                await p.wait_for_timeout(5000)
+                await saved_soon(p)
                 s = await saved(p)
                 good = bool(s)
                 if s:
@@ -267,13 +274,34 @@ async def main():
                 ok(f'export {fmt}', good and not errs, (s[-1]['name'] if s else 'nothing saved') + ' ' + '; '.join(errs)[:200])
             # validate docx structure fully
             p, errs = await page_for(b, hash='#collect'); await p.wait_for_timeout(500)
-            await p.locator('[data-a="export"]').click(); await p.select_option('select[name="fmt"]', 'docx'); await p.locator('.dlg button[data-v="ok"]').click(); await p.wait_for_timeout(4000)
+            await p.locator('[data-a="export"]').click(); await p.select_option('select[name="fmt"]', 'docx'); await p.locator('.dlg button[data-v="ok"]').click(); await saved_soon(p)
             data = await p.evaluate("Array.from(window.__saved[0].bytes)")
             z = zipfile.ZipFile(io.BytesIO(bytes(data)))
             ok('docx has document + 3 images', 'word/document.xml' in z.namelist() and len([n for n in z.namelist() if n.startswith('word/media/')]) == 3, ','.join(z.namelist()))
             open(TMP + 'scenebrick-ui-out.docx', 'wb').write(bytes(data))
+            # private details blacked out in what leaves; the Evidence report as the last page
             p, errs = await page_for(b, hash='#collect'); await p.wait_for_timeout(500)
-            await p.locator('[data-a="export"]').click(); await p.select_option('select[name="fmt"]', 'pptx'); await p.locator('.dlg button[data-v="ok"]').click(); await p.wait_for_timeout(4000)
+            await p.locator('[data-a="export"]').click(); await p.select_option('select[name="fmt"]', 'docx')
+            ok('export blacks out private details by default', await p.locator('.dlg [name="priv"]').is_checked())
+            await p.select_option('select[name="fmt"]', 'pptx')
+            ok('the Evidence report is only offered where there are pages', await p.locator('.dlg [name="report"]').is_disabled())
+            await p.select_option('select[name="fmt"]', 'docx')
+            await p.evaluate("(() => { const orig = window.__TAURI_INTERNALS__.invoke; window.__TAURI_INTERNALS__.invoke = (c, a, o) => c === 'lib_verify' ? orig(c, a, o).then(v => ({ ...v, unrecorded: ['ss2.png'], unreadable: 2 })) : orig(c, a, o); })()")
+            await p.locator('.dlg [name="report"]').check(); await p.locator('.dlg button[data-v="ok"]').click()
+            await p.wait_for_function('window.__saved?.length', timeout=60000); await p.wait_for_timeout(300)
+            said = ' '.join(await p.locator('.toast').all_text_contents())
+            ok('export says what was blacked out', 'blacked out' in said, said[-160:])
+            z = zipfile.ZipFile(io.BytesIO(bytes(await p.evaluate("Array.from(window.__saved[0].bytes)"))))
+            doc = z.read('word/document.xml').decode()
+            ok('evidence report lists the check, each SHA-256 and how to check it', all(k in doc for k in ('Evidence report', 'SHA-256', 'Get-FileHash', 'blacked out in')), doc[-300:])
+            ok('the report never says all match when some cannot be checked', 'every original matches' not in doc and 'No SHA-256 was recorded for ss2.png' in doc and '2 history lines could not be read' in doc)
+            from PIL import Image
+            ims = [Image.open(io.BytesIO(z.read(n))).convert('L') for n in sorted(n for n in z.namelist() if n.startswith('word/media/'))]
+            orig = Image.open(io.BytesIO(bytes(await p.evaluate("Array.from(window.__lib['Case 1'].files['ss1.png'])")))).convert('L')
+            ok('the exported copy differs from the original; the original is untouched', ims[0].tobytes() != orig.tobytes() and await p.evaluate("window.__lib['Case 1'].items[0].sha256") != '')
+            ok('export privacy no errors', not errs, '; '.join(errs)[:300])
+            p, errs = await page_for(b, hash='#collect'); await p.wait_for_timeout(500)
+            await p.locator('[data-a="export"]').click(); await p.select_option('select[name="fmt"]', 'pptx'); await p.locator('.dlg button[data-v="ok"]').click(); await saved_soon(p)
             open(TMP + 'scenebrick-ui-out.pptx', 'wb').write(bytes(await p.evaluate("Array.from(window.__saved[0].bytes)")))
         if 'edit' in which:
             p, errs = await page_for(b, hash='#edit/Case%201/ss1.png')
@@ -797,12 +825,35 @@ async def main():
             ok('note goes with another key', await p.locator('.hk-note').count() == 0)
             await p.select_option('select[name="hotkey"]', 'PrintScreen'); await p.wait_for_timeout(400)
             ok('note comes back with Print Screen', await p.locator('.hk-note').count() == 1)
+            await p.locator('[data-a="ps-take"]').click(); await p.wait_for_timeout(300)
+            ok('one click takes Print Screen from Windows', await p.evaluate('window.__psTaken') is True and await p.locator('[data-a="ps-back"]').count() == 1)
+            note = await p.locator('.hk-note').text_content()
+            ok('until a sign-out it says Print Screen works only after one, and the second key until then', 'sign out' in note and 'Ctrl+Shift+X' in note, note)
+            await p.select_option('select[name="hotkey"]', 'Ctrl+Shift+S'); await p.wait_for_timeout(400)
+            ok('while SceneBrick holds Print Screen, it can be given back with any key', await p.locator('[data-a="ps-back"]').count() == 1)
+            await p.locator('[data-a="ps-back"]').click(); await p.wait_for_timeout(300)
+            await p.select_option('select[name="hotkey"]', 'PrintScreen'); await p.wait_for_timeout(400)
+            ok('and one click gives it back', await p.evaluate('window.__psTaken') is False and await p.locator('[data-a="ps-take"]').count() == 1)
             # the screenshots folder comes from the app's own folder dialog
             await p.evaluate("window.__pick = ['/home/test/New place']")
             await p.locator('[data-a="root"]').click(); await p.wait_for_timeout(500)
             ok('folder picked in the app is used', await p.evaluate("window.__calls.includes('pick') && window.__calls.includes('lib_set_root')"))
             await p.evaluate("localStorage.setItem('ov.speed', JSON.stringify([90, 120, 110, 300, 100]))"); await p.reload(); await p.wait_for_timeout(800)
             ok('settings shows capture speed', '110 ms usually' in (await p.locator('main').text_content()) and '300 ms at the slowest' in (await p.locator('main').text_content()))
+            # AI apps and AI tools (MCP): both off at first; tool programs are added and removed here
+            ok('AI apps start off', await p.locator('select[name="mcp_server"]').input_value() == 'false' and await p.locator('select[name="mcp_client"]').input_value() == 'false')
+            ok('the command for an AI app is shown', '--mcp' in (await p.locator('.mcp-cmd').text_content()))
+            await p.select_option('select[name="mcp_server"]', 'true'); await p.wait_for_timeout(300)
+            ok('letting AI apps in is saved', (await p.evaluate('window.__savedSettings'))['mcp_server'] is True)
+            await p.locator('[data-a="mcp-add"]').click(); await p.wait_for_timeout(200)
+            await p.locator('.dlg [name="name"]').fill('Pics')
+            await p.locator('.dlg [name="cmd"]').fill('"C:\\My Tools\\pics.exe" --stdio --size 512')
+            await p.locator('.dlg [data-v="ok"]').click(); await p.wait_for_timeout(300)
+            sv = await p.evaluate('window.__mcpServers')
+            ok('a tool program is added, its quoted path kept whole', sv == [{'name': 'Pics', 'command': 'C:\\My Tools\\pics.exe', 'args': ['--stdio', '--size', '512']}], json.dumps(sv))
+            ok('and listed', await p.locator('.mcp-list .row').count() == 1)
+            await p.locator('[data-a="mcp-del"]').click(); await p.wait_for_timeout(300)
+            ok('and removed', await p.evaluate('window.__mcpServers') == [] and await p.locator('.mcp-list .row').count() == 0)
             ok('settings no errors', not errs, '; '.join(errs)[:300])
         if 'more' in which:
             # Collect: send to phone, add pictures, card actions, stitch, project, evidence, viewer
@@ -1032,6 +1083,34 @@ async def main():
             await p.mouse.click(svg['x'] + 5, svg['y'] + 5); await p.keyboard.press('Control+a'); await p.wait_for_timeout(200)
             ok('draw: Ctrl+A selects notes too', await p.evaluate("!!document.querySelector('.dw-items [data-item^=\"DN:\"] .sel')"))
             ok('draw QA no errors', not errs, '; '.join(errs)[:300])
+            # AI tools (MCP): no button while they are off; on, a tool's form runs it and what it makes comes in
+            ok('draw: no AI tools while they are off', await p.locator('[data-x="ai"]').count() == 0)
+            p, errs = await page_for(b, hash='#draw', before='window.__set = { mcp_client: true }')
+            items = "document.querySelectorAll('.dw-items [data-item]').length"
+            n0 = await p.evaluate(items)
+            await p.locator('[data-x="ai"]').click(); await p.wait_for_timeout(300)
+            ok('draw: AI tools lists each program\'s tools', await p.locator('.dlg select[name="tool"] option').count() == 2)
+            await p.locator('.dlg [data-v="ok"]').click(); await p.wait_for_timeout(200)
+            ok('draw: the tool\'s form has its fields', await p.locator('.dlg [name="prompt"]').count() == 1 and await p.locator('.dlg input[type="number"][name="size"]').count() == 1 and await p.locator('.dlg select[name="style"]').count() == 1)
+            await p.locator('.dlg [data-v="ok"]').click(); await p.wait_for_timeout(300)
+            ok('draw: a needed field left empty is asked for again', await p.locator('.dlg [name="prompt"]').count() == 1 and 'is needed' in await toasts(p) and not await p.evaluate('window.__mcpCall'))
+            await p.locator('.dlg [name="prompt"]').fill('a cat on a router'); await p.locator('.dlg [name="size"]').fill('512')
+            await p.locator('.dlg [data-v="ok"]').click(); await p.wait_for_timeout(800)
+            call = await p.evaluate('window.__mcpCall')
+            ok('draw: the tool runs with typed values (empty ones left out)', call == {'server': 'Pics', 'tool': 'make_picture', 'args': {'prompt': 'a cat on a router', 'size': 512}}, json.dumps(call))
+            ok('draw: its picture and text come into the drawing', await p.locator('.dw-items image').count() == 1 and await p.evaluate(items) == n0 + 2, f'{n0} -> {await p.evaluate(items)}')
+            n1 = await p.evaluate(items)
+            await p.locator('[data-x="ai"]').click(); await p.wait_for_timeout(300)
+            await p.locator('.dlg select[name="tool"]').select_option('1'); await p.locator('.dlg [data-v="ok"]').click(); await p.wait_for_timeout(200)
+            await p.locator('.dlg [data-v="ok"]').click(); await p.wait_for_timeout(800)
+            ok('draw: a Mermaid answer becomes boxes and lines', await p.evaluate(items) >= n1 + 5, f'{n1} -> {await p.evaluate(items)}')
+            ok('draw AI tools no errors', not errs, '; '.join(errs)[:300])
+            # an AI app's diagram (scenebrick --diagram, from the MCP server) opens Draw with it
+            p, errs = await page_for(b, hash='#draw/diagram', before='window.__diagram = "graph LR\\nIdea-->Sketch\\nSketch-->Poster"')
+            await p.wait_for_timeout(500)
+            txt = await p.locator('.dw-items').text_content()
+            ok('draw: an AI app\'s diagram opens as boxes', all(w in txt for w in ['Idea', 'Sketch', 'Poster']), txt[:200])
+            ok('draw diagram no errors', not errs, '; '.join(errs)[:300])
             # an everyday user: no network shapes, no link types in the strip
             p, errs = await page_for(b, hash='#settings'); await p.wait_for_timeout(500)
             await p.select_option('select[name="job"]', 'everyday'); await p.wait_for_timeout(400)
@@ -1128,7 +1207,103 @@ async def main():
             await p.evaluate("f => document.querySelector(`.card[data-f='${f}'] [data-c='edit']`).click()", f); await p.wait_for_timeout(1500)
             ok('saved edits come back on reopening', await p.locator('.ad-item').count() >= 1 and 'warm' in (await p.locator('.ad-item').first.text_content()), str(await p.locator('.ad-item').count()))
             ok('reopen no errors', not errs, '; '.join(errs)[:300])
+        if 'adjust' in which:
+            # Details, Vignette, Grain and LUT in the edit list; drag to reorder; the Info tab
+            p, errs = await page_for(b, hash='#edit/Case%201/ss1.png'); await p.wait_for_timeout(1200)
+            for k in ('details', 'vignette', 'grain'):
+                await p.select_option('select[data-act="add"]', k); await p.wait_for_timeout(250)
+            names = [t.strip() for t in await p.locator('.ad-item .ad-pick span').all_text_contents()]
+            ok('new edits are added in order', names == ['Details', 'Vignette', 'Grain'], str(names))
+            ok('grain shows its own sliders', await p.locator('input[data-k="amount"]').count() == 1 and await p.locator('input[data-k="size"]').count() == 1)
+            await p.locator('input[data-k="amount"]').focus()
+            for _ in range(5): await p.keyboard.press('ArrowRight')
+            ok('a grain slider shows a percentage', (await p.locator('[data-val="amount"]').text_content()) == '30%', await p.locator('[data-val="amount"]').text_content())
+            await p.locator('.ad-item').nth(1).locator('.ad-pick').click(); await p.wait_for_timeout(150)
+            ok('vignette amount shows its sign', (await p.locator('[data-val="amount"]').text_content()) == '−40')
+            # drag Grain (third) above Details (first)
+            g3 = await p.locator('.ad-item').nth(2).locator('.ad-grip').bounding_box(); r1 = await p.locator('.ad-item').nth(0).bounding_box()
+            await p.mouse.move(g3['x'] + g3['width'] / 2, g3['y'] + g3['height'] / 2); await p.mouse.down()
+            await p.mouse.move(g3['x'] + 4, r1['y'] + 3, steps=6); await p.mouse.up(); await p.wait_for_timeout(250)
+            names = [t.strip() for t in await p.locator('.ad-item .ad-pick span').all_text_contents()]
+            ok('an edit moves by dragging its grip', names == ['Grain', 'Details', 'Vignette'], str(names))
+            g1 = await p.locator('.ad-item').nth(0).locator('.ad-grip').bounding_box(); r3 = await p.locator('.ad-item').nth(2).bounding_box()
+            await p.mouse.move(g1['x'] + g1['width'] / 2, g1['y'] + g1['height'] / 2); await p.mouse.down()
+            await p.mouse.move(g1['x'] + 4, r3['y'] + r3['height'] - 2, steps=6); await p.mouse.up(); await p.wait_for_timeout(250)
+            names = [t.strip() for t in await p.locator('.ad-item .ad-pick span').all_text_contents()]
+            ok('and down to the end', names == ['Details', 'Vignette', 'Grain'], str(names))
+            g1 = await p.locator('.ad-item').nth(0).locator('.ad-grip').bounding_box()
+            await p.mouse.move(g1['x'] + g1['width'] / 2, g1['y'] + g1['height'] / 2); await p.mouse.down()
+            await p.mouse.move(g1['x'] + 4, r3['y'] + r3['height'] - 2, steps=6); await p.keyboard.press('Escape'); await p.mouse.up(); await p.wait_for_timeout(250)
+            names = [t.strip() for t in await p.locator('.ad-item .ad-pick span').all_text_contents()]
+            ok('Escape lets go of a drag without moving', names == ['Details', 'Vignette', 'Grain'], str(names))
+            # undo below goes back over the last move
+            await p.locator('.ad-count').click(); await p.keyboard.press('Control+z'); await p.wait_for_timeout(250)
+            names = [t.strip() for t in await p.locator('.ad-item .ad-pick span').all_text_contents()]
+            ok('undo puts the order back', names == ['Grain', 'Details', 'Vignette'], str(names))
+            # a LUT from a .cube file: an inverting one, then a broken one
+            lines = ['LUT_3D_SIZE 3'] + [f'{1 - r / 2} {1 - g / 2} {1 - b / 2}' for b in range(3) for g in range(3) for r in range(3)]
+            open(TMP + 'invert.cube', 'w').write('\n'.join(lines)); open(TMP + 'broken.cube', 'w').write('LUT_3D_SIZE 3\n0 0 0\n')
+            async with p.expect_file_chooser() as fc:
+                await p.select_option('select[data-act="add"]', 'lut')
+            await (await fc.value).set_files(TMP + 'invert.cube'); await p.wait_for_timeout(500)
+            ok('a .cube file becomes one LUT edit', 'LUT · invert' in ' '.join(await p.locator('.ad-item .ad-pick span').all_text_contents()) and (await p.locator('[data-val="amount"]').text_content()) == '100%')
+            async with p.expect_file_chooser() as fc:
+                await p.select_option('select[data-act="add"]', 'lut')
+            await (await fc.value).set_files(TMP + 'broken.cube'); await p.wait_for_timeout(400)
+            ok('a broken .cube is refused with a reason', await p.locator('.ad-item').count() == 4 and await p.evaluate("[...document.querySelectorAll('.toast')].some(t => /incomplete/.test(t.textContent))"))
+            # Info: size, where it is from, the SHA-256 and camera details
+            await p.locator('[data-tab="info"]').click(); await p.wait_for_timeout(600)
+            info = await p.locator('.in-panel').text_content()
+            ok('info shows size, capture number and collection', '1280 × 800' in info and 'ss1' in info and 'Case 1' in info, info[:200])
+            ok('info shows the SHA-256 with a copy button', await p.locator('.in-sha').count() == 1 and await p.locator('[data-a="copysha"]').count() == 1)
+            ok('info reads camera details', 'No camera or place details' in info and 'Reading' not in info)
+            # an open Info tab follows a resize
+            await p.select_option('select[data-a="transform"]', 'rr'); await p.wait_for_timeout(500)
+            ok('info follows the picture while open', '800 × 1280' in (await p.locator('.in-panel').text_content()))
+            await p.keyboard.press('Control+z'); await p.wait_for_timeout(400)
+            await p.locator('[data-tab="adjust"]').click(); await p.wait_for_timeout(200)
+            ok('the Adjust tab comes back with its edits', await p.locator('.ad-panel').is_visible() and await p.locator('.ad-item').count() == 4)
+            # saved: the picture carries the edits, and the list (LUT included) is kept to change later
+            await p.locator('.ed-top [data-a="save"]').click()
+            try: await p.wait_for_function("window.__calls.includes('lib_edits_write')", timeout=15000)
+            except Exception: pass
+            kept = await p.evaluate("Object.entries(window.__edits ?? {}).filter(([k]) => k.endsWith('.json')).map(([, v]) => v).at(-1) ?? ''")
+            ok('the saved edit list keeps the new edits', all(k in kept for k in ('"details"', '"vignette"', '"grain"', '"lut"')), kept[:120])
+            ok('adjust no errors', not errs, '; '.join(errs)[:300])
+            # Batch: a look over every picture
+            p, errs = await page_for(b, hash='#batch'); await p.evaluate('window.__seedFolder()'); await p.wait_for_timeout(200)
+            await p.locator('[data-a="folder"]').click(); await p.wait_for_timeout(300)
+            await p.locator('.bt-step [data-a="del"]').click(); await p.select_option('[data-a="add"]', 'look'); await p.wait_for_timeout(200)
+            ok('a Look step lists the looks', await p.locator('.bt-step select[data-k="look"] option').count() >= 8)
+            q, qerrs = await page_for(b, hash='#batch', before="""window.__setSettings({ looks: [{ id: 'u1', name: '<img src=x>Mine', list: [] }, { id: 'u2"><b>x', name: 'Bad id', list: [] }] })""")
+            await q.wait_for_timeout(600); await q.select_option('[data-a="add"]', 'look'); await q.wait_for_timeout(200)
+            opts = await q.locator('.bt-step select[data-k="look"] option').all_text_contents()
+            ok('look names show as text, and a bad id is left out', '<img src=x>Mine' in opts and 'Bad id' not in opts and await q.locator('.bt-step img, .bt-step select b').count() == 0, str(opts[-3:]))
+            await p.evaluate("window.__pickDir = '/out'"); await p.locator('[data-a="dir"]').click(); await p.wait_for_timeout(200)
+            await p.locator('[data-a="run"]').click(); await p.wait_for_timeout(300)
+            ok('a Look step needs a look first', not await p.evaluate('window.__batch') and await p.evaluate("[...document.querySelectorAll('.toast')].some(t => /Choose a look/.test(t.textContent))"))
+            await p.select_option('.bt-step select[data-k="look"]', 'mono'); await p.select_option('[data-o="format"]', 'png')
+            await p.locator('[data-a="run"]').click(); await p.wait_for_function('document.querySelector(".bt-sum") && !document.querySelector("[data-a=stop]")', timeout=20000)
+            out = await p.evaluate("window.__batch.map(x => Array.from(x.bytes))")
+            from PIL import Image
+            im = Image.open(io.BytesIO(bytes(out[0]))).convert('RGB'); px = [im.getpixel((x, y)) for x in (100, 400, 700) for y in (100, 250, 400)]
+            ok('the look is on every result (Mono: no colour left)', len(out) == 3 and all(max(c) - min(c) <= 3 for c in px), str(px[:3]))
+            ok('batch look no errors', not errs, '; '.join(errs)[:300])
         if 'tutorial' in which:
+            # Steps off after a few steps offers the tutorial; it opens with titles already suggested
+            p, errs = await page_for(b, hash='#collect'); await p.wait_for_timeout(600)
+            await p.click('[data-a="steps"]'); await p.wait_for_timeout(400)
+            await p.evaluate("(() => { const it = window.__lib['Case 1'].items; for (const i of it) { i.created = Date.now(); i.cursor = [200, 150]; } })()")
+            await p.click('[data-a="steps"]'); await p.wait_for_timeout(500)
+            ok('Steps off offers the tutorial', await p.locator('.dlg').count() == 1 and '3 steps captured' in (await p.locator('.dlg').text_content()))
+            await p.locator('.dlg button[data-v="ok"]').click(); await p.wait_for_timeout(800)
+            ok('and opens it', await p.locator('.tu-step').count() == 3)
+            for _ in range(40):
+                await p.wait_for_timeout(1000)
+                vals = await p.locator('.tu-step [data-k="title"]').evaluate_all('els => els.map(e => e.value)')
+                if any(v.startswith('Click') for v in vals) and await p.evaluate("[...document.querySelectorAll('.toast')].some(t => /repeat|same as/i.test(t.textContent))"): break
+            ok('titles are suggested as it opens, and repeats looked for', any(v.startswith('Click') for v in vals), str(vals))
+            ok('steps tutorial no errors', not errs, '; '.join(errs)[:300])
             p, errs = await page_for(b, hash='#tutorial/Case%201'); await p.wait_for_timeout(1200)
             ok('tutorial lists steps', await p.locator('.tu-step').count() == 3)
             await p.locator('[data-a="titles"]').click()

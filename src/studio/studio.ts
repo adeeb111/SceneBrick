@@ -42,6 +42,26 @@ export function saveSettings(patch: Partial<Settings>): Promise<void> {
 let leaveCheck: (() => boolean) | null = null, onLeave: (() => void) | null = null;
 export function guardLeave(check: (() => boolean) | null, left?: () => void): void { leaveCheck = check; onLeave = left ?? null; }
 
+/** Turns Steps mode on or off. Turned off after a few steps, it offers the tutorial made from them: true when the
+ *  person took it (the page is now the tutorial). */
+export async function toggleSteps(): Promise<boolean> {
+  const on = !settings.steps;
+  /* when this run of Steps began: read before turning it off (turned off anywhere else, the mark is cleared) */
+  let from = 0;
+  try { from = on ? 0 : Number(localStorage.getItem('steps.from')) || 0; } catch { /* no storage: no offer */ }
+  await api.setSteps(on);
+  settings.steps = on;
+  try { if (on) localStorage.setItem('steps.from', String(Date.now())); else localStorage.removeItem('steps.from'); } catch { /* as above */ }
+  if (on || !from) return false;
+  const info = await api.info();
+  const n = (await api.items(info.active).catch(() => null))?.items.filter(i => i.created >= from && i.cursor && !i.missing).length ?? 0;
+  if (n < 2) return false;
+  const r = await dialog(`${n} steps captured`, `<p>Make them a tutorial? Titles come from your clicks; repeats are found.</p>`, [['', 'Not now'], ['ok', 'Make the tutorial', 'primary']]);
+  if (r?.value !== 'ok') return false;
+  await go('tutorial', info.active);
+  return true;
+}
+
 export async function go(page: Page, arg = ''): Promise<void> {
   const same = page === current && arg === routeArg;
   /* Edit, Draw and Story open their picture again even at the same address (a file opened twice): ask first */
@@ -155,7 +175,12 @@ export async function studio(): Promise<void> {
     if (current === 'collect' || current === 'home') void render();
   });
   await listen('library-changed', () => { if (current === 'collect' || current === 'home') void render(); });
-  await listen<boolean>('steps-changed', e => { settings.steps = e.payload; if (current === 'collect' || current === 'home') void render(); });
+  await listen<boolean>('steps-changed', e => {
+    settings.steps = e.payload;
+    /* turned off outside Studio: the next offer counts only from the next time it is turned on here */
+    if (!e.payload) { try { localStorage.removeItem('steps.from'); } catch { /* no storage */ } }
+    if (current === 'collect' || current === 'home') void render();
+  });
   addEventListener('keydown', e => {
     if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'n') void api.captureStart('region');
   });
@@ -242,7 +267,9 @@ function home(main: HTMLElement): void {
       /* a double-click turns it once */
       if (stepping) return;
       stepping = true;
-      try { const on = !settings.steps; await api.setSteps(on); settings.steps = on; } finally { stepping = false; }
+      let left = false;
+      try { left = await toggleSteps(); } finally { stepping = false; }
+      if (left) return;
       if (settings.steps) toast('Steps mode on: every capture is numbered');
       return void render();
     }

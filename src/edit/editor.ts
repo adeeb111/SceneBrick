@@ -128,8 +128,8 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
       </div>
       <div class="ed-mid"><div class="ed-stage"><canvas class="ed-cv"></canvas><input class="ed-text" hidden></div>
         <div class="ed-looks" role="group" aria-label="Looks"></div></div>
-      <aside class="ed-side"><div class="ad-tabs" role="tablist"><button role="tab" data-tab="adjust" aria-selected="true">Adjust</button><button role="tab" data-tab="layers" aria-selected="false">Layers</button></div>
-        <div class="ad-panel"></div><div class="ly-panel" hidden></div></aside>
+      <aside class="ed-side"><div class="ad-tabs" role="tablist"><button role="tab" data-tab="adjust" aria-selected="true">Adjust</button><button role="tab" data-tab="layers" aria-selected="false">Layers</button><button role="tab" data-tab="info" aria-selected="false">Info</button></div>
+        <div class="ad-panel"></div><div class="ly-panel" hidden></div><div class="in-panel" hidden></div></aside>
     </div>
     <div class="ed-bottom row">
       <label class="row">Size <input type="range" min="1" max="200" value="${size}" data-a="size"> <span data-v="size">${size}</span></label>
@@ -182,7 +182,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     if (pixels) ph?.invalidate();
     if (queued) return;
     queued = true;
-    requestAnimationFrame(() => { queued = false; composite(); });
+    requestAnimationFrame(() => { queued = false; composite(); infoCheck(); });
   }
   const checker = (() => {
     const p = canvas(16, 16), pg = p.getContext('2d')!;
@@ -1088,12 +1088,60 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     cg.drawImage(out, 0, 0); cg.drawImage(overlay, overlayAt.x - fb.x, overlayAt.y - fb.y, overlayAt.w, overlayAt.h);
     return c;
   }
-  function showTab(t: 'adjust' | 'layers'): void {
+  function showTab(t: 'adjust' | 'layers' | 'info'): void {
     side.querySelectorAll<HTMLElement>('[data-tab]').forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === t)));
-    adjPanel.hidden = t !== 'adjust'; layersPanel.hidden = t !== 'layers';
+    adjPanel.hidden = t !== 'adjust'; layersPanel.hidden = t !== 'layers'; infoPanel.hidden = t !== 'info';
     if (t === 'layers') { renderSide(); void showContrast(); ph.deselectBrush(); }
+    if (t === 'info') { ph.deselectBrush(); void renderInfo(); }
   }
-  side.querySelector('.ad-tabs')!.addEventListener('click', e => { const t = (e.target as HTMLElement).closest<HTMLElement>('[data-tab]')?.dataset.tab; if (t) showTab(t as 'adjust' | 'layers'); });
+  side.querySelector('.ad-tabs')!.addEventListener('click', e => { const t = (e.target as HTMLElement).closest<HTMLElement>('[data-tab]')?.dataset.tab; if (t) showTab(t as 'adjust' | 'layers' | 'info'); });
+
+  /* ---------- Info: what this picture is, read when the tab is opened ---------- */
+  const infoPanel = main.querySelector<HTMLElement>('.in-panel')!;
+  let exif: Promise<[string, string][]> | null = null, exifOf = '', infoKey = '';
+  /* an open Info tab follows the picture: a crop, resize, undo or save shows at once */
+  function infoCheck(): void {
+    if (infoPanel.hidden) return;
+    const key = `${W}x${H}|${src.collection}/${src.file}|${src.path ?? ''}|${src.item?.sha256 ?? ''}`;
+    if (key !== infoKey) void renderInfo();
+  }
+  async function renderInfo(): Promise<void> {
+    infoKey = `${W}x${H}|${src.collection}/${src.file}|${src.path ?? ''}|${src.item?.sha256 ?? ''}`;
+    /* camera details belong to one file: read again when this is now another one */
+    const of = `${src.collection}/${src.file}|${src.path ?? ''}|${src.item?.sha256 ?? ''}`;
+    if (of !== exifOf) { exif = null; exifOf = of; }
+    const it = src.item;
+    const row = (ic: string, label: string, value: string, extra = '') => `<div class="in-row">${ic}<span class="in-l">${label}</span><span class="in-v">${value}</span>${extra}</div>`;
+    const orig = it && (it.w !== W || it.h !== H) ? ` <span class="sub">(file ${it.w} × ${it.h})</span>` : '';
+    let html = row(icons.box, 'Size', `${W} × ${H}${orig}`);
+    if (it?.num) html += row(icons.num, 'Capture', `ss${it.num}`);
+    if (it?.created) html += row(icons.timer, 'Taken', esc(new Date(it.created).toLocaleString()));
+    html += row(icons.folder, 'From', esc(src.path ?? (src.collection || 'Not saved yet')));
+    if (it?.caption) html += row(icons.text, 'Note', esc(it.caption));
+    if (src.evidence) html += row(icons.lock, 'Evidence', 'Saving keeps the original');
+    if (it?.sha256) html += row(icons.check, 'SHA-256', `<code class="in-sha" title="${esc(it.sha256)}">${esc(it.sha256.slice(0, 16))}…</code>`, `<button class="btn ghost" data-a="copysha" title="Copy the SHA-256" aria-label="Copy the SHA-256">${icons.copy}</button>`);
+    html += `<div class="in-exif sub">${icons.ocr} Reading…</div><div class="in-hist"></div>`;
+    infoPanel.innerHTML = html;
+    /* camera and place details: read from the file once, only when asked */
+    exif ??= (async () => {
+      if (!src.path && !(src.collection && src.file)) return [];
+      const bytes = src.path ? await api.readStartFile(src.path) : await api.read(src.collection, src.file);
+      const { readExif } = await import('../core/qr');
+      return readExif(bytes);
+    })().catch(() => []);
+    const ex = await exif;
+    const el = infoPanel.querySelector<HTMLElement>('.in-exif');
+    if (el) el.innerHTML = ex.length ? `${ex.map(([k, v]) => `<div class="in-row"><span class="in-l">${esc(k)}</span><span class="in-v">${esc(v)}</span></div>`).join('')}<p class="sub">Saved copies and exports leave these out.</p>` : `<p class="sub">No camera or place details.</p>`;
+    if (src.evidence && it) {
+      const hist = (await api.history(src.collection).catch(() => [])).filter(h => h.file === it.file).slice(-8);
+      const hl = infoPanel.querySelector<HTMLElement>('.in-hist');
+      if (hl && hist.length) hl.innerHTML = `<b>History</b>${hist.map(h => row(icons.check, esc(h.action), esc(new Date(h.at).toLocaleString()))).join('')}`;
+    }
+  }
+  infoPanel.addEventListener('click', e => {
+    if (!(e.target as HTMLElement).closest('[data-a="copysha"]') || !src.item?.sha256) return;
+    void navigator.clipboard.writeText(src.item.sha256).then(() => toast('SHA-256 copied'), () => toast('Could not copy', true));
+  });
   /* a second Save while one runs waits for it (Story's save needs to know how it went) */
   let saving: Promise<void> | null = null;
   /* counts saves that finished: a recovery copy being made while one did is not written (the save cleared it) */
@@ -1114,7 +1162,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
         if (src.evidence) toast(`Saved as ${it.label}. The original is unchanged.`);
         else toast(`${it.label} saved`);
         /* later saves go to what this one wrote: the edited copy in Evidence, x.png for a picture that was not a PNG */
-        src.file = it.file; src.item = it; src.name = it.label;
+        src.file = it.file; src.item = it; src.name = it.label; infoCheck();
       } else if (src.path) {
         /* a picture opened with SceneBrick is saved back next to it; after a crash that permission is gone, so Save as */
         const p = await api.writeStartFile(src.path, png).catch(() => null);
@@ -1270,6 +1318,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
         /* from now on this picture is that one: later saves update it instead of adding another */
         const meta = await api.items(info.active).catch(() => null);
         src = { collection: info.active, file: it.file, item: it, evidence: !!meta?.evidence || !!it.protected, name: it.label };
+        infoCheck();
         saved(at, state);
         return { collection: info.active, file: it.file };
       }

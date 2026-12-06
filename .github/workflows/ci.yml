@@ -1,7 +1,8 @@
 # Checks on every push to dev-1.0 and main: types, tests, the UI suite, the comment rule, Rust tests, the Windows
 # lint, and known vulnerabilities in what ships (npm and Rust), with an SBOM kept as an artifact. The Windows
 # installer is built only when started by hand or for a version tag. Releases: a beta tag (v0.1.0-beta.1) becomes a
-# hidden draft only the owner sees; a final tag (v0.1.0) becomes the one public release.
+# hidden draft only the owner sees; a final tag (v0.1.0) is a draft too until scripts/finish-release.ps1 signs it and
+# makes it public.
 name: CI
 on:
   push:
@@ -40,13 +41,15 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: sbom, path: sbom.cdx.json }
       - run: cargo test --manifest-path src-tauri/Cargo.toml
-      - run: cargo install cargo-audit --locked && cargo audit --file src-tauri/Cargo.lock
+      - run: cargo install cargo-audit --locked && cargo audit --file src-tauri/Cargo.lock && cargo audit --file setup/Cargo.lock
   windows-lint:
     runs-on: windows-latest
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+      - run: cargo clippy --manifest-path setup/Cargo.toml --all-targets -- -D warnings
+      - run: cargo test --manifest-path setup/Cargo.toml
   windows:
     if: (github.event_name == 'workflow_dispatch' && inputs.windows) || startsWith(github.ref, 'refs/tags/v')
     needs: check
@@ -58,8 +61,10 @@ jobs:
         with: { node-version: 22, cache: npm }
       - run: npm ci
       - run: npx tauri build
+      # our own setup window in front of the installer it carries: the one file people download
+      - run: npm run setup:pack
       - uses: actions/upload-artifact@v4
-        with: { name: SceneBrick-setup, path: src-tauri/target/release/bundle/nsis/*.exe }
+        with: { name: SceneBrick-setup, path: src-tauri/target/release/bundle/setup/*.exe }
   release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: windows
@@ -70,13 +75,20 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with: { name: SceneBrick-setup, path: setup }
-      - name: Beta tags stay hidden drafts; the final tag is public
+      - name: Every tag becomes a draft; a beta stays hidden, the final one goes public once signed
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
+          # the setup's SHA-256 goes in the notes, so a download can be checked (Get-FileHash in PowerShell)
+          SUM="SHA-256 of $(cd setup && sha256sum *.exe | awk '{ sub(/^\*/, "", $2); print $2 ": " $1 }')"
           if [[ "$TAG" == *-* ]]; then
-            gh release create "$TAG" setup/*.exe -R "$GITHUB_REPOSITORY" --draft --prerelease --title "SceneBrick $TAG (beta)" --notes "Beta for testers. Not public."
+            gh release create "$TAG" setup/*.exe -R "$GITHUB_REPOSITORY" --draft --prerelease --title "SceneBrick $TAG (beta)" --notes "Beta for testers. Not public.
+
+          $SUM"
           else
-            gh release create "$TAG" setup/*.exe -R "$GITHUB_REPOSITORY" --latest --title "SceneBrick ${TAG#v}" --notes "SceneBrick ${TAG#v}: Capture. Create. Animate. Offline, no admin needed."
+            # a draft too: scripts/finish-release.ps1 signs it on Adeeb's PC and makes it public, so nothing unsigned is ever out
+            gh release create "$TAG" setup/*.exe -R "$GITHUB_REPOSITORY" --draft --title "SceneBrick ${TAG#v}" --notes "SceneBrick ${TAG#v}: Capture. Create. Animate. Offline, no admin needed.
+
+          $SUM"
           fi

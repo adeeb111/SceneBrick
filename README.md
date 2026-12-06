@@ -22,12 +22,14 @@
 | **Tutorial Studio** | A collection becomes numbered steps: titles from the click, private text hidden, zoom on the click. PDF, document (.docx), Markdown, web page, video. |
 | **Export** | Documents (.docx), PDF, slides (.pptx), Markdown, long strips, contact sheets, framed pictures. PDFs show Chinese, Japanese, Korean and other scripts with Windows' own fonts. Metadata always stripped. |
 | **Automate** | Recipes over a whole collection: black out private info, shrink, number, frame, export. |
+| **AI apps (MCP)** | Off until you turn it on. An AI app on your PC can look at, add and caption pictures and open diagrams in Draw (`scenebrick.exe --mcp`); Evidence stays hidden. Draw can use tool programs you add to make pictures and diagrams. |
 
 ![Capture](site/img/capture.webp)
 
 ## Promises
 
-- **Offline.** No network code, no telemetry, no account. Nothing uploads.
+- **Offline.** No network code, no telemetry, no account. Nothing uploads. AI apps and AI tools (MCP) talk to SceneBrick
+  through a program's own input and output on your PC, never the network; a tool you add may go online itself.
 - **No admin.** Per-user install. The hotkey is a normal Windows hotkey, not a keyboard hook.
 - **Light.** Only the tray runs between captures.
 - **Private.** Black-outs are burned into the pixels before anything is written. Exports and Send to phone carry pixels
@@ -36,9 +38,11 @@
 
 ## Install
 
-1. Download the `x64-setup.exe` from [Releases](https://github.com/adeeb111/SceneBrick/releases/latest).
-2. Run it. No admin prompt.
-3. Press **Print Screen**.
+1. Download `SceneBrick-<version>-setup.exe` from [Releases](https://github.com/adeeb111/SceneBrick/releases/latest).
+2. Run it and click **Install**. No admin prompt. To update, run a newer one: your pictures and settings stay.
+   It is code-signed (Open Source Developer MdAhasanul Adeeb Khan); its SHA-256 is in the release notes.
+3. Press **Print Screen**. If SceneBrick asks to take the key from Windows' own tool, it works after you sign out and in
+   once; Ctrl+Shift+X works until then.
 
 Needs Windows 10 or 11 with WebView2. It's already on almost every PC. If it isn't, the installer carries it and puts
 it in, with no internet. Neither the setup nor the app ever goes online. That is why the setup file is about 330 MB.
@@ -68,9 +72,11 @@ npm ci
 npm run typecheck
 npm test
 npx tauri build
+npm run setup:pack
 ```
 
-The installer lands in `src-tauri\target\release\bundle\nsis\`. Needs Node 22 and Rust (stable).
+The setup lands in `src-tauri\target\release\bundle\setup\`: SceneBrick's own setup window (`setup/`) with the
+installer from `bundle\nsis\` inside it, run silently. Needs Node 22 and Rust (stable).
 
 ## Project layout
 

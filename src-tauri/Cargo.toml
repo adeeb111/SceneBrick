@@ -1,6 +1,6 @@
 [package]
 name = "scenebrick"
-version = "0.2.0"
+version = "1.0.0"
 description = "SceneBrick: Capture. Create. Animate. Offline, on your own computer."
 license = "Apache-2.0"
 edition = "2021"
@@ -21,6 +21,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 arboard = { version = "3", default-features = false, features = ["image-data"] }
 sha2 = "0.10"
 dirs = "6"
+base64 = "0.22"
 # dragging pictures out to other apps (Outlook, Teams, a folder)
 drag = "2"
 time = { version = "0.3", features = ["local-offset"] }

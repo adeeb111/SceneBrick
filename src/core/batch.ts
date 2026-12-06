@@ -1,6 +1,7 @@
 // Batch's engine: one picture through a list of steps, then encoded. Pure and per picture, so a run of thousands
 // holds one picture at a time. The original is only read; what comes out is pixels only (no notes, place or date).
 import { drawMarks, weight, type Mark } from './marks';
+import { renderLook, sanitizeList, type Adj } from './look/engine';
 
 export type Ratio = '1:1' | '4:3' | '3:2' | '16:9' | '9:16';
 export type Corner = 'br' | 'bl' | 'tr' | 'tl' | 'c';
@@ -9,20 +10,23 @@ export type Step =
   | { kind: 'crop'; ratio: Ratio }
   | { kind: 'rotate'; turn: 0 | 90 | 180 | 270; flip: '' | 'h' | 'v' }
   | { kind: 'watermark'; text: string; pos: Corner; opacity: number }
-  | { kind: 'private' };
+  | { kind: 'private' }
+  /** A look from Edit, kept whole in the step (a preset still works if the look is later deleted). */
+  | { kind: 'look'; id: string; name: string; list: Adj[] };
 export type Format = 'same' | 'png' | 'jpeg' | 'webp';
 export interface Output { to: 'folder' | 'collection'; dir: string; format: Format; quality: number; name: string }
 export interface Preset { id: string; name: string; steps: Step[]; out: Omit<Output, 'dir'> }
 
 export const STEP_NAMES: Record<Step['kind'], string> = {
-  resize: 'Resize', crop: 'Crop to a shape', rotate: 'Turn or flip', watermark: 'Watermark', private: 'Black out private info',
+  resize: 'Resize', crop: 'Crop to a shape', rotate: 'Turn or flip', look: 'Look', watermark: 'Watermark', private: 'Black out private info',
 };
 export const newStep = (kind: Step['kind']): Step =>
   kind === 'resize' ? { kind, w: 1920, h: 0 }
     : kind === 'crop' ? { kind, ratio: '1:1' }
       : kind === 'rotate' ? { kind, turn: 90, flip: '' }
         : kind === 'watermark' ? { kind, text: '©', pos: 'br', opacity: 0.6 }
-          : { kind };
+          : kind === 'look' ? { kind, id: '', name: '', list: [] }
+            : { kind };
 
 /** The size that fits inside w × h (0 = no limit on that side), never larger than the picture. */
 export function fitSize(W: number, H: number, w: number, h: number): { w: number; h: number } {
@@ -103,6 +107,8 @@ export async function applySteps(src: ImageBitmap | Canvas, steps: Step[], find?
       g.lineWidth = Math.max(2, size / 8); g.strokeStyle = 'rgba(0,0,0,.55)'; g.lineJoin = 'round';
       g.strokeText(s.text, x, y); g.fillStyle = '#fff'; g.fillText(s.text, x, y);
       g.restore();
+    } else if (s.kind === 'look' && s.list.length) {
+      c = renderLook(c, s.list);
     } else if (s.kind === 'private' && find) {
       const found = await find(c);
       const marks: Mark[] = found.map(f => ({ t: 'redact', color: '#1d1f29', x: f.x, y: f.y, x2: f.x + f.w, y2: f.y + f.h }));
@@ -136,6 +142,7 @@ export function sanitizePresets(v: unknown): Preset[] {
     if (s.kind === 'rotate') return { kind: 'rotate', turn: ([0, 90, 180, 270] as const).find(t => t === s.turn) ?? 90, flip: s.flip === 'h' || s.flip === 'v' ? s.flip : '' };
     if (s.kind === 'watermark') return { kind: 'watermark', text: String(s.text ?? '').slice(0, 80), pos: corners.includes(s.pos as Corner) ? s.pos as Corner : 'br', opacity: typeof s.opacity === 'number' ? Math.max(0.1, Math.min(1, s.opacity)) : 0.6 };
     if (s.kind === 'private') return { kind: 'private' };
+    if (s.kind === 'look') return { kind: 'look', id: String(s.id ?? '').slice(0, 40), name: String(s.name ?? '').slice(0, 30), list: sanitizeList(s.list) };
     return null;
   };
   return v.slice(0, 50).flatMap(p => {

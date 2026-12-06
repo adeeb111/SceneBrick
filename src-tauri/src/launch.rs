@@ -16,12 +16,20 @@ pub enum Act {
     Studio(Vec<String>),
     /// Started with Windows: the tray only.
     Tray,
+    /// An AI app's diagram (see mcp.rs): Draw opens with it.
+    Diagram(String),
 }
 
 /// Reads the arguments after the program's own name.
 pub fn parse(args: &[String]) -> Act {
     let flag = |f: &str| args.iter().any(|a| a == f);
     let files: Vec<String> = args.iter().filter(|a| !a.starts_with("--") && std::path::Path::new(a.as_str()).is_file()).cloned().collect();
+    if let Some(i) = args.iter().position(|a| a == "--diagram") {
+        let text = args.get(i + 1).map(String::as_str).unwrap_or("");
+        if let Ok(t) = crate::mcp::diagram_text(text) {
+            return Act::Diagram(t.to_string());
+        }
+    }
     if let Some(i) = args.iter().position(|a| a == "--capture") {
         let mode = args.get(i + 1).map(String::as_str).filter(|m| ["region", "window", "screen"].contains(m)).unwrap_or("region");
         return Act::Capture(mode.to_string());
@@ -50,6 +58,14 @@ pub fn parse(args: &[String]) -> Act {
 /// Pictures sent with "Add to SceneBrick", and when the last one arrived (set while a group is being gathered).
 static ADD: std::sync::Mutex<(Vec<String>, Option<std::time::Instant>)> = std::sync::Mutex::new((Vec::new(), None));
 
+/// An AI app's diagram, taken by Draw.
+static DIAGRAM: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+#[tauri::command]
+pub fn diagram_take() -> String {
+    std::mem::take(&mut *DIAGRAM.lock().unwrap())
+}
+
 /// Batch's list from Explorer, taken by the Batch page.
 pub static BATCH: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
@@ -71,6 +87,10 @@ pub fn run(app: &AppHandle, act: Act) {
             BATCH.lock().unwrap().extend(files);
             crate::studio::open(app, Some("batch".into()));
             let _ = app.emit("batch-files", ());
+        }
+        Act::Diagram(text) => {
+            *DIAGRAM.lock().unwrap() = text;
+            crate::studio::open(app, Some("draw/diagram".into()));
         }
         Act::Add(files) => {
             /* Explorer starts SceneBrick once for each selected picture: they are gathered until none has arrived for
@@ -154,6 +174,11 @@ mod tests {
         assert_eq!(parse(&s(&[&a, &b])), Act::Studio(s(&[&a, &b])));
         assert_eq!(parse(&args(&["--tray"])), Act::Tray);
         assert_eq!(parse(&[]), Act::Studio(vec![]));
+        /* an AI app's diagram opens Draw; an empty one is nothing */
+        assert_eq!(parse(&args(&["--diagram", "graph LR
+A-->B"])), Act::Diagram("graph LR
+A-->B".into()));
+        assert_eq!(parse(&args(&["--diagram", " "])), Act::Studio(vec![]));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

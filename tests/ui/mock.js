@@ -3,6 +3,8 @@
   const log = (window.__calls = []);
   const saved = (window.__saved = []);
   let settings = { root: '/home/test/Pictures/SceneBrick', active: 'Case 1', steps: false, autoclean_days: 0, hotkey: 'PrintScreen', job: 'network', default_mode: 'creative', scatter: false, cloud_ok: false, theme: 'light', accent: 'teal', ocr_lang: 'eng', recipes: null, keep_warm: false, autostart: false };
+  /* a test can start with its own settings */
+  window.__setSettings = p => { settings = { ...settings, ...p }; };
   const lib = (window.__lib = { 'Case 1': { next: 1, evidence: false, created: Date.now(), items: [], files: {}, scenes: {} } });
   const recovery = (window.__recovery = {});
   let cbId = 1;
@@ -50,8 +52,17 @@
     return out.buffer;
   })();
   const H = {
-    get_settings: () => ({ ...settings }),
-    set_settings: a => { settings = a.settings; },
+    get_settings: () => ({ ...settings, ...(window.__set ?? {}) }),
+    set_settings: a => { settings = a.settings; window.__savedSettings = a.settings; },
+    /* AI tools (MCP): one tool program with a picture maker and a diagram maker */
+    mcp_command: () => '"C:\\SceneBrick\\scenebrick.exe" --mcp',
+    mcp_set_servers: a => { settings.mcp_servers = a.servers; window.__mcpServers = a.servers; },
+    mcp_tools: () => ({ tools: [
+      { server: 'Pics', name: 'make_picture', title: 'Make a picture', description: 'Draws a picture', inputSchema: { type: 'object', properties: { prompt: { type: 'string' }, size: { type: 'integer' }, style: { enum: ['flat', 'sketch'] } }, required: ['prompt'] } },
+      { server: 'Pics', name: 'diagram', inputSchema: { type: 'object', properties: { about: { type: 'string' } } } },
+    ], errors: [] }),
+    mcp_call: a => { window.__mcpCall = a; return a.tool === 'diagram' ? [{ type: 'text', text: 'graph LR\nA-->B\nB-->C' }] : [{ type: 'image', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', mimeType: 'image/png' }, { type: 'text', text: 'made it' }]; },
+    diagram_take: () => { const d = window.__diagram ?? ''; window.__diagram = ''; return d; },
     lib_info: () => ({ root: settings.root, cloud: false, cloud_ok: false, active: settings.active, recycled: 0, bytes: 12345678,
       collections: Object.entries(lib).map(([name, c]) => ({ name, count: c.items.length, bytes: 4000000, evidence: c.evidence, created: c.created })) }),
     lib_items: a => { const c = lib[a.collection] ??= { next: 1, evidence: false, created: Date.now(), items: [], files: {}, scenes: {} }; return { next: c.next, evidence: c.evidence, created: c.created, items: c.items }; },
@@ -94,7 +105,7 @@
     start_files: async () => { if (window.__start) await window.__seedFolder(); return window.__start ?? []; },
     batch_write: (body, h) => { const dir = decodeURIComponent(h['x-dir']); if (!(window.__outDirs ?? []).includes(dir)) throw 'Pick the folder for the results again.'; const name = decodeURIComponent(h['x-name']); const list = (window.__batch ??= []); let n = name, k = 1; while (list.some(x => x.name === n)) n = name.replace(/(\.\w+)$/, ` (${++k})$1`); list.push({ name: n, bytes: new Uint8Array(body) }); return n; },
     start_siblings: a => { const dir = a.path.replace(/[^/]+$/, ''); return Object.keys(folder).filter(p => p.startsWith(dir)).sort((x, y) => x.localeCompare(y, undefined, { numeric: true })); },
-    read_start_file: a => { const b = folder[a.path]; if (!b) throw 'Open that file with Windows first.'; return b.buffer.slice(0); }, take_notices: () => [], hotkey_note: () => settings.hotkey === 'PrintScreen' ? 'Windows may open its own capture tool on Print Screen.' : null, pick: a => { if (a.kind === 'output') { const d = window.__pickDir ?? ''; if (d) (window.__outDirs ??= []).push(d); return d ? [d] : []; } if (a.kind === 'pictures-folder') return Object.keys(folder).sort((x, y) => x.localeCompare(y, undefined, { numeric: true })); return (window.__pick ?? []).slice(0, a.multiple ? 99 : 1); }, open_in_pdfbrick: () => { throw "PDFBrick isn't installed on this PC."; },
+    read_start_file: a => { const b = folder[a.path]; if (!b) throw 'Open that file with Windows first.'; return b.buffer.slice(0); }, take_notices: () => [], printscreen_state: () => ({ windows: !window.__psTaken, taken: !!window.__psTaken, waiting: !!window.__psTaken }), printscreen_take: () => { window.__psTaken = true; return { windows: false, taken: true, waiting: true }; }, printscreen_give_back: () => { window.__psTaken = false; return { windows: true, taken: false, waiting: false }; }, pick: a => { if (a.kind === 'output') { const d = window.__pickDir ?? ''; if (d) (window.__outDirs ??= []).push(d); return d ? [d] : []; } if (a.kind === 'pictures-folder') return Object.keys(folder).sort((x, y) => x.localeCompare(y, undefined, { numeric: true })); return (window.__pick ?? []).slice(0, a.multiple ? 99 : 1); }, open_in_pdfbrick: () => { throw "PDFBrick isn't installed on this PC."; },
     capture_info: () => ({ index: 0, x: 0, y: 0, w: frame.w, h: frame.h, scale: 1, primary: true, windows: [{ x: 200, y: 150, w: 900, h: 500, title: 'Text editor', app: 'editor' }], cursor: [400, 300], mode: 'region', steps: true, ocr_lang: 'eng', last: null, pressed: Date.now() - 90 }),
     capture_frame: () => raw, capture_ready: () => {}, capture_cancel: () => {},
     capture_finish: (body, h) => { saved.push({ name: `capture-${h['x-action']}`, bytes: new Uint8Array(body), headers: h }); return 'ok'; },

@@ -3,7 +3,7 @@
 import { api, toast, errText, type Item, type LibInfo, type Meta } from '../api';
 import { icons } from '../ui/icons';
 import { esc, when, size, dialog, ask, blobUrl, trackDialog, trapTab } from '../ui/dom';
-import { settings, saveSettings, go } from './studio';
+import { settings, saveSettings, go, toggleSteps } from './studio';
 import { onClose } from './workspace';
 import { exportDialog } from './exporter';
 import { drawCursorRing, weight } from '../core/marks';
@@ -163,8 +163,10 @@ function wire(main: HTMLElement, name: string, meta: Meta): void {
       if (a === 'steps') {
         if (busy) return;
         busy = true;
-        try { const on = !settings.steps; await api.setSteps(on); settings.steps = on; } finally { busy = false; }
-        return await again(a);
+        let left = false;
+        try { left = await toggleSteps(); } finally { busy = false; }
+        if (!left) return await again(a);
+        return;
       }
       if (a === 'folder') return void api.openFolder(name);
       if (a === 'compare' || a === 'verify') {
