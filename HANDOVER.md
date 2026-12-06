@@ -222,14 +222,20 @@ Recycle Bin, drag-out and the right-click entries above all). Anything that fail
    (and `src-tauri/Cargo.lock` follows on the next `cargo build`).
 2. Commit and push to `dev-1.0`, and wait for CI to pass.
 3. A hidden test build first: tag `v1.0.0-beta.1`, install the setup .exe from that draft, run the hand checks once more.
-4. Then the public release:
+4. Then the public release. CI makes it a draft; it goes public only once it is signed:
 
 ```powershell
 git tag -a v1.0.0 -m "SceneBrick 1.0"
 git push origin v1.0.0
+# when CI is done, on Adeeb's PC with the signing app logged in (code from the phone app):
+git checkout v1.0.0
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\finish-release.ps1 v1.0.0 -Publish
+git checkout dev-1.0
 ```
 
-CI builds the installer and publishes the release.
+`finish-release.ps1` builds the tag here, signing as it goes (`scripts\sign.ps1`: the app, its uninstaller and the
+installer), packs and signs our setup, uploads it over CI's file, puts its SHA-256 in the notes, downloads it again to
+check, and with `-Publish` makes the release public. Code signing needs the phone code, so CI can't sign.
 
 ## Map of the code
 

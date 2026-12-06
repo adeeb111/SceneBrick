@@ -40,6 +40,7 @@
 
 1. Download `SceneBrick-<version>-setup.exe` from [Releases](https://github.com/adeeb111/SceneBrick/releases/latest).
 2. Run it and click **Install**. No admin prompt. To update, run a newer one: your pictures and settings stay.
+   It is code-signed (Open Source Developer MdAhasanul Adeeb Khan); its SHA-256 is in the release notes.
 3. Press **Print Screen**. If SceneBrick asks to take the key from Windows' own tool, it works after you sign out and in
    once; Ctrl+Shift+X works until then.
 
