@@ -1,7 +1,8 @@
 # Checks on every push to dev-1.0 and main: types, tests, the UI suite, the comment rule, Rust tests, the Windows
 # lint, and known vulnerabilities in what ships (npm and Rust), with an SBOM kept as an artifact. The Windows
 # installer is built only when started by hand or for a version tag. Releases: a beta tag (v0.1.0-beta.1) becomes a
-# hidden draft only the owner sees; a final tag (v0.1.0) becomes the one public release.
+# hidden draft only the owner sees; a final tag (v0.1.0) is a draft too until scripts/finish-release.ps1 signs it and
+# makes it public.
 name: CI
 on:
   push:
@@ -74,7 +75,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with: { name: SceneBrick-setup, path: setup }
-      - name: Beta tags stay hidden drafts; the final tag is public
+      - name: Every tag becomes a draft; a beta stays hidden, the final one goes public once signed
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
@@ -86,7 +87,8 @@ jobs:
 
           $SUM"
           else
-            gh release create "$TAG" setup/*.exe -R "$GITHUB_REPOSITORY" --latest --title "SceneBrick ${TAG#v}" --notes "SceneBrick ${TAG#v}: Capture. Create. Animate. Offline, no admin needed.
+            # a draft too: scripts/finish-release.ps1 signs it on Adeeb's PC and makes it public, so nothing unsigned is ever out
+            gh release create "$TAG" setup/*.exe -R "$GITHUB_REPOSITORY" --draft --title "SceneBrick ${TAG#v}" --notes "SceneBrick ${TAG#v}: Capture. Create. Animate. Offline, no admin needed.
 
           $SUM"
           fi
