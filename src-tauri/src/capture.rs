@@ -78,21 +78,56 @@ pub fn start(app: &AppHandle, mode: &str) {
     let steps = set.steps;
     let ocr_lang = if set.ocr_lang.is_empty() { "eng".to_string() } else { set.ocr_lang.clone() };
     let cursor = app.cursor_position().ok().map(|p| (p.x as i32, p.y as i32));
-    let monitors = match xcap::Monitor::all() {
-        Ok(m) => m,
-        Err(e) => {
+    /* Building the windows is the slow part (WebView2 starts from cold: only the tray runs between captures), so the
+       screens are grabbed on their own thread at the same moment, not before it. The overlays stay hidden until
+       their page has drawn the picture, so they never show up in it. */
+    let grab = std::thread::spawn(grab_screens);
+    let geo: Vec<(usize, (i32, i32, u32, u32))> = xcap::Monitor::all()
+        .unwrap_or_default()
+        .iter()
+        .enumerate()
+        .filter_map(|(i, m)| Some((i, (m.x().ok()?, m.y().ok()?, m.width().ok()?, m.height().ok()?))))
+        .collect();
+    let mut opened = 0;
+    for (index, (x, y, w, h)) in &geo {
+        let label = format!("overlay-{gen}-{index}");
+        let url = WebviewUrl::App(format!("index.html?view=overlay&m={index}").into());
+        let Ok(win) = WebviewWindowBuilder::new(app, &label, url)
+            .title("SceneBrick capture")
+            .decorations(false)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .resizable(false)
+            .shadow(false)
+            .visible(false)
+            .focused(true)
+            .build()
+        else {
+            continue;
+        };
+        let _ = win.set_position(PhysicalPosition::new(*x, *y));
+        let _ = win.set_size(PhysicalSize::new(*w, *h));
+        opened += 1;
+    }
+    let (shots, wins) = match grab.join() {
+        Ok(Ok(g)) => g,
+        Ok(Err(e)) => {
+            close_overlays(app);
             st.lock().unwrap().busy = false;
             let _ = app.emit("toast", format!("Can't take a screenshot: {e}"));
             return;
         }
+        Err(_) => {
+            close_overlays(app);
+            st.lock().unwrap().busy = false;
+            let _ = app.emit("toast", "Can't take a screenshot: no monitor answered.");
+            return;
+        }
     };
-    let wins = window_list();
     let last = st.lock().unwrap().last;
     let mut frames = vec![];
-    for (index, m) in monitors.iter().enumerate() {
-        let (Ok(x), Ok(y), Ok(w), Ok(h)) = (m.x(), m.y(), m.width(), m.height()) else { continue };
-        let scale = m.scale_factor().unwrap_or(1.0);
-        let Ok(img) = m.capture_image() else { continue };
+    for shot in shots {
+        let Shot { index, x, y, w, h, scale, primary, img } = shot;
         // the image can come back at a different size than the monitor reports (scaling); use the image's own size
         let (iw, ih) = (img.width(), img.height());
         let kx = iw as f32 / w.max(1) as f32;
@@ -114,7 +149,7 @@ pub fn start(app: &AppHandle, mode: &str) {
             w: iw,
             h: ih,
             scale,
-            primary: m.is_primary().unwrap_or(false),
+            primary,
             windows,
             cursor: cursor.filter(|c| on(c.0, c.1)).map(|c| local(c.0, c.1)),
             mode: mode.to_string(),
@@ -123,41 +158,17 @@ pub fn start(app: &AppHandle, mode: &str) {
             last: last.filter(|l| l.0 == index).map(|l| (l.1, l.2, l.3, l.4)),
             pressed,
         };
-        frames.push((info, img.into_raw(), (x, y, w, h)));
+        frames.push(Frame { info, rgba: img.into_raw() });
     }
-    if frames.is_empty() {
-        st.lock().unwrap().busy = false;
-        let _ = app.emit("toast", "Can't take a screenshot: no monitor answered.");
-        return;
-    }
-    let geo: Vec<_> = frames.iter().map(|f| (f.0.index, f.2)).collect();
-    st.lock().unwrap().frames = frames.into_iter().map(|(info, rgba, _)| Frame { info, rgba }).collect();
-    let mut opened = 0;
-    for (index, (x, y, w, h)) in geo {
-        let label = format!("overlay-{gen}-{index}");
-        let url = WebviewUrl::App(format!("index.html?view=overlay&m={index}").into());
-        let Ok(win) = WebviewWindowBuilder::new(app, &label, url)
-            .title("SceneBrick capture")
-            .decorations(false)
-            .always_on_top(true)
-            .skip_taskbar(true)
-            .resizable(false)
-            .shadow(false)
-            .visible(false)
-            .focused(true)
-            .build()
-        else {
-            continue;
-        };
-        let _ = win.set_position(PhysicalPosition::new(x, y));
-        let _ = win.set_size(PhysicalSize::new(w, h));
-        opened += 1;
-    }
-    if opened == 0 {
+    if frames.is_empty() || opened == 0 {
         close_overlays(app);
-        crate::studio::notify(app, "Can't take a screenshot: the capture window did not open.".into());
+        st.lock().unwrap().busy = false;
+        let msg = if frames.is_empty() { "Can't take a screenshot: no monitor answered." } else { "Can't take a screenshot: the capture window did not open." };
+        crate::studio::notify(app, msg.into());
         return;
     }
+    /* an overlay whose monitor gave no picture finds no frame, says the capture is over and closes */
+    st.lock().unwrap().frames = frames;
     /* watchdog: an overlay that never shows (its page failed) must not keep the hotkey busy for good */
     let a = app.clone();
     std::thread::spawn(move || {
@@ -192,6 +203,34 @@ pub fn window_gone(app: &AppHandle, label: &str) {
     } else if let Some(id) = label.strip_prefix("pin-").and_then(|n| n.parse::<u32>().ok()) {
         app.state::<State>().lock().unwrap().pins.retain(|p| p.0 != id);
     }
+}
+
+/// One monitor's picture, taken on the grab thread.
+struct Shot {
+    index: usize,
+    x: i32,
+    y: i32,
+    w: u32,
+    h: u32,
+    scale: f32,
+    primary: bool,
+    img: image::RgbaImage,
+}
+
+/// Every monitor's picture and the windows that can be picked, at the moment of the key.
+fn grab_screens() -> Result<(Vec<Shot>, Vec<WinRect>), String> {
+    let monitors = xcap::Monitor::all().map_err(|e| e.to_string())?;
+    let wins = window_list();
+    let shots = monitors
+        .iter()
+        .enumerate()
+        .filter_map(|(index, m)| {
+            let (x, y, w, h) = (m.x().ok()?, m.y().ok()?, m.width().ok()?, m.height().ok()?);
+            let img = m.capture_image().ok()?;
+            Some(Shot { index, x, y, w, h, scale: m.scale_factor().unwrap_or(1.0), primary: m.is_primary().unwrap_or(false), img })
+        })
+        .collect();
+    Ok((shots, wins))
 }
 
 /// Windows that can be picked, front to back (screen pixels).
