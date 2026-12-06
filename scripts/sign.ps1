@@ -27,10 +27,15 @@ foreach ($f in $Files) {
     Write-Host "Signing $p ..."
     $ok = $false
     for ($try = 1; $try -le 3 -and -not $ok; $try++) {
+        # signtool writes its errors to stderr: with "Stop", Windows PowerShell would end the script on the first line
+        # of them, before the message below. So errors are read, not thrown, here.
+        $ErrorActionPreference = "Continue"
         $o = & $st.FullName sign /sha1 $Thumb /fd sha256 /tr $Tsa /td sha256 /d "SceneBrick" /du "https://github.com/adeeb111/SceneBrick" $p 2>&1
-        $ok = $LASTEXITCODE -eq 0; $o | ForEach-Object { Write-Host "  $_" }
-        # 0x80090020: the cloud key can't be reached, the signing app's session ended
-        if (-not $ok -and ($o -join " ") -match "0x80090020") { Write-Host ""; Write-Host "The signing app isn't connected any more. Right-click its icon by the clock > Disconnect > Connect, enter a fresh code from the phone app, then run this again."; exit 3 }
+        $ok = $LASTEXITCODE -eq 0
+        $ErrorActionPreference = "Stop"
+        $o | ForEach-Object { Write-Host "  $_" }
+        # 0x80090020 or "No certificates were found": the cloud key can't be reached, the signing app's session ended
+        if (-not $ok -and ($o -join " ") -match "0x80090020|No certificates were found") { Write-Host ""; Write-Host "The signing app isn't connected any more. Right-click its icon by the clock > Disconnect > Connect, enter a fresh code from the phone app, then run this again."; exit 3 }
         if (-not $ok -and $try -lt 3) { Write-Host "  didn't work (try $try of 3): trying again in 5 seconds"; Start-Sleep 5 }
     }
     if (-not $ok) { Write-Host "  NOT signed: $p"; $bad++; continue }
