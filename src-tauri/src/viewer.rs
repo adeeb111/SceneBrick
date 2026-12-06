@@ -84,7 +84,9 @@ pub fn view_trash(app: AppHandle, path: String) -> Result<(), String> {
         return Err("Only a picture shown here can be deleted.".into());
     }
     let p = std::path::Path::new(&path);
-    if crate::library::in_collection_folder(p) || p.starts_with(crate::library::root(&app)) {
+    /* resolved, not compared as text: another letter case or a junction must not get past it */
+    let root = crate::library::root(&app);
+    if crate::library::in_collection_folder(p) || p.starts_with(&root) || crate::library::inside(&root, p) {
         return Err("This picture is in a collection: delete it in Studio.".into());
     }
     recycle(&path)
