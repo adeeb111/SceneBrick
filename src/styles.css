@@ -175,6 +175,9 @@ body.pin:hover .pin-bar, .pin-bar:focus-within { opacity: 1; }
 /* icons placed straight in a dialog's text are text-sized (an svg with no size fills the whole width) */
 .dlg .row > svg, .dlg p > svg { width: 18px; height: 18px; flex: none; }
 .dlg code { font-size: 12.5px; }
+/* a field under its name (AI tools' forms, Settings' tool programs) */
+.dlg label.col { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.dlg-body:has(label.col) { display: flex; flex-direction: column; gap: 10px; max-height: 60vh; overflow: auto; }
 .viewer { position: fixed; inset: 0; background: rgba(10, 12, 20, .88); z-index: 800; display: grid; place-items: center; overflow: auto; padding: 12px 0; }
 .viewer .info { max-height: 22vh; overflow: auto; }
 .viewer img { max-width: 92vw; max-height: calc(100vh - 200px); object-fit: contain; box-shadow: 0 10px 40px rgba(0, 0, 0, .5); }

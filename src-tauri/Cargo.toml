@@ -21,6 +21,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 arboard = { version = "3", default-features = false, features = ["image-data"] }
 sha2 = "0.10"
 dirs = "6"
+base64 = "0.22"
 # dragging pictures out to other apps (Outlook, Teams, a folder)
 drag = "2"
 time = { version = "0.3", features = ["local-offset"] }

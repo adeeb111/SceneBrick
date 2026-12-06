@@ -186,6 +186,11 @@ Check each item by hand. Note anything that fails with the steps to reproduce it
       update (installing a new version over the old) does NOT give the key back.
 - [ ] With Studio closed, Enter on a capture shows the note in the corner for 5 s; Edit on it opens the picture.
 - [ ] Batch: 1,000 pictures to a folder, memory stays flat (Task Manager); Stop works; nothing is overwritten.
+- [ ] AI apps (MCP): with Settings > "Let AI apps use SceneBrick?" on No, an AI app running `scenebrick.exe --mcp`
+      gets "not shared" on every tool. On Yes: list, look at, add (not into Evidence) and caption pictures; open_diagram
+      opens Draw. Evidence collections never show. The `--mcp` process has no window and ends when its input closes.
+- [ ] AI tools in Draw: add a tool program in Settings (SceneBrick's own `"…\scenebrick.exe" --mcp` works as one),
+      Draw's spark button lists its tools, a run brings pictures and text in, and no tool program is left running.
 
 **Install (no admin)**
 - [ ] On a PC without internet, the installer still installs when WebView2 is already there (Windows 11 always has it).
@@ -244,4 +249,5 @@ CI builds the installer and publishes the release.
   - Evidence history chain.
   - Recycle bin.
   - Kept edits (`.edits/`).
+- `src-tauri/src/mcp.rs`: MCP both ways (server for `--mcp`, client for Draw's AI tools); `src/core/mcp.ts`: forms.
 - `tests/ui/mock.js` stands in for the Rust side in the UI suite. When a command is added in Rust, add it there too.

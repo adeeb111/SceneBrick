@@ -83,6 +83,11 @@ const COMMANDS: &[&str] = &[
     "read_audio",
     "pick",
     "take_notices",
+    "diagram_take",
+    "mcp_command",
+    "mcp_tools",
+    "mcp_call",
+    "mcp_set_servers",
 ];
 
 fn main() {

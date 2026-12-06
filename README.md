@@ -22,12 +22,14 @@
 | **Tutorial Studio** | A collection becomes numbered steps: titles from the click, private text hidden, zoom on the click. PDF, document (.docx), Markdown, web page, video. |
 | **Export** | Documents (.docx), PDF, slides (.pptx), Markdown, long strips, contact sheets, framed pictures. PDFs show Chinese, Japanese, Korean and other scripts with Windows' own fonts. Metadata always stripped. |
 | **Automate** | Recipes over a whole collection: black out private info, shrink, number, frame, export. |
+| **AI apps (MCP)** | Off until you turn it on. An AI app on your PC can look at, add and caption pictures and open diagrams in Draw (`scenebrick.exe --mcp`); Evidence stays hidden. Draw can use tool programs you add to make pictures and diagrams. |
 
 ![Capture](site/img/capture.webp)
 
 ## Promises
 
-- **Offline.** No network code, no telemetry, no account. Nothing uploads.
+- **Offline.** No network code, no telemetry, no account. Nothing uploads. AI apps and AI tools (MCP) talk to SceneBrick
+  through a program's own input and output on your PC, never the network; a tool you add may go online itself.
 - **No admin.** Per-user install. The hotkey is a normal Windows hotkey, not a keyboard hook.
 - **Light.** Only the tray runs between captures.
 - **Private.** Black-outs are burned into the pixels before anything is written. Exports and Send to phone carry pixels

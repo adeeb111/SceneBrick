@@ -52,8 +52,17 @@
     return out.buffer;
   })();
   const H = {
-    get_settings: () => ({ ...settings }),
-    set_settings: a => { settings = a.settings; },
+    get_settings: () => ({ ...settings, ...(window.__set ?? {}) }),
+    set_settings: a => { settings = a.settings; window.__savedSettings = a.settings; },
+    /* AI tools (MCP): one tool program with a picture maker and a diagram maker */
+    mcp_command: () => '"C:\\SceneBrick\\scenebrick.exe" --mcp',
+    mcp_set_servers: a => { settings.mcp_servers = a.servers; window.__mcpServers = a.servers; },
+    mcp_tools: () => ({ tools: [
+      { server: 'Pics', name: 'make_picture', title: 'Make a picture', description: 'Draws a picture', inputSchema: { type: 'object', properties: { prompt: { type: 'string' }, size: { type: 'integer' }, style: { enum: ['flat', 'sketch'] } }, required: ['prompt'] } },
+      { server: 'Pics', name: 'diagram', inputSchema: { type: 'object', properties: { about: { type: 'string' } } } },
+    ], errors: [] }),
+    mcp_call: a => { window.__mcpCall = a; return a.tool === 'diagram' ? [{ type: 'text', text: 'graph LR\nA-->B\nB-->C' }] : [{ type: 'image', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', mimeType: 'image/png' }, { type: 'text', text: 'made it' }]; },
+    diagram_take: () => { const d = window.__diagram ?? ''; window.__diagram = ''; return d; },
     lib_info: () => ({ root: settings.root, cloud: false, cloud_ok: false, active: settings.active, recycled: 0, bytes: 12345678,
       collections: Object.entries(lib).map(([name, c]) => ({ name, count: c.items.length, bytes: 4000000, evidence: c.evidence, created: c.created })) }),
     lib_items: a => { const c = lib[a.collection] ??= { next: 1, evidence: false, created: Date.now(), items: [], files: {}, scenes: {} }; return { next: c.next, evidence: c.evidence, created: c.created, items: c.items }; },
