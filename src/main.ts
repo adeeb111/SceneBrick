@@ -8,7 +8,7 @@ applyLook();
 const q = new URLSearchParams(location.search);
 const view = q.get('view') ?? 'studio';
 const run = view === 'scroll' ? import('./overlay/scroll').then(m => m.scrollWindow())
-  : view === 'overlay' ? import('./overlay/overlay').then(m => m.overlay(Number(q.get('m') ?? 0)))
+  : view === 'overlay' ? import('./overlay/overlay').then(m => m.armed(Number(q.get('m') ?? 0)))
   : view === 'pin' ? import('./pin/pin').then(m => m.pin(Number(q.get('id') ?? 0)))
   : view === 'viewer' ? import('./viewer/viewer').then(m => m.viewer())
   : view === 'note' ? import('./note/note').then(m => m.note())
