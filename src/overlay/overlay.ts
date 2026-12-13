@@ -3,6 +3,7 @@
 // collection, Ctrl+S saves as a file, Esc cancels, Ctrl+Z undoes a mark, L takes the last region again, C copies the
 // colour under the mouse.
 import { accentColor } from '../ui/dom';
+import { listen } from '@tauri-apps/api/event';
 import { api, toast, errText } from '../api';
 import { icons } from '../ui/icons';
 import { COLORS, drawMarks, flatten, weight, type Mark, type Tool } from '../core/marks';
@@ -11,7 +12,19 @@ type Rect = { x: number; y: number; w: number; h: number };
 const COLOR_NAMES = ['Red', 'Orange', 'Green', 'Blue', 'Black'];
 type Handle = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw' | 'move';
 
-export async function overlay(m: number): Promise<void> {
+/** A loaded overlay, hidden, waits for the next capture of its monitor (it is reloaded after each one). */
+export async function armed(m: number): Promise<void> {
+  let started = false;
+  const go = () => {
+    if (started) return;
+    started = true;
+    overlay(m).catch(e => { toast(errText(e), true); void api.captureCancel(); });
+  };
+  await listen<number>('capture-go', e => { if (e.payload === m) go(); });
+  if (await api.captureArmed(m)) go();
+}
+
+async function overlay(m: number): Promise<void> {
   document.body.className = 'overlay';
   /* both at once: the key was pressed a moment ago and every millisecond shows */
   const [info, raw] = await Promise.all([api.captureInfo(m), api.captureFrame(m)]);
@@ -529,11 +542,22 @@ export async function overlay(m: number): Promise<void> {
   paint();
   if (info.mode === 'screen') { choose({ x: 0, y: 0, w: pw, h: ph }); paint(); }
   /* painted before the window is shown, so it never flashes blank */
-  await api.captureReady(m);
+  const press = await api.captureReady(m);
+  /* a press made on the freeze screen carries on here: a drag started early still counts */
+  if (press && stage === 'pick') {
+    const ev = (type: string, x: number, y: number) =>
+      new MouseEvent(type, { clientX: x * k, clientY: y * k, button: 0, buttons: type === 'mouseup' ? 0 : 1, bubbles: true });
+    cv.dispatchEvent(ev('mousedown', press.x, press.y));
+    if (press.up) { dispatchEvent(ev('mousemove', ...press.up)); dispatchEvent(ev('mouseup', ...press.up)); }
+  }
   /* how long from the key to a painted screen: kept here only (the last 200), shown in Settings */
   /* one sample per capture: only the first screen's overlay keeps it */
   if (info.pressed && m === 0) {
-    const ms = Date.now() - info.pressed, list = JSON.parse(store('ov.speed') ?? '[]') as number[];
-    if (ms > 0 && ms < 60_000) store('ov.speed', JSON.stringify([...list, ms].slice(-200)));
+    const keep = (key: string, ms: number) => {
+      const list = JSON.parse(store(key) ?? '[]') as number[];
+      if (ms >= 0 && ms < 60_000) store(key, JSON.stringify([...list, ms].slice(-200)));
+    };
+    keep('ov.speed', Date.now() - info.pressed);
+    if (info.grabbed) keep('ov.grab', info.grabbed - info.pressed);
   }
 }

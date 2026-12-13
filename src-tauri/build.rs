@@ -51,6 +51,7 @@ const COMMANDS: &[&str] = &[
     "lib_import",
     "lib_scene_write",
     "lib_scene_read",
+    "capture_armed",
     "capture_info",
     "capture_frame",
     "capture_ready",

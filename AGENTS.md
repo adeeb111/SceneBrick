@@ -7,7 +7,8 @@ Tauri 2 (Rust) + TypeScript + Vite, the same stack as PDFBrick. Apache-2.0. Wind
 - **Offline.** No network code anywhere. No telemetry. Nothing uploads.
   MCP (`mcp.rs`) talks over a program's stdin and stdout only, and both ways are off by default.
 - **No admin.** Per-user install; the hotkey uses RegisterHotKey (Tauri global-shortcut), never a keyboard hook.
-- **Penny app.** Only the tray runs between captures. Overlays, pins and Studio are made on demand and destroyed on close.
+- **Penny app.** Between captures only the tray and the capture overlays run: the overlays stay loaded and hidden so
+  Print Screen is instant (Adeeb's call for 1.1). Pins and Studio are made on demand and destroyed on close.
 - **Evidence.** Evidence collections never change an original, record SHA-256, and are never cleaned up automatically.
   Redaction is burned into pixels before any file is written.
 - **Paths.** Every file the app reads or writes is checked to stay inside the screenshots folder (`library.rs`).

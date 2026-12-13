@@ -4,6 +4,7 @@
 mod capture;
 mod clip;
 mod extra;
+mod freeze;
 mod scroll;
 mod hotkey;
 mod library;
@@ -51,6 +52,12 @@ fn main() {
         // "Open faster": closing Studio only hides it
         .on_window_event(|w, ev| match ev {
             tauri::WindowEvent::CloseRequested { api, .. } => {
+                /* Alt+F4 on a capture overlay ends the capture but keeps the overlay loaded for the next one */
+                if w.label().starts_with("overlay-") {
+                    api.prevent_close();
+                    capture::cancel(w.app_handle());
+                    return;
+                }
                 if w.label() == "studio" && settings::load(w.app_handle()).keep_warm {
                     api.prevent_close();
                     let _ = w.hide();
@@ -88,6 +95,7 @@ fn main() {
             let args: Vec<String> = std::env::args().skip(1).collect();
             launch::run(&h, launch::parse(&args));
             jumplist::set(&h);
+            capture::warm(&h);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -140,6 +148,7 @@ fn main() {
             share::lib_import_bytes,
             library::lib_scene_write,
             library::lib_scene_read,
+            capture::capture_armed,
             capture::capture_info,
             capture::capture_frame,
             capture::capture_ready,

@@ -1,7 +1,9 @@
-// Taking a screenshot. On the hotkey every monitor is grabbed at once (so the overlay shows a frozen screen), then one
-// borderless overlay window per monitor opens over it at that monitor's own pixel size, which keeps mixed-DPI setups
-// sharp. The person drags a region (or clicks a window) in the overlay; the page then sends back the finished PNG with
-// what to do with it. Nothing runs between captures: the frames are dropped as soon as the overlays close.
+// Taking a screenshot. At the key every monitor is grabbed first, before anything else can make the moment late, and
+// shown at once on the freeze screen (freeze.rs). The capture overlays (one borderless window per monitor, at that
+// monitor's own pixel size, which keeps mixed-DPI setups sharp) are made once, kept loaded and hidden, and wait for
+// the next capture: they take the picture, paint it, and show over the freeze screen. The person drags a region (or
+// clicks a window); the page sends back the finished PNG with what to do with it. When a capture ends its pictures
+// are dropped, and the overlays hide and reload, ready for the next one.
 use serde::Serialize;
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindowBuilder};
@@ -36,13 +38,23 @@ pub struct FrameInfo {
     pub ocr_lang: String,
     /// The last region taken on this monitor (for "repeat last region").
     pub last: Option<(i32, i32, u32, u32)>,
-    /// When the key was pressed (ms since 1970): the overlay works out how long it took to show.
+    /// When the key was pressed and when the pictures were taken (ms since 1970), for the speed figures in Settings.
     pub pressed: u64,
+    pub grabbed: u64,
 }
 
 struct Frame {
     info: FrameInfo,
     rgba: Vec<u8>,
+}
+
+/// A press on the freeze screen before the overlay showed, in that monitor's picture pixels; `up` once let go.
+#[derive(Serialize, Clone)]
+pub struct Press {
+    pub m: usize,
+    pub x: i32,
+    pub y: i32,
+    pub up: Option<(i32, i32)>,
 }
 
 #[derive(Default)]
@@ -52,19 +64,32 @@ pub struct CaptureState {
     last: Option<(usize, i32, i32, u32, u32)>,
     pins: Vec<(u32, Vec<u8>)>,
     next_pin: u32,
-    /// Counts captures, so a window closing late from the previous one cannot end the next.
+    /// Counts captures, so a watchdog from an earlier one cannot end the next.
     gen: u32,
-    /// An overlay of this capture has shown itself (see the watchdog in `start`).
+    /// An overlay of this capture has shown itself (see the watchdog in `run`).
     ready: bool,
+    /// Overlays loaded and waiting for a capture, and those that already have this capture (by monitor).
+    waiting: Vec<usize>,
+    taken: Vec<usize>,
+    press: Option<Press>,
 }
 
 pub type State = Mutex<CaptureState>;
 
-/// Grabs every monitor and opens the overlays. `mode` is "region", "window" or "screen".
+fn label(index: usize) -> String {
+    format!("overlay-{index}")
+}
+
+/// Starts a capture. `mode` is "region", "window" or "screen". Never on the main thread: the overlays need it free.
 pub fn start(app: &AppHandle, mode: &str) {
-    let pressed = crate::library::now_ms();
+    let pressed = library::now_ms();
+    let (app, mode) = (app.clone(), mode.to_string());
+    std::thread::spawn(move || run(&app, &mode, pressed));
+}
+
+fn run(app: &AppHandle, mode: &str, pressed: u64) {
     let st = app.state::<State>();
-    {
+    let gen = {
         let mut s = st.lock().unwrap();
         if s.busy {
             return;
@@ -72,63 +97,36 @@ pub fn start(app: &AppHandle, mode: &str) {
         s.busy = true;
         s.gen = s.gen.wrapping_add(1);
         s.ready = false;
-    }
-    let gen = st.lock().unwrap().gen;
+        s.taken.clear();
+        s.press = None;
+        s.gen
+    };
+    /* the pictures first; the windows that can be picked are listed alongside */
+    let list = std::thread::spawn(window_list);
+    let shots = match grab_monitors() {
+        Ok(s) if !s.is_empty() => s,
+        Ok(_) => return fail(app, "no monitor answered."),
+        Err(e) => return fail(app, &e),
+    };
+    let grabbed = library::now_ms();
+    crate::freeze::show(
+        app,
+        shots
+            .iter()
+            .map(|s| crate::freeze::Pane { index: s.index, x: s.x, y: s.y, w: s.w, h: s.h, iw: s.img.width(), ih: s.img.height(), rgba: s.img.as_raw().clone() })
+            .collect(),
+    );
+    let wins = list.join().unwrap_or_default();
     let set = crate::settings::load(app);
     let steps = set.steps;
     let ocr_lang = if set.ocr_lang.is_empty() { "eng".to_string() } else { set.ocr_lang.clone() };
     let cursor = app.cursor_position().ok().map(|p| (p.x as i32, p.y as i32));
-    /* Building the windows is the slow part (WebView2 starts from cold: only the tray runs between captures), so the
-       screens are grabbed on their own thread at the same moment, not before it. The overlays stay hidden until
-       their page has drawn the picture, so they never show up in it. */
-    let grab = std::thread::spawn(grab_screens);
-    let geo: Vec<(usize, (i32, i32, u32, u32))> = xcap::Monitor::all()
-        .unwrap_or_default()
-        .iter()
-        .enumerate()
-        .filter_map(|(i, m)| Some((i, (m.x().ok()?, m.y().ok()?, m.width().ok()?, m.height().ok()?))))
-        .collect();
-    let mut opened = 0;
-    for (index, (x, y, w, h)) in &geo {
-        let label = format!("overlay-{gen}-{index}");
-        let url = WebviewUrl::App(format!("index.html?view=overlay&m={index}").into());
-        let Ok(win) = WebviewWindowBuilder::new(app, &label, url)
-            .title("SceneBrick capture")
-            .decorations(false)
-            .always_on_top(true)
-            .skip_taskbar(true)
-            .resizable(false)
-            .shadow(false)
-            .visible(false)
-            .focused(true)
-            .build()
-        else {
-            continue;
-        };
-        let _ = win.set_position(PhysicalPosition::new(*x, *y));
-        let _ = win.set_size(PhysicalSize::new(*w, *h));
-        opened += 1;
-    }
-    let (shots, wins) = match grab.join() {
-        Ok(Ok(g)) => g,
-        Ok(Err(e)) => {
-            close_overlays(app);
-            st.lock().unwrap().busy = false;
-            let _ = app.emit("toast", format!("Can't take a screenshot: {e}"));
-            return;
-        }
-        Err(_) => {
-            close_overlays(app);
-            st.lock().unwrap().busy = false;
-            let _ = app.emit("toast", "Can't take a screenshot: no monitor answered.");
-            return;
-        }
-    };
+    let geo: Vec<(usize, (i32, i32, u32, u32))> = shots.iter().map(|s| (s.index, (s.x, s.y, s.w, s.h))).collect();
     let last = st.lock().unwrap().last;
     let mut frames = vec![];
     for shot in shots {
         let Shot { index, x, y, w, h, scale, primary, img } = shot;
-        // the image can come back at a different size than the monitor reports (scaling); use the image's own size
+        /* the image can come back at a different size than the monitor reports (scaling); use the image's own size */
         let (iw, ih) = (img.width(), img.height());
         let kx = iw as f32 / w.max(1) as f32;
         let ky = ih as f32 / h.max(1) as f32;
@@ -157,22 +155,30 @@ pub fn start(app: &AppHandle, mode: &str) {
             ocr_lang: ocr_lang.clone(),
             last: last.filter(|l| l.0 == index).map(|l| (l.1, l.2, l.3, l.4)),
             pressed,
+            grabbed,
         };
         frames.push(Frame { info, rgba: img.into_raw() });
     }
-    if frames.is_empty() || opened == 0 {
-        close_overlays(app);
-        st.lock().unwrap().busy = false;
-        let msg = if frames.is_empty() { "Can't take a screenshot: no monitor answered." } else { "Can't take a screenshot: the capture window did not open." };
-        crate::studio::notify(app, msg.into());
-        return;
-    }
-    /* an overlay whose monitor gave no picture finds no frame, says the capture is over and closes */
-    st.lock().unwrap().frames = frames;
-    /* watchdog: an overlay that never shows (its page failed) must not keep the hotkey busy for good */
+    /* overlays already waiting get the capture now; one still loading asks for it when it is ready (capture_armed) */
+    let go: Vec<usize> = {
+        let mut s = st.lock().unwrap();
+        s.frames = frames;
+        let ready: Vec<usize> = s.waiting.iter().copied().filter(|m| geo.iter().any(|g| g.0 == *m)).collect();
+        s.waiting.retain(|m| !ready.contains(m));
+        s.taken.extend(ready.iter().copied());
+        ready
+    };
+    let a = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        place(&a, &geo);
+        for m in go {
+            let _ = a.emit_to(label(m).as_str(), "capture-go", m);
+        }
+    });
+    /* watchdog: an overlay that never shows (its page failed) must not keep the freeze screen up or the key busy */
     let a = app.clone();
     std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_secs(6));
+        std::thread::sleep(std::time::Duration::from_secs(8));
         let stuck = {
             let st = a.state::<State>();
             let s = st.lock().unwrap();
@@ -185,20 +191,82 @@ pub fn start(app: &AppHandle, mode: &str) {
     });
 }
 
-/// A window closed. When the last overlay goes, the capture is over (frames freed, hotkey free again); a pin's picture
-/// is dropped with its window.
+fn fail(app: &AppHandle, why: &str) {
+    close_overlays(app);
+    let _ = app.emit("toast", format!("Can't take a screenshot: {why}"));
+}
+
+/// Makes sure each monitor has its overlay, hidden, at that monitor's place and size. Main thread only.
+fn place(app: &AppHandle, geo: &[(usize, (i32, i32, u32, u32))]) {
+    for (index, (x, y, w, h)) in geo {
+        let l = label(*index);
+        let win = match app.get_webview_window(&l) {
+            Some(w) => w,
+            None => {
+                let url = WebviewUrl::App(format!("index.html?view=overlay&m={index}").into());
+                let Ok(w) = WebviewWindowBuilder::new(app, &l, url)
+                    .title("SceneBrick capture")
+                    .decorations(false)
+                    .always_on_top(true)
+                    .skip_taskbar(true)
+                    .resizable(false)
+                    .shadow(false)
+                    .visible(false)
+                    .focused(true)
+                    .build()
+                else {
+                    continue;
+                };
+                w
+            }
+        };
+        let _ = win.set_position(PhysicalPosition::new(*x, *y));
+        let _ = win.set_size(PhysicalSize::new(*w, *h));
+    }
+}
+
+/// Loads the overlays ahead, soon after SceneBrick starts, so the first capture is as quick as the rest.
+pub fn warm(app: &AppHandle) {
+    let a = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        let geo: Vec<(usize, (i32, i32, u32, u32))> = xcap::Monitor::all()
+            .unwrap_or_default()
+            .iter()
+            .enumerate()
+            .filter_map(|(i, m)| Some((i, (m.x().ok()?, m.y().ok()?, m.width().ok()?, m.height().ok()?))))
+            .collect();
+        let b = a.clone();
+        let _ = a.run_on_main_thread(move || place(&b, &geo));
+    });
+}
+
+/// An overlay page has loaded. True: there is a capture for it, start now. False: it waits for "capture-go".
+#[tauri::command]
+pub fn capture_armed(state: tauri::State<State>, m: usize) -> bool {
+    let mut s = state.lock().unwrap();
+    if s.frames.iter().any(|f| f.info.index == m) && !s.taken.contains(&m) {
+        s.taken.push(m);
+        s.waiting.retain(|&w| w != m);
+        return true;
+    }
+    if !s.waiting.contains(&m) {
+        s.waiting.push(m);
+    }
+    false
+}
+
+/// An overlay window closed for good (a crash): a capture in progress ends, and it is made again next time.
 pub fn window_gone(app: &AppHandle, label: &str) {
-    if let Some(rest) = label.strip_prefix("overlay-") {
-        let st = app.state::<State>();
-        let gen = st.lock().unwrap().gen;
-        let mine = rest.split('-').next().and_then(|g| g.parse::<u32>().ok()) == Some(gen);
-        let prefix = format!("overlay-{gen}-");
-        let others = app.webview_windows().keys().any(|l| l.starts_with(&prefix) && l != label);
-        if mine && !others {
+    if let Some(m) = label.strip_prefix("overlay-").and_then(|n| n.parse::<usize>().ok()) {
+        let busy = {
+            let st = app.state::<State>();
             let mut s = st.lock().unwrap();
-            s.frames.clear();
-            s.frames.shrink_to_fit();
-            s.busy = false;
+            s.waiting.retain(|&w| w != m);
+            s.busy
+        };
+        if busy {
+            close_overlays(app);
         }
     } else if let Some(id) = label.strip_prefix("pin-").and_then(|n| n.parse::<u32>().ok()) {
         app.state::<State>().lock().unwrap().pins.retain(|p| p.0 != id);
@@ -217,11 +285,10 @@ struct Shot {
     img: image::RgbaImage,
 }
 
-/// Every monitor's picture and the windows that can be picked, at the moment of the key.
-fn grab_screens() -> Result<(Vec<Shot>, Vec<WinRect>), String> {
+/// Every monitor's picture, at the moment of the key.
+fn grab_monitors() -> Result<Vec<Shot>, String> {
     let monitors = xcap::Monitor::all().map_err(|e| e.to_string())?;
-    let wins = window_list();
-    let shots = monitors
+    Ok(monitors
         .iter()
         .enumerate()
         .filter_map(|(index, m)| {
@@ -229,11 +296,92 @@ fn grab_screens() -> Result<(Vec<Shot>, Vec<WinRect>), String> {
             let img = m.capture_image().ok()?;
             Some(Shot { index, x, y, w, h, scale: m.scale_factor().unwrap_or(1.0), primary: m.is_primary().unwrap_or(false), img })
         })
-        .collect();
-    Ok((shots, wins))
+        .collect())
 }
 
-/// Windows that can be picked, front to back (screen pixels).
+/// Windows that can be picked, front to back (screen pixels, the window as drawn, title bar included). Only calls that
+/// never wait on the window's app: a hung app can't hold up the capture.
+#[cfg(windows)]
+fn window_list() -> Vec<WinRect> {
+    use std::collections::HashMap;
+    use std::ffi::c_void;
+    use windows::core::BOOL;
+    use windows::Win32::Foundation::{HWND, LPARAM, RECT};
+    use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetClassNameW, GetWindowLongPtrW, GetWindowThreadProcessId, InternalGetWindowText, IsIconic, IsWindowVisible,
+        GWL_EXSTYLE, WS_EX_TOOLWINDOW,
+    };
+    unsafe extern "system" fn each(h: HWND, lp: LPARAM) -> BOOL {
+        let all = unsafe { &mut *(lp.0 as *mut Vec<isize>) };
+        all.push(h.0 as isize);
+        true.into()
+    }
+    let mut all: Vec<isize> = vec![];
+    let _ = unsafe { EnumWindows(Some(each), LPARAM(&mut all as *mut Vec<isize> as isize)) };
+    let mut names: HashMap<u32, String> = HashMap::new();
+    let mut out = vec![];
+    for raw in all {
+        let h = HWND(raw as *mut c_void);
+        unsafe {
+            if !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() {
+                continue;
+            }
+            let mut cls = [0u16; 64];
+            let n = GetClassNameW(h, &mut cls).max(0) as usize;
+            let class = String::from_utf16_lossy(&cls[..n]);
+            if class == "Progman" || class == "Button" || class == "SceneBrickFreeze" {
+                continue;
+            }
+            let mut cloaked = 0u32;
+            if DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut cloaked as *mut u32 as *mut c_void, 4).is_ok() && cloaked != 0 {
+                continue;
+            }
+            let mut r = RECT::default();
+            if DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &mut r as *mut RECT as *mut c_void, std::mem::size_of::<RECT>() as u32).is_err() {
+                continue;
+            }
+            let (ww, hh) = ((r.right - r.left).max(0) as u32, (r.bottom - r.top).max(0) as u32);
+            if ww < 40 || hh < 30 {
+                continue;
+            }
+            let mut buf = [0u16; 256];
+            let n = InternalGetWindowText(h, &mut buf).max(0) as usize;
+            let title = String::from_utf16_lossy(&buf[..n]);
+            let ex = GetWindowLongPtrW(h, GWL_EXSTYLE) as u32;
+            if (ex & WS_EX_TOOLWINDOW.0 != 0 && title.is_empty()) || title == "SceneBrick capture" {
+                continue;
+            }
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(h, Some(&mut pid as *mut u32));
+            let app = names.entry(pid).or_insert_with(|| exe_name(pid)).clone();
+            out.push(WinRect { x: r.left, y: r.top, w: ww, h: hh, title, app });
+        }
+    }
+    out
+}
+
+/// A process's program name ("chrome" for chrome.exe), without opening the program file.
+#[cfg(windows)]
+fn exe_name(pid: u32) -> String {
+    use windows::core::PWSTR;
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION};
+    unsafe {
+        let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return String::new() };
+        let mut buf = [0u16; 520];
+        let mut len = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len).is_ok();
+        let _ = CloseHandle(p);
+        if !ok {
+            return String::new();
+        }
+        let path = String::from_utf16_lossy(&buf[..len as usize]);
+        std::path::Path::new(&path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
+    }
+}
+
+#[cfg(not(windows))]
 fn window_list() -> Vec<WinRect> {
     let Ok(all) = xcap::Window::all() else { return vec![] };
     all.iter()
@@ -268,32 +416,73 @@ pub fn capture_frame(state: tauri::State<State>, m: usize) -> Result<tauri::ipc:
     Ok(tauri::ipc::Response::new(out))
 }
 
-/// The overlay has drawn its picture: show it (so the person never sees a blank window).
+/// The overlay has drawn its picture: show it over the freeze screen, then close that. Returns a press made on the
+/// freeze screen of this monitor, for the overlay to carry on with.
 #[tauri::command]
-pub fn capture_ready(app: AppHandle, m: usize) {
-    let gen = {
+pub fn capture_ready(app: AppHandle, m: usize) -> Option<Press> {
+    let press = {
         let st = app.state::<State>();
         let mut s = st.lock().unwrap();
         s.ready = true;
-        s.gen
+        s.press.take_if(|p| p.m == m)
     };
-    if let Some(w) = app.get_webview_window(&format!("overlay-{gen}-{m}")) {
+    if let Some(w) = app.get_webview_window(&label(m)) {
         let _ = w.show();
         let _ = w.set_focus();
     }
+    /* a moment later, so the overlay is on screen before the picture under it goes */
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(60));
+        crate::freeze::close(m);
+    });
+    press
 }
 
-fn close_overlays(app: &AppHandle) {
-    for (label, w) in app.webview_windows() {
-        if label.starts_with("overlay-") {
-            let _ = w.destroy();
-        }
-    }
+/// The freeze screen was pressed (picture pixels of monitor `m`).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn freeze_press(app: &AppHandle, m: usize, x: i32, y: i32) {
     let st = app.state::<State>();
     let mut s = st.lock().unwrap();
-    s.frames.clear();
-    s.frames.shrink_to_fit();
-    s.busy = false;
+    if s.busy {
+        s.press = Some(Press { m, x, y, up: None });
+    }
+}
+
+/// ...and let go (picture pixels of the monitor it was pressed on).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn freeze_release(app: &AppHandle, x: i32, y: i32) {
+    let st = app.state::<State>();
+    let mut s = st.lock().unwrap();
+    if let Some(p) = s.press.as_mut() {
+        p.up = Some((x, y));
+    }
+}
+
+/// Ends the capture: the freeze screen goes, the pictures are dropped, and the overlays hide and reload, ready for the
+/// next one (a reload also clears anything the last capture left in the page).
+fn close_overlays(app: &AppHandle) {
+    crate::freeze::close_all();
+    {
+        let st = app.state::<State>();
+        let mut s = st.lock().unwrap();
+        s.frames.clear();
+        s.frames.shrink_to_fit();
+        s.waiting.clear();
+        s.taken.clear();
+        s.press = None;
+        s.busy = false;
+    }
+    for (label, w) in app.webview_windows() {
+        if label.starts_with("overlay-") {
+            let _ = w.hide();
+            let _ = w.reload();
+        }
+    }
+}
+
+/// Esc on the freeze screen, Alt+F4 on an overlay.
+pub fn cancel(app: &AppHandle) {
+    close_overlays(app);
 }
 
 #[tauri::command]
@@ -520,7 +709,6 @@ pub fn capture_start(app: AppHandle, mode: String, delay: u64) {
     }
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(wait));
-        let a = app.clone();
-        let _ = app.run_on_main_thread(move || start(&a, &mode));
+        start(&app, &mode);
     });
 }

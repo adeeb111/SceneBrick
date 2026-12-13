@@ -33,9 +33,10 @@ export async function settingsPage(main: HTMLElement): Promise<void> {
       const at = (p: number) => ms[Math.min(ms.length - 1, Math.floor(p * ms.length))];
       return `<span>${label}</span><div class="row">${bar(at(0.5))}<span>${at(0.5)} ms usually</span></div><div class="row">${bar(at(0.95))}<span>${at(0.95)} ms at the slowest</span></div>`;
     };
+    const grab = rows('Key to picture taken', read('ov.grab'));
     const cap = rows('Key to capture screen', read('ov.speed')), view = rows('Double-click to picture', read('view.speed'));
-    if (!cap && !view) return '';
-    return q('Speed', `${cap}${view}<span>Only the tray runs between captures, so each window starts fresh.</span>`);
+    if (!grab && !cap && !view) return '';
+    return q('Speed', `${grab}${cap}${view}<span>The capture screen stays loaded between captures.</span>`);
   };
   const noAsk = (() => { try { return localStorage.getItem('view.noask') === '1'; } catch { return false; } })();
   const q = (title: string, body: string) => `<div class="tile" style="cursor:default"><b>${esc(title)}</b>${body}</div>`;
