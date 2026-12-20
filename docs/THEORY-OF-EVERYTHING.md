@@ -415,7 +415,7 @@ An Evidence collection is for pictures that must hold up later: an incident, a d
 - **Protected windows capture black** (DRM video, some banking and work apps). The overlay warns "This looks black".
 - **Screen video has no sound.**
 - **Evidence shows a change, not an author.** It cannot prove who took a picture or when.
-- **Still to check by hand** (from `HANDOVER.md`):
+- **Still to check by hand** (list in `docs/WINDOWS-CHECKS.md`):
   - two monitors at different scales;
   - protected windows;
   - scrolling capture in a browser;
@@ -467,7 +467,7 @@ Exports go only where you choose.
 
 ## 12. Build, test, release
 
-**Checks** (`HANDOVER.md` section 3; all must pass):
+**Checks** (also in `docs/WINDOWS-CHECKS.md`):
 
 ```powershell
 npm run typecheck
@@ -495,7 +495,8 @@ suite, `npm audit`, an SBOM, `cargo test` and `cargo audit` on Linux, and Window
 **Build:** `npx tauri build` makes the per-user NSIS setup under `src-tauri\target\release\bundle\nsis\`.
 
 **Release:** bump the version in `package.json`, `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml`, then push a
-tag `v0.2.0`. CI builds the installer and publishes the release. A beta tag (`v0.2.0-beta.1`) stays a hidden draft.
+tag such as `v1.1.0`. CI builds the installer and makes a draft release. `scripts/finish-release.ps1` on Adeeb's PC then
+signs it, uploads it and, with `-Publish`, makes it public.
 Work happens on `dev-1.0`; `main` is never pushed by hand.
 
 ---
