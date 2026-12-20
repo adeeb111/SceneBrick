@@ -1,0 +1,22 @@
+# Where things are
+
+Look up the part you need. `docs/THEORY-OF-EVERYTHING.md` explains each one in plain words (written for 0.2).
+
+- `src/overlay/overlay.ts`: capture overlay.
+  - Paints at most once per frame.
+  - Hovering inside one window redraws only the magnifier.
+- `src/edit/editor.ts`, `src/edit/photo.ts`: Edit.
+  - Photo edits render at fixed preview sizes, with a cache.
+  - Panning and selections don't redo the edits.
+- `src/draw/draw.ts`: Draw. Each item is its own `<g>`, rewritten only when its markup changes.
+- `src/story/`: Story and video export.
+- `src/tutorial/tutorial.ts`: Tutorial Studio.
+- `src/studio/workspace.ts`: switching between Edit, Draw and Story on one picture.
+- `src/core/`: shared engines (export, PDF text, private-info finder, looks, zip, OCR).
+- `src-tauri/src/library/`: the screenshots folder.
+  - Collections and items.
+  - Evidence history chain.
+  - Recycle bin.
+  - Kept edits (`.edits/`).
+- `src-tauri/src/mcp.rs`: MCP both ways (server for `--mcp`, client for Draw's AI tools); `src/core/mcp.ts`: forms.
+- `tests/ui/mock.js` stands in for the Rust side in the UI suite. When a command is added in Rust, add it there too.
