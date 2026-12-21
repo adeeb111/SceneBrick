@@ -1266,7 +1266,10 @@ async def main():
             await p.locator('.dw-top [data-mode="edit"]').click(); await p.wait_for_timeout(800)
             ok('back in edit, edits kept', await p.locator('.ad-item').count() >= 3)
             n0 = len(await saved(p)); items0 = await p.evaluate("window.__lib['Case 1'].items.length")
-            await p.locator('.ed-top [data-a="save"]').click(); await p.wait_for_timeout(1500)
+            await p.locator('.ed-top [data-a="save"]').click()
+            # a full-size save takes longer on a busy PC
+            try: await p.wait_for_function("n => window.__lib['Case 1'].items.length > n", arg=items0, timeout=15000)
+            except Exception: pass
             it = await p.evaluate("window.__lib['Case 1'].items.at(-1)")
             ok('save writes framed picture with drawing', it['w'] > 1280 and await p.evaluate("window.__lib['Case 1'].items.length") == items0 + 1, json.dumps([it['w'], it['h']]))
             await p.locator('.side button[data-p="collect"]').click(); await p.wait_for_timeout(500)
