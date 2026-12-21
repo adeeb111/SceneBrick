@@ -40,9 +40,9 @@
     for (const [n, hue] of [['shot 10.png', 30], ['shot 2.png', 200], ['notes.txt', 0], ['shot 1.png', 120]]) if (!n.endsWith('.txt')) folder[`/pics/${n}`] = await pngOf(800, 500, hue, n);
   };
   const frame = { w: 1600, h: 900 };
-  const raw = (async () => {
+  const screen = async back => {
     const c = new OffscreenCanvas(frame.w, frame.h), g = c.getContext('2d');
-    g.fillStyle = '#dfe6f5'; g.fillRect(0, 0, frame.w, frame.h);
+    g.fillStyle = back; g.fillRect(0, 0, frame.w, frame.h);
     g.fillStyle = '#fff'; g.fillRect(200, 150, 900, 500);
     g.fillStyle = '#111'; g.font = '30px Arial'; g.fillText('Server 10.20.30.40 token abcdEFGH1234ijklMNOP5678', 240, 260);
     const d = g.getImageData(0, 0, frame.w, frame.h).data;
@@ -50,7 +50,19 @@
     new DataView(out.buffer).setUint32(0, frame.w, true); new DataView(out.buffer).setUint32(4, frame.h, true);
     out.set(d, 8);
     return out.buffer;
-  })();
+  };
+  /* The capture, as capture.rs runs it: a loaded overlay page is armed and waits, hidden. The key takes the picture and
+     sends "capture-go" to a waiting page; a page that loads after the key is told to start when it arms. The page shows
+     only at capture_ready, and the picture is gone once the capture ends. A test presses the key with __capture(). */
+  const cap = (window.__cap = { waiting: false, shown: false, painted: false });
+  let shot = null;
+  window.__capture = (back = '#dfe6f5') => {
+    if (shot) return;
+    shot = screen(back);
+    if (cap.waiting) { cap.waiting = false; window.__emit('capture-go', 0); }
+  };
+  const capEnd = () => { shot = null; cap.shown = false; };
+  const during = v => { if (!shot) throw 'This capture is over.'; return v; };
   const H = {
     get_settings: () => ({ ...settings, ...(window.__set ?? {}) }),
     set_settings: a => { settings = a.settings; window.__savedSettings = a.settings; },
@@ -106,9 +118,11 @@
     batch_write: (body, h) => { const dir = decodeURIComponent(h['x-dir']); if (!(window.__outDirs ?? []).includes(dir)) throw 'Pick the folder for the results again.'; const name = decodeURIComponent(h['x-name']); const list = (window.__batch ??= []); let n = name, k = 1; while (list.some(x => x.name === n)) n = name.replace(/(\.\w+)$/, ` (${++k})$1`); list.push({ name: n, bytes: new Uint8Array(body) }); return n; },
     start_siblings: a => { const dir = a.path.replace(/[^/]+$/, ''); return Object.keys(folder).filter(p => p.startsWith(dir)).sort((x, y) => x.localeCompare(y, undefined, { numeric: true })); },
     read_start_file: a => { const b = folder[a.path]; if (!b) throw 'Open that file with Windows first.'; return b.buffer.slice(0); }, take_notices: () => [], printscreen_state: () => ({ windows: !window.__psTaken, taken: !!window.__psTaken, waiting: !!window.__psTaken }), printscreen_take: () => { window.__psTaken = true; return { windows: false, taken: true, waiting: true }; }, printscreen_give_back: () => { window.__psTaken = false; return { windows: true, taken: false, waiting: false }; }, pick: a => { if (a.kind === 'output') { const d = window.__pickDir ?? ''; if (d) (window.__outDirs ??= []).push(d); return d ? [d] : []; } if (a.kind === 'pictures-folder') return Object.keys(folder).sort((x, y) => x.localeCompare(y, undefined, { numeric: true })); return (window.__pick ?? []).slice(0, a.multiple ? 99 : 1); }, open_in_pdfbrick: () => { throw "PDFBrick isn't installed on this PC."; },
-    capture_info: () => ({ index: 0, x: 0, y: 0, w: frame.w, h: frame.h, scale: 1, primary: true, windows: [{ x: 200, y: 150, w: 900, h: 500, title: 'Text editor', app: 'editor' }], cursor: [400, 300], mode: 'region', steps: true, ocr_lang: 'eng', last: null, pressed: Date.now() - 90 }),
-    capture_frame: () => raw, capture_ready: () => {}, capture_cancel: () => {},
-    capture_finish: (body, h) => { saved.push({ name: `capture-${h['x-action']}`, bytes: new Uint8Array(body), headers: h }); return 'ok'; },
+    capture_armed: () => { cap.waiting = !shot; return !!shot; },
+    capture_info: () => during({ index: 0, x: 0, y: 0, w: frame.w, h: frame.h, scale: 1, primary: true, windows: [{ x: 200, y: 150, w: 900, h: 500, title: 'Text editor', app: 'editor' }], cursor: [400, 300], mode: 'region', steps: true, ocr_lang: 'eng', last: null, pressed: Date.now() - 90 }),
+    capture_frame: () => during(shot), capture_cancel: capEnd,
+    capture_ready: () => { cap.shown = true; const c = document.querySelector('.ov-canvas'); cap.painted = !!c && c.getContext('2d').getImageData(5, 5, 1, 1).data[3] === 255; },
+    capture_finish: (body, h) => { capEnd(); saved.push({ name: `capture-${h['x-action']}`, bytes: new Uint8Array(body), headers: h }); return 'ok'; },
     'plugin:event|listen': a => { ((window.__listeners ??= {})[a.event] ??= []).push(a.handler); return cbId++; }, 'plugin:event|unlisten': () => {},
     'plugin:dialog|open': () => window.__open ?? null,
     'plugin:window|set_title': a => { window.__title = a.value ?? a.title; }, 'plugin:window|is_fullscreen': () => !!window.__full, 'plugin:window|set_fullscreen': a => { window.__full = a.value; },

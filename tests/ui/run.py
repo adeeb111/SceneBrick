@@ -44,7 +44,7 @@ def ok(name, cond, info=''):
 def window_title_ok(t, want):
     return t == want
 
-async def page_for(b, view='studio', hash='', before=''):
+async def page_for(b, view='studio', hash='', before='', key=True):
     ctx = await b.new_context(viewport={'width': 1400, 'height': 860}, permissions=['clipboard-read', 'clipboard-write'])
     p = await ctx.new_page()
     errs = []
@@ -58,7 +58,13 @@ async def page_for(b, view='studio', hash='', before=''):
         sessions.append(cdp)
     await p.goto(f'{URL}?view={view}{hash}')
     await p.wait_for_timeout(900)
+    # the capture page loads hidden and waits: Print Screen starts it (key=False: not yet)
+    if view.startswith('overlay') and key: await press_key(p)
     return p, errs
+
+async def press_key(p, back=None):
+    await p.evaluate('b => window.__capture(b ?? undefined)', back)
+    await p.wait_for_function('window.__cap.shown', timeout=5000)
 
 async def saved(p):
     return await p.evaluate("window.__saved.map(s => ({name: s.name, n: s.bytes.length, head: Array.from(s.bytes.slice(0,4)), headers: s.headers || null}))")
@@ -514,6 +520,31 @@ async def main():
             ok('edit: hiding a layer is a change', 'lib_replace' in await p.evaluate('window.__calls'), await toasts(p))
             ok('edit privacy no errors', not errs, '; '.join(errs)[:300])
         if 'overlay' in which:
+            # the life of a capture page: loaded and hidden, shown by the key with that moment's picture, hidden again by Esc
+            corner = "Array.from(document.querySelector('.ov-canvas').getContext('2d').getImageData(5, 5, 1, 1).data)"
+            # the screen's colour under the dimming (45% of 8,10,20)
+            dim = lambda c: [round(v * 0.55 + d * 0.45) for v, d in zip(c, (8, 10, 20))]
+            near = lambda got, want: got[3] == 255 and all(abs(g - w) <= 2 for g, w in zip(got, want))
+            p, errs = await page_for(b, view='overlay&m=0', key=False)
+            calls = await p.evaluate('window.__calls')
+            ok('capture page waits hidden before the key', 'capture_armed' in calls and not {'capture_info', 'capture_frame', 'capture_ready'} & set(calls)
+               and await p.locator('.ov-canvas').count() == 0 and await p.evaluate('window.__cap.waiting && !window.__cap.shown'), str(calls))
+            await press_key(p, '#c02040')
+            got = await p.evaluate(corner)
+            ok('the key shows the picture just taken', near(got, dim((0xc0, 0x20, 0x40))), str(got))
+            ok('the picture is painted before the page shows', await p.evaluate('window.__cap.painted'))
+            await p.keyboard.press('Escape'); await p.wait_for_function('!window.__cap.shown', timeout=5000)
+            ok('Esc drops the picture', await p.evaluate("window.__TAURI_INTERNALS__.invoke('capture_frame', { m: 0 }).then(() => false, () => true)"))
+            # the app reloads the page after every capture
+            await p.reload(); await p.wait_for_timeout(900)
+            ok('after Esc the page waits clean again', await p.locator('.ov-canvas').count() == 0 and await p.evaluate('window.__cap.waiting && !window.__cap.shown'))
+            await press_key(p, '#20a050')
+            got = await p.evaluate(corner)
+            ok('the next key shows the new picture', near(got, dim((0x20, 0xa0, 0x50))), str(got))
+            ok('capture page life no errors', not errs, '; '.join(errs)[:300])
+            # the key pressed while the page is still loading: it starts as soon as it has loaded
+            p, errs = await page_for(b, view='overlay&m=0', before="window.__capture('#c02040')", key=False)
+            ok('a key press during loading is not lost', await p.evaluate('window.__cap.shown') and near(await p.evaluate(corner), dim((0xc0, 0x20, 0x40))))
             p, errs = await page_for(b, view='overlay&m=0')
             await p.wait_for_timeout(800)
             # moving inside one window redraws only the magnifier, not the whole screen
@@ -637,7 +668,7 @@ async def main():
             await p.locator('.ov-side [data-menu="color"]').click(); await p.locator('.ov-colors button').nth(2).click()
             picked = await p.locator('.ov-side [data-menu="color"] .sw').get_attribute('style')
             for _ in range(3):
-                q = await p.context.new_page(); await q.add_init_script(MOCK); await q.goto(f'{URL}?view=overlay&m=0'); await q.wait_for_timeout(700)
+                q = await p.context.new_page(); await q.add_init_script(MOCK); await q.goto(f'{URL}?view=overlay&m=0'); await q.wait_for_timeout(700); await press_key(q)
             ok('after a few captures only the steps reminder stays', (await q.locator('.ov-hint').text_content()) == 'Steps mode is on', await q.locator('.ov-hint').text_content())
             await odrag(q, (150, 120), (700, 500))
             ok('the last colour comes back, no tool is left on', await q.locator('.ov-side [data-menu="color"] .sw').get_attribute('style') == picked and await q.locator('.ov-side [data-tool].on').count() == 0)

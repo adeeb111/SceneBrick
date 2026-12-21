@@ -68,11 +68,27 @@ pub struct CaptureState {
     gen: u32,
     /// An overlay of this capture has shown itself (see the watchdog in `run`).
     ready: bool,
-    /// Overlays loaded and waiting for a capture, and those that already have this capture (by monitor).
+    /// Overlays loaded and waiting for a capture (by monitor).
     waiting: Vec<usize>,
-    taken: Vec<usize>,
     press: Option<Press>,
 }
+
+impl CaptureState {
+    /// An overlay page has loaded (each load says so once). True: this capture is for it. It does not matter that the
+    /// capture was already sent to this monitor: a page that is asking has just loaded, so that went to the page
+    /// before it, which a cancelled capture was still reloading. Turning this one down would leave nobody to show it.
+    fn arm(&mut self, m: usize) -> bool {
+        self.waiting.retain(|&w| w != m);
+        let now = self.frames.iter().any(|f| f.info.index == m);
+        if !now {
+            self.waiting.push(m);
+        }
+        now
+    }
+}
+
+/// A monitor's number, and where it is (screen pixels: x, y, width, height).
+type Place = (usize, (i32, i32, u32, u32));
 
 pub type State = Mutex<CaptureState>;
 
@@ -97,7 +113,6 @@ fn run(app: &AppHandle, mode: &str, pressed: u64) {
         s.busy = true;
         s.gen = s.gen.wrapping_add(1);
         s.ready = false;
-        s.taken.clear();
         s.press = None;
         s.gen
     };
@@ -121,7 +136,7 @@ fn run(app: &AppHandle, mode: &str, pressed: u64) {
     let steps = set.steps;
     let ocr_lang = if set.ocr_lang.is_empty() { "eng".to_string() } else { set.ocr_lang.clone() };
     let cursor = app.cursor_position().ok().map(|p| (p.x as i32, p.y as i32));
-    let geo: Vec<(usize, (i32, i32, u32, u32))> = shots.iter().map(|s| (s.index, (s.x, s.y, s.w, s.h))).collect();
+    let geo: Vec<Place> = shots.iter().map(|s| (s.index, (s.x, s.y, s.w, s.h))).collect();
     let last = st.lock().unwrap().last;
     let mut frames = vec![];
     for shot in shots {
@@ -165,7 +180,6 @@ fn run(app: &AppHandle, mode: &str, pressed: u64) {
         s.frames = frames;
         let ready: Vec<usize> = s.waiting.iter().copied().filter(|m| geo.iter().any(|g| g.0 == *m)).collect();
         s.waiting.retain(|m| !ready.contains(m));
-        s.taken.extend(ready.iter().copied());
         ready
     };
     let a = app.clone();
@@ -197,7 +211,7 @@ fn fail(app: &AppHandle, why: &str) {
 }
 
 /// Makes sure each monitor has its overlay, hidden, at that monitor's place and size. Main thread only.
-fn place(app: &AppHandle, geo: &[(usize, (i32, i32, u32, u32))]) {
+fn place(app: &AppHandle, geo: &[Place]) {
     for (index, (x, y, w, h)) in geo {
         let l = label(*index);
         let win = match app.get_webview_window(&l) {
@@ -230,7 +244,7 @@ pub fn warm(app: &AppHandle) {
     let a = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(1500));
-        let geo: Vec<(usize, (i32, i32, u32, u32))> = xcap::Monitor::all()
+        let geo: Vec<Place> = xcap::Monitor::all()
             .unwrap_or_default()
             .iter()
             .enumerate()
@@ -244,16 +258,7 @@ pub fn warm(app: &AppHandle) {
 /// An overlay page has loaded. True: there is a capture for it, start now. False: it waits for "capture-go".
 #[tauri::command]
 pub fn capture_armed(state: tauri::State<State>, m: usize) -> bool {
-    let mut s = state.lock().unwrap();
-    if s.frames.iter().any(|f| f.info.index == m) && !s.taken.contains(&m) {
-        s.taken.push(m);
-        s.waiting.retain(|&w| w != m);
-        return true;
-    }
-    if !s.waiting.contains(&m) {
-        s.waiting.push(m);
-    }
-    false
+    state.lock().unwrap().arm(m)
 }
 
 /// An overlay window closed for good (a crash): a capture in progress ends, and it is made again next time.
@@ -468,7 +473,6 @@ fn close_overlays(app: &AppHandle) {
         s.frames.clear();
         s.frames.shrink_to_fit();
         s.waiting.clear();
-        s.taken.clear();
         s.press = None;
         s.busy = false;
     }
@@ -711,4 +715,41 @@ pub fn capture_start(app: AppHandle, mode: String, delay: u64) {
         std::thread::sleep(std::time::Duration::from_millis(wait));
         start(&app, &mode);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn frame(index: usize) -> Frame {
+        let info = FrameInfo {
+            index, x: 0, y: 0, w: 1, h: 1, scale: 1.0, primary: true, windows: vec![], cursor: None, mode: "region".into(),
+            steps: false, ocr_lang: "eng".into(), last: None, pressed: 0, grabbed: 0,
+        };
+        Frame { info, rgba: vec![0; 4] }
+    }
+
+    #[test]
+    fn a_loaded_overlay_waits_until_there_is_a_capture_for_its_monitor() {
+        let mut s = CaptureState::default();
+        assert!(!s.arm(0));
+        assert!(!s.arm(0));
+        assert_eq!(s.waiting, [0]);
+        s.frames.push(frame(1));
+        assert!(!s.arm(0));
+        assert!(s.arm(1));
+        assert_eq!(s.waiting, [0]);
+    }
+
+    /* Esc, then the key again at once: the capture was sent to a page that was just being reloaded. The page that
+       comes after it must still get the capture, or nothing shows until the watchdog ends it 8 seconds later. */
+    #[test]
+    fn a_capture_sent_to_a_page_that_reloaded_still_reaches_the_next_page() {
+        let mut s = CaptureState::default();
+        s.arm(0);
+        s.frames.push(frame(0));
+        s.waiting.retain(|&m| m != 0);
+        assert!(s.arm(0));
+        assert!(s.waiting.is_empty());
+    }
 }

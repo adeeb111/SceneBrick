@@ -127,7 +127,7 @@ mod win {
                 continue;
             }
             /* Windows draws BGRA */
-            for px in pane.rgba.chunks_exact_mut(4) {
+            for px in pane.rgba.as_chunks_mut::<4>().0 {
                 px.swap(0, 2);
             }
             let (x, y, w, h, index) = (pane.x, pane.y, pane.w as i32, pane.h as i32, pane.index);
@@ -192,15 +192,17 @@ mod win {
                 let hdc = unsafe { BeginPaint(hwnd, &mut ps) };
                 PICS.with(|p| {
                     if let Some((_, pane)) = p.borrow().iter().find(|e| e.0 == hwnd.0 as isize) {
-                        let mut bmi = BITMAPINFO::default();
-                        bmi.bmiHeader = BITMAPINFOHEADER {
-                            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                            biWidth: pane.iw as i32,
-                            /* negative: rows run top to bottom */
-                            biHeight: -(pane.ih as i32),
-                            biPlanes: 1,
-                            biBitCount: 32,
-                            biCompression: BI_RGB.0,
+                        let bmi = BITMAPINFO {
+                            bmiHeader: BITMAPINFOHEADER {
+                                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                                biWidth: pane.iw as i32,
+                                /* negative: rows run top to bottom */
+                                biHeight: -(pane.ih as i32),
+                                biPlanes: 1,
+                                biBitCount: 32,
+                                biCompression: BI_RGB.0,
+                                ..Default::default()
+                            },
                             ..Default::default()
                         };
                         unsafe {
