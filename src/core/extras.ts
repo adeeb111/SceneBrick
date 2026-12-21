@@ -134,27 +134,6 @@ export async function manifest(collection: string, evidence: boolean, shots: Sho
 }
 
 // ------------------------------------------------------------------ compare
-export interface Diff { png: Uint8Array; changed: number; total: number }
-/** Changed pixels in red over a faded "before"; both pictures are compared at the size of the first. */
-export async function pixelDiff(a: Uint8Array, b: Uint8Array, threshold = 32): Promise<Diff> {
-  const A = await bitmap(a), B = await bitmap(b);
-  const W = A.width, H = A.height;
-  const ca = new OffscreenCanvas(W, H), ga = ca.getContext('2d')!; ga.drawImage(A, 0, 0);
-  const cb = new OffscreenCanvas(W, H), gb = cb.getContext('2d')!; gb.drawImage(B, 0, 0, W, H);
-  A.close(); B.close();
-  const da = ga.getImageData(0, 0, W, H), db = gb.getImageData(0, 0, W, H).data;
-  const out = new ImageData(W, H);
-  let changed = 0;
-  for (let i = 0; i < da.data.length; i += 4) {
-    const d = Math.abs(da.data[i] - db[i]) + Math.abs(da.data[i + 1] - db[i + 1]) + Math.abs(da.data[i + 2] - db[i + 2]);
-    const grey = (da.data[i] * 0.3 + da.data[i + 1] * 0.59 + da.data[i + 2] * 0.11) * 0.35 + 165;
-    if (d > threshold) { changed++; out.data[i] = 229; out.data[i + 1] = 72; out.data[i + 2] = 77; }
-    else { out.data[i] = out.data[i + 1] = out.data[i + 2] = grey; }
-    out.data[i + 3] = 255;
-  }
-  const c = new OffscreenCanvas(W, H); c.getContext('2d')!.putImageData(out, 0, 0);
-  return { png: await blobBytes(await c.convertToBlob({ type: 'image/png' })), changed, total: W * H };
-}
 /** Lines only in the first text, and lines only in the second. */
 export function textDiff(a: string, b: string): { gone: string[]; added: string[] } {
   const la = a.split('\n').map(s => s.trim()).filter(Boolean), lb = b.split('\n').map(s => s.trim()).filter(Boolean);

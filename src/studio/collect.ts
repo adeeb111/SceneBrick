@@ -53,7 +53,8 @@ export async function collect(main: HTMLElement, arg: string): Promise<void> {
       <button class="btn ${settings.steps ? 'primary' : ''}" data-a="steps" aria-pressed="${!!settings.steps}">${icons.steps} Steps ${settings.steps ? 'on' : 'off'}</button>
       <button class="btn" data-a="tutorial" ${meta.items.length ? '' : 'disabled'} title="Turn these pictures into a step-by-step tutorial">${icons.doc} Tutorial</button>
       <button class="btn" data-a="export" ${meta.items.length ? '' : 'disabled'}>${icons.doc} Export${selected.size ? ` ${selected.size}` : ''}</button>
-      <button class="btn" data-a="compare" ${selected.size === 2 ? '' : 'disabled'} title="Select two pictures to compare">${icons.grid} Compare</button>
+      <button class="btn" data-a="compare" ${selected.size === 2 ? '' : 'disabled'} title="Select two pictures to compare">${icons.compare} Compare</button>
+      <button class="btn" data-a="incident" title="${selected.size ? 'Tell what happened with these pictures' : 'The incidents in this collection'}">${icons.flag} Incident${selected.size ? ` ${selected.size}` : ''}</button>
       <button class="btn" data-a="stitch" ${selected.size >= 2 ? '' : 'disabled'} title="Join overlapping screenshots top to bottom">${icons.steps} Stitch</button>
       <button class="btn" data-a="phone" ${meta.items.length ? '' : 'disabled'} title="Send to phone: Nearby sharing, Phone Link, Mail and other apps">${icons.phone} Send${selected.size ? ` ${selected.size}` : ''}</button>
       <button class="btn" data-a="add" title="Add pictures from this PC, such as photos your phone sent">${icons.import} Add</button>
@@ -173,7 +174,19 @@ function wire(main: HTMLElement, name: string, meta: Meta): void {
         /* a double-click opens it once */
         if (busy) return;
         busy = true;
-        try { return a === 'compare' ? await compare(name, meta.items.filter(i => selected.has(i.file))) : await verify(name); } finally { busy = false; }
+        try {
+          if (a === 'verify') return await verify(name);
+          const two = meta.items.filter(i => selected.has(i.file));
+          const { compareView } = await import('../incident/compare');
+          const c = await compareView(name, two);
+          if (c && stillShown(name)) await (await import('../incident/incident')).addToIncident(name, two, c);
+          return;
+        } finally { busy = false; }
+      }
+      if (a === 'incident') {
+        const some = meta.items.filter(i => selected.has(i.file) && !i.missing);
+        if (!some.length) return go('incident', name);
+        return await (await import('../incident/incident')).addToIncident(name, some);
       }
       if (a === 'readall') return void readAll(name, meta);
       if (a === 'tutorial') return go('tutorial', name);
@@ -389,6 +402,8 @@ function updateSel(main: HTMLElement): void {
   if (ph) ph.innerHTML = `${icons.phone} Send${selected.size ? ` ${selected.size}` : ''}`;
   const cmpBtn = main.querySelector<HTMLButtonElement>('[data-a="compare"]');
   if (cmpBtn) cmpBtn.disabled = selected.size !== 2;
+  const inBtn = main.querySelector<HTMLButtonElement>('[data-a="incident"]');
+  if (inBtn) { inBtn.innerHTML = `${icons.flag} Incident${selected.size ? ` ${selected.size}` : ''}`; inBtn.title = selected.size ? 'Tell what happened with these pictures' : 'The incidents in this collection'; }
   const stBtn = main.querySelector<HTMLButtonElement>('[data-a="stitch"]');
   if (stBtn) stBtn.disabled = selected.size < 2;
 }
@@ -466,56 +481,6 @@ async function readAll(name: string, meta: Meta): Promise<void> {
   toast(failed ? `${todo.length - failed} now searchable, ${failed} could not be read` : `${todo.length} picture${todo.length === 1 ? '' : 's'} now searchable`, failed > 0);
   /* refresh only if the person is still looking at this collection */
   if (location.hash.slice(1).split('/')[0] === 'collect' && shownName === name) go('collect', name);
-}
-
-/** Two pictures side by side with a slider, the changed pixels in red, and the lines of text that differ. */
-async function compare(name: string, two: Item[]): Promise<void> {
-  if (two.length !== 2) return;
-  const [a, b] = two.sort((x, y) => x.created - y.created);
-  const [ba, bb] = [await api.read(name, a.file), await api.read(name, b.file)];
-  const { pixelDiff, textDiff } = await import('../core/extras');
-  const d = await pixelDiff(ba, bb);
-  const ua = blobUrl(ba), ub = blobUrl(bb), ud = blobUrl(d.png);
-  const pct = (100 * d.changed / d.total);
-  const back = document.activeElement as HTMLElement | null;
-  const v = document.createElement('div');
-  v.className = 'viewer';
-  v.setAttribute('role', 'dialog'); v.setAttribute('aria-modal', 'true'); v.setAttribute('aria-label', 'Compare');
-  v.innerHTML = `<div style="display:flex;flex-direction:column;align-items:center;gap:10px;color:#fff;max-width:94vw">
-    <div class="row"><b>${esc(a.label)}</b> → <b>${esc(b.label)}</b><span style="opacity:.75">${pct.toFixed(2)}% of pixels changed</span>
-      <div class="bar" style="width:120px"><i style="width:${Math.min(100, pct)}%;background:#e5484d"></i></div>
-      <button class="btn" data-v="slider">Slider</button><button class="btn" data-v="diff">Changes</button><button class="btn" data-v="text">Text</button><button class="btn" data-v="close">Close</button></div>
-    <div class="cmp" style="position:relative;max-height:78vh"><img src="${ua}" style="display:block;max-height:78vh;max-width:90vw"><div class="cmp-b" style="position:absolute;inset:0;overflow:hidden;width:50%"><img src="${ub}" style="display:block;max-height:78vh;max-width:90vw"></div>
-      <input type="range" min="0" max="100" value="50" style="position:absolute;left:0;right:0;bottom:-26px;width:100%"></div>
-    <img class="cmp-d" src="${ud}" hidden style="max-height:78vh;max-width:90vw"><pre class="cmp-t" hidden style="background:var(--panel);color:var(--ink);padding:12px;border-radius:10px;max-height:70vh;overflow:auto;min-width:420px"></pre></div>`;
-  document.body.append(v);
-  const cmp = v.querySelector<HTMLElement>('.cmp')!, dimg = v.querySelector<HTMLElement>('.cmp-d')!, pre = v.querySelector<HTMLElement>('.cmp-t')!;
-  v.querySelector('input')!.addEventListener('input', e => { v.querySelector<HTMLElement>('.cmp-b')!.style.width = `${(e.target as HTMLInputElement).value}%`; });
-  const close = (stay = true) => {
-    [ua, ub, ud].forEach(URL.revokeObjectURL); v.remove(); removeEventListener('keydown', key, true); untrack();
-    /* back to the Compare button, so the keyboard keeps its place */
-    if (stay && back?.isConnected) back.focus();
-  };
-  const untrack = trackDialog(() => close(false));
-  const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); close(); } else trapTab(v, e); };
-  addEventListener('keydown', key, true);
-  v.querySelector<HTMLElement>('[data-v="close"]')!.focus();
-  v.addEventListener('click', async e => {
-    const k = (e.target as HTMLElement).closest<HTMLElement>('[data-v]')?.dataset.v;
-    if (e.target === v || k === 'close') return close();
-    if (!k) return;
-    cmp.hidden = k !== 'slider'; dimg.hidden = k !== 'diff'; pre.hidden = k !== 'text';
-    if (k === 'text' && !pre.textContent) {
-      pre.textContent = 'Reading…';
-      const { readWords, wordsToText } = await import('../core/ocr');
-      try {
-        const ta = a.text ?? wordsToText(await readWords(new Blob([ba as BlobPart]), settings.ocr_lang || 'eng'));
-        const tb = b.text ?? wordsToText(await readWords(new Blob([bb as BlobPart]), settings.ocr_lang || 'eng'));
-        const t = textDiff(ta, tb);
-        pre.textContent = [...t.gone.map(l => `- ${l}`), ...t.added.map(l => `+ ${l}`)].join('\n') || 'The text is the same.';
-      } catch (err) { pre.textContent = errText(err); }
-    }
-  });
 }
 
 async function remove(name: string, meta: Meta, files: string[]): Promise<void> {

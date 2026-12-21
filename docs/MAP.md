@@ -11,6 +11,9 @@ Look up the part you need. `docs/THEORY-OF-EVERYTHING.md` explains each one in p
 - `src/draw/draw.ts`: Draw. Each item is its own `<g>`, rewritten only when its markup changes.
 - `src/story/`: Story and video export.
 - `src/tutorial/tutorial.ts`: Tutorial Studio.
+- `src/core/compare.ts`: lining two pictures up, changed areas, changed values. `src/incident/compare.ts`: its screen.
+- `src/core/incident.ts`: the incident record, hiding, the package and its check. `src/incident/`: the page and the review.
+  - Incidents are kept beside the collection in `Incidents.scene`.
 - `src/studio/workspace.ts`: switching between Edit, Draw and Story on one picture.
 - `src/core/`: shared engines (export, PDF text, private-info finder, looks, zip, OCR).
 - `src-tauri/src/library/`: the screenshots folder.

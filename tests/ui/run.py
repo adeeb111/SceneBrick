@@ -216,7 +216,7 @@ async def main():
     async with async_playwright() as pw:
         chrome = os.environ.get('CHROME') or next((c for c in ['/usr/bin/google-chrome', r'C:\Program Files\Google\Chrome\Application\chrome.exe'] if os.path.exists(c)), None)
         b = await pw.chromium.launch(executable_path=chrome, args=['--no-sandbox', '--enable-unsafe-swiftshader'])
-        which = sys.argv[1:] or ['home', 'collect', 'export', 'edit', 'draw', 'story', 'overlay', 'automate', 'settings', 'more', 'video', 'keys', 'photo', 'adjust', 'tutorial', 'hunt', 'viewer', 'batch', 'quick', 'note']
+        which = sys.argv[1:] or ['home', 'collect', 'export', 'edit', 'draw', 'story', 'overlay', 'automate', 'settings', 'more', 'video', 'keys', 'photo', 'adjust', 'tutorial', 'hunt', 'viewer', 'batch', 'quick', 'note', 'incident']
         if 'home' in which:
             p, errs = await page_for(b)
             ok('home renders tiles', await p.locator('.tile').count() >= 10)
@@ -263,6 +263,82 @@ async def main():
             ok('viewer stays within the search', 'ss3' in (await p.locator('.viewer b').first.text_content() or ''))
             await p.keyboard.press('Escape'); await p.wait_for_timeout(300)
             ok('collect safety no errors', not errs, '; '.join(errs)[:300])
+        if 'incident' in which:
+            # the whole way: two captures of a port table, the change found, told, looked over and sent
+            table = lambda oper: f"Router config\\nAcme Bakery 192.168.10.7\\nPort        Admin        Oper\\n1/1/1        Up        Up\\n1/1/2        Up        {oper}"
+            seed = lambda pics: "(async () => { const c = window.__lib['Case 1']; c.items = []; c.next = 1; let n = 0; for (const t of [" + ','.join('"' + t + '"' for t in pics) + "]) { const k = new OffscreenCanvas(1280, 640), g = k.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, 1280, 640); g.fillStyle = '#16181d'; g.font = '30px Arial'; t.split('\\n').forEach((l, i) => l.split(/ {4,}/).forEach((w, j) => g.fillText(w, 60 + j * 300, 90 + i * 70))); const b = new Uint8Array(await (await k.convertToBlob()).arrayBuffer()); await window.__TAURI_INTERNALS__.invoke('lib_replace', b, { headers: { 'x-collection': 'Case%201' } }); c.items.at(-1).created = 1766000000000 + 60000 * n++; } })()"
+            p, errs = await page_for(b); await p.evaluate(seed([table('Up'), table('Down')]))
+            await p.click('.side [data-p="collect"]'); await p.wait_for_timeout(600)
+            await p.locator('.card').nth(0).click(); await p.locator('.card').nth(1).click(modifiers=['Control'])
+            await p.click('[data-a="compare"]'); await p.wait_for_selector('.cx-f', timeout=60000); await p.wait_for_function("!document.querySelector('.cx-wait')", timeout=60000)
+            t = await p.locator('.cx-list').inner_text()
+            ok('compare names the port, the column and both values', all(x in t for x in ('1/1/2', 'Oper', 'Up', 'Down')) and await p.locator('.cx-f').count() == 1, t.replace('\n', ' | '))
+            ok('compare marks the place in both pictures', await p.locator('.cx-stage [data-s="a"] .cx-r').count() == 1 and await p.locator('.cx-stage [data-s="b"] .cx-r').count() == 1)
+            await p.screenshot(path=TMP + 'scenebrick-ui-compare.png')
+            for m in ('slider', 'over', 'diff', 'side'):
+                await p.click(f'.cx [data-m="{m}"]'); await p.wait_for_timeout(300)
+                ok(f'compare view: {m}', await p.locator('.cx-stage svg').count() == (2 if m == 'side' else 1))
+            await p.click('.cx [data-v="ignore"]'); bb = await p.locator('.cx-stage [data-s="a"]').bounding_box(); kx = bb['width'] / 1280
+            await p.mouse.move(bb['x'] + 600 * kx, bb['y'] + 320 * kx); await p.mouse.down(); await p.mouse.move(bb['x'] + 900 * kx, bb['y'] + 400 * kx, steps=4); await p.mouse.up(); await p.wait_for_timeout(500)
+            ok('an ignored area drops its change and says how much is ignored', await p.locator('.cx-f').count() == 0 and '% ignored' in await p.locator('.cx-foot').inner_text())
+            await p.click('.cx [data-v="clear"]'); await p.wait_for_timeout(500)
+            if not await p.locator('.cx [data-yes].on').count(): await p.click('.cx [data-yes]')
+            await p.click('.cx [data-v="add"]'); await p.fill('.dlg input', 'Port down at Acme Bakery'); await p.keyboard.press('Enter'); await p.wait_for_selector('.in .tu-step')
+            ok('the incident has both pictures in order and the change', await p.locator('.in .tu-step').count() == 2 and '1/1/2, Oper: Up → Down' in await p.locator('.in-list').inner_text(), await p.locator('.in-list').inner_text())
+            await p.fill('[data-f="observed"]', 'Port 1/1/2 lost its link. Seen from 192.168.10.7'); await p.fill('[data-f="idea"]', 'Bad cable'); await p.wait_for_timeout(700)
+            ok('it saves as it is typed', 'Bad cable' in await p.evaluate("window.__lib['Case 1'].scenes['Incidents']"))
+            await p.screenshot(path=TMP + 'scenebrick-ui-incident.png')
+            await p.click('[data-a="share"]'); await p.wait_for_selector('.sh-stage', timeout=60000)
+            ok('the review finds the address', '192.168.10.7' in await p.locator('.sh aside').inner_text(), (await p.locator('.sh aside').inner_text()).replace('\n', ' | '))
+            await p.fill('[data-terms]', 'Acme Bakery'); await p.wait_for_timeout(300)
+            ok('a word to hide is covered at once', await p.locator('.sh-stage .sh-h').count() >= 2)
+            bb = await p.locator('.sh-pic').bounding_box(); kx = bb['width'] / 1280
+            await p.mouse.move(bb['x'] + 50 * kx, bb['y'] + 55 * kx); await p.mouse.down(); await p.mouse.move(bb['x'] + 290 * kx, bb['y'] + 105 * kx, steps=4); await p.mouse.up(); await p.wait_for_timeout(300)
+            ok('an area drawn by hand is covered', '1 area drawn' in await p.locator('.sh aside').inner_text())
+            ok('text still readable in another picture is said', 'Still readable in picture 2' in await p.locator('.sh aside').inner_text())
+            await p.click('[data-a="too"]'); await p.wait_for_timeout(300)
+            ok('and covered there with one click', await p.locator('.sh aside .warn').count() == 0 and '"masks":[{' in (await p.evaluate("window.__lib['Case 1'].scenes['Incidents']")).split('"shots"')[1].split('"file"')[2])
+            await p.screenshot(path=TMP + 'scenebrick-ui-review.png')
+            await p.click('[data-a="ok"]'); await p.wait_for_timeout(300)
+            ok('nothing leaves before every picture is checked', await p.locator('.sh-out').count() == 0 and '1 of 2' in await p.locator('.sh').inner_text())
+            for _ in range(4):
+                if await p.locator('.sh-out').count(): break
+                await p.click('[data-a="ok"]')
+                try: await p.wait_for_selector('.sh-out', timeout=30000)
+                except Exception: pass
+            ok('the report is shown before it is saved', await p.locator('.sh-out table').count() == 1, ' '.join(await p.locator('.toast').all_text_contents()))
+            await p.screenshot(path=TMP + 'scenebrick-ui-report.png')
+            await p.click('[data-a="save"]'); await p.wait_for_function('window.__saved?.length', timeout=30000); await p.wait_for_timeout(300)
+            raw = bytes(await p.evaluate("Array.from(window.__saved.at(-1).bytes)")); z = zipfile.ZipFile(io.BytesIO(raw))
+            ok('the package holds the report, two pictures and the list', sorted(z.namelist()) == ['manifest.json', 'pictures/01.png', 'pictures/02.png', 'report.html'], str(z.namelist()))
+            # the text of the files: the encoded pictures hold every short run of letters by chance
+            import re
+            body = re.sub(r'data:image/png;base64,[A-Za-z0-9+/=]+', '', z.read('report.html').decode('utf-8')).lower() + z.read('manifest.json').decode('utf-8').lower() + (await p.evaluate("window.__saved.at(-1).name")).lower()
+            ok('no private text is left in any file or name', not any(x in body for x in ('acme', 'bakery', '192.168.10.7', 'ss1', 'ss2', 'case 1')), str([x for x in ('acme', 'bakery', '192.168.10.7', 'router', 'ss1', 'ss2', 'case 1') if x in body]))
+            ok('the change is told, and the guess is marked as one', '1/1/2, oper' in body and 'a guess, not something' in body)
+            from PIL import Image
+            ims = [Image.open(io.BytesIO(z.read(f'pictures/0{n}.png'))).convert('RGB') for n in (1, 2)]
+            ok('hidden pixels are one flat colour in both pictures', all(len(im.crop((70, 142, 440, 160)).getcolors(99999)) <= 2 for im in ims) and len(ims[0].crop((60, 60, 280, 100)).getcolors(99999)) == 1, str([im.crop((70, 142, 440, 160)).getcolors(99) for im in ims])[:200])
+            await p.keyboard.press('Escape')
+            open(TMP + 'scenebrick-ui-package.zip', 'wb').write(raw)
+            # the report opens on its own, with no network and nothing missing
+            open(TMP + 'scenebrick-ui-report.html', 'wb').write(z.read('report.html'))
+            ctx = await b.new_context(offline=True, viewport={'width': 1100, 'height': 900}); q = await ctx.new_page(); await q.goto('file://' + TMP + 'scenebrick-ui-report.html')
+            ok('the report opens offline with its pictures', await q.evaluate("[...document.images].length === 2 && [...document.images].every(i => i.naturalWidth === 1280)"))
+            await q.screenshot(path=TMP + 'scenebrick-ui-sent.png', full_page=True)
+            # someone else checks it: whole, then with a file changed
+            await p.click('.sh [data-a="review"]'); await p.click('.sh [data-a="back"]'); await p.wait_for_timeout(300)
+            async with p.expect_file_chooser() as fc: await p.click('.in [data-a="check"]')
+            await (await fc.value).set_files(TMP + 'scenebrick-ui-package.zip'); await p.wait_for_selector('.dlg')
+            ok('a whole package checks out', 'Unchanged since it was made' in await p.locator('.dlg').inner_text()); await p.keyboard.press('Escape')
+            bad = io.BytesIO()
+            with zipfile.ZipFile(bad, 'w') as w:
+                for n in z.namelist(): w.writestr(n, z.read(n) + (b' ' if n == 'report.html' else b''))
+            open(TMP + 'scenebrick-ui-bad.zip', 'wb').write(bad.getvalue())
+            async with p.expect_file_chooser() as fc: await p.click('.in [data-a="check"]')
+            await (await fc.value).set_files(TMP + 'scenebrick-ui-bad.zip'); await p.wait_for_selector('.dlg')
+            t = await p.locator('.dlg').inner_text(); ok('a changed file is named', 'report.html: Changed' in t, t.replace('\n', ' | ')); await p.keyboard.press('Escape')
+            ok('incident no errors', not errs, '; '.join(errs)[:400])
         if 'export' in which:
             for fmt, check in [('docx', 'zip'), ('pdf', 'pdf'), ('pptx', 'zip'), ('md', 'zip'), ('vstrip', 'png'), ('sheet', 'png'), ('pretty', 'zip'), ('manifest', 'json')]:
                 p, errs = await page_for(b, hash='#collect')
