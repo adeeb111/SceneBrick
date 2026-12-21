@@ -330,6 +330,23 @@ input[type=range],input[type=checkbox],input[type=radio]{accent-color:var(--acce
 .tu-acts{display:flex;flex-direction:column;align-items:flex-end;gap:4px}
 .tu-warn{display:flex;gap:6px;align-items:center;font-size:12px;color:var(--accent)}.tu-warn svg{width:14px;height:14px}.tu-hint{font-size:12px;color:var(--mute)}
 @media (max-width:820px){.tu-step{grid-template-columns:36px 1fr}.tu-pic{grid-column:2}.tu-text,.tu-acts{grid-column:2}.tu-acts{flex-direction:row;align-items:center}}
+/* Compare, incidents and the review before sharing */
+.cx{width:96vw;height:94vh;background:var(--bg);color:var(--ink);border-radius:14px;display:grid;grid-template:auto minmax(0,1fr) auto/minmax(0,1fr) 340px;overflow:hidden}
+.cx-head,.cx-foot{grid-column:1/-1;padding:10px 14px;background:var(--panel)}.cx-head{border-bottom:1px solid var(--line)}.cx-foot{border-top:1px solid var(--line)}
+.cx .sub{color:var(--mute);font-size:13px;margin:0}.cx .btn svg,.in .btn svg,.sh .btn svg{width:16px;height:16px}.cx .btn.on,.in .btn.on{background:var(--accentl);color:var(--accent);border-color:var(--accent)}
+.cx-stage{display:flex;gap:12px;padding:14px;min-width:0;min-height:0}.cx-stage figure{flex:1;min-width:0;min-height:0;margin:0;display:flex;flex-direction:column;gap:6px;justify-content:center}.cx-stage figcaption{color:var(--mute);font-size:13px;text-align:center}
+.cx-pic{width:100%;min-height:0;max-height:100%;flex:0 1 auto;display:block;user-select:none;touch-action:none}
+.cx-r{fill:transparent;stroke:#e5484d;stroke-width:2;vector-effect:non-scaling-stroke;cursor:pointer}.cx-r.area{stroke-dasharray:5 4}.cx-r.on{stroke-width:3}
+.cx-m{fill:rgba(90,96,115,.55);stroke:var(--mute);stroke-width:1;vector-effect:non-scaling-stroke}
+.cx-list{overflow:auto;padding:12px;border-left:1px solid var(--line);background:var(--panel)}.cx-list h3,.sh aside h3{font-size:13px;font-weight:600;margin:4px 0 8px}.cx-list ul,.sh aside ul,.in-list,.in-ch ul{list-style:none;margin:0;padding:0}
+.cx-f{border:1px solid var(--line);border-radius:10px;padding:8px;margin-bottom:8px}.cx-f.on{border-color:var(--accent)}.cx-f.no{opacity:.5}.cx-f .row{gap:2px}
+.cx-go{all:unset;display:flex;flex-direction:column;gap:3px;width:100%;cursor:pointer;overflow-wrap:anywhere}.cx-go:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}.cx-go b,.cx-go strong{font-weight:600}.cx-ask{font-size:12px;color:var(--mute)}
+.in-th{width:200px;height:125px;border-radius:8px;border:1px solid var(--line);background:var(--panel2) center/contain no-repeat;display:grid;place-items:center;color:var(--mute)}
+.in-ch{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-bottom:8px}.in-ch li{padding:2px 0}
+.in-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px;margin-top:20px}.in-fields label{display:flex;flex-direction:column;gap:4px;font-size:13px}.in-fields textarea{resize:vertical}.in-fields .guess textarea{border-style:dashed}
+.sh-tabs{margin:12px 0}.sh-two{display:grid;grid-template-columns:minmax(0,1fr) 280px;gap:16px;margin-bottom:12px}.sh-stage .cx-pic{max-height:66vh;cursor:crosshair}.sh aside li{padding:2px 0}.sh aside code{overflow-wrap:anywhere}.sh aside .col{display:flex;flex-direction:column;gap:4px;font-size:13px}
+.sh-h{fill:#1d1f29;stroke:#1d1f29;vector-effect:non-scaling-stroke;cursor:pointer}.sh-h.open{fill:transparent;stroke:var(--danger);stroke-width:2;stroke-dasharray:5 4}.sh-out{background:#fff}
+@media (max-width:820px){.cx{grid-template:auto minmax(0,1fr) 200px auto/1fr}.cx-list{border-left:0;border-top:1px solid var(--line)}.sh-two{grid-template-columns:1fr}.in-th{grid-column:2}}
 /* Windows high contrast: colour choices keep their colours, and what is chosen shows with the system's highlight */
 @media (forced-colors: active) {
   .dw-sw, .sy-sw, .ov-tools .sw, .swatches button, .ad-sw { forced-color-adjust: none; }

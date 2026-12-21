@@ -1,0 +1,172 @@
+// Review and share: every picture is looked over before anything leaves. Private details are found and covered, the
+// person adds or uncovers, and the package is made from flattened copies, then read once more as it will leave.
+// Each review starts from nothing ticked, so a changed picture or mask is always looked at again.
+import { api, toast, errText, type Item } from '../api';
+import { icons } from '../ui/icons';
+import { blobUrl, dialog, esc } from '../ui/dom';
+import { covered, type Box } from '../core/compare';
+import { REPORT_CSS, buildPackage, report, reportBody, secrets, toHide, type Comparison, type Hide, type Incident, type Report } from '../core/incident';
+import { svgPoint, wordsIn } from './compare';
+import { finger, wireFinger } from './incident';
+import type { Word } from '../core/ocr';
+
+const flat = (s: string) => s.toLowerCase().replace(/\s+/g, ' ').trim();
+interface Pic { it: Item; png: Uint8Array; url: string; w: number; h: number; words: Word[]; qr: Box[]; /** found only in the last look */ late: Hide[]; ok: boolean }
+
+const COVER = '#1d1f29';
+/** A flattened copy: hidden areas are solid pixels, confirmed changes are outlined, nothing else of the file is kept. */
+async function flatten(png: Uint8Array, hides: Box[], marks: Box[]): Promise<Uint8Array> {
+  const bmp = await createImageBitmap(new Blob([png as BlobPart]));
+  const c = new OffscreenCanvas(bmp.width, bmp.height), g = c.getContext('2d')!;
+  g.drawImage(bmp, 0, 0); bmp.close();
+  g.lineWidth = Math.max(2, Math.round(c.width / 500)); g.strokeStyle = '#e5484d';
+  const p = g.lineWidth + 3;
+  for (const m of marks) g.strokeRect(m.x - p, m.y - p, m.w + 2 * p, m.h + 2 * p);
+  /* whole pixels, outwards: no half-covered edge is left to read. Last, so nothing is drawn over them */
+  g.fillStyle = COVER;
+  for (const h of hides) { const x = Math.floor(h.x), y = Math.floor(h.y); g.fillRect(x, y, Math.ceil(h.x + h.w) - x, Math.ceil(h.y + h.h) - y); }
+  return new Uint8Array(await (await c.convertToBlob({ type: 'image/png' })).arrayBuffer());
+}
+
+/** Shows the review in `box`; resolves when the person closes it. `comparisons`: those still
+ *  true of the pictures as they are. */
+export async function shareView(box: HTMLElement, coll: string, inc: Incident, comparisons: Comparison[], item: (file: string) => Item, gone: () => boolean, save: () => Promise<unknown>): Promise<void> {
+  const { findQr } = await import('../core/qr');
+  const pics: Pic[] = [];
+  const wait = (t: string, n: number, all: number) => { box.innerHTML = `<div class="page"><h1>Review and share</h1><p class="sub">${esc(t)} ${n} of ${all}…</p><div class="bar" style="width:240px"><i style="width:${(n / all) * 100}%"></i></div></div>`; };
+  const free = () => pics.forEach(p => URL.revokeObjectURL(p.url));
+  try {
+    for (const [i, s] of inc.shots.entries()) {
+      wait('Looking for private details in picture', i + 1, inc.shots.length);
+      const it = item(s.file), png = await api.read(coll, s.file);
+      const sha = [...new Uint8Array(await crypto.subtle.digest('SHA-256', png as BufferSource))].map(v => v.toString(16).padStart(2, '0')).join('');
+      if (it.sha256 && sha !== it.sha256) throw new Error(`${it.label} was changed outside SceneBrick, so it can't be shared as it was taken.`);
+      const words = await wordsIn(png, it.sha256);
+      const bmp = await createImageBitmap(new Blob([png as BlobPart]));
+      try { pics.push({ it, png, url: blobUrl(png), w: bmp.width, h: bmp.height, words, qr: await findQr(bmp), late: [], ok: false }); } finally { bmp.close(); }
+      if (gone()) return;
+    }
+    let cur = 0, found: Hide[][] = [];
+    const look = () => { found = toHide(pics.map(p => p.words), pics.map(p => p.qr), inc.terms).map((h, i) => [...h, ...pics[i].late]); };
+    look();
+    const open = (i: number, h: Hide) => inc.shots[i].shown.includes(flat(h.text));
+    /** Everything covered in a picture: what was found and not uncovered, and what was drawn. */
+    const hides = (i: number): Hide[] => [...found[i].filter(h => !open(i, h)), ...inc.shots[i].masks.map(m => ({ ...m, text: '', by: 'hand' as const }))];
+    const secret = () => secrets(pics.map(p => p.words), pics.map((_, i) => hides(i)), inc.shots.map(s => s.shown), inc.terms);
+
+    await new Promise<void>(resolve => {
+      let out: Report | null = null, outUrls: string[] = [], working = '', adding: Box | null = null;
+      const dropOut = () => { outUrls.forEach(URL.revokeObjectURL); outUrls = []; out = null; };
+      const canvas = () => { const p = pics[cur]; return `<svg class="cx-pic sh-pic" viewBox="0 0 ${p.w} ${p.h}"><image href="${p.url}" width="${p.w}" height="${p.h}"/>${found[cur].map((h, k) => `<rect class="sh-h ${open(cur, h) ? 'open' : ''}" data-h="${k}" x="${h.x}" y="${h.y}" width="${h.w}" height="${h.h}"/>`).join('')}${inc.shots[cur].masks.map(m => `<rect class="sh-h" x="${m.x}" y="${m.y}" width="${m.w}" height="${m.h}"/>`).join('')}</svg>`; };
+      /* text covered by hand here that can still be read in another picture: said, and covered there with one click */
+      const left = () => {
+        const mine = pics[cur].words.filter(w => flat(w.s).length >= 4 && inc.shots[cur].masks.some(m => covered(w, m) > 0.5)).map(w => flat(w.s));
+        return pics.flatMap((p, i) => (i === cur ? [] : p.words.filter(w => mine.includes(flat(w.s)) && !hides(i).some(h => covered(w, h) > 0.5)).map(w => ({ i, w }))));
+      };
+      const elsewhere = () => { const l = left(); return l.length ? `<div class="warn"><span>Still readable in picture ${[...new Set(l.map(x => x.i + 1))].join(', ')}</span><button class="btn" data-a="too">Hide there too</button></div>` : ''; };
+      const side = () => {
+        const seen = new Set<string>();
+        const rows = found[cur].filter(h => { const k = flat(h.text); return !seen.has(k) && !!seen.add(k); });
+        const m = inc.shots[cur].masks.length;
+        return `<h3>Hidden in this picture</h3>${rows.length ? `<ul>${rows.map(h => `<li><label class="row"><input type="checkbox" data-t="${esc(flat(h.text))}" ${open(cur, h) ? '' : 'checked'}><code>${esc(h.text)}</code></label></li>`).join('')}</ul>` : '<p class="sub">Nothing found. Look for yourself too.</p>'}
+          ${m ? `<div class="row"><span>${m} area${m === 1 ? '' : 's'} drawn</span><button class="btn ghost" data-a="unmask">${icons.undo} Undo last</button></div>` : ''}
+          ${elsewhere()}
+          <p class="sub">Drag on the picture to hide more.</p>
+          <label class="col"><span>Always hide these words</span><textarea rows="3" data-terms placeholder="Customer, site… one a line">${esc(inc.terms)}</textarea></label>`;
+      };
+      const done = () => pics.filter(p => p.ok).length;
+      const render = () => {
+        if (out) {
+          box.innerHTML = `<div class="page sh"><div class="row"><h1 style="margin:0">This is what leaves</h1><span class="spacer"></span><button class="btn" data-a="review">${icons.prev} Back to the pictures</button><button class="btn primary" data-a="save">${icons.save} Save package</button></div>
+            <p class="sub">A zip with this report, the pictures and a list of fingerprints. No originals, file names or folders.</p><div class="surface sh-out"><style>${REPORT_CSS}</style><div class="rp">${reportBody(out, i => outUrls[i])}</div></div></div>`;
+          return;
+        }
+        box.innerHTML = `<div class="page sh"><div class="row"><h1 style="margin:0">Review and share</h1><div class="bar" style="width:120px"><i style="width:${(done() / pics.length) * 100}%"></i></div><span class="sub" style="margin:0">${done()} of ${pics.length} checked</span><span class="spacer"></span><button class="btn" data-a="back">${icons.close} Close</button></div>
+          <div class="row sh-tabs" role="group" aria-label="Pictures">${pics.map((p, i) => `<button class="chip ${i === cur ? 'on' : ''}" data-p="${i}" aria-pressed="${i === cur}">${p.ok ? icons.check : ''} ${i + 1}</button>`).join('')}</div>
+          <div class="sh-two"><div class="sh-stage">${canvas()}</div><aside>${side()}</aside></div>
+          <div class="row"><span class="sub" style="margin:0">Detection can miss things. Only you know what is private.</span><span class="spacer"></span><button class="btn primary" data-a="ok">${icons.check} ${done() + (pics[cur].ok ? 0 : 1) >= pics.length ? 'Checked: show the report' : 'Checked: next picture'}</button></div></div>`;
+      };
+      /* only the picture and its list change: a word being typed keeps its place */
+      const part = () => { box.querySelector('.sh-stage')!.innerHTML = canvas(); };
+      const undo = () => { pics[cur].ok = false; };
+
+      const make = async () => {
+        working = 'Making the report…'; toast(working);
+        const sec = secret(), all = pics.map((_, i) => hides(i));
+        const marks = pics.map((p): Box[] => comparisons.flatMap(c => c.finds.filter(f => f.state === 'yes' && f.kind === 'value').flatMap(f => [c.a === p.it.file ? f.a : null, c.b === p.it.file ? f.b : null])).filter((x): x is Box => !!x));
+        const flats: { png: Uint8Array; w: number; h: number; hides: Hide[] }[] = [];
+        for (const [i, p] of pics.entries()) {
+          toast(`Reading picture ${i + 1} of ${pics.length} again, as it will leave…`);
+          const png = await flatten(p.png, all[i], marks[i]);
+          /* read as a stranger would: anything still readable is brought back to the person */
+          const again = toHide([await wordsIn(png, '')], [[]], sec.filter(s => s.length >= 4).join('\n'))[0]
+            .filter(h => !open(i, h) && !found[i].some(k => open(i, k) && covered(h, k) > 0.3) && !all[i].some(k => covered(h, k) > 0.3));
+          if (again.length) { p.late.push(...again); p.ok = false; }
+          flats.push({ png, w: p.w, h: p.h, hides: all[i] });
+        }
+        if (gone()) return;
+        const bad = pics.findIndex(p => !p.ok);
+        if (bad >= 0) { cur = bad; look(); render(); return toast('Something private could still be read. It is covered now: please check again.', true); }
+        dropOut();
+        outUrls = flats.map(f => blobUrl(f.png));
+        out = report({ ...inc, comparisons }, f => item(f).created, flats, sec);
+        render(); box.closest('main')?.scrollTo(0, 0);
+      };
+      const finish = async () => {
+        toast('Saving…');
+        const { zip, fingerprint } = await buildPackage(out!, secret());
+        const path = await api.saveFile(zip, `${out!.title.replace(/[^\p{L}\p{N} ._-]+/gu, '').trim().slice(0, 60) || 'Incident'} report.zip`);
+        if (!path) return toast('Not saved');
+        const shown = dialog('Package saved', `<p style="margin:0">${esc(path.split(/[\\/]/).pop()!)} opens on any PC, offline.</p>${finger(fingerprint)}<p class="sub" style="margin:0">Send the fingerprint another way, such as in a call. It shows the package was not changed on the way.</p>`, [['ok', 'OK', 'primary']]);
+        wireFinger(fingerprint);
+        await shown;
+      };
+
+      box.addEventListener('pointerdown', e => {
+        const svg = (e.target as Element).closest<SVGSVGElement>('.sh-pic');
+        if (!svg || e.button || working) return;
+        e.preventDefault();
+        const from = svgPoint(svg, e), hit = (e.target as Element).closest<SVGElement>('[data-h]')?.dataset.h;
+        const r = document.createElementNS('http://www.w3.org/2000/svg', 'rect'); r.setAttribute('class', 'sh-h'); svg.append(r); svg.setPointerCapture(e.pointerId);
+        adding = { ...from, w: 0, h: 0 };
+        const move = (ev: PointerEvent) => { const p = svgPoint(svg, ev); adding = { x: Math.min(from.x, p.x), y: Math.min(from.y, p.y), w: Math.abs(p.x - from.x), h: Math.abs(p.y - from.y) }; for (const [k, n] of [['x', adding.x], ['y', adding.y], ['width', adding.w], ['height', adding.h]] as const) r.setAttribute(k, String(n)); };
+        const end = () => {
+          svg.removeEventListener('pointermove', move); svg.removeEventListener('pointerup', end); svg.removeEventListener('pointercancel', end); r.remove();
+          const m = adding; adding = null;
+          if (m && m.w >= 4 && m.h >= 4) inc.shots[cur].masks.push(m);
+          else if (hit !== undefined) flip(flat(found[cur][Number(hit)].text));
+          else return;
+          undo(); render(); void save();
+        };
+        svg.addEventListener('pointermove', move); svg.addEventListener('pointerup', end); svg.addEventListener('pointercancel', end);
+      });
+      const flip = (t: string) => { const s = inc.shots[cur]; s.shown = s.shown.includes(t) ? s.shown.filter(x => x !== t) : [...s.shown, t]; };
+      box.addEventListener('change', e => { const t = (e.target as HTMLInputElement).dataset.t; if (t === undefined) return; flip(t); undo(); render(); box.querySelector<HTMLElement>(`[data-t="${CSS.escape(t)}"]`)?.focus(); void save(); });
+      box.addEventListener('input', e => {
+        const t = e.target as HTMLTextAreaElement;
+        if (!t.matches('[data-terms]')) return;
+        /* a new word can be in any picture, so all of them are looked at again */
+        inc.terms = t.value; look(); pics.forEach(p => { p.ok = false; }); part(); void save();
+      });
+      box.addEventListener('click', async e => {
+        const b = (e.target as HTMLElement).closest<HTMLElement>('button'), a = b?.dataset.a;
+        if (!b || working) return;
+        if (b.dataset.p) { cur = Number(b.dataset.p); return render(); }
+        if (a === 'back') { dropOut(); return resolve(); }
+        if (a === 'review') { dropOut(); return render(); }
+        if (a === 'too') { for (const { i, w } of left()) { inc.shots[i].masks.push({ x: w.x - 3, y: w.y - 3, w: w.w + 6, h: w.h + 6 }); pics[i].ok = false; } render(); return void save(); }
+        if (a === 'unmask') { inc.shots[cur].masks.pop(); undo(); render(); return void save(); }
+        try {
+          if (a === 'ok') {
+            pics[cur].ok = true;
+            const next = pics.findIndex(p => !p.ok);
+            if (next >= 0) { cur = next; return render(); }
+            await make();
+          }
+          if (a === 'save') { working = 'Saving…'; await finish(); }
+        } catch (err) { toast(errText(err), true); } finally { working = ''; }
+      });
+      render();
+    });
+  } finally { free(); }
+}

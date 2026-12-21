@@ -16,12 +16,21 @@ Last rewritten 21 December 2026. The only handover and the only list of what is 
 
 | # | What | State |
 | --- | --- | --- |
-| 1 | A test build on Adeeb's PC, beside 1.0.0. His complaint was 10 to 15 seconds after the key. Settings, Speed shows "Key to picture taken": write the number down. Also Esc and the key again at once, two monitors, after sleep | **needs his yes for the build** |
-| 2 | The rest of P0 in his roadmap: 30 warm and 5 first captures, 200 capture and cancel rounds with memory before and after, mixed scaling, a monitor unplugged, locked screen, upgrade and going back | after 1 |
-| 3 | P1 of the roadmap: two saved pictures, a changed value linked to its pixels, a reviewed offline report | after P0 |
+| 1 | A signed test build on Adeeb's PC: `scripts/test-build.ps1` (new, **never run yet**). First note 1.0.0's delay, then Settings, Speed, "Key to picture taken". Also Esc and the key again at once, two monitors, after sleep | **Adeeb** |
+| 2 | The rest of P0: 30 warm and 5 first captures, 200 capture and cancel rounds with memory before and after, mixed scaling, a monitor unplugged, locked screen, upgrade and going back | after 1 |
+| 3 | Try Compare and Incident on real screenshots (small fonts, dark mode, long tables). Built and tested on drawn pictures only | with 1 |
+| 4 | What P1 and P2 still lack: capture details (app, version, scale), search by date and app, recurring errors, look-alikes, PDF of the report, incidents inside a project file | next |
+| 5 | P5 compare for AI apps and tests, P4 guides that share a step, P3 rules, P6 short replay last | after |
 
-The roadmap (21 December, from Adeeb) sets the order: P0 capture, P1 find and compare, P2 incident and safe export, then rules, guides, visual
-tests, and short replay last. Its numbers are targets, not results.
+Adeeb asked for the whole roadmap (21 December). Its numbers are targets, not results.
+
+## New on dev-1.0, not released
+
+- **Compare**: names the row, column and both values, marks them in both pictures; asks where the text was not read clearly; slider, overlay,
+  changes, ignore an area, line up by hand.
+- **Incident** (Collect): pictures in order, confirmed changes, notes; a guess at the cause is kept apart.
+- **Review and share**: every picture looked over, then a zip with an offline report, pictures and fingerprints. Text hidden in a picture is
+  hidden in the notes too. "Check a package" finds changed, missing and added files.
 
 ## Decided, don't ask again
 

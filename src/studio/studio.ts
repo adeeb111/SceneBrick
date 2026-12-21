@@ -7,7 +7,7 @@ import { endSession } from './workspace';
 import { hasFiles, importDropped, firstPicture, holdDropped, droppedFiles, ownDrag } from './drop';
 let drops = 0;
 
-export type Page = 'home' | 'collect' | 'edit' | 'draw' | 'story' | 'automate' | 'batch' | 'settings' | 'recycle' | 'tutorial';
+export type Page = 'home' | 'collect' | 'edit' | 'draw' | 'story' | 'automate' | 'batch' | 'settings' | 'recycle' | 'tutorial' | 'incident';
 const NAV: [Page, string, string][] = [
   ['home', icons.home, 'Home'], ['collect', icons.collect, 'Collect'], ['edit', icons.edit, 'Edit'], ['draw', icons.draw, 'Draw'],
   ['story', icons.story, 'Story'], ['batch', icons.grid, 'Batch'], ['automate', icons.automate, 'Automate'],
@@ -78,8 +78,8 @@ export async function go(page: Page, arg = ''): Promise<void> {
   current = page; routeArg = arg;
   /* each part is encoded, so a name with % or # can't break the address */
   history.replaceState(null, '', `#${page}${arg ? `/${arg.split('/').map(encodeURIComponent).join('/')}` : ''}`);
-  /* Tutorial and the Recycle bin belong to Collect, so Collect stays lit there */
-  const lit = page === 'tutorial' || page === 'recycle' ? 'collect' : page;
+  /* Tutorial, incidents and the Recycle bin belong to Collect, so Collect stays lit there */
+  const lit = page === 'tutorial' || page === 'recycle' || page === 'incident' ? 'collect' : page;
   document.querySelectorAll<HTMLButtonElement>('.side button[data-p]').forEach(b => {
     b.classList.toggle('on', b.dataset.p === lit);
     if (b.dataset.p === lit) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
@@ -107,6 +107,7 @@ export async function render(keepScroll = false): Promise<void> {
       : page === 'automate' ? (await import('../automate/automate')).automate
       : page === 'batch' ? (await import('../batch/batch')).batch
       : page === 'tutorial' ? (await import('../tutorial/tutorial')).tutorial
+      : page === 'incident' ? (await import('../incident/incident')).incident
       : page === 'edit' ? (await import('../edit/editor')).editor
       : null;
     if (stale()) return;
@@ -114,7 +115,7 @@ export async function render(keepScroll = false): Promise<void> {
     /* the old page stays up until the new one is ready, so a refresh does not flash */
     const old = [...main.children];
     /* editors measure their canvas while starting, so they are shown at once */
-    const swap = page === 'collect' || page === 'recycle' || page === 'settings' || page === 'automate' || page === 'batch' || page === 'tutorial';
+    const swap = page === 'collect' || page === 'recycle' || page === 'settings' || page === 'automate' || page === 'batch' || page === 'tutorial' || page === 'incident';
     if (swap) { host.hidden = true; main.append(host); } else { main.replaceChildren(host); old.length = 0; }
     await run(host, arg);
     if (stale()) { host.remove(); return; }
@@ -201,7 +202,7 @@ async function openFile(path: string): Promise<void> {
 
 function routeFrom(r: string): void {
   const [p, ...rest] = r.split('/');
-  const page = (['home', 'collect', 'edit', 'draw', 'story', 'automate', 'batch', 'settings', 'recycle', 'tutorial'].includes(p) ? p : 'home') as Page;
+  const page = (['home', 'collect', 'edit', 'draw', 'story', 'automate', 'batch', 'settings', 'recycle', 'tutorial', 'incident'].includes(p) ? p : 'home') as Page;
   const dec = (s: string) => { try { return decodeURIComponent(s); } catch { return s; } };
   go(page, rest.map(dec).join('/'));
 }

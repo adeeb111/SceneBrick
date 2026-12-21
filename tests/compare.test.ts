@@ -1,0 +1,88 @@
+import { describe, it, expect } from 'vitest';
+import { align, areas, changedPixels, compare, toRows, valueChanges, type Pixels } from '../src/core/compare';
+import type { Word } from '../src/core/ocr';
+
+/* text as the reader gives it, ten pixels a character, each row's words on their own reader line (as with columns) */
+let ln = 0;
+const row = (y: number, cells: [string, number][], c = 92): Word[] => cells.flatMap(([s, x]) => { let at = x; return s.split(' ').map(p => { const w = { s: p, x: at, y, w: p.length * 10, h: 16, c, line: ln++ }; at += p.length * 10 + 8; return w; }); });
+const table = (oper: string, dy = 0, c = 92) => [
+  ...row(20 + dy, [['Port', 20], ['Admin', 160], ['Oper', 300]]), ...row(60 + dy, [['1/1/1', 20], ['Up', 160], ['Up', 300]]), ...row(100 + dy, [['1/1/2', 20], ['Up', 160], [oper, 300]], c)];
+/* a page with a mark for every word: the mark depends on the word, so another word has other pixels */
+function page(ws: Word[], w = 420, h = 200, back = 240): Pixels {
+  const data = new Uint8ClampedArray(w * h * 4).fill(255);
+  for (let i = 0; i < w * h; i++) data.fill(back, i * 4, i * 4 + 3);
+  for (const t of ws) [...t.s].forEach((chr, n) => { for (let b = 0; b < 8; b++) if ((chr.charCodeAt(0) >> b) & 1) for (let y = 0; y < 2; y++) for (let x = 0; x < 7; x++) { const i = ((t.y + b * 2 + y) * w + t.x + n * 10 + x) * 4; data[i] = data[i + 1] = data[i + 2] = back > 128 ? 20 : 235; } });
+  return { data, w, h };
+}
+const run = (wa: Word[], wb: Word[], ig = []) => compare(page(wa), page(wb), wa, wb, ig);
+
+describe('compare', () => {
+  it('finds nothing between identical pictures', () => {
+    const r = run(table('Up'), table('Up'));
+    expect(r.finds).toEqual([]); expect(r.share).toBe(0); expect(r.doubt).toBe('');
+  });
+  it('ties a port that went down to its row, its column and its pixels', () => {
+    const r = run(table('Up'), table('Down'));
+    expect(r.finds).toHaveLength(1);
+    expect(r.finds[0]).toMatchObject({ kind: 'value', label: '1/1/2', column: 'Oper', before: 'Up', after: 'Down', sure: true });
+    expect(r.finds[0].b).toMatchObject({ x: 300, y: 100 });
+  });
+  it('asks when the text was read with doubt', () => {
+    expect(run(table('Up'), table('Down', 0, 50)).finds[0].sure).toBe(false);
+  });
+  it('does not call moved content a change', () => {
+    const r = run(table('Up'), table('Up', 30));
+    expect(r.by).toEqual({ x: 0, y: 30 });
+    expect(r.finds).toEqual([]);
+  });
+  it('still sees the port when the content moved too', () => {
+    const r = run(table('Up'), table('Down', 30));
+    expect(r.finds.filter(f => f.kind === 'value')).toMatchObject([{ label: '1/1/2', before: 'Up', after: 'Down' }]);
+  });
+  it('drops a word that was only read differently: the pixels are the same', () => {
+    const p = page(table('Up'));
+    expect(compare(p, p, table('Up'), table('Uo')).finds).toEqual([]);
+  });
+  it('shows a change of one pixel', () => {
+    const a = page(table('Up')), b = page(table('Up'));
+    b.data.fill(0, 4 * (150 * 420 + 200), 4 * (150 * 420 + 200) + 3);
+    const r = compare(a, b, table('Up'), table('Up'));
+    expect(r.finds).toMatchObject([{ kind: 'area', sure: false, a: { x: 200, y: 150, w: 1, h: 1 } }]);
+  });
+  it('keeps signs, decimals and units as they are', () => {
+    const f = valueChanges(row(10, [['Rx power:', 10], ['-3.10 dBm', 200]]), row(10, [['Rx power:', 10], ['-31.0 dBm', 200]]));
+    expect(f).toMatchObject([{ label: 'Rx power', before: '-3.10 dBm', after: '-31.0 dBm' }]);
+  });
+  it('splits "Label: value" with no gap', () => {
+    expect(toRows(row(10, [['State: Up', 10]]))[0].cells.map(c => c.s)).toEqual(['State:', 'Up']);
+  });
+  it('does not guess between two rows with the same label', () => {
+    const two = (p: string, q: string) => [...row(10, [['eth', 10], [p, 200]]), ...row(50, [['eth', 10], [q, 200]])];
+    expect(valueChanges(two('Up', 'Up'), two('Down', 'Up')).every(f => !f.sure)).toBe(true);
+  });
+  it('lists a line that is gone, for review', () => {
+    expect(run(table('Up'), table('Up').slice(0, 6)).finds).toMatchObject([{ before: '1/1/2 Up Up', after: '', sure: false }]);
+  });
+  it('leaves out what is ignored, and says how much that is', () => {
+    const r = compare(page(table('Up')), page(table('Down')), table('Up'), table('Down'), [{ x: 290, y: 90, w: 60, h: 30 }]);
+    expect(r.finds).toEqual([]);
+    expect(r.ignored).toBeCloseTo((60 * 30) / (420 * 200), 5);
+  });
+  it('says so when the pictures are too different, and is sure of nothing', () => {
+    const r = compare(page(table('Up')), page(table('Down'), 420, 200, 20), table('Up'), table('Down'));
+    expect(r.doubt).not.toBe('');
+    expect(r.finds).toMatchObject([{ label: '1/1/2', after: 'Down', sure: false }]);
+  });
+  it('compares only the text of pictures with different shapes', () => {
+    const r = compare(page(table('Up')), page(table('Down'), 600, 200), table('Up'), table('Down'), [], { x: 0, y: 0 }, false);
+    expect(r.finds.every(f => f.kind === 'value' && !f.sure)).toBe(true);
+  });
+  it('gathers changes that touch and keeps far ones apart', () => {
+    const map = new Uint8Array(200 * 100); map[0] = map[10] = map[99 * 200 + 199] = 1;
+    expect(areas(map, 200, 100)).toHaveLength(2);
+  });
+  it('stays put when a small change is all there is', () => {
+    expect(align(page(table('Up')), page(table('Down')))).toEqual({ x: 0, y: 0 });
+    expect(changedPixels(page(table('Up')), page(table('Up')), { x: 0, y: 0 }).changed).toBe(0);
+  });
+});
