@@ -36,6 +36,7 @@ export async function collect(main: HTMLElement, arg: string): Promise<void> {
   if (!hooked) { hooked = true; onClose(() => { hooked = false; dropThumbs(); if (pageKeys) { removeEventListener('keydown', pageKeys); pageKeys = null; } }); }
   const info = await api.info();
   const name = arg || info.active;
+  const aiOn = await api.aiMode().then(m => m !== 'off', () => false);
   const meta = await api.items(name);
   /* a selection belongs to one collection: ss1 here is not ss1 there */
   if (name !== shownName) { selected.clear(); shownName = name; query = ''; app = ''; days = 0; }
@@ -49,7 +50,7 @@ export async function collect(main: HTMLElement, arg: string): Promise<void> {
     ${cloudWarning(info)}
     <div class="row" style="margin-bottom:4px"><h1 style="margin:0">${esc(name)}</h1>
       ${meta.evidence ? `<span class="chip on" title="Evidence: originals are never changed or cleaned up">${icons.lock} Evidence</span>` : ''}
-      ${meta.ai && !meta.evidence && settings.mcp_server ? `<button class="chip on" data-a="ai" title="AI apps can see this collection. Change it in Settings">${icons.spark} AI apps can see this</button>` : ''}
+      ${meta.ai && !meta.evidence && aiOn ? `<button class="chip on" data-a="ai" title="AI apps can see this collection. Change it in Settings">${icons.spark} AI apps can see this</button>` : ''}
       ${meta.evidence || meta.items.some(i => i.protected) ? `<button class="btn ghost" data-a="verify" title="Check every original against its recorded SHA-256, and the history">${icons.check} Verify</button>` : ''}
       <span class="spacer"></span>
       <select class="pick" aria-label="Collection">${info.collections.map(c => `<option ${c.name === name ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}${info.collections.some(c => c.name === name) ? '' : `<option selected>${esc(name)}</option>`}</select>

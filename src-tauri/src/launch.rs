@@ -26,7 +26,7 @@ pub fn parse(args: &[String]) -> Act {
     let files: Vec<String> = args.iter().filter(|a| !a.starts_with("--") && std::path::Path::new(a.as_str()).is_file()).cloned().collect();
     if let Some(i) = args.iter().position(|a| a == "--diagram") {
         let text = args.get(i + 1).map(String::as_str).unwrap_or("");
-        if let Ok(t) = crate::mcp::diagram_text(text) {
+        if let Ok(t) = crate::door::diagram_text(text) {
             return Act::Diagram(t.to_string());
         }
     }

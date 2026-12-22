@@ -5,7 +5,7 @@ import { invoke } from '@tauri-apps/api/core';
 export interface Settings {
   root: string; active: string; steps: boolean; autoclean_days: number; hotkey: string; job: string;
   default_mode: 'creative' | 'evidence'; scatter: boolean; cloud_ok: boolean; theme: 'system' | 'light' | 'dark'; accent: string; ocr_lang: string; recipes: unknown[] | null; looks?: unknown[] | null; batch?: unknown[] | null; open_with?: 'view' | 'edit'; note_after_save?: boolean; prtsc_asked?: boolean; keep_warm: boolean; autostart: boolean;
-  mcp_server?: boolean; mcp_hide?: boolean; mcp_words?: string; mcp_client?: boolean; mcp_servers?: McpServer[];
+  mcp_hide?: boolean; mcp_words?: string; mcp_client?: boolean; mcp_servers?: McpServer[];
 }
 /** A tool program added in Settings (MCP): what to start, and with what. */
 export interface McpServer { name: string; command: string; args: string[] }
@@ -17,8 +17,10 @@ export interface Item {
 export interface ShotInfo { taken: number; app: string; version: string; scale: number; how: string }
 export interface Meta { next: number; evidence: boolean; /** shared with AI apps */ ai?: boolean; created: number; items: Item[] }
 export interface CollectionInfo { name: string; count: number; bytes: number; evidence: boolean; ai?: boolean; created: number }
-/** One thing an AI app did: when, with which tool, on which pictures. */
-export interface AiUse { at: number; tool: string; collection: string | null; files: string[]; ok: boolean }
+/** What AI apps may do: nothing, look and draft, or add pictures too (each with a yes). */
+export type AiMode = 'off' | 'look' | 'add';
+/** One thing an AI app did: when, who, with which tool, on which pictures, and how it ended. */
+export interface AiUse { at: number; who: string; tool: string; collection: string | null; files: string[]; outcome: string }
 export interface LibInfo { root: string; cloud: boolean; cloud_ok: boolean; active: string; collections: CollectionInfo[]; recycled: number; bytes: number }
 export interface Recycled { id: string; collection: string; item: Item; deleted: number; evidence?: boolean }
 export interface WinRect { x: number; y: number; w: number; h: number; title: string; app: string }
@@ -47,7 +49,9 @@ export const api = {
   setAi: (collection: string, on: boolean) => invoke<void>('lib_set_ai', { collection, on }),
   drafts: (collection: string) => invoke<[string, string][]>('lib_drafts', { collection }),
   draftDone: (collection: string, id: string) => invoke<void>('lib_draft_done', { collection, id }),
-  aiLog: () => invoke<AiUse[]>('mcp_log'),
+  aiLog: () => invoke<AiUse[]>('ai_log'),
+  aiMode: () => invoke<AiMode>('ai_mode'),
+  setAiMode: (mode: AiMode) => invoke<AiMode>('ai_set_mode', { mode }),
   rename: (collection: string, file: string, label: string) => invoke<Item>('lib_rename', { collection, file, label }),
   caption: (collection: string, file: string, caption: string) => invoke<void>('lib_caption', { collection, file, caption }),
   setText: (collection: string, file: string, text: string) => invoke<void>('lib_set_text', { collection, file, text }),

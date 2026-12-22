@@ -1,5 +1,5 @@
-# The real program as an AI app uses it: `scenebrick --mcp` on its input and output, with its hidden page, its text
-# reader and a screenshots folder made here. Linux with a display (xvfb-run). Build it first:
+# The real program as an AI app uses it: `scenebrick --mcp` (a relay) and the running SceneBrick behind it, with its
+# hidden page, its text reader and a screenshots folder made here. Linux with a display (xvfb-run). Build it first:
 #   npx tauri build --debug --no-bundle && xvfb-run -a python3 tests/mcp/run.py
 import base64, io, json, os, queue, re, subprocess, sys, tempfile, threading, time
 from PIL import Image, ImageDraw, ImageFont
@@ -44,23 +44,60 @@ json.dump(m, open(os.path.join(shots, 'Big', '.scenebrick.json'), 'w'))
 collection('Private', [(['secret plan'], {'text': 'secret plan error 5005'})])
 collection('Proof', [(['proof'], {'text': 'proof error 5005', 'protected': True})], ai=True, evidence=True)
 def settings(**s):
-    os.makedirs(conf, exist_ok=True); json.dump({'root': shots, 'active': 'Lab', 'mcp_server': True, 'mcp_words': 'Acme Bakery', **s}, open(os.path.join(conf, 'settings.json'), 'w'))
+    os.makedirs(conf, exist_ok=True); json.dump({'root': shots, 'active': 'Lab', 'mcp_words': 'Acme Bakery', **s}, open(os.path.join(conf, 'settings.json'), 'w'))
 settings()
 
 env = {**os.environ, 'XDG_CONFIG_HOME': os.path.join(home, 'config'), 'XDG_DATA_HOME': os.path.join(home, 'data'), 'XDG_CACHE_HOME': os.path.join(home, 'cache')}
 err = open(os.path.join(home, 'err.txt'), 'w')
+run = os.path.join(home, 'run'); os.makedirs(run, mode=0o700); env['XDG_RUNTIME_DIR'] = run
+def access(on=True, level='P2'):
+    # what Settings writes (on Windows it is sealed, so no other program can)
+    g = {'look': True, 'draft': True, 'add': True}; ids = ['list_collections', 'list_pictures', 'find', 'compare_pictures', 'get_picture', 'read_incident', 'draft_incident', 'open_diagram', 'add_picture', 'set_caption']
+    open(os.path.join(conf, 'ai-access.json'), 'wb').write(b'ADS1' + json.dumps({'on': on, 'max_level': level, 'personal': True, 'groups': g, 'tools': {i: 'featured' for i in ids}}).encode())
+def start(**more): return subprocess.Popen([EXE, '--tray'], stdin=subprocess.DEVNULL, stdout=err, stderr=err, env={**env, **more})
+def relay_says(*lines, wait=20):
+    q = subprocess.Popen([EXE, '--mcp'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, env=env, text=True, bufsize=1); a = []
+    try:
+        for m in lines: q.stdin.write(json.dumps({'jsonrpc': '2.0', **m}) + '\n'); q.stdin.flush(); a.append(json.loads(q.stdout.readline()))
+        return a
+    finally: q.kill()
+def until_open(app):
+    for _ in range(120):
+        if any(f.startswith('appdoor') for f in os.listdir(run)): return True
+        time.sleep(.25)
+    return False
+INIT = {'id': 1, 'method': 'initialize', 'params': {'protocolVersion': '2025-06-18', 'clientInfo': {'name': 'Test helper'}}}
+LOOK = {'id': 2, 'method': 'tools/call', 'params': {'name': 'list_collections', 'arguments': {}}}
+a = relay_says(INIT, LOOK); ok('with SceneBrick closed it says to open it', "isn't open" in a[1]['error']['message'], a)
+app = start(); ok('SceneBrick opens its door', until_open(app))
+a = relay_says(INIT, {'id': 3, 'method': 'tools/list'}, LOOK); ok('off until Settings: nothing listed, nothing done', a[1]['result']['tools'] == [] and 'error' in a[2], a)
+app.kill(); app.wait(); [os.remove(os.path.join(run, f)) for f in os.listdir(run) if f.startswith('appdoor')]
+access(level='P1'); app = start(); until_open(app)
+a = relay_says(INIT, {'id': 3, 'method': 'tools/list'}, {'id': 4, 'method': 'tools/call', 'params': {'name': 'set_caption', 'arguments': {'collection': 'Lab', 'file': 'ss1.png', 'caption': 'x'}}}); names = [x['name'] for x in a[1]['result']['tools']]
+ok('look and draft: adding is not offered and not done', 'find' in names and 'add_picture' not in names and 'error' in a[2], a)
+app.kill(); app.wait(); [os.remove(os.path.join(run, f)) for f in os.listdir(run) if f.startswith('appdoor')]
+access(); app = start(); until_open(app)
+a = relay_says(INIT, {'id': 4, 'method': 'tools/call', 'params': {'name': 'set_caption', 'arguments': {'collection': 'Lab', 'file': 'ss1.png', 'caption': 'x'}}}); ok('a caption without a yes is not written', 'error' in a[1] and json.load(open(os.path.join(shots, 'Lab', '.scenebrick.json')))['items'][0]['caption'] == '', a)
+app.kill(); app.wait(); [os.remove(os.path.join(run, f)) for f in os.listdir(run) if f.startswith('appdoor')]
+app = start(SCENEBRICK_TEST_YES='1'); until_open(app)
 p = subprocess.Popen([EXE, '--mcp'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, env=env, text=True, bufsize=1)
 got = queue.Queue(); threading.Thread(target=lambda: [got.put(l) for l in p.stdout] and None, daemon=True).start()
 n = 0; spent = {}
 def ask(method, params=None, wait=200):
     global n; n += 1
     p.stdin.write(json.dumps({'jsonrpc': '2.0', 'id': n, 'method': method, 'params': params or {}}) + '\n'); p.stdin.flush()
-    r = json.loads(got.get(timeout=wait)); assert r['id'] == n, r; return r['result']
+    r = json.loads(got.get(timeout=wait))
+    while 'id' not in r: r = json.loads(got.get(timeout=wait))
+    assert r['id'] == n, r; return r['result'] if 'result' in r else {'isError': True, 'content': [{'type': 'text', 'text': r['error']['message']}]}
 seen = []
 def tool(name, **a):
-    t = time.time(); r = ask('tools/call', {'name': name, 'arguments': a}); spent.setdefault(name, []).append(time.time() - t)
+    for _ in range(8):
+        t = time.time(); r = ask('tools/call', {'name': name, 'arguments': a})
+        if not (r['isError'] and re.search('too many|a minute|shortly|slow down', r['content'][0]['text'], re.I)): break
+        time.sleep(10)
+    spent.setdefault(name, []).append(time.time() - t)
     txt = next(c['text'] for c in r['content'] if c['type'] == 'text'); seen.append(txt)
-    try: d = json.loads(txt)
+    try: d = json.loads(txt); d = d.get('result', d)
     except ValueError: d = txt
     return r['isError'], d, next((c for c in r['content'] if c['type'] == 'image'), None)
 try:
@@ -89,15 +126,20 @@ try:
     e, d2, _ = tool('draft_incident', title='Port 1/1/2 down', pictures=['ss1.png', 'ss2.png'], compare=True); ok('the same draft twice is made once', d2.get('status') == 'exists' and d2['id'] == d['id'], d2)
     f = os.listdir(os.path.join(shots, 'Lab', '.drafts')); body = json.load(open(os.path.join(shots, 'Lab', '.drafts', f[0]))); ok('one draft on disk, its changes all waiting, pictures in time order', len(f) == 1 and all(v['state'] == 'ask' for c in body['comparisons'] for v in c['finds']) and [s['file'] for s in body['shots']] == ['ss1.png', 'ss2.png'], body)
     e, d, _ = tool('read_incident', id=d2['id']); ok('a draft reads as not confirmed', d['drafted_by_ai'] and not d['confirmed_changes'] and len(d['not_confirmed']) == 1, d)
+    big_noise = io.BytesIO(); Image.effect_noise((1500, 1000), 90).convert('RGB').save(big_noise, 'JPEG', quality=30); raw = big_noise.getvalue()
+    e, d, _ = tool('add_picture', collection='Lab', data=base64.b64encode(raw).decode(), caption='from a test'); ok('with a yes a picture is added', not e and d['saved'] == 'ss6.png', d)
+    e, d, im = tool('get_picture', file='ss6.png'); ok('a picture too heavy for one message still arrives, as a JPEG', not e and im and im['mimeType'] == 'image/jpeg' and len(im['data']) < 1_000_000, (e, str(d)[:200]))
+    e, d, _ = tool('set_caption', file='ss1.png', caption='Before'); ok('and a caption is set', not e and d['captioned'] == 'ss1.png', d)
     ok('nothing private was told in any answer', not [w for w in ('hunter22', 'acme', 'secret plan', 'proof error') if w in '\n'.join(seen).lower()], [t[:200] for t in seen if re.search('hunter22|acme|secret plan|proof error', t, re.I)])
     e, d, _ = tool('find', query='1999-7'); ok('2,000 more pictures are searched quickly', not e and len(d['pictures']) == 1 and spent['find'][-1] < 5, (spent['find'], str(d)[:200]))
     ok('bad input is an answer, not a crash', all(tool(t, **a)[0] for t, a in [('compare_pictures', {'before': 'ss1.png', 'after': 'ss1.png'}), ('get_picture', {'file': '../Private/ss1.png'}), ('get_picture', {'file': 'ss1.png', 'area': [5000, 5000, 10, 10]}), ('draft_incident', {'title': '', 'pictures': ['ss1.png']})]))
     settings(mcp_hide=False); e, d, _ = tool('get_picture', file='ss3.png'); ok('hiding turned off by the person: only their own words go', 'hunter22' in d['text'] and 'acme' not in json.dumps(d).lower(), d)
-    settings(mcp_server=False); ok('turned off: the next call is refused', tool('list_collections')[0])
-    log = [json.loads(l) for l in open(os.path.join(conf, 'ai-use.log'))]; ok('what it did is listed, without what was in it', len(log) > 30 and 'hunter22' not in json.dumps(log) and any(l['tool'] == 'compare_pictures' and l['files'] == ['ss1.png', 'ss2.png'] for l in log), log[:3])
-    p.stdin.close(); ok('it ends when the AI app does', p.wait(15) == 0)
+    rec = open(os.path.join(conf, 'ai-access.jobs'), errors='replace').read() if os.path.exists(os.path.join(conf, 'ai-access.jobs')) else ''; ok('what was added has a receipt, with nothing private in it', 'add_picture' in rec and 'hunter22' not in rec, rec[:300])
+    app.kill(); app.wait(); time.sleep(.5); ok('SceneBrick closed: the AI app gets no more', p.poll() is not None or tool('list_collections')[0])
+    ok('and the relay ends with it', p.wait(15) is not None)
 except Exception as ex:
     ok('finished', False, f'{type(ex).__name__}: {ex}'); print(open(os.path.join(home, 'err.txt')).read()[-1500:])
 finally:
     if p.poll() is None: p.kill()
+    if app.poll() is None: app.kill()
 print({k: [round(x, 1) for x in v if x > .05] for k, v in spent.items()}); print(f'\n{sum(results)}/{len(results)} passed'); sys.exit(0 if all(results) else 1)

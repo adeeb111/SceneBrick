@@ -995,10 +995,10 @@ async def main():
             await p.evaluate("localStorage.setItem('ov.speed', JSON.stringify([90, 120, 110, 300, 100]))"); await p.reload(); await p.wait_for_timeout(800)
             ok('settings shows capture speed', '110 ms usually' in (await p.locator('main').text_content()) and '300 ms at the slowest' in (await p.locator('main').text_content()))
             # AI apps and AI tools (MCP): both off at first; tool programs are added and removed here
-            ok('AI apps start off', await p.locator('select[name="mcp_server"]').input_value() == 'false' and await p.locator('select[name="mcp_client"]').input_value() == 'false')
+            ok('AI apps start off', await p.locator('select[name="ai_mode"]').input_value() == 'off' and await p.locator('select[name="mcp_client"]').input_value() == 'false')
             ok('the command for an AI app is shown', '--mcp' in (await p.locator('.mcp-cmd').text_content()))
-            await p.select_option('select[name="mcp_server"]', 'true'); await p.wait_for_timeout(300)
-            ok('letting AI apps in is saved', (await p.evaluate('window.__savedSettings'))['mcp_server'] is True)
+            await p.select_option('select[name="ai_mode"]', 'look'); await p.wait_for_timeout(300)
+            ok('letting AI apps in is saved', await p.evaluate('window.__aiMode') == 'look')
             # nothing is shared until it is ticked, Evidence never is, and Collect says what AI apps can see
             ok('no collection is shared at first', await p.locator('[data-ai]').count() == 1 and not await p.locator('[data-ai]').first.is_checked() and '0 of 1' in await p.locator('.ai').inner_text())
             ok('private details are hidden at first', await p.locator('[data-hide]').is_checked())
@@ -1006,7 +1006,7 @@ async def main():
             ok('ticking shares the collection', await p.evaluate("window.__lib['Case 1'].ai") is True and '1 of 1' in await p.locator('.ai').inner_text())
             await p.fill('[data-words]', 'Acme'); await p.locator('[data-hide]').click(); await p.wait_for_timeout(300)
             ok('words and hiding are saved', (await p.evaluate('window.__savedSettings'))['mcp_words'] == 'Acme' and (await p.evaluate('window.__savedSettings'))['mcp_hide'] is False)
-            await p.evaluate("(() => { window.__lib['Proof'] = { next: 1, evidence: true, created: 1, items: [], files: {}, scenes: {} }; window.__aiLog = [{ at: Date.now(), tool: 'compare_pictures', collection: 'Case 1', files: ['ss1.png', 'ss2.png'], ok: true }]; window.__drafts = { 'Case 1': { d1: JSON.stringify({ id: 'd1', title: 'AI says port down', closed: true, shots: [{ file: 'ss1.png', sha: '' }, { file: 'ss2.png', sha: '' }], comparisons: [{ a: 'ss1.png', b: 'ss2.png', finds: [{ kind: 'value', label: 'x', state: 'yes' }] }] }) } }; })()")
+            await p.evaluate("(() => { window.__lib['Proof'] = { next: 1, evidence: true, created: 1, items: [], files: {}, scenes: {} }; window.__aiLog = [{ at: Date.now(), tool: 'compare_pictures', collection: 'Case 1', files: ['ss1.png', 'ss2.png'], who: 'Helper', outcome: 'completed' }]; window.__drafts = { 'Case 1': { d1: JSON.stringify({ id: 'd1', title: 'AI says port down', closed: true, shots: [{ file: 'ss1.png', sha: '' }, { file: 'ss2.png', sha: '' }], comparisons: [{ a: 'ss1.png', b: 'ss2.png', finds: [{ kind: 'value', label: 'x', state: 'yes' }] }] }) } }; })()")
             await p.click('.side [data-p="collect"]'); await p.wait_for_timeout(500); ok('Collect says AI apps can see it', await p.locator('[data-a="ai"]').is_visible())
             await p.click('[data-a="incident"]'); await p.wait_for_selector('.in'); t = await p.locator('.in').inner_text()
             ok('a draft from an AI app is taken in and marked', 'Drafted by an AI app' in t and await p.locator('.in .tu-title').input_value() == 'AI says port down' and await p.evaluate("Object.keys(window.__drafts['Case 1']).length") == 0)

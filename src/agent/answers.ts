@@ -101,6 +101,21 @@ async function covers(q: Ask, pics: { png: Uint8Array; words: Word[] }[]): Promi
   return { hides: found, secret: [...known(q), ...secrets(words, found, pics.map(() => ({ shown: [], masks: [] })), mine).secret] };
 }
 
+/** A picture small enough for one message to an AI app (1 MB with its text): as it is, else a JPEG, smaller until it fits. */
+const FITS = 700_000;
+async function small(png: Uint8Array): Promise<Uint8Array> {
+  if (png.length <= FITS) return png;
+  const b = await createImageBitmap(new Blob([png as BlobPart]));
+  try {
+    for (let k = 1; ; k *= 0.75) {
+      const c = new OffscreenCanvas(Math.max(1, Math.round(b.width * k)), Math.max(1, Math.round(b.height * k)));
+      c.getContext('2d')!.drawImage(b, 0, 0, c.width, c.height);
+      const jpg = new Uint8Array(await (await c.convertToBlob({ type: 'image/jpeg', quality: 0.88 })).arrayBuffer());
+      if (jpg.length <= FITS || k < 0.2) return jpg;
+    }
+  } finally { b.close(); }
+}
+
 async function picture(q: Ask, read: Read): Promise<Answer> {
   const f = q.folders[0], i = f.items[0], png = await read(0);
   const words = await wordsOf(png, i.sha256, q.lang);
@@ -111,7 +126,7 @@ async function picture(q: Ask, read: Read): Promise<Answer> {
   const clean = (t: string) => scrub(t, secret, [], q.hide);
   const { wordsToText } = await import('../core/ocr');
   const left = words.filter(w => w.c >= 35 && !hides[0].some(h => covered(w, h) > 0.3) && (!part || covered(w, part) > 0.5));
-  return { image: out.png, data: { ...about(f, i, clean), sent: [out.w, out.h], hidden_areas: hides[0].length, text: clean(wordsToText(left)).slice(0, 12000), note: NOTE } };
+  return { image: await small(out.png), data: { ...about(f, i, clean), sent: [out.w, out.h], hidden_areas: hides[0].length, text: clean(wordsToText(left)).slice(0, 12000), note: NOTE } };
 }
 
 /** Two pictures compared as Compare does it, with nothing hidden yet. */
