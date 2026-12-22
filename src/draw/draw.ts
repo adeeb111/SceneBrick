@@ -73,6 +73,8 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
   const undo: string[] = [], redo: string[] = [];
   let changes = 0, savedAt = 0;
   const dirty = () => changes !== savedAt;
+  /* on a picture from Edit: the changes Edit has been given */
+  let handed = changes;
   /* the network kit and the link types (Packet, Mobile, TDM) are for network work only; everyone else gets plain lines.
      Read each time: the job is chosen at first run, maybe while this page is already open. */
   const network = () => settings.job === 'network';
@@ -831,12 +833,14 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
       } finally { URL.revokeObjectURL(url); }
     },
     shapes: () => {
+      handed = changes;
       const rest = { ...page, pics: page.pics.filter(x => x.id !== BASE) };
       const any = rest.boxes.length + rest.texts.length + rest.links.length + rest.pics.length + rest.ink.length + rest.tables.length + rest.notes.length;
       return any ? JSON.stringify(rest) : null;
     },
     dirty: () => dirty(),
-    markSaved: () => { savedAt = changes; },
+    fresh: () => changes !== handed,
+    markSaved: () => { savedAt = handed; },
   });
   main.querySelector('.dw-top')!.addEventListener('change', async e => {
     const s = e.target as HTMLSelectElement, v = s.value; s.value = '';

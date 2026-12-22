@@ -47,35 +47,45 @@ const AGAIN = /\b(?:errors?|problems?|messages?)\b.*\b(?:came? back|coming back|
 const TWO = /\b(?:compare|comparison|chang(?:e|ed|es)|differ(?:s|ent|ence|ences)?)\b/i;
 const NUMBER = /\bss\d+\b/gi, NUMBER_IN = /\bss\d+\b/i;
 
-/** "yesterday", "last 3 days", "this week" at the end of what is looked for; the rest of the words without it. */
-function daysOf(t: string): { days: number; rest: string } {
+/** "yesterday", "last 3 days", "this week" at the end of what is looked for, as the days it means (weeks start on
+ *  Monday); the rest of the words without it. */
+export function daysOf(t: string, now: number): { from: number; to: number; rest: string } {
   const m = /\b(?:(?:from |taken |in )?(?:the )?(?:last|past) (\d{1,4}) days?|(?:from |taken )?(today|yesterday)|(?:from |in |taken )?(?:the )?(this|last|past) (week|month))\s*$/i.exec(t);
-  if (!m) return { days: 0, rest: t };
-  const days = m[1] ? Number(m[1]) : m[2] ? (/today/i.test(m[2]) ? 1 : 2) : /week/i.test(m[4]) ? 7 : 31;
-  return { days, rest: t.slice(0, m.index).trim() };
+  if (!m) return { from: 0, to: Infinity, rest: t };
+  const d = new Date(now), at = (days: number, months = 0, day = d.getDate()) => new Date(d.getFullYear(), d.getMonth() + months, day + days).getTime();
+  const monday = -((d.getDay() + 6) % 7), which = (m[3] ?? '').toLowerCase(), week = /week/i.test(m[4] ?? '');
+  const [from, to] = m[1] ? [at(1 - Number(m[1])), Infinity]
+    : m[2] ? (/today/i.test(m[2]) ? [at(0), Infinity] : [at(-1), at(0)])
+    : which === 'past' ? [at(week ? -6 : -30), Infinity]
+    : week ? (which === 'this' ? [at(monday), Infinity] : [at(monday - 7), at(monday)])
+    : which === 'this' ? [at(0, 0, 1), Infinity] : [at(0, -1, 1), at(0, 0, 1)];
+  return { from, to, rest: t.slice(0, m.index).trim() };
 }
 
 function looked(all: Ref[], said: string, now: number): { hit: Ref[]; what: string } {
-  const { days, rest } = daysOf(said);
+  const { from, to, rest } = daysOf(said, now), dated = from > 0;
   let words = rest.replace(/^(?:about|with|of|from|in|for|the|a|an|my|on) (?=\S)/i, '').replace(/["“”]/g, '').trim();
   const known = [...new Set(all.map(r => r.item.shot?.app || NO_APP))].find(a => a !== NO_APP && a.toLowerCase() === words.toLowerCase());
   const coll = known ? '' : [...new Set(all.map(r => r.collection))].find(c => c.toLowerCase() === words.toLowerCase()) ?? '';
-  const f = { q: known || coll ? '' : words, app: known ?? '', days };
-  let hit = all.filter(r => (!coll || r.collection === coll) && matches(r.item, f, now));
+  const f = { q: known || coll ? '' : words, app: known ?? '', days: 0 };
+  const then = all.filter(r => takenAt(r.item) >= from && takenAt(r.item) < to);
+  let hit = then.filter(r => (!coll || r.collection === coll) && matches(r.item, f, now));
   /* the words not side by side: a picture that holds each of them */
-  if (!hit.length && f.q.includes(' ')) { const each = terms(f.q).map(stem); if (each.length) hit = all.filter(r => each.every(q => matches(r.item, { ...f, q }, now))); }
-  if (days === 2 && /yesterday/i.test(said)) { const d = new Date(now); d.setHours(0, 0, 0, 0); hit = hit.filter(r => takenAt(r.item) < d.getTime()); }
+  if (!hit.length && f.q.includes(' ')) { const each = terms(f.q).map(stem); if (each.length) hit = then.filter(r => each.every(q => matches(r.item, { ...f, q }, now))); }
   if (known || coll) words = '';
-  return { hit: newest(hit), what: [known ? `from ${known}` : coll ? `in ${coll}` : words ? `with “${words}”` : '', days ? said.slice(rest.length).trim() : ''].filter(Boolean).join(' ') };
+  return { hit: newest(hit), what: [known ? `from ${known}` : coll ? `in ${coll}` : words ? `with “${words}”` : '', dated ? said.slice(rest.length).trim() : ''].filter(Boolean).join(' ') };
 }
 
-/** Two pictures named by their numbers. The same number can be in many collections: the active one first, else the newest that has both. */
+/** Two pictures named by their numbers. The same number can be in many collections: the one the
+ *  question names ("in Lab"), else the active one, else the newest that has both. A picture keeps its number when renamed. */
 export function named(all: Ref[], text: string, active: string): Ref[] {
   const nums = [...new Set((text.match(NUMBER) ?? []).map(n => n.toLowerCase()))];
   if (!nums.length) return [];
-  const colls = [...new Set([active, ...newest(all).map(r => r.collection)])];
+  const every = [...new Set([active, ...newest(all).map(r => r.collection)])], low = ` ${text.toLowerCase()} `;
+  const said = every.filter(c => ['in', 'from', 'of'].some(w => new RegExp(` ${w} (?:the |my )?["“]?${c.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}["”]?(?![\\p{L}\\p{N}])`, 'u').test(low))).sort((a, b) => b.length - a.length);
+  const colls = said.length ? said.slice(0, 1) : every;
   for (const c of colls) {
-    const got = nums.map(n => all.find(r => r.collection === c && (r.item.label.toLowerCase() === n || r.item.file.toLowerCase() === `${n}.png`)));
+    const got = nums.map(n => all.find(r => r.collection === c && r.item.num === Number(n.slice(2))));
     if (got.every(Boolean)) return got as Ref[];
   }
   return [];

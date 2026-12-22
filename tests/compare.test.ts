@@ -30,6 +30,14 @@ describe('compare', () => {
   it('asks when the text was read with doubt', () => {
     expect(run(table('Up'), table('Down', 0, 50)).finds[0].sure).toBe(false);
   });
+  it('is not sure when the port itself was read differently', () => {
+    const misread = table('Down').map(w => (w.s === '1/1/2' ? { ...w, s: '11/2' } : w));
+    expect(run(table('Up'), misread).finds.filter(f => f.kind === 'value' && f.after === 'Down').every(f => !f.sure)).toBe(true);
+  });
+  it('is not sure when one picture was scaled to the other', () => {
+    const [a, b] = [table('Up'), table('Down')];
+    expect(compare(page(a), page(b), a, b, [], undefined, true, true).finds.every(f => !f.sure)).toBe(true);
+  });
   it('does not call moved content a change', () => {
     const r = run(table('Up'), table('Up', 30));
     expect(r.by).toEqual({ x: 0, y: 30 });

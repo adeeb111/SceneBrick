@@ -57,7 +57,8 @@ export const api = {
   setAiMode: (mode: AiMode) => invoke<AiMode>('ai_set_mode', { mode }),
   rename: (collection: string, file: string, label: string) => invoke<Item>('lib_rename', { collection, file, label }),
   caption: (collection: string, file: string, caption: string) => invoke<void>('lib_caption', { collection, file, caption }),
-  setText: (collection: string, file: string, text: string) => invoke<void>('lib_set_text', { collection, file, text }),
+  /** Keeps the text read from pictures; `sha` is the picture it was read from. Answers with the files it was kept for. */
+  setTexts: (collection: string, texts: { file: string; sha: string; text: string }[]) => invoke<string[]>('lib_set_texts', { collection, texts }),
   systemFont: (name: string) => invoke<ArrayBuffer>('system_font', { name }).then(b => new Uint8Array(b)),
   editsBase: (collection: string, sha: string, png: Uint8Array) => invoke<void>('lib_edits_base', png, { headers: { 'x-collection': encodeURIComponent(collection), 'x-sha': sha } }),
   editsWrite: (collection: string, sha: string, json: string) => invoke<void>('lib_edits_write', { collection, sha, json }),
@@ -109,6 +110,8 @@ export const api = {
   pinBytes: (png: Uint8Array) => invoke<void>('pin_bytes', png),
   copy: (png: Uint8Array) => invoke<void>('copy_bytes', png),
   quit: () => invoke<void>('quit_app'),
+  /** The answer to 'closing': close the window now, or (false) the person is being asked. */
+  studioClose: (now: boolean) => invoke<void>('studio_close', { now }),
   repeatLast: () => invoke<void>('repeat_last'),
   setSteps: (on: boolean) => invoke<void>('set_steps', { on }),
   openStudio: (route?: string) => invoke<void>('open_studio', { route: route ?? null }),

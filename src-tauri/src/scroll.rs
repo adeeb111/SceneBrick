@@ -8,7 +8,7 @@ use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 #[derive(Default)]
 pub struct ScrollState {
     active: bool,
-    frames: Vec<RgbaImage>,
+    joined: Option<Joined>,
     /// Counts scrolling captures, so a grabbing thread from the last one stops instead of adding to the next.
     gen: u32,
 }
@@ -22,55 +22,94 @@ fn row_hashes(img: &RgbaImage) -> Vec<u64> {
         .collect()
 }
 
-/// Joins pictures top to bottom where each one's top overlaps the one before. A header that stays put (a sticky bar)
-/// is kept once. Pictures of different widths are joined at the narrowest width. Stops at 16,000 pixels tall; the
-/// second value says whether it had to.
-pub fn stitch(frames: &[RgbaImage]) -> Option<(RgbaImage, bool)> {
-    if frames.len() < 2 {
-        return None;
+/// Pictures joined top to bottom where each one's top overlaps the one before. A header that stays put (a sticky bar)
+/// is kept once. Only the joined picture is held, never the frames it came from. Stops at 16,000 pixels tall.
+pub struct Joined {
+    w: u32,
+    data: Vec<u8>,
+    /// The rows of the last picture that was added.
+    prev: Vec<u64>,
+    /// How many pictures added something.
+    count: usize,
+    cut: bool,
+}
+
+impl Joined {
+    fn new(w: u32) -> Self {
+        Joined { w: w.max(1), data: vec![], prev: vec![], count: 0, cut: false }
     }
-    let first = frames.first()?;
-    let max = crate::library::MAX_SIDE as usize;
-    let w = frames.iter().map(|f| f.width()).min()?;
-    let mut rows: Vec<Vec<u8>> = vec![];
-    let push_rows = |rows: &mut Vec<Vec<u8>>, img: &RgbaImage, from: u32| {
-        for y in from..img.height() {
-            if rows.len() >= max {
-                return;
+
+    fn rows(&self) -> usize {
+        self.data.len() / (self.w as usize * 4)
+    }
+
+    fn push(&mut self, img: &RgbaImage, from: usize) {
+        let (row, line) = (img.width() as usize * 4, self.w as usize * 4);
+        let room = (crate::library::MAX_SIDE as usize).saturating_sub(self.rows());
+        let new = (img.height() as usize).saturating_sub(from);
+        self.cut |= new > room;
+        for r in img.as_raw().chunks_exact(row).skip(from).take(room) {
+            self.data.extend_from_slice(&r[..line]);
+        }
+    }
+
+    /// Cuts what is joined so far to a narrower width.
+    fn narrow(&mut self, w: u32) {
+        let (old, new) = (self.w as usize * 4, w.max(1) as usize * 4);
+        for y in 0..self.rows() {
+            self.data.copy_within(y * old..y * old + new, y * new);
+        }
+        self.data.truncate(self.data.len() / old * new);
+        self.w = w.max(1);
+    }
+
+    /// Adds the next picture, at the narrowest one's width. False: it is the same again, the page did not move.
+    fn add(&mut self, b: &RgbaImage) -> bool {
+        if b.width() < self.w {
+            self.narrow(b.width());
+        }
+        let hb = row_hashes(b);
+        if self.count == 0 {
+            self.push(b, 0);
+        } else {
+            if self.cut {
+                return false;
             }
-            let start = (y * img.width() * 4) as usize;
-            rows.push(img.as_raw()[start..start + (w * 4) as usize].to_vec());
+            let ha = &self.prev;
+            let h = ha.len().min(hb.len());
+            let fixed = (0..h).take_while(|&i| ha[i] == hb[i]).count();
+            if fixed >= h.saturating_sub(4) {
+                return false;
+            }
+            let k = 24.min((h - fixed) / 3).max(4);
+            let key = &hb[fixed..fixed + k];
+            let found = (fixed + 1..ha.len().saturating_sub(k)).rev().find(|&p| &ha[p..p + k] == key && ha[p..].iter().zip(&hb[fixed..]).all(|(x, y)| x == y));
+            let from = found.map_or(fixed, |p| fixed + (ha.len() - p));
+            self.push(b, from);
         }
-    };
-    push_rows(&mut rows, first, 0);
-    let mut prev = first.clone();
-    for b in &frames[1..] {
-        if rows.len() >= max {
-            break;
-        }
-        let (ha, hb) = (row_hashes(&prev), row_hashes(b));
-        let h = ha.len().min(hb.len());
-        let fixed = (0..h).take_while(|&i| ha[i] == hb[i]).count();
-        if fixed >= h.saturating_sub(4) {
-            continue; /* the same picture again: the page did not move */
-        }
-        let k = 24.min((h - fixed) / 3).max(4);
-        let key = &hb[fixed..fixed + k];
-        let found = (fixed + 1..ha.len().saturating_sub(k)).rev().find(|&p| &ha[p..p + k] == key && ha[p..].iter().zip(&hb[fixed..]).all(|(x, y)| x == y));
-        match found {
-            Some(p) => push_rows(&mut rows, b, (fixed + (ha.len() - p)) as u32),
-            None => push_rows(&mut rows, b, fixed as u32),
-        }
-        prev = b.clone();
+        self.prev = hb;
+        self.count += 1;
+        true
     }
-    let cut = rows.len() >= max;
-    let hgt = rows.len() as u32;
-    let mut out = RgbaImage::new(w, hgt.max(1));
-    for (y, r) in rows.iter().enumerate() {
-        let start = y * (w * 4) as usize;
-        out.as_mut()[start..start + r.len()].copy_from_slice(r);
+
+    /// The joined picture, and whether the end had to be left out.
+    fn done(self) -> Option<(RgbaImage, bool)> {
+        let h = self.rows() as u32;
+        if h == 0 {
+            return None;
+        }
+        Some((RgbaImage::from_raw(self.w, h, self.data)?, self.cut))
     }
-    Some((out, cut))
+}
+
+/// Joins two or more pictures, at the narrowest one's width; the second value says whether the end had to be left out.
+#[cfg(test)]
+fn stitch(frames: &[RgbaImage]) -> Option<(RgbaImage, bool)> {
+    let mut j = Joined::new(crate::library::MAX_SIDE);
+    for f in frames {
+        j.add(f);
+    }
+    j.done()
 }
 
 /// Starts grabbing the region (in that monitor's pixels) and shows the small Done window.
@@ -87,7 +126,7 @@ pub fn start(app: &AppHandle, monitor: usize, x: i32, y: i32, w: u32, h: u32) ->
             return Err("A scrolling capture is still open. Press Done or Cancel on it first.".into());
         }
         s.active = true;
-        s.frames.clear();
+        s.joined = None;
         s.gen = s.gen.wrapping_add(1);
         s.gen
     };
@@ -118,20 +157,27 @@ pub fn start(app: &AppHandle, monitor: usize, x: i32, y: i32, w: u32, h: u32) ->
         let started = std::time::Instant::now();
         loop {
             let st = a.state::<State>();
-            {
+            let full = {
                 let s = st.lock().unwrap();
-                /* 300 MB of frames is far past what one 16,000-pixel picture can hold, so stop there */
-                let bytes: usize = s.frames.iter().map(|f| f.as_raw().len()).sum();
-                if !s.active || s.gen != gen || started.elapsed().as_secs() > 300 || s.frames.len() >= 200 || bytes > 300 * 1024 * 1024 {
+                if !s.active || s.gen != gen {
                     break;
                 }
+                s.joined.as_ref().is_some_and(|j| j.cut)
+            };
+            if full || started.elapsed().as_secs() > 300 {
+                /* said in the Done window: scrolling on would add nothing */
+                let _ = a.emit("scroll-full", if full { "Full: 16,000 pixels" } else { "Stopped after 5 minutes" });
+                break;
             }
             if let Some(m) = xcap::Monitor::all().ok().and_then(|v| v.into_iter().nth(monitor)) {
                 if let Some(part) = crate::capture::grab_region(&m, x, y, w, h) {
                     let mut s = st.lock().unwrap();
-                    if s.gen == gen && s.active && s.frames.last().map(|l| l.as_raw() != part.as_raw()).unwrap_or(true) {
-                        s.frames.push(part);
-                        let _ = a.emit("scroll-count", s.frames.len());
+                    if s.gen == gen && s.active {
+                        let j = s.joined.get_or_insert_with(|| Joined::new(part.width()));
+                        /* another width: the monitor's resolution changed under it */
+                        if part.width() == j.w && j.add(&part) {
+                            let _ = a.emit("scroll-count", j.count);
+                        }
                     }
                 }
             }
@@ -151,33 +197,31 @@ pub fn gone(app: &AppHandle) {
     let st = app.state::<State>();
     let mut s = st.lock().unwrap();
     s.active = false;
-    s.frames = Vec::new();
+    s.joined = None;
 }
 
 /// Done: stitches what was grabbed and saves it in the active collection. `keep` false throws it away.
 #[tauri::command(async)]
 pub fn scroll_done(app: AppHandle, keep: bool) -> Result<String, String> {
-    let frames = {
+    let joined = {
         let st = app.state::<State>();
         let mut s = st.lock().unwrap();
         s.active = false;
-        std::mem::take(&mut s.frames)
+        s.joined.take()
     };
     if let Some(w) = app.get_webview_window("scroll") {
         let _ = w.destroy();
     }
-    if !keep || frames.is_empty() {
-        return Ok(String::new());
-    }
+    let Some(joined) = joined.filter(|_| keep) else { return Ok(String::new()) };
     /* the Done window is gone by now, so an error is shown in Studio, never lost */
-    finish(&app, frames).map_err(|e| {
+    finish(&app, joined).map_err(|e| {
         crate::studio::notify(&app, format!("The scrolling capture was not saved: {e}"));
         e
     })
 }
 
-fn finish(app: &AppHandle, frames: Vec<RgbaImage>) -> Result<String, String> {
-    let (out, cut) = if frames.len() == 1 { (frames[0].clone(), false) } else { stitch(&frames).ok_or("Nothing to stitch.")? };
+fn finish(app: &AppHandle, joined: Joined) -> Result<String, String> {
+    let (out, cut) = joined.done().ok_or("Nothing to stitch.")?;
     let mut png = vec![];
     image::DynamicImage::ImageRgba8(out).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).map_err(|e| e.to_string())?;
     let mut msg = crate::capture::deliver(app, "tray", png, crate::capture::from_screen("scroll", 0.0))?;
@@ -195,30 +239,21 @@ pub fn lib_stitch(app: AppHandle, collection: String, files: Vec<String>) -> Res
     if files.len() < 2 || files.len() > 60 {
         return Err("Pick between 2 and 60 pictures to stitch.".into());
     }
-    let mut frames = vec![];
-    let mut sizes = vec![];
+    /* one is open at a time */
+    let mut j = Joined::new(crate::library::MAX_SIDE);
     for f in &files {
-        let bytes = crate::library::read_item(&app, &collection, f)?;
-        /* sizes from the headers first, so too much is refused before it is opened */
-        sizes.push(crate::library::dims(&bytes)?);
-        stitch_fits(&sizes, None)?;
-        frames.push(crate::library::decode(&bytes)?.to_rgba8());
+        j.add(&crate::library::decode(&crate::library::read_item(&app, &collection, f)?)?.into_rgba8());
+        stitch_fits(j.w, j.rows() as u32)?;
     }
-    let (out, _) = stitch(&frames).ok_or("Pick two or more pictures.")?;
-    stitch_fits(&[], Some((out.width(), out.height())))?;
+    let (out, _) = j.done().ok_or("Pick two or more pictures.")?;
     let mut png = vec![];
     image::DynamicImage::ImageRgba8(out).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).map_err(|e| e.to_string())?;
     crate::library::save_png_as(&app, &collection, &png, "joined from pictures")
 }
 
-/// Stitch's limits: at most 1.5 GB of opened pictures, and a joined picture within the most pixels one picture may have.
-fn stitch_fits(sizes: &[(u32, u32)], joined: Option<(u32, u32)>) -> Result<(), String> {
-    const MAX_OPEN: u64 = 1536 * 1024 * 1024;
-    let open: u64 = sizes.iter().map(|&(w, h)| u64::from(w) * u64::from(h) * 4).sum();
-    if open > MAX_OPEN {
-        return Err("Those pictures are too big to stitch together. Pick fewer.".into());
-    }
-    if joined.is_some_and(|(w, h)| u64::from(w) * u64::from(h) > crate::library::MAX_PIXELS) {
+/// Stitch's limit: a joined picture within the most pixels one picture may have.
+fn stitch_fits(w: u32, h: u32) -> Result<(), String> {
+    if u64::from(w) * u64::from(h) > crate::library::MAX_PIXELS {
         return Err("The stitched picture would be too big. Pick fewer pictures.".into());
     }
     Ok(())
@@ -234,10 +269,39 @@ mod tests {
 
     #[test]
     fn stitch_refuses_too_much() {
-        assert!(stitch_fits(&[(4000, 4000); 20], None).is_ok());
-        assert!(stitch_fits(&[(16_000, 7_000); 4], None).is_err());
-        assert!(stitch_fits(&[], Some((10_000, 12_000))).is_ok());
-        assert!(stitch_fits(&[], Some((16_000, 16_000))).is_err());
+        assert!(stitch_fits(10_000, 12_000).is_ok());
+        assert!(stitch_fits(16_000, 16_000).is_err());
+    }
+
+    #[test]
+    fn a_long_page_stops_at_the_tallest_picture_and_says_so() {
+        let mut j = Joined::new(40);
+        let mut at = 0;
+        while !j.cut {
+            assert!(j.add(&page_long(900, at)));
+            at += 700;
+            assert!(at < 20_000, "it never stopped");
+        }
+        assert!(!j.add(&page_long(900, at)), "nothing more is added");
+        let (out, cut) = j.done().unwrap();
+        assert!(cut);
+        assert_eq!(out.height(), crate::library::MAX_SIDE);
+        /* the last row is that row of the page: nothing was lost or doubled on the way */
+        assert_eq!(out.get_pixel(5, 15_999), page_long(1, 15_999).get_pixel(5, 0));
+    }
+
+    #[test]
+    fn pictures_of_different_widths_join_at_the_narrowest() {
+        let cut = image::imageops::crop_imm(&page_long(50, 500), 0, 0, 30, 50).to_image();
+        let (out, _) = stitch(&[page_long(60, 0), cut]).unwrap();
+        assert_eq!((out.width(), out.height()), (30, 110));
+        assert_eq!(out.get_pixel(29, 59), page_long(60, 0).get_pixel(29, 59));
+        assert_eq!(out.get_pixel(29, 109), page_long(1, 549).get_pixel(29, 0));
+    }
+
+    /* every row its own colour, so a wrong join shows */
+    fn page_long(rows: u32, from: u32) -> RgbaImage {
+        RgbaImage::from_fn(40, rows, |x, y| { let v = y + from; image::Rgba([v as u8, (v >> 8) as u8, x as u8, 255]) })
     }
 
     #[test]

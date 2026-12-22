@@ -7,6 +7,7 @@
 use std::cell::RefCell;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -147,17 +148,32 @@ fn extract() -> Result<(PathBuf, PathBuf), String> {
     let dir = std::env::temp_dir().join(format!("SceneBrick-setup-{}", std::process::id()));
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let exe = dir.join("installer.exe");
-    let mut out = std::io::BufWriter::new(std::fs::File::create(&exe).map_err(|e| e.to_string())?);
-    let copied = std::io::copy(&mut f.take(n), &mut out).map_err(|e| e.to_string())?;
-    drop(out);
+    match unpack(&mut f.take(n), n, &exe) {
+        Ok(()) => Ok((dir, exe)),
+        /* a full disk: the half written installer (200 MB) does not stay behind */
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&dir);
+            Err(e)
+        }
+    }
+}
+
+fn unpack(from: &mut impl Read, n: u64, exe: &std::path::Path) -> Result<(), String> {
+    use std::io::Write;
+    let mut out = std::io::BufWriter::new(std::fs::File::create(exe).map_err(|e| e.to_string())?);
+    let copied = std::io::copy(from, &mut out).map_err(|e| e.to_string())?;
+    out.flush().map_err(|e| e.to_string())?;
     if copied != n {
         return Err("this setup is damaged: download it again".into());
     }
-    Ok((dir, exe))
+    Ok(())
 }
 
 /// Runs the carried installer silently and waits for it.
 fn install() -> Result<(), String> {
+    if app_running() {
+        WAS_RUNNING.store(true, SeqCst);
+    }
     let (dir, exe) = extract()?;
     let r = std::process::Command::new(&exe).arg("/S").status();
     let _ = std::fs::remove_dir_all(&dir);
@@ -165,6 +181,15 @@ fn install() -> Result<(), String> {
         Ok(s) if s.success() && app_exe().is_file() => Ok(()),
         Ok(s) => Err(format!("the installer stopped (code {})", s.code().unwrap_or(-1))),
         Err(e) => Err(e.to_string()),
+    }
+}
+
+/// The installer closes a running SceneBrick. It then comes back in the tray, or Print Screen would do nothing until the
+/// person opens it again.
+static WAS_RUNNING: AtomicBool = AtomicBool::new(false);
+fn back_to_tray() {
+    if WAS_RUNNING.swap(false, SeqCst) {
+        let _ = std::process::Command::new(app_exe()).arg("--tray").spawn();
     }
 }
 
@@ -351,6 +376,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 match stage {
                     Stage::Ready | Stage::Failed(_) => start(hwnd),
                     Stage::Done => {
+                        WAS_RUNNING.store(false, SeqCst);
                         let _ = std::process::Command::new(app_exe()).spawn();
                         DestroyWindow(hwnd);
                     }
@@ -391,6 +417,9 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             0
         }
         WM_DESTROY => {
+            if with(|u| u.stage == Stage::Done).unwrap_or(false) {
+                back_to_tray();
+            }
             PostQuitMessage(0);
             0
         }
@@ -402,7 +431,10 @@ fn main() {
     /* `/S`: install without the window, for scripts; the exit code is the installer's */
     if std::env::args().skip(1).any(|a| a.eq_ignore_ascii_case("/S")) {
         std::process::exit(match install() {
-            Ok(()) => 0,
+            Ok(()) => {
+                back_to_tray();
+                0
+            }
             Err(_) => 1,
         });
     }

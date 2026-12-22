@@ -39,7 +39,9 @@ export async function pin(id: number): Promise<void> {
   document.body.append(body, bar);
   bar.addEventListener('mousedown', e => { if (text && e.target === bar) void win.startDragging(); });
 
-  let opacity = 1, width = 0;
+  let opacity = 1, width = 0, scrolled = 0;
+  /* one notch of a wheel is 1; a touchpad sends many small parts of one */
+  const turn = (e: WheelEvent) => Math.max(-3, Math.min(3, e.deltaY / (e.deltaMode ? 3 : 100)));
   const fade = (to: number) => { opacity = Math.max(0.2, Math.min(1, to)); body.style.opacity = String(opacity); };
   const copied = () => void copy().then(() => toast('Copied'), fail);
   addEventListener('keydown', e => {
@@ -62,12 +64,14 @@ export async function pin(id: number): Promise<void> {
   });
 
   addEventListener('wheel', e => {
-    if (e.ctrlKey) { e.preventDefault(); fade(opacity - Math.sign(e.deltaY) * 0.1); return; }
+    if (e.ctrlKey) { e.preventDefault(); fade(opacity - turn(e) * 0.1); return; }
     if (text) return;
     e.preventDefault();
-    /* the size asked for is kept here: the window reports its new size only later, so quick scrolling builds on it,
+    /* the size asked for is kept here for a moment: the window reports its new size only later, so quick scrolling
+       builds on it,
        and the height always comes from the picture's own shape */
-    width = Math.max(80, Math.min(4000, (width || innerWidth) * (e.deltaY < 0 ? 1.1 : 1 / 1.1)));
+    width = Math.max(80, Math.min(4000, (Date.now() - scrolled < 600 ? width : innerWidth) * 1.1 ** -turn(e)));
+    scrolled = Date.now();
     const img = body as HTMLImageElement;
     const aspect = img.naturalWidth && img.naturalHeight ? img.naturalHeight / img.naturalWidth : innerHeight / innerWidth;
     void win.setSize(new LogicalSize(Math.round(width), Math.round(width * aspect)));

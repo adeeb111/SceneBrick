@@ -36,6 +36,19 @@ describe('Ask: what SceneBrick answers itself', () => {
     expect(await ask('compare ss3 and ss4')).toMatch(/^Lab\/ss3.png > Lab\/ss4.png/);
     expect(await ask('compare ss3 and ss99')).toMatch(/no two pictures/);
   });
+  it('keeps to the collection a question names, and knows a renamed picture by its number', async () => {
+    expect(await ask('compare ss1 and ss2 in Lab')).toMatch(/^Lab\/ss1.png > Lab\/ss2.png/);
+    expect(await ask('compare ss1 and ss99 in Lab')).toMatch(/no two pictures/);
+    const all = LAB.map(r => (r.collection === 'Trip' && r.item.num === 1 ? { ...r, item: { ...r.item, file: 'Ticket.png', label: 'Ticket', renamed: true } } : r));
+    expect(await ask('what changed between ss2 and ss1?', all)).toMatch(/Trip\/Ticket.png/);
+  });
+  it('takes weeks and months from the calendar', async () => {
+    /* NOW is Monday 21 December 2026, 15:00 */
+    const at = (m: number, d: number, n: number): Ref => { const p = pic('Cal', n, 'x'); const t = new Date(2026, m, d, 12).getTime(); return { ...p, item: { ...p.item, created: t, shot: { ...p.item.shot!, taken: t } } }; };
+    const all = [at(10, 30, 1), at(11, 1, 2), at(11, 13, 3), at(11, 14, 4), at(11, 20, 5), at(11, 21, 6)];
+    for (const [q, n] of [['this month', 5], ['last month', 1], ['this week', 1], ['last week', 2], ['yesterday', 1], ['today', 1], ['the last 2 days', 2], ['the past week', 2]] as const)
+      expect(await ask(`how many screenshots from ${q}?`, all), q).toMatch(new RegExp(`^${n} picture`));
+  });
   it('tells no password in its own lists', async () => {
     const all = [pic('Lab', 1, 'Login failed for admin with password Tiger77x now', 'web', 2), pic('Lab', 2, 'Login failed for admin with password Tiger77x now', 'web', 1)];
     const r = await ask('which errors came back?', all);

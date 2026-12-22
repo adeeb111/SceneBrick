@@ -18,12 +18,37 @@ fn part_dir(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
-/// Removes takes left behind when Studio closed mid-recording (they can be gigabytes). Runs at start.
-pub fn cleanup(app: &AppHandle) {
-    if let Ok(rd) = part_dir(app).and_then(|d| std::fs::read_dir(d).map_err(|e| e.to_string())) {
-        for e in rd.flatten() {
-            let _ = std::fs::remove_file(e.path());
+/// Takes left behind by a crash or a power cut go to Videos\SceneBrick; empty ones are removed. Runs at start.
+pub fn rescue(app: &AppHandle) {
+    let Ok(rd) = part_dir(app).and_then(|d| std::fs::read_dir(d).map_err(|e| e.to_string())) else { return };
+    for e in rd.flatten() {
+        let p = e.path();
+        /* the one being recorded now is not left behind */
+        if CURRENT.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|c| c.0 == p) {
+            continue;
         }
+        if e.metadata().is_ok_and(|m| m.len() == 0) {
+            let _ = std::fs::remove_file(&p);
+        } else if let Ok(dest) = kept_path(&format!("video {}.{}", stamp(), ext_of(&p))) {
+            let _ = move_file(&p, &dest);
+        }
+    }
+}
+
+fn ext_of(part: &std::path::Path) -> &'static str {
+    if part.to_string_lossy().contains(".mp4.") { "mp4" } else { "webm" }
+}
+
+/// SceneBrick is quitting: a take being recorded is closed and kept. Only renamed: one that would have to be copied to
+/// another drive waits for the next start (`rescue`), so quitting is never held up.
+pub fn quitting() {
+    let Some((part, file, len)) = CURRENT.lock().unwrap_or_else(|e| e.into_inner()).take() else { return };
+    let _ = file.sync_all();
+    drop(file);
+    if len == 0 {
+        let _ = std::fs::remove_file(&part);
+    } else if let Ok(dest) = kept_path(&format!("video {}.{}", stamp(), ext_of(&part))) {
+        let _ = std::fs::rename(&part, &dest);
     }
 }
 
@@ -81,15 +106,17 @@ pub async fn clip_finish(app: AppHandle, name: String) -> Result<Saved, String> 
         let _ = std::fs::remove_file(&part);
         return Err("Nothing was recorded.".into());
     }
-    let ext = if part.to_string_lossy().contains(".mp4.") { "mp4" } else { "webm" };
+    let ext = ext_of(&part);
     let name = crate::library::clean_file_name(&name, ext, "video");
     let pick = app.dialog().file().set_file_name(&name).add_filter(ext.to_uppercase(), &[ext]).blocking_save_file().and_then(|p| p.into_path().ok());
     if let Some(dest) = pick {
-        move_file(&part, &dest)?;
-        return Ok(Saved { path: dest.to_string_lossy().to_string(), kept: false });
+        /* a full or missing drive: the take is kept in Videos\SceneBrick instead */
+        if move_file(&part, &dest).is_ok() {
+            return Ok(Saved { path: dest.to_string_lossy().to_string(), kept: false });
+        }
     }
     let dest = kept_path(&name)?;
-    move_file(&part, &dest)?;
+    move_file(&part, &dest).map_err(|e| format!("The video could not be saved ({e}). It is still here: {}", part.display()))?;
     Ok(Saved { path: dest.to_string_lossy().to_string(), kept: true })
 }
 
@@ -124,8 +151,7 @@ pub fn studio_gone() {
             let _ = std::fs::remove_file(&part);
             return;
         }
-        let ext = if part.to_string_lossy().contains(".mp4.") { "mp4" } else { "webm" };
-        if let Ok(dest) = kept_path(&format!("video {}.{ext}", stamp())) {
+        if let Ok(dest) = kept_path(&format!("video {}.{}", stamp(), ext_of(&part))) {
             let _ = move_file(&part, &dest);
         }
     });

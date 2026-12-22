@@ -5,21 +5,20 @@ export interface Word { s: string; x: number; y: number; w: number; h: number; c
 
 type Src = HTMLCanvasElement | OffscreenCanvas | ImageBitmap | Blob;
 
-/** The words in a picture with their boxes (picture pixels). Small pictures are read at 2× for better results. */
-export async function readWords(src: Src, lang = 'eng', minConf = 35): Promise<Word[]> {
-  let input: HTMLCanvasElement | Blob;
-  let scale = 1;
-  if (src instanceof Blob) input = src;
-  else {
-    const w = src.width, h = src.height;
-    scale = Math.max(1, Math.min(2, 1600 / Math.max(w, h)));
-    const c = document.createElement('canvas');
-    c.width = Math.round(w * scale); c.height = Math.round(h * scale);
-    const g = c.getContext('2d')!;
-    g.imageSmoothingQuality = 'high';
-    g.drawImage(src as CanvasImageSource, 0, 0, c.width, c.height);
-    input = c;
-  }
+/** How much bigger a picture is read: screen text of 13 pixels is misread a third of the time at its own size and far
+ *  less at 2×. Up to 16 million pixels, which a full 1920 × 1080 screen stays under. */
+export const readScale = (w: number, h: number) => Math.max(1, Math.min(2, Math.sqrt(16e6 / Math.max(1, w * h))));
+
+/** The words in a picture with their boxes (picture pixels). */
+export async function readWords(from: Src, lang = 'eng', minConf = 35): Promise<Word[]> {
+  const src = from instanceof Blob ? await createImageBitmap(from) : from;
+  const w = src.width, h = src.height, scale = readScale(w, h);
+  const input = document.createElement('canvas');
+  input.width = Math.round(w * scale); input.height = Math.round(h * scale);
+  const g = input.getContext('2d')!;
+  g.imageSmoothingQuality = 'high';
+  g.drawImage(src as CanvasImageSource, 0, 0, input.width, input.height);
+  if (from instanceof Blob) (src as ImageBitmap).close();
   const reader = await take(lang);
   try {
     const r = await (await reader.worker).recognize(input, {}, { blocks: true } as never);
@@ -38,6 +37,8 @@ export async function readWords(src: Src, lang = 'eng', minConf = 35): Promise<W
     return out;
   } finally {
     give(reader);
+    /* tens of megabytes: not left for the browser to clear up some time */
+    input.width = input.height = 0;
   }
 }
 

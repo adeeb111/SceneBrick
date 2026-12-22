@@ -3,6 +3,7 @@
 // picture and its photo edits; Draw holds shapes, arrows and text on top of it; Story makes scenes from the result.
 // Saving the picture from Edit or Draw saves edits and drawing together.
 import { guardLeave } from './studio';
+import { toast, errText } from '../api';
 
 export type Kind = 'edit' | 'draw' | 'story';
 export interface Base { src: string; w: number; h: number }
@@ -28,6 +29,9 @@ export interface DrawSide {
   overlay(): Promise<HTMLCanvasElement | null>;
   shapes(): string | null;
   dirty(): boolean;
+  /** Something was drawn since the shapes were last handed to Edit. */
+  fresh(): boolean;
+  /** What was last handed to Edit is saved; anything drawn since is not. */
   markSaved(): void;
 }
 export interface StorySide {
@@ -97,7 +101,7 @@ export async function switchTo(kind: Kind): Promise<void> {
       if (s.draw) { unpark(s.main, s.draw.host); s.draw.api.setBase(base.src, base.w, base.h); }
       else {
         const host = fresh(s.main);
-        s.draw = { host, api: { setBase: () => undefined, overlay: async () => null, shapes: () => null, dirty: () => false, markSaved: () => undefined } };
+        s.draw = { host, api: { setBase: () => undefined, overlay: async () => null, shapes: () => null, dirty: () => false, fresh: () => false, markSaved: () => undefined } };
         await s.open.draw(host, base, s.edit.api.shapes());
         if (session !== s) return;
       }
@@ -141,11 +145,18 @@ export function saveFromDraw(): Promise<void> {
   return drawSaving;
 }
 
+/** Before Edit keeps a copy for after a crash: what was drawn since goes into it. */
+export async function syncDraw(): Promise<void> {
+  const s = session;
+  if (s?.draw && s.showing === 'draw' && !busy && !drawSaving && s.draw.api.fresh()) await handOver(s.edit.api, s.draw.api);
+}
+
 /** Story is saving: the picture is saved first, so the story can point at it. */
 export async function pictureForStory(): Promise<{ collection: string; file: string }> {
   const s = session;
   if (!s) throw new Error('The picture is closed.');
-  if (s.draw) await handOver(s.edit.api, s.draw.api);
+  /* (shown, Draw has the newest shapes; parked, Edit has had them since, and undo there may have changed them) */
+  if (s.draw && s.showing === 'draw') await handOver(s.edit.api, s.draw.api);
   return s.edit.api.saveForStory();
 }
 
@@ -162,7 +173,7 @@ export function modeSwitch(on: Kind): string {
 export function wireModeSwitch(root: HTMLElement): void {
   root.addEventListener('click', e => {
     const k = (e.target as HTMLElement).closest<HTMLElement>('[data-mode]')?.dataset.mode as Kind | undefined;
-    if (k) void switchTo(k);
+    if (k) void switchTo(k).catch(err => toast(errText(err), true));
   });
 }
 
@@ -179,9 +190,14 @@ function unpark(main: HTMLElement, el: HTMLElement): void { parked.delete(el); m
 let closers: (() => void)[] = [];
 export function onClose(fn: () => void): void { closers.push(fn); }
 
+
 export function endSession(): void {
   session = null;
   parked.clear();
+  closePage();
+}
+/** The page shown lets go of its pictures and listeners: it closes, or is about to be built again. */
+export function closePage(): void {
   const run = closers;
   closers = [];
   for (const fn of run) { try { fn(); } catch { /* one page failing to tidy up must not stop the others */ } }

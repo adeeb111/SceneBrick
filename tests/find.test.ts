@@ -25,6 +25,8 @@ describe('find', () => {
     expect(k('Failed to open port 1/1/2 on 10.0.0.1')).toEqual(k('failed to open port 1/1/7 on 10.9.9.9'));
     expect(k('Error 0x8007OOO5 while saving')).toEqual(k('error 0x80070005 while closing'));
     expect(k('Error code: 5005')).toEqual(['n:5005']);
+    expect(k('Status: 200 OK\nEvent 1024 logged')).toEqual([]);
+    expect(k('Request failed, status 503')).toContain('n:503');
     expect(k('Port 1/1/1 Up Up\nMTU 1500\nBUILD_TYPE_FAST')).toEqual([]);
   });
   it('keeps programs apart, lists versions, and puts the first time first', () => {

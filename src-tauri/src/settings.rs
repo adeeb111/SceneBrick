@@ -126,8 +126,17 @@ fn update_at(f: &Path, change: impl FnOnce(&mut Settings)) -> Result<Settings, S
     change(&mut s);
     /* a name of its own, so a second SceneBrick saving at the same moment never shares the file */
     let tmp = f.with_file_name(format!(".settings.{}-{}.tmp", std::process::id(), crate::library::now_ms()));
-    std::fs::write(&tmp, serde_json::to_vec_pretty(&s).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, f).map_err(|e| {
+    let bytes = serde_json::to_vec_pretty(&s).map_err(|e| e.to_string())?;
+    let put = || -> std::io::Result<()> {
+        use std::io::Write;
+        let mut t = std::fs::File::create(&tmp)?;
+        t.write_all(&bytes)?;
+        /* on the disk before the rename, or a power cut can leave an empty file under the right name */
+        t.sync_all()?;
+        drop(t);
+        std::fs::rename(&tmp, f)
+    };
+    put().map_err(|e| {
         let _ = std::fs::remove_file(&tmp);
         e.to_string()
     })?;
@@ -136,7 +145,9 @@ fn update_at(f: &Path, change: impl FnOnce(&mut Settings)) -> Result<Settings, S
 
 #[tauri::command]
 pub fn get_settings(app: AppHandle) -> Settings {
-    load(&app)
+    let s = load(&app);
+    /* what Windows has, not what was picked once: an uninstall or another program can have taken it out */
+    Settings { autostart: crate::extra::autostart_on().unwrap_or(s.autostart), ..s }
 }
 
 #[tauri::command]

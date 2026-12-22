@@ -53,7 +53,7 @@ async function open(name: string, two: Item[], add: (c: Comparison) => Promise<b
   const said = new Map((old?.finds ?? []).filter(f => f.key).map(f => [f.key, f]));
   const redo = () => {
     for (const f of finds) said.set(f.key, f);
-    res = compare(pa, pb, wa, wb, masks, by ?? auto, shape);
+    res = compare(pa, pb, wa, wb, masks, by ?? auto, shape, scaled);
     finds = res.finds.map(f => {
       const w = said.get(f.key);
       return w ? { ...f, state: w.state, edited: w.edited, ...(w.edited ? { label: w.label, before: w.before, after: w.after } : {}) } : { ...f, state: f.sure ? 'yes' : 'ask' };

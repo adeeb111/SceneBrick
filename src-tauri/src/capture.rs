@@ -73,9 +73,9 @@ pub struct CaptureState {
     last: Option<(usize, i32, i32, u32, u32)>,
     /// Counts captures, so a watchdog from an earlier one cannot end the next.
     gen: u32,
-    /// An overlay of this capture has its pictures; one has shown itself (see `watch`).
-    given: bool,
-    ready: bool,
+    /// The monitors whose overlay has its picture, and those whose overlay has shown itself (see `watch`).
+    given: Vec<usize>,
+    ready: Vec<usize>,
     /// Overlays loaded and waiting for a capture (by monitor).
     waiting: Vec<usize>,
     press: Option<Press>,
@@ -91,8 +91,16 @@ impl CaptureState {
         if !now {
             self.waiting.push(m);
         }
-        self.given |= now;
+        if now {
+            self.given.push(m);
+        }
         now
+    }
+
+    /// Whether the keys go to this monitor's overlay: the one the mouse is on, or any of them while that is not known.
+    fn keys_go_to(&self, m: usize) -> bool {
+        let with = self.frames.iter().find(|f| f.info.cursor.is_some());
+        with.is_none_or(|f| f.info.index == m)
     }
 
     /// Whether capture `gen` is still going.
@@ -108,6 +116,37 @@ pub type State = Mutex<CaptureState>;
 
 fn label(index: usize) -> String {
     format!("overlay-{index}")
+}
+
+/// Between captures the hidden pages give back what memory they can, and take it again at the key.
+#[cfg(windows)]
+fn ease(app: &AppHandle, rest: bool) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL};
+    use windows_core::Interface;
+    for (_, w) in app.webview_windows().into_iter().filter(|(l, _)| l.starts_with("overlay-")) {
+        let _ = w.with_webview(move |v| unsafe {
+            let page = v.controller().CoreWebView2().and_then(|c| c.cast::<ICoreWebView2_19>());
+            if let Ok(page) = page {
+                let _ = page.SetMemoryUsageTargetLevel(if rest { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW } else { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL });
+            }
+        });
+    }
+}
+#[cfg(not(windows))]
+fn ease(_app: &AppHandle, _rest: bool) {}
+
+/// Once the pages have loaded again and nobody has pressed the key meanwhile.
+fn rest_soon(app: &AppHandle) {
+    let a = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(4));
+        let st = a.state::<State>();
+        /* held while asking: a key press right now waits its turn and wakes them after this */
+        let s = st.lock().unwrap();
+        if !s.busy {
+            ease(&a, true);
+        }
+    });
 }
 
 /// Starts a capture. `mode` is "region", "window" or "screen". Never on the main thread: the overlays need it free.
@@ -127,11 +166,12 @@ fn run(app: &AppHandle, mode: &str, pressed: u64) {
         s.busy = true;
         /* never 0: that is no capture */
         s.gen = s.gen.wrapping_add(1).max(1);
-        s.given = false;
-        s.ready = false;
+        s.given.clear();
+        s.ready.clear();
         s.press = None;
         s.gen
     };
+    ease(app, false);
     /* from the first moment, so whatever goes wrong below, the key works again */
     watch(app, gen);
     /* the pictures first; the windows that can be picked are listed alongside */
@@ -201,54 +241,149 @@ fn run(app: &AppHandle, mode: &str, pressed: u64) {
         frames.push(Frame { info, rgba });
     }
     /* overlays already waiting get the capture now; one still loading asks for it when it is ready (capture_armed) */
+    let mut hand: Vec<(FrameInfo, Arc<Vec<u8>>)> = vec![];
     let go: Vec<usize> = {
         let mut s = st.lock().unwrap();
         /* Esc on the freeze screen while this was being put together: it is over */
         if !s.on(gen) {
             return;
         }
+        for f in &frames {
+            hand.push((f.info.clone(), f.rgba.clone()));
+        }
         s.frames = frames;
         let ready: Vec<usize> = s.waiting.iter().copied().filter(|m| geo.iter().any(|g| g.0 == *m)).collect();
         s.waiting.retain(|m| !ready.contains(m));
-        s.given = !ready.is_empty();
+        s.given = ready.clone();
         ready
     };
     let a = app.clone();
     let _ = app.run_on_main_thread(move || {
-        place(&a, &geo);
-        for m in go {
-            let _ = a.emit_to(label(m).as_str(), "capture-go", m);
+        /* the overlays that are there start first: making one for a new monitor takes a while */
+        put(&a, &geo);
+        for (info, rgba) in hand.into_iter().filter(|h| go.contains(&h.0.index)) {
+            give(&a, info, rgba);
         }
+        place(&a, &geo);
     });
 }
 
-/// A capture whose overlay never shows must not keep the freeze screen up or the key busy. A page that has its pictures
+/// Tells a waiting overlay to start, with its picture in memory both sides can read: through the normal way 8 MB took
+/// longer than everything else together. Where that is not possible the page asks for the picture itself.
+#[cfg(windows)]
+fn give(app: &AppHandle, info: FrameInfo, rgba: Arc<Vec<u8>>) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2Environment12, ICoreWebView2_17, COREWEBVIEW2_SHARED_BUFFER_ACCESS_READ_ONLY};
+    use windows_core::Interface;
+    let m = info.index;
+    let Some(w) = app.get_webview_window(&label(m)) else { return };
+    let a = app.clone();
+    let asked = w.with_webview(move |v| {
+        let post = || -> windows_core::Result<()> {
+            let said = windows_core::HSTRING::from(serde_json::to_string(&info).unwrap_or_default());
+            unsafe {
+                let page = v.controller().CoreWebView2()?.cast::<ICoreWebView2_17>()?;
+                let buf = v.environment().cast::<ICoreWebView2Environment12>()?.CreateSharedBuffer(rgba.len() as u64)?;
+                let mut at = std::ptr::null_mut();
+                buf.Buffer(&mut at)?;
+                std::ptr::copy_nonoverlapping(rgba.as_ptr(), at, rgba.len());
+                page.PostSharedBufferToScript(&buf, COREWEBVIEW2_SHARED_BUFFER_ACCESS_READ_ONLY, &said)?;
+                /* this side is done with it; the page lets go of its own */
+                let _ = buf.Close();
+            }
+            Ok(())
+        };
+        if post().is_err() {
+            let _ = a.emit_to(label(m).as_str(), "capture-go", m);
+        }
+    });
+    if asked.is_err() {
+        let _ = app.emit_to(label(m).as_str(), "capture-go", m);
+    }
+}
+#[cfg(not(windows))]
+fn give(app: &AppHandle, info: FrameInfo, _rgba: Arc<Vec<u8>>) {
+    let _ = app.emit_to(label(info.index).as_str(), "capture-go", info.index);
+}
+
+/// What the watchdog does about a capture at one of its looks.
+#[derive(Debug, PartialEq)]
+enum Look {
+    Done,
+    Wait,
+    /// These monitors never showed their overlay; others did and go on.
+    Drop(Vec<usize>),
+    End,
+}
+
+const STEP: u64 = 500;
+
+impl CaptureState {
+    /// `all`: how long it has been. `had`: how long each monitor's page has had its picture.
+    fn look(&self, all: u64, had: &mut std::collections::HashMap<usize, u64>) -> Look {
+        let late: Vec<usize> = self.frames.iter().map(|f| f.info.index).filter(|m| !self.ready.contains(m)).collect();
+        if late.is_empty() && !self.frames.is_empty() {
+            return Look::Done;
+        }
+        for m in late.iter().filter(|m| self.given.contains(m)) {
+            *had.entry(*m).or_default() += STEP;
+        }
+        let dead: Vec<usize> = late.into_iter().filter(|m| all >= 30_000 || had.get(m).is_some_and(|t| *t >= 8_000)).collect();
+        match (dead.is_empty(), self.ready.is_empty()) {
+            (true, _) if all < 30_000 => Look::Wait,
+            (false, false) => Look::Drop(dead),
+            _ => Look::End,
+        }
+    }
+}
+
+/// A capture whose overlay never shows must not keep the freeze screen up or the key busy. A page that has its picture
 /// gets 8 seconds; one that is still loading (just after signing in, when Windows is slowest) gets 30, as the picture is
-/// safe on the freeze screen and Esc ends it any time. The overlays are then made anew: a page whose browser has died
-/// does not come back by reloading.
+/// safe on the freeze screen and Esc ends it any time. Each monitor is watched by itself: one that stays frozen is let
+/// go while the others go on. Such an overlay is made anew: a page whose browser has died does not come back by
+/// reloading.
 fn watch(app: &AppHandle, gen: u32) {
-    const STEP: u64 = 500;
     let a = app.clone();
     std::thread::spawn(move || {
-        let (mut all, mut given) = (0, 0);
-        while all < 30_000 && given < 8_000 {
+        let (mut all, mut had) = (0, std::collections::HashMap::new());
+        loop {
             std::thread::sleep(std::time::Duration::from_millis(STEP));
-            let st = a.state::<State>();
-            let s = st.lock().unwrap();
-            if !s.on(gen) || s.ready {
+            all += STEP;
+            let dead = {
+                let st = a.state::<State>();
+                let mut s = st.lock().unwrap();
+                if !s.on(gen) {
+                    return;
+                }
+                match s.look(all, &mut had) {
+                    Look::Done => return,
+                    Look::Wait => continue,
+                    Look::End => vec![],
+                    Look::Drop(dead) => {
+                        /* no longer part of this capture, so closing its overlay does not end it */
+                        s.frames.retain(|f| !dead.contains(&f.info.index));
+                        s.press.take_if(|p| dead.contains(&p.m));
+                        dead
+                    }
+                }
+            };
+            let ended = dead.is_empty();
+            if ended {
+                close_overlays(&a);
+            }
+            for m in &dead {
+                crate::freeze::close(*m, gen);
+            }
+            for (l, w) in a.webview_windows() {
+                if l.strip_prefix("overlay-").and_then(|n| n.parse::<usize>().ok()).is_some_and(|m| ended || dead.contains(&m)) {
+                    let _ = w.destroy();
+                }
+            }
+            warm(&a);
+            if ended {
+                crate::studio::notify(&a, "The capture screen did not open. Press Print Screen to try again.".into());
                 return;
             }
-            all += STEP;
-            given += if s.given { STEP } else { 0 };
         }
-        close_overlays(&a);
-        for (label, w) in a.webview_windows() {
-            if label.starts_with("overlay-") {
-                let _ = w.destroy();
-            }
-        }
-        warm(&a);
-        crate::studio::notify(&a, "The capture screen did not open. Press Print Screen to try again.".into());
     });
 }
 
@@ -271,33 +406,42 @@ fn fail(app: &AppHandle, why: &str) {
     crate::studio::notify(app, format!("Can't take a screenshot: {why}"));
 }
 
-/// Makes sure each monitor has its overlay, hidden, at that monitor's place and size. Main thread only.
-fn place(app: &AppHandle, geo: &[Place]) {
+/// Puts the overlays that are there at their monitor's place and size.
+fn put(app: &AppHandle, geo: &[Place]) {
     for (index, (x, y, w, h)) in geo {
-        let l = label(*index);
-        let win = match app.get_webview_window(&l) {
-            Some(w) => w,
-            None => {
-                let url = WebviewUrl::App(format!("index.html?view=overlay&m={index}").into());
-                let Ok(w) = WebviewWindowBuilder::new(app, &l, url)
-                    .title("SceneBrick capture")
-                    .decorations(false)
-                    .always_on_top(true)
-                    .skip_taskbar(true)
-                    .resizable(false)
-                    .shadow(false)
-                    .visible(false)
-                    .focused(true)
-                    .build()
-                else {
-                    continue;
-                };
-                w
-            }
-        };
-        let _ = win.set_position(PhysicalPosition::new(*x, *y));
-        let _ = win.set_size(PhysicalSize::new(*w, *h));
+        if let Some(win) = app.get_webview_window(&label(*index)) {
+            let _ = win.set_position(PhysicalPosition::new(*x, *y));
+            let _ = win.set_size(PhysicalSize::new(*w, *h));
+        }
     }
+}
+
+/// Makes sure each monitor has its overlay, hidden, and that one of a monitor that is gone does not stay loaded. Main
+/// thread only.
+fn place(app: &AppHandle, geo: &[Place]) {
+    if geo.is_empty() {
+        return;
+    }
+    for (label, w) in app.webview_windows() {
+        if label.strip_prefix("overlay-").and_then(|n| n.parse::<usize>().ok()).is_some_and(|m| geo.iter().all(|g| g.0 != m)) {
+            let _ = w.destroy();
+        }
+    }
+    let missing: Vec<Place> = geo.iter().copied().filter(|g| app.get_webview_window(&label(g.0)).is_none()).collect();
+    for (index, _) in &missing {
+        let url = WebviewUrl::App(format!("index.html?view=overlay&m={index}").into());
+        let _ = WebviewWindowBuilder::new(app, label(*index), url)
+            .title("SceneBrick capture")
+            .decorations(false)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .resizable(false)
+            .shadow(false)
+            .visible(false)
+            .focused(true)
+            .build();
+    }
+    put(app, &missing);
 }
 
 /// Loads the overlays ahead, soon after SceneBrick starts, so the first capture is as quick as the rest.
@@ -313,6 +457,7 @@ pub fn warm(app: &AppHandle) {
             .collect();
         let b = a.clone();
         let _ = a.run_on_main_thread(move || place(&b, &geo));
+        rest_soon(&a);
     });
 }
 
@@ -329,7 +474,8 @@ pub fn window_gone(app: &AppHandle, label: &str) {
             let st = app.state::<State>();
             let mut s = st.lock().unwrap();
             s.waiting.retain(|&w| w != m);
-            s.busy
+            /* the overlay of a monitor that was taken away is no part of this capture */
+            s.busy && s.frames.iter().any(|f| f.info.index == m)
         };
         if busy {
             close_overlays(app);
@@ -535,7 +681,7 @@ pub fn capture_info(state: tauri::State<State>, m: usize) -> Result<FrameInfo, S
 }
 
 /// The frozen picture of one monitor: 8 bytes (width, height, little-endian) then RGBA.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn capture_frame(state: tauri::State<State>, m: usize) -> Result<tauri::ipc::Response, String> {
     let s = state.lock().unwrap();
     let f = s.frames.iter().find(|f| f.info.index == m).ok_or("This capture is over.")?;
@@ -550,19 +696,21 @@ pub fn capture_frame(state: tauri::State<State>, m: usize) -> Result<tauri::ipc:
 /// freeze screen of this monitor, for the overlay to carry on with.
 #[tauri::command]
 pub fn capture_ready(app: AppHandle, m: usize, gen: u32) -> Option<Press> {
-    let press = {
+    let (press, here) = {
         let st = app.state::<State>();
         let mut s = st.lock().unwrap();
         /* cancelled while the page was painting: it is about to reload, and showing it would leave a blank screen up */
         if !s.on(gen) {
             return None;
         }
-        s.ready = true;
-        s.press.take_if(|p| p.m == m)
+        s.ready.push(m);
+        (s.press.take_if(|p| p.m == m), s.keys_go_to(m))
     };
     if let Some(w) = app.get_webview_window(&label(m)) {
         let _ = w.show();
-        let _ = w.set_focus();
+        if here {
+            let _ = w.set_focus();
+        }
     }
     /* a moment later, so the overlay is on screen before the picture under it goes */
     std::thread::spawn(move || {
@@ -611,6 +759,7 @@ fn close_overlays(app: &AppHandle) {
             let _ = w.reload();
         }
     }
+    rest_soon(app);
 }
 
 /// Esc on the freeze screen, Alt+F4 on an overlay.
@@ -628,7 +777,7 @@ pub fn capture_cancel(app: AppHandle, gen: Option<u32>) {
 }
 
 /// The finished picture comes back as the raw PNG body. Headers: x-action (copy, save, saveas, tray, pin, live, edit),
-/// x-gen, x-monitor, x-region "x,y,w,h" (to remember for "repeat last region") and x-cursor "x,y" (in the picture).
+/// x-gen, x-monitor, x-areas (every area picked, "x,y,w,h;..."), x-region "x,y,w,h" (to remember for "repeat last region") and x-cursor "x,y" (in the picture).
 #[tauri::command]
 pub async fn capture_finish(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<String, String> {
     let h = request.headers();
@@ -643,13 +792,18 @@ pub async fn capture_finish(app: AppHandle, request: tauri::ipc::Request<'_>) ->
     if !get("x-gen").parse().is_ok_and(|g| app.state::<State>().lock().unwrap().on(g)) {
         return Err("This capture is over.".into());
     }
-    if region.len() == 4 {
+    /* several areas joined into one picture: there is no one region to repeat */
+    let areas: Vec<Vec<i32>> = get("x-areas").split(';').map(|a| nums(a.to_string())).filter(|a| a.len() == 4).collect();
+    let joined = areas.len() > 1;
+    if region.len() == 4 && !joined {
         app.state::<State>().lock().unwrap().last = Some((monitor, region[0], region[1], region[2].max(1) as u32, region[3].max(1) as u32));
     }
     /* read before the capture's pictures and windows are dropped */
     let from = app.state::<State>().lock().unwrap().frames.iter().find(|f| f.info.index == monitor).map(|f| {
         let win = shown_window(&f.info.windows, &region);
-        let shot = ShotInfo { taken: f.info.grabbed, app: win.map(|w| w.app.clone()).unwrap_or_default(), version: String::new(), scale: f.info.scale, how: f.info.mode.clone() };
+        /* joined areas name a program only when all of them show it */
+        let win = win.filter(|w| !joined || areas.iter().all(|a| shown_window(&f.info.windows, a).is_some_and(|x| x.pid == w.pid)));
+        let shot = ShotInfo { taken: f.info.grabbed, app: win.map(|w| w.app.clone()).unwrap_or_default(), version: String::new(), scale: f.info.scale, how: if joined { "areas".into() } else { f.info.mode.clone() } };
         let live = win.map(|w| (w.hwnd, f.info.x, f.info.y, if w.title.is_empty() { w.app.clone() } else { w.title.clone() }));
         (shot, win.map_or(0, |w| w.pid), live)
     });
@@ -691,8 +845,13 @@ pub fn deliver(app: &AppHandle, action: &str, png: Vec<u8>, at: Captured) -> Res
     let collection = library::active_name(app);
     match action {
         "copy" => {
-            copy_png(&png)?;
-            Ok("Copied".into())
+            let Err(e) = copy_png(&png) else { return Ok("Copied".into()) };
+            /* another program holds the clipboard: the moment is gone, so the picture is kept */
+            let item = library::save_png(app, &collection, &png, at)?;
+            let _ = app.emit("library-changed", &collection);
+            let msg = format!("Not copied ({e}); kept in {collection} as {}", item.label);
+            crate::note::show(app, crate::note::Note { text: msg.clone(), collection, file: item.file });
+            Ok(msg)
         }
         "saveas" => {
             use tauri_plugin_dialog::DialogExt;
@@ -710,11 +869,14 @@ pub fn deliver(app: &AppHandle, action: &str, png: Vec<u8>, at: Captured) -> Res
                 Ok(format!("{why}; kept in {collection} as {}", item.label))
             };
             let Some(path) = path.and_then(|p| p.into_path().ok()) else { return keep("Not saved as a file", at, &png) };
+            if library::is_kept(app, &path) {
+                return keep("That file belongs to a collection", at, &png);
+            }
             let lower = path.to_string_lossy().to_lowercase();
             let written = if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
-                crate::library::decode(&png).and_then(|img| img.to_rgb8().save_with_format(&path, image::ImageFormat::Jpeg).map_err(|e| e.to_string()))
+                library::to_jpeg(&png).and_then(|b| library::write_atomic(&path, &b))
             } else {
-                std::fs::write(&path, &png).map_err(|e| e.to_string())
+                library::write_atomic(&path, &png)
             };
             match written {
                 Ok(()) => Ok("Saved".into()),
@@ -727,7 +889,7 @@ pub fn deliver(app: &AppHandle, action: &str, png: Vec<u8>, at: Captured) -> Res
             Ok(String::new())
         }
         "edit" => {
-            let item = library::save_png(app, &collection, &png, at)?;
+            let item = library::save_png(app, &collection, &png, at).map_err(|e| on_clipboard(e, copy_png(&png)))?;
             crate::studio::open(app, Some(format!("edit/{}/{}", library::pct_encode(&collection), library::pct_encode(&item.file))));
             Ok(String::new())
         }
@@ -735,7 +897,10 @@ pub fn deliver(app: &AppHandle, action: &str, png: Vec<u8>, at: Captured) -> Res
             // "tray" and "save": into the active collection, and on the clipboard too, the way people expect
             // the clipboard first: that is what the person waits for to paste, and saving also makes the small picture
             let copied = copy_png(&png);
-            let item = library::save_png(app, &collection, &png, at)?;
+            let item = match library::save_png(app, &collection, &png, at) {
+                Ok(i) => i,
+                Err(e) => return Err(on_clipboard(e, copied)),
+            };
             let _ = app.emit("library-changed", &collection);
             let msg = match copied {
                 Ok(()) => format!("{} saved in {collection} and copied", item.label),
@@ -747,20 +912,41 @@ pub fn deliver(app: &AppHandle, action: &str, png: Vec<u8>, at: Captured) -> Res
     }
 }
 
+/// What to say when a picture could not be saved: it may still be on the clipboard.
+fn on_clipboard(why: String, copied: Result<(), String>) -> String {
+    if copied.is_ok() { format!("{why} It is on the clipboard: paste it somewhere to keep it.") } else { why }
+}
+
 pub fn copy_png(png: &[u8]) -> Result<(), String> {
-    let img = crate::library::decode(png)?.to_rgba8();
+    let img = crate::library::decode(png)?.into_rgba8();
     let (w, h) = (img.width() as usize, img.height() as usize);
-    let mut cb = arboard::Clipboard::new().map_err(|e| e.to_string())?;
-    cb.set_image(arboard::ImageData { width: w, height: h, bytes: img.into_raw().into() }).map_err(|e| e.to_string())
+    /* a remote desktop or a clipboard program can hold it for a moment: about a second of tries */
+    let mut tries = 0;
+    loop {
+        let put = arboard::Clipboard::new().and_then(|mut cb| cb.set_image(arboard::ImageData { width: w, height: h, bytes: img.as_raw().into() }));
+        match put {
+            Ok(()) => return Ok(()),
+            Err(e) if tries >= 6 => return Err(e.to_string()),
+            Err(_) => tries += 1,
+        }
+        std::thread::sleep(std::time::Duration::from_millis(150));
+    }
 }
 
-/// Takes the last region again without the overlay, straight into the active collection. Runs on its own thread, so
-/// grabbing and encoding never freeze the windows.
-pub fn repeat_last(app: &AppHandle) {
+/// Studio's Last region: Studio gets out of the way first, or it would be in the picture.
+pub fn repeat_from_studio(app: &AppHandle) {
     let a = app.clone();
-    std::thread::spawn(move || repeat_last_now(&a));
+    if let Some(w) = app.get_webview_window("studio") {
+        let _ = w.minimize();
+    }
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        repeat_last_now(&a);
+    });
 }
 
+/// Takes the last region again without the overlay, straight into the active collection. On a thread of its own, so
+/// grabbing and encoding never freeze the windows.
 fn repeat_last_now(app: &AppHandle) {
     let last = app.state::<State>().lock().unwrap().last;
     let Some((m, x, y, w, h)) = last else {
@@ -768,16 +954,20 @@ fn repeat_last_now(app: &AppHandle) {
         let _ = app.run_on_main_thread(move || start(&a, "region"));
         return;
     };
-    let Ok(monitors) = xcap::Monitor::all() else { return };
-    let Some(mon) = monitors.get(m) else { return };
-    let Some(part) = grab_region(mon, x, y, w, h) else { return };
-    let at = from_screen("repeat", mon.scale_factor().unwrap_or(0.0));
-    let mut png = vec![];
-    if image::DynamicImage::ImageRgba8(part).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).is_ok() {
-        match deliver(app, "tray", png, at) {
+    let taken = || -> Result<(Vec<u8>, Captured), String> {
+        let monitors = xcap::Monitor::all().map_err(|e| e.to_string())?;
+        let mon = monitors.get(m).ok_or("that monitor is not connected.")?;
+        let part = grab_region(mon, x, y, w, h).ok_or("the monitor did not answer.")?;
+        let mut png = vec![];
+        image::DynamicImage::ImageRgba8(part).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).map_err(|e| e.to_string())?;
+        Ok((png, from_screen("repeat", mon.scale_factor().unwrap_or(0.0))))
+    };
+    match taken() {
+        Err(why) => crate::studio::notify(app, format!("Can't take the last region: {why}")),
+        Ok((png, at)) => match deliver(app, "tray", png, at) {
             Ok(msg) => { let _ = app.emit("toast", msg); }
             Err(e) => crate::studio::notify(app, format!("The screenshot was not saved: {e}")),
-        }
+        },
     }
 }
 
@@ -859,6 +1049,32 @@ mod tests {
         assert!(!s.arm(0));
         assert!(s.arm(1));
         assert_eq!(s.waiting, [0]);
+    }
+
+    #[test]
+    fn each_monitor_is_watched_by_itself() {
+        let mut had = std::collections::HashMap::new();
+        let mut s = CaptureState { frames: vec![frame(0), frame(1)], given: vec![0, 1], ..Default::default() };
+        assert_eq!(s.look(STEP, &mut had), Look::Wait);
+        s.ready.push(0);
+        assert_eq!(s.look(STEP, &mut had), Look::Wait, "the second one still shows a frozen picture");
+        had.insert(1, 8_000);
+        assert_eq!(s.look(9_000, &mut had), Look::Drop(vec![1]));
+        s.frames.pop();
+        assert_eq!(s.look(9_500, &mut had), Look::Done);
+        /* none came up: the capture ends; one that is still loading gets longer */
+        let s = CaptureState { frames: vec![frame(0)], ..Default::default() };
+        assert_eq!(s.look(20_000, &mut Default::default()), Look::Wait);
+        assert_eq!(s.look(30_000, &mut Default::default()), Look::End);
+        assert_eq!(CaptureState::default().look(30_000, &mut Default::default()), Look::End);
+    }
+
+    #[test]
+    fn the_keys_go_to_the_monitor_the_mouse_is_on() {
+        let mut s = CaptureState { frames: vec![frame(0), frame(1)], ..Default::default() };
+        assert!(s.keys_go_to(0) && s.keys_go_to(1));
+        s.frames[1].info.cursor = Some((3, 3));
+        assert!(!s.keys_go_to(0) && s.keys_go_to(1));
     }
 
     #[test]

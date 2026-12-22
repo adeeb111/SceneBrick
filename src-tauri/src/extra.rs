@@ -73,6 +73,17 @@ pub fn set_autostart(on: bool) -> Result<(), String> {
     }
 }
 
+/// Whether Windows starts SceneBrick at sign-in (None: not known here).
+pub fn autostart_on() -> Option<bool> {
+    #[cfg(windows)]
+    {
+        let run = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER).open_subkey("Software\\Microsoft\\Windows\\CurrentVersion\\Run").ok()?;
+        Some(run.get_value::<String, _>("SceneBrick").is_ok())
+    }
+    #[cfg(not(windows))]
+    None
+}
+
 /// Where PDFBrick is installed for this user, if it is.
 fn pdfbrick_exe() -> Option<std::path::PathBuf> {
     let local = dirs::data_local_dir()?;

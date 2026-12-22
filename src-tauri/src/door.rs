@@ -140,6 +140,8 @@ fn ability(level: &str, id: &str, seconds: u64, what: &str, required: &[&str], i
         "P1" => ("observe", "none", "draft", "app_note"),
         _ => ("create", "yes_card", "add", "new_file"),
     };
+    /* the card must say that something the person has is changed */
+    let effect = if id == "set_caption" { "changes_something" } else { effect };
     json!({
         "id": id, "capability_version": "1.0.0", "group": group, "what": what, "level": level, "data_class": "personal",
         "reviewed_for_agents": true, "default_visibility": "featured",
@@ -208,8 +210,25 @@ fn may_see(m: &library::Meta) -> Result<(), String> {
     }
 }
 
+/// The name a collection is told by: "#" and when it was made, if its own name holds one of the person's words to hide.
+fn told_name(words: &str, name: &str, created: u64) -> String {
+    let bare = |t: &str| t.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
+    let n = bare(name);
+    if words.lines().map(bare).any(|w| w.chars().count() >= 2 && n.contains(&w)) { format!("#{created}") } else { name.to_string() }
+}
+
+/// Which collection an AI app means by a name it was told.
+fn real_name(app: &AppHandle, told: &str) -> String {
+    if !told.starts_with('#') {
+        return told.to_string();
+    }
+    let words = crate::settings::load(app).mcp_words;
+    let all = library::lib_info(app.clone()).collections;
+    all.into_iter().find(|c| told_name(&words, &c.name, c.created) == told).map_or(told.to_string(), |c| c.name)
+}
+
 fn shared(app: &AppHandle, args: &Value) -> Result<(String, library::Meta), String> {
-    let name = arg(args, "collection").map(str::to_string).unwrap_or_else(|| library::active_name(app));
+    let name = arg(args, "collection").map(|n| real_name(app, n)).unwrap_or_else(|| library::active_name(app));
     let m = library::lib_items(app.clone(), name.clone())?;
     may_see(&m)?;
     Ok((name, m))
@@ -231,28 +250,32 @@ fn seen(m: &library::Meta) -> Vec<library::Item> {
 }
 
 fn shared_item(m: &library::Meta, file: &str) -> Result<library::Item, String> {
-    seen(m).into_iter().find(|i| i.file == file).ok_or_else(|| format!("There is no picture {file} there."))
+    /* #12: a picture whose file name holds something private is told of by its number (answers.ts) */
+    let num = file.strip_prefix('#').and_then(|n| n.parse::<u32>().ok()).filter(|n| *n > 0);
+    seen(m).into_iter().find(|i| i.file == file || num == Some(i.num)).ok_or_else(|| format!("There is no picture {file} there."))
 }
 
 /// One collection as the page gets it: the pictures allowed, its incidents and drafts.
 fn folder(app: &AppHandle, name: &str, items: &[library::Item]) -> Value {
     let told = library::lib_scene_read(app.clone(), name.into(), "Incidents".into()).ok().flatten();
     let drafts: Vec<String> = library::lib_drafts(app.clone(), name.into()).unwrap_or_default().into_iter().map(|d| d.1).collect();
+    let known = library::lib_info(app.clone()).collections.into_iter().find(|c| c.name == name).map_or(0, |c| c.created);
+    let name = told_name(&crate::settings::load(app).mcp_words, name, known);
     json!({ "name": name, "items": items, "told": told, "drafts": drafts })
 }
 
 /// Asks the page, with what the person set about hiding.
-fn work(app: &AppHandle, kind: &str, args: &Value, folders: Vec<Value>, pics: Vec<Pic>) -> Result<(Value, Option<String>), String> {
+fn work(app: &AppHandle, go: &dyn Fn() -> Result<(), String>, kind: &str, args: &Value, folders: Vec<Value>, pics: Vec<Pic>) -> Result<(Value, Option<String>), String> {
     let s = crate::settings::load(app);
     let lang = if s.ocr_lang.is_empty() { "eng".into() } else { s.ocr_lang };
     /* a password read beside its label in one picture must be known when another picture shows it alone */
     let texts: Vec<String> = all_shared(app, &json!({}))?.iter().flat_map(|(_, m)| seen(m)).flat_map(|i| [i.text.unwrap_or_default(), i.caption]).filter(|t| !t.is_empty()).collect();
     let q = json!({ "texts": texts, "hide": s.mcp_hide, "words": s.mcp_words, "lang": lang, "folders": folders, "args": args, "now": library::now_ms() });
     let names: Vec<String> = folders.iter().filter_map(|f| f["name"].as_str().map(str::to_string)).collect();
-    let got = crate::agent::ask(app, kind, q, pics, Duration::from_secs(180))?;
+    let got = crate::agent::ask(app, kind, q, pics, Duration::from_secs(180), go)?;
     /* unticked, or made Evidence, while it was worked out: the answer stays here, and nothing is drafted from it */
     for n in names {
-        may_see(&library::lib_items(app.clone(), n)?)?;
+        may_see(&library::lib_items(app.clone(), real_name(app, &n))?)?;
     }
     Ok(got)
 }
@@ -265,27 +288,28 @@ fn call(app: &AppHandle, name: &str, args: &Value, go: &dyn Fn() -> Result<(), S
         "list_collections" => {
             let mut c: Vec<_> = library::lib_info(app.clone()).collections.into_iter().filter(|c| c.ai && !c.evidence).collect();
             c.sort_by_key(|c| std::cmp::Reverse(c.created));
-            let list: Vec<Value> = c.iter().map(|c| json!({ "name": c.name, "pictures": c.count })).collect();
+            let words = crate::settings::load(app).mcp_words;
+            let list: Vec<Value> = c.iter().map(|c| json!({ "name": told_name(&words, &c.name, c.created), "pictures": c.count })).collect();
             let hint = if list.is_empty() { "The person shares no collection yet. They choose in SceneBrick: Settings, AI apps." } else { "" };
             Ok(json!({ "collections": list, "hint": hint }))
         }
         "list_pictures" => {
             let (coll, m) = shared(app, args)?;
-            Ok(work(app, name, args, vec![folder(app, &coll, &seen(&m))], vec![])?.0)
+            Ok(work(app, go, name, args, vec![folder(app, &coll, &seen(&m))], vec![])?.0)
         }
         "find" => {
             if let Some(like) = arg(args, "like") {
                 let (coll, m) = shared(app, args)?;
-                shared_item(&m, like)?;
+                let like = shared_item(&m, like)?.file;
                 /* the newest, and the one asked about */
                 let mut items = seen(&m);
                 let skip = items.len().saturating_sub(600);
                 items = items.into_iter().enumerate().filter(|(n, i)| *n >= skip || i.file == like).map(|x| x.1).collect();
                 let pics = items.iter().map(|i| pic(&coll, &i.file, true)).collect();
-                return Ok(work(app, name, args, vec![folder(app, &coll, &items)], pics)?.0);
+                return Ok(work(app, go, name, args, vec![folder(app, &coll, &items)], pics)?.0);
             }
             let folders = all_shared(app, args)?.iter().map(|(c, m)| folder(app, c, &seen(m))).collect();
-            Ok(work(app, name, args, folders, vec![])?.0)
+            Ok(work(app, go, name, args, folders, vec![])?.0)
         }
         "compare_pictures" => {
             let (coll, m) = shared(app, args)?;
@@ -295,13 +319,13 @@ fn call(app: &AppHandle, name: &str, args: &Value, go: &dyn Fn() -> Result<(), S
                 return Err("Those are the same picture. Give two.".into());
             }
             let pics = vec![pic(&coll, &a.file, false), pic(&coll, &b.file, false)];
-            Ok(work(app, name, args, vec![folder(app, &coll, &[a, b])], pics)?.0)
+            Ok(work(app, go, name, args, vec![folder(app, &coll, &[a, b])], pics)?.0)
         }
         "get_picture" => {
             let (coll, m) = shared(app, args)?;
             let it = shared_item(&m, arg(args, "file").ok_or("Say which picture (file).")?)?;
             let pics = vec![pic(&coll, &it.file, false)];
-            let (mut about, image) = work(app, name, args, vec![folder(app, &coll, &[it])], pics)?;
+            let (mut about, image) = work(app, go, name, args, vec![folder(app, &coll, &[it])], pics)?;
             let data = image.ok_or("That picture could not be made ready.")?;
             /* (AppDoor hands `picture` on as an image: vendor/README.md) */
             let mime = if data.starts_with("/9j/") { "image/jpeg" } else { "image/png" };
@@ -310,7 +334,7 @@ fn call(app: &AppHandle, name: &str, args: &Value, go: &dyn Fn() -> Result<(), S
         }
         "read_incident" => {
             let folders = all_shared(app, args)?.iter().map(|(c, m)| folder(app, c, &seen(m))).collect();
-            Ok(work(app, name, args, folders, vec![])?.0)
+            Ok(work(app, go, name, args, folders, vec![])?.0)
         }
         "draft_incident" => {
             let (coll, m) = shared(app, args)?;
@@ -324,7 +348,7 @@ fn call(app: &AppHandle, name: &str, args: &Value, go: &dyn Fn() -> Result<(), S
                 return Err("Give 1 to 20 pictures.".into());
             }
             let pics = items.iter().map(|i| pic(&coll, &i.file, false)).collect();
-            let (mut v, _) = work(app, name, args, vec![folder(app, &coll, &items)], pics)?;
+            let (mut v, _) = work(app, go, name, args, vec![folder(app, &coll, &items)], pics)?;
             if let Some(d) = v.as_object_mut().and_then(|o| o.remove("draft")) {
                 let id = v["id"].as_str().unwrap_or("").to_string();
                 go()?;
@@ -338,13 +362,13 @@ fn call(app: &AppHandle, name: &str, args: &Value, go: &dyn Fn() -> Result<(), S
             let data = data.split_once(";base64,").map_or(data, |(_, d)| d);
             let bytes = b64.decode(data.as_bytes()).map_err(|_| "That is not base64.")?;
             /* only where the person lets AI apps in: a collection that is not there is not made */
-            let (coll, _) = shared(app, args)?;
+            let (coll, m) = shared(app, args)?;
             let png = library::as_png_checked(&bytes)?;
             go()?;
             let it = library::save_png_from(app, &coll, &png, "added by an AI app", &library::sha(&bytes))?;
             let caption = arg(args, "caption").unwrap_or("Added by an AI app").to_string();
             library::lib_caption(app.clone(), coll.clone(), it.file.clone(), caption)?;
-            Ok(json!({ "saved": it.file, "label": it.label, "collection": coll }))
+            Ok(json!({ "saved": it.file, "label": it.label, "collection": told_name(&crate::settings::load(app).mcp_words, &coll, m.created) }))
         }
         "set_caption" => {
             let (coll, m) = shared(app, args)?;
@@ -441,6 +465,13 @@ mod tests {
         assert_eq!(seen(&m).iter().map(|i| i.file.as_str()).collect::<Vec<_>>(), ["a.png"]);
         assert!(shared_item(&m, "b.png").is_err());
         assert!(crate::settings::Settings::default().mcp_hide, "private details are hidden until the person says otherwise");
+    }
+
+    #[test]
+    fn a_collection_with_a_word_to_hide_is_told_by_number() {
+        assert_eq!(told_name("Sample Customer\n", "Visit sample-customer 3", 77), "#77");
+        assert_eq!(told_name("Sample Customer\n\n", "Lab", 77), "Lab");
+        assert_eq!(told_name("", "Lab", 77), "Lab");
     }
 
     #[test]

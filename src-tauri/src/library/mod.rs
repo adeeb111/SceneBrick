@@ -59,7 +59,7 @@ pub struct ShotInfo {
     pub version: String,
     /// The monitor's display scale (1.25 is 125%), 0 when not known.
     pub scale: f32,
-    /// region, window, screen, repeat or scroll.
+    /// region, areas (several joined), window, screen, repeat or scroll.
     pub how: String,
 }
 
@@ -193,6 +193,23 @@ pub fn as_png(bytes: &[u8]) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
+/// A JPEG of a picture, at a quality that keeps small text readable. (A JPEG has no see-through parts.)
+pub fn to_jpeg(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    let img = decode(bytes)?.into_rgb8();
+    let mut out = vec![];
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 95).encode_image(&img).map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
+/// Whether this is a file that is already in the screenshots folder: "Save as" never writes over one of those, as its
+/// collection (an Evidence one, too) would not know about it.
+pub fn is_kept(app: &AppHandle, p: &Path) -> bool {
+    match (p.canonicalize(), root(app).canonicalize()) {
+        (Ok(p), Ok(r)) => p.starts_with(r),
+        _ => false,
+    }
+}
+
 /// A picture from outside the app (a file, a phone, a project): fully decoded once, so a damaged file is turned away
 /// now rather than failing later in a thumbnail, an export or a video.
 pub fn as_png_checked(bytes: &[u8]) -> Result<Vec<u8>, String> {
@@ -234,8 +251,16 @@ pub fn own_name(label: &str) -> bool {
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     let tmp = path.with_file_name(format!(".{name}.tmp"));
-    std::fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, path).map_err(|e| {
+    /* on the disk before the rename: after a power cut the new name must never hold an empty file */
+    let put = || -> std::io::Result<()> {
+        use std::io::Write;
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+        drop(f);
+        std::fs::rename(&tmp, path)
+    };
+    put().map_err(|e| {
         let _ = std::fs::remove_file(&tmp);
         e.to_string()
     })
@@ -345,18 +370,10 @@ pub fn inside(root: &Path, p: &Path) -> bool {
 }
 
 /// A link (a symbolic link or a Windows junction): a subfolder like `.thumbs` that is one could send writes and deletes
-/// anywhere on the PC, so it is never used.
+/// anywhere on the PC, so it is never used. A folder kept by a cloud drive is marked in a similar way and is not a link:
+/// `is_symlink` is true only for what stands for another place, junctions included.
 pub(super) fn is_link(p: &Path) -> bool {
-    let Ok(md) = std::fs::symlink_metadata(p) else { return false };
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        /* FILE_ATTRIBUTE_REPARSE_POINT: junctions and symbolic links */
-        if md.file_attributes() & 0x400 != 0 {
-            return true;
-        }
-    }
-    md.file_type().is_symlink()
+    std::fs::symlink_metadata(p).is_ok_and(|md| md.file_type().is_symlink())
 }
 
 /// One of the app's own subfolders (`.thumbs`, `.edits`, `.recycle`), made when `make` is set. Refused when it is a link.
@@ -429,8 +446,11 @@ fn read_meta(dir: &Path) -> Result<Meta, String> {
             Ok(m) => m,
             Err(_) => {
                 let _ = keep_damaged(&main, &bytes);
-                let bak = std::fs::read(dir.join(format!("{META}.bak"))).ok().and_then(|b| serde_json::from_slice(&b).ok());
-                bak.ok_or("This collection's list is damaged and there is no good copy. A copy of it was kept beside it.")?
+                let bak = std::fs::read(dir.join(format!("{META}.bak"))).ok().and_then(|b| serde_json::from_slice::<Meta>(&b).ok());
+                let mut good = bak.ok_or("This collection's list is damaged and there is no good copy. A copy of it was kept beside it.")?;
+                /* it is older: AI apps may have been let in then and not any more, so the person says it again */
+                good.ai = false;
+                good
             }
         },
     };
@@ -443,12 +463,12 @@ fn read_meta(dir: &Path) -> Result<Meta, String> {
     /* the history decides what is an original and which numbers were used, whatever the list file says */
     let hist = history::replay(&history::history_text(dir));
     /* pictures dropped into the folder by hand show up too, after the known ones (number 0: not made here) */
+    let mut on_disk = std::collections::HashSet::new();
     if let Ok(rd) = std::fs::read_dir(dir) {
-        let mut extra: Vec<String> = rd
-            .flatten()
-            .filter_map(|e| e.file_name().into_string().ok())
-            .filter(|f| !f.starts_with('.') && is_picture(f) && !m.items.iter().any(|i| i.file.eq_ignore_ascii_case(f)))
-            .collect();
+        let known: std::collections::HashSet<String> = m.items.iter().map(|i| i.file.to_ascii_lowercase()).collect();
+        let all: Vec<String> = rd.flatten().filter_map(|e| e.file_name().into_string().ok()).filter(|f| !f.starts_with('.') && is_picture(f)).collect();
+        on_disk.extend(all.iter().map(|f| f.to_ascii_lowercase()));
+        let mut extra: Vec<String> = all.into_iter().filter(|f| !known.contains(&f.to_ascii_lowercase())).collect();
         extra.sort();
         for f in extra {
             let label = f.rsplit_once('.').map(|(a, _)| a.to_string()).unwrap_or(f.clone());
@@ -496,7 +516,8 @@ fn read_meta(dir: &Path) -> Result<Meta, String> {
     }
     /* a file gone from the folder: a plain picture leaves the list, an Evidence original stays listed as missing */
     m.items.retain_mut(|i| {
-        let there = dir.join(&i.file).exists();
+        /* asked of the disk one by one only when the folder's own list does not have it: thousands of pictures */
+        let there = on_disk.contains(&i.file.to_ascii_lowercase()) || dir.join(&i.file).exists();
         i.missing = !there && (i.protected || m.evidence);
         there || i.missing
     });
@@ -620,10 +641,21 @@ fn log(dir: &Path, evidence: bool, action: &str, file: &str, sha: &str, before: 
     }
     use std::io::Write;
     let path = dir.join(HISTORY);
-    let prev = std::fs::read_to_string(&path).ok().and_then(|t| t.lines().rev().find(|l| !l.trim().is_empty()).map(|l| hex_sha(l.as_bytes()))).unwrap_or_default();
+    let old = history::history_text(dir);
+    let prev = old.lines().rev().find(|l| !l.trim().is_empty()).map(|l| hex_sha(l.as_bytes())).unwrap_or_default();
     let line = serde_json::json!({ "at": now_ms(), "action": action, "file": file, "sha256": sha, "before": before, "prev": prev });
-    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(&path).map_err(|e| format!("The Evidence history can't be written ({e}), so nothing was changed."))?;
-    writeln!(f, "{line}").and_then(|_| f.sync_all()).map_err(|e| format!("The Evidence history can't be written ({e}), so nothing was changed."))
+    /* a last line cut short by a power cut has no end: the new one must not be glued onto it */
+    let line = format!("{}{line}\n", if old.is_empty() || old.ends_with('\n') { "" } else { "\n" });
+    let fail = |e: std::io::Error| format!("The Evidence history can't be written ({e}), so nothing was changed.");
+    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(&path).map_err(fail)?;
+    let was = f.metadata().map_err(fail)?.len();
+    /* the whole line in one write, and taken back when it did not all get there (a full disk) */
+    f.write_all(line.as_bytes()).and_then(|_| f.sync_all()).map_err(|e| {
+        if let Ok(g) = std::fs::OpenOptions::new().write(true).open(&path) {
+            let _ = g.set_len(was);
+        }
+        fail(e)
+    })
 }
 
 fn hex_sha(b: &[u8]) -> String {
@@ -1038,6 +1070,28 @@ mod tests {
     }
 
     #[test]
+    fn a_picture_that_cant_be_deleted_for_good_is_still_there() {
+        let r = tmp("purge");
+        let bin = r.join(RECYCLE);
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join("1-1"), b"x").unwrap();
+        assert!(recycle::purge_files(&r, "1-1", || Err("no history".into())).is_err());
+        assert!(bin.join("1-1").exists(), "no history line, no delete");
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            /* open in another program that lets nobody else at it */
+            let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(bin.join("1-1")).unwrap();
+            assert!(recycle::purge_files(&r, "1-1", || Ok(())).is_err());
+            drop(held);
+        }
+        assert!(bin.join("1-1").exists());
+        recycle::purge_files(&r, "1-1", || Ok(())).unwrap();
+        assert_eq!(std::fs::read_dir(&bin).unwrap().count(), 0);
+        let _ = std::fs::remove_dir_all(&r);
+    }
+
+    #[test]
     fn numbers_are_not_reused_after_the_list_falls_back_or_is_edited() {
         let r = tmp("num");
         let d = r.join("c");
@@ -1045,8 +1099,13 @@ mod tests {
             cap(&d, &png(v));
         }
         /* the list is damaged right after ss6: the .bak from before it is used */
+        let bak = d.join(format!("{META}.bak"));
+        let mut old: serde_json::Value = serde_json::from_slice(&std::fs::read(&bak).unwrap()).unwrap();
+        old["ai"] = true.into();
+        std::fs::write(&bak, old.to_string()).unwrap();
         std::fs::write(d.join(META), b"{ broken").unwrap();
         let m = read_meta(&d).unwrap();
+        assert!(!m.ai, "sharing with AI apps does not come back with an older list");
         let s6 = m.items.iter().find(|i| i.file == "ss6.png").unwrap();
         assert_eq!((s6.num, s6.sha256.clone(), s6.protected), (6, sha(&png(6)), true));
         assert_eq!(m.next, 7);
@@ -1170,6 +1229,48 @@ mod tests {
         read_meta(&d).unwrap();
         read_meta(&d).unwrap();
         assert_eq!(std::fs::read_dir(&d).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().contains(".bad-")).count(), 1);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /* a power cut in the middle of a line: the next one starts on its own, and only the torn one is lost */
+    #[test]
+    fn a_torn_history_line_does_not_swallow_the_next() {
+        let d = tmp("torn").join("c");
+        log(&d, true, "taken", "ss1.png", "aaa", "").unwrap();
+        let mut t = std::fs::read_to_string(d.join(HISTORY)).unwrap();
+        t.push_str("{\"at\":5,\"act");
+        std::fs::write(d.join(HISTORY), t).unwrap();
+        log(&d, true, "taken", "ss2.png", "bbb", "").unwrap();
+        let h = history::replay(&std::fs::read_to_string(d.join(HISTORY)).unwrap());
+        assert!(h.files.contains_key("ss1.png") && h.files.contains_key("ss2.png"));
+        let _ = std::fs::remove_dir_all(d.parent().unwrap());
+    }
+
+    #[test]
+    fn text_read_from_a_picture_that_changed_meanwhile_is_not_kept() {
+        let it = |f: &str, s: &str| Item { file: f.into(), sha256: s.into(), ..Default::default() };
+        let mut items = vec![it("a.png", "1"), it("b.png", "new"), it("c.png", "3")];
+        let read = |f: &str, s: &str| serde_json::from_value(serde_json::json!({ "file": f, "sha": s, "text": f })).unwrap();
+        let kept = put_texts(&mut items, vec![read("a.png", "1"), read("b.png", "old"), read("gone.png", "9")]);
+        assert_eq!(kept, ["a.png"]);
+        assert_eq!(items.iter().map(|i| i.text.is_some()).collect::<Vec<_>>(), [true, false, false]);
+    }
+
+    #[test]
+    fn a_drawing_can_not_take_the_place_of_the_incidents() {
+        assert!(own_notes("Incidents", r#"{"kind":"incidents","list":[]}"#));
+        assert!(!own_notes("Incidents", r#"{"app":"SceneBrick","kind":"drawing","v":1}"#));
+        assert!(!own_notes("Tutorial", "not json"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_junction_is_a_link_and_a_folder_is_not() {
+        let d = tmp("junction");
+        assert!(!is_link(&d.join("c")));
+        let ok = std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(d.join("j")).arg(d.join("c")).output().unwrap().status.success();
+        assert!(ok && is_link(&d.join("j")));
+        std::fs::remove_dir(d.join("j")).unwrap();
         let _ = std::fs::remove_dir_all(&d);
     }
 

@@ -73,7 +73,7 @@ export async function openProject(path?: string): Promise<void> {
       const list = readIncidents(strFromU8(files['scenes/Incidents.scene']));
       const to = (f: string) => now.get(f)?.file ?? '';
       for (const i of list) {
-        i.shots = i.shots.filter(s => to(s.file)).map(s => ({ ...s, file: to(s.file) }));
+        i.shots = i.shots.filter(s => to(s.file)).map(s => ({ ...s, file: to(s.file), num: now.get(s.file)!.num }));
         i.comparisons = i.comparisons.filter(c => to(c.a) && to(c.b)).map(c => ({ ...c, a: to(c.a), b: to(c.b) }));
       }
       if (list.length) await api.sceneWrite(target, 'Incidents', writeIncidents(list)).catch(() => { skipped++; });

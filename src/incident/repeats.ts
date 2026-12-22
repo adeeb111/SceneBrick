@@ -5,7 +5,7 @@ import { icons } from '../ui/icons';
 import { blobUrl, esc, trackDialog, trapTab, when } from '../ui/dom';
 import { go } from '../studio/studio';
 import { alike, lookOf, repeats, takenAt, type Ref, type Repeat } from '../core/find';
-import type { Incident } from '../core/incident';
+import { itemOf, type Incident } from '../core/incident';
 import { incidentsOf } from './incident';
 
 /** Opens the list. Resolves with the pictures of this collection to select, or null. */
@@ -61,7 +61,7 @@ export async function repeatsView(name: string, meta: Meta): Promise<string[] | 
   const error = (e: Repeat, i: number) => {
     const first = e.seen[0], last = e.seen[e.seen.length - 1];
     const inc = new Map<string, { col: string; i: Incident }>();
-    for (const r of e.seen) for (const x of told.get(r.collection) ?? []) if (x.shots.some(s => s.file === r.item.file || (s.sha && s.sha === r.item.sha256))) inc.set(`${r.collection}/${x.id}`, { col: r.collection, i: x });
+    for (const r of e.seen) for (const x of told.get(r.collection) ?? []) if (x.shots.some(s => itemOf([r.item], s))) inc.set(`${r.collection}/${x.id}`, { col: r.collection, i: x });
     const here = e.seen.filter(r => r.collection === name).length;
     return `<li class="in-ch"><div class="row"><b class="rv-e">${esc(e.text)}</b><span class="chip">${e.seen.length} times</span><span class="spacer"></span>${here ? `<button class="btn" data-e="${i}">${icons.check} Select ${here}</button>` : ''}</div>
       <p class="sub">${e.app ? `${esc(e.app)}${e.versions.length ? ` ${esc(e.versions.join(', '))}` : ''}` : 'Program not known'} · first ${esc(when(takenAt(first.item)))}, ${esc(first.collection)} · last ${esc(when(takenAt(last.item)))}, ${esc(last.collection)}</p>

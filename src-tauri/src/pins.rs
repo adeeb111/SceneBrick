@@ -48,6 +48,8 @@ fn add(app: &AppHandle, what: What, w: f64, h: f64) {
         .title("SceneBrick pin")
         .decorations(false)
         .minimizable(false)
+        /* a double-click on it must not fill the screen */
+        .maximizable(false)
         /* so a faded pin shows what is under it */
         .transparent(true)
         .always_on_top(true)

@@ -69,6 +69,9 @@ fn main() {
                     let _ = w.hide();
                     /* the page lets go of a picture with nothing unsaved, so the hidden window stays small */
                     let _ = w.emit("parked", ());
+                } else if w.label() == "studio" {
+                    api.prevent_close();
+                    studio::ask_close(w.app_handle());
                 }
             }
             tauri::WindowEvent::Moved(p) => pins::moved(w.app_handle(), w.label(), p.x, p.y),
@@ -93,9 +96,14 @@ fn main() {
             // the Recycle bin's 30 days and the optional clean-up, off the main thread
             let h2 = h.clone();
             std::thread::spawn(move || {
-                library::housekeeping(&h2);
-                clip::cleanup(&h2);
-                extra::cleanup_temp();
+                clip::rescue(&h2);
+                /* not while Windows is still signing in; then once a day, as SceneBrick can stay open for weeks */
+                std::thread::sleep(std::time::Duration::from_secs(45));
+                loop {
+                    library::housekeeping(&h2);
+                    extra::cleanup_temp();
+                    std::thread::sleep(std::time::Duration::from_secs(86_400));
+                }
             });
             // the door for AI apps: closed inside until Settings opens it; one waiting thread
             let h3 = h.clone();
@@ -121,6 +129,7 @@ fn main() {
             library::lib_read,
             library::lib_new_collection,
             library::lib_set_active,
+            library::lib_set_texts,
             library::lib_set_evidence,
             library::lib_set_ai,
             library::lib_drafts,
@@ -134,7 +143,6 @@ fn main() {
             library::lib_rename,
             library::lib_caption,
             library::lib_reorder,
-            library::lib_set_text,
             library::lib_history,
             library::lib_verify,
             library::lib_edits_base,
@@ -191,6 +199,7 @@ fn main() {
             tray::set_steps,
             tray::quit_app,
             tray::repeat_last,
+            studio::studio_close,
             studio::open_studio,
             studio::read_start_file,
             studio::start_files,

@@ -45,7 +45,7 @@ export async function wordsOf(png: Uint8Array, sha: string, lang: string): Promi
 /** Two pictures compared as Compare does it, by their fingerprints and bytes. */
 export async function both(a: { sha256: string }, b: { sha256: string }, ba: Uint8Array, bb: Uint8Array, lang: string) {
   const [pair, wa, w2] = await Promise.all([pairUp(ba, bb), wordsOf(ba, a.sha256, lang), wordsOf(bb, b.sha256, lang)]);
-  const res = compare(pair.pa, pair.pb, wa, pair.words(w2), [], undefined, pair.shape);
+  const res = compare(pair.pa, pair.pb, wa, pair.words(w2), [], undefined, pair.shape, pair.scaled);
   return { wa, w2, res, finds: res.finds.map(f => ({ ...f, b: pair.own(f.b), lb: pair.own(f.lb) })) };
 }
 

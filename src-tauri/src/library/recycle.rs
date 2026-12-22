@@ -141,13 +141,26 @@ pub(super) fn insert_by_num(items: &mut Vec<Item>, item: Item) {
     items.insert(at, item);
 }
 
-fn purge_files(r: &Path, id: &str) {
+/// Deletes a picture in the bin for good. `record` runs once Windows has let go of the file and before it is gone; if
+/// that or the delete fails the picture is still there, and stays listed.
+pub(super) fn purge_files(r: &Path, id: &str, record: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
     /* never through a link: that would delete files somewhere else */
-    let Ok(bin) = sub_dir(r, RECYCLE, false) else { return };
-    if check_file(id).is_ok() {
-        let _ = std::fs::remove_file(bin.join(id));
-        let _ = std::fs::remove_file(bin.join(format!("{id}.scene")));
+    let bin = sub_dir(r, RECYCLE, false)?;
+    check_file(id)?;
+    let (pic, going) = (bin.join(id), bin.join(format!("{id}.gone")));
+    let there = pic.exists();
+    if there {
+        std::fs::rename(&pic, &going).map_err(|e| format!("A picture could not be deleted (is it open in another app?): {e}"))?;
     }
+    record().and_then(|_| if there { std::fs::remove_file(&going).map_err(|e| e.to_string()) } else { Ok(()) }).inspect_err(|_| {
+        let _ = std::fs::rename(&going, &pic);
+    })?;
+    if !there {
+        /* left by a delete that was cut off */
+        let _ = std::fs::remove_file(&going);
+    }
+    let _ = std::fs::remove_file(bin.join(format!("{id}.scene")));
+    Ok(())
 }
 
 /// Deletes from the Recycle bin for good: the given ids, or everything when `all` is set.
@@ -159,66 +172,64 @@ pub fn lib_purge(app: AppHandle, ids: Vec<String>, all: bool) -> Result<(), Stri
     let mut err = None;
     for g in gone {
         /* an Evidence original deleted for good leaves a line in its collection's history; without it, it stays */
-        if g.evidence || g.item.protected {
+        let record = || {
             let name = clean_name(&g.collection);
             let dir = r.join(&name);
-            if !name.is_empty() && dir.join(META).exists() && inside(&r, &dir) {
-                if let Err(e) = log(&dir, true, "deleted for good", &g.item.file, &g.item.sha256, "") {
-                    err = Some(e);
-                    keep.push(g);
-                    continue;
-                }
+            if (g.evidence || g.item.protected) && !name.is_empty() && dir.join(META).exists() && inside(&r, &dir) {
+                log(&dir, true, "deleted for good", &g.item.file, &g.item.sha256, "")?;
             }
+            Ok(())
+        };
+        if let Err(e) = purge_files(&r, &g.id, record) {
+            err = Some(e);
+            keep.push(g);
         }
-        purge_files(&r, &g.id);
     }
     write_recycle(&r, &keep)?;
     err.map_or(Ok(()), Err)
 }
 
-/// Runs at start: empties the Recycle bin of anything older than 30 days, and (if the person turned it on) moves old
+/// Runs soon after the start and then once a day: empties the Recycle bin of anything older than 30 days, and (if the person turned it on) moves old
 /// captures into the Recycle bin. Only pictures SceneBrick took itself are cleaned up, never Evidence, never pictures
 /// put into the folder by hand, never folders SceneBrick did not make.
 pub fn housekeeping(app: &AppHandle) {
-    let _g = lock();
     let r = root(app);
     let cut = now_ms().saturating_sub(RECYCLE_DAYS * 86_400_000);
+    let bin = lock();
     if let Ok(idx) = recycle_index(&r) {
-        let (old, keep): (Vec<_>, Vec<_>) = idx.into_iter().partition(|x| x.deleted < cut && !x.evidence);
-        for o in &old {
-            purge_files(&r, &o.id);
-        }
-        if !old.is_empty() {
+        let had = idx.len();
+        /* one that can't be deleted now stays listed for the next time */
+        let keep: Vec<_> = idx.into_iter().filter(|x| x.deleted >= cut || x.evidence || purge_files(&r, &x.id, || Ok(())).is_err()).collect();
+        if keep.len() < had {
             let _ = write_recycle(&r, &keep);
         }
     }
+    drop(bin);
     let days = settings::load(app).autoclean_days;
     let cut = if days == 0 { 0 } else { now_ms().saturating_sub(days as u64 * 86_400_000) };
-    let Ok(mut idx) = recycle_index(&r) else { return };
     let Ok(rd) = std::fs::read_dir(&r) else { return };
     for e in rd.flatten() {
         let name = e.file_name().to_string_lossy().to_string();
         let dir = e.path();
-        if name.starts_with('.') || !dir.is_dir() || !dir.join(META).exists() {
+        if name.starts_with('.') || !dir.is_dir() || is_link(&dir) || !dir.join(META).exists() {
             continue;
         }
+        /* one collection at a time, so a capture never waits for all of them */
+        let _g = lock();
         sweep_tmp(&dir);
         let Ok(mut m) = read_meta(&dir) else { continue };
         let old = auto_clean(&m, cut);
-        for f in &old {
-            let _ = recycle_one(&r, &dir, &name, &mut m, &mut idx, f);
-        }
         if !old.is_empty() {
+            let Ok(mut idx) = recycle_index(&r) else { continue };
+            for f in &old {
+                let _ = recycle_one(&r, &dir, &name, &mut m, &mut idx, f);
+            }
             let _ = write_meta(&dir, &m);
+            let _ = write_recycle(&r, &idx);
         }
         prune_edits(&dir, &m);
     }
-    let _ = write_recycle(&r, &idx);
-    /* copies made for the Share panel last time */
-    use tauri::Manager;
-    if let Ok(c) = app.path().app_cache_dir() {
-        let _ = std::fs::remove_dir_all(c.join("share"));
-    }
+    crate::share::clean_old(app);
 }
 
 /// Half-written files (`.name.tmp`) a crash or a power cut left behind, here and in the thumbnail and kept-edits

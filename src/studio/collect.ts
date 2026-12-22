@@ -116,20 +116,28 @@ const card = (meta: Meta) => (it: Item) => `<div class="card ${selected.has(it.f
 
 function loadThumbs(main: HTMLElement, name: string, items: Item[]): void {
   thumbsIo?.disconnect();
-  const io = thumbsIo = new IntersectionObserver(async entries => {
-    for (const en of entries) {
-      if (!en.isIntersecting) continue;
-      io.unobserve(en.target);
-      const f = (en.target as HTMLElement).dataset.f!;
+  /* three at a time, the one that came into view last first: scrolling far down does not wait for all above it */
+  const wait: Element[] = [];
+  let lanes = 0;
+  const lane = async () => {
+    lanes++;
+    for (let c = wait.pop(); c; c = wait.pop()) {
       try {
-        const bytes = await api.read(name, f, true);
+        const bytes = await api.read(name, (c as HTMLElement).dataset.f!, true);
         /* the page was refreshed or left meanwhile */
         if (thumbsIo !== io) return;
         const u = blobUrl(bytes, 'image/jpeg');
         urls.push(u);
-        (en.target.querySelector('.ph') as HTMLElement).style.backgroundImage = `url("${u}")`;
+        (c.querySelector('.ph') as HTMLElement).style.backgroundImage = `url("${u}")`;
       } catch { /* a picture removed outside the app: the card stays blank */ }
     }
+    lanes--;
+  };
+  const io = thumbsIo = new IntersectionObserver(entries => {
+    const seen = entries.filter(en => en.isIntersecting).map(en => en.target);
+    seen.forEach(c => io.unobserve(c));
+    wait.push(...seen.reverse());
+    while (lanes < 3 && wait.length) void lane();
   }, { root: main.closest('main'), rootMargin: '300px' });
   /* one pass over the cards (a search per picture made a big collection slow to open) */
   const cards = new Map<string, Element>();
@@ -152,7 +160,9 @@ function wire(main: HTMLElement, name: string, meta: Meta): void {
     for (const f of [...selected]) if (!shown.has(f)) { selected.delete(f); dropped = true; }
     if (dropped) updateSel(main);
   };
-  find.addEventListener('input', () => { query = find.value; applyFind(); });
+  /* once typing pauses: every key would search the text of every picture */
+  let typed: ReturnType<typeof setTimeout> | undefined;
+  find.addEventListener('input', () => { query = find.value; clearTimeout(typed); typed = setTimeout(() => { if (main.isConnected) applyFind(); }, 120); });
   main.querySelector('[data-k="app"]')?.addEventListener('change', e => { app = (e.target as HTMLSelectElement).value; applyFind(); });
   main.querySelector('[data-k="days"]')!.addEventListener('change', e => { days = Number((e.target as HTMLSelectElement).value); applyFind(); });
   /* nothing the viewer changes (only captions, saved as typed) is on a card: the page is not rebuilt when it closes */
@@ -368,8 +378,8 @@ function wire(main: HTMLElement, name: string, meta: Meta): void {
     if (!from || from === to) return;
     const files = meta.items.map(i => i.file).filter(x => x !== from);
     files.splice(files.indexOf(to), 0, from);
-    await api.reorder(name, files);
-    rerender();
+    await api.reorder(name, files).catch(e => toast(errText(e), true));
+    void rerender();
   });
   /* pictures dropped from Explorer join the collection shown */
   main.addEventListener('dragover', ev => { if (hasFiles(ev)) ev.preventDefault(); });
@@ -503,16 +513,26 @@ async function readAll(name: string, meta: Meta): Promise<void> {
   if (!todo.length) return toast('Every picture is already searchable.');
   reading = true;
   let done = 0, failed = 0;
+  /* kept in batches: each write goes through the whole collection's list */
+  let got: { file: string; sha: string; text: string }[] = [], last = Date.now();
+  const keep = async () => {
+    const now = got;
+    got = []; last = Date.now();
+    if (!now.length) return;
+    const kept = new Set(await api.setTexts(name, now).catch(() => [] as string[]));
+    for (const t of now) { const it = todo.find(i => i.file === t.file); if (it && kept.has(t.file)) it.text = t.text; else failed++; }
+  };
   try {
     const { readWords, twoByTwo, wordsToText } = await import('../core/ocr');
     await twoByTwo(todo, async it => {
       toast(`Reading ${++done} of ${todo.length}…`);
       try {
         const text = wordsToText(await readWords(new Blob([await api.read(name, it.file) as BlobPart]), settings.ocr_lang || 'eng'));
-        await api.setText(name, it.file, text);
-        it.text = text;
+        got.push({ file: it.file, sha: it.sha256, text });
       } catch { failed++; }
+      if (got.length >= 25 || Date.now() - last > 10_000) await keep();
     });
+    await keep();
   } finally { reading = false; }
   toast(failed ? `${todo.length - failed} now searchable, ${failed} could not be read` : `${todo.length} picture${todo.length === 1 ? '' : 's'} now searchable`, failed > 0);
   /* refresh only if the person is still looking at this collection */
@@ -642,10 +662,10 @@ export async function viewer(name: string, meta: Meta, file: string, after: () =
       const el = v.querySelector<HTMLElement>('.info')!;
       /* the picture makes room, so the details are on screen */
       v.classList.add('details');
-      const { incidentsOf } = await import('../incident/incident');
-      const told = (await incidentsOf(name).catch(() => [])).filter(x => x.shots.some(s => s.file === it.file || (s.sha && s.sha === it.sha256)));
+      const { incidentsOf } = await import('../incident/incident'), { itemOf } = await import('../core/incident');
+      const told = (await incidentsOf(name).catch(() => [])).filter(x => x.shots.some(s => itemOf([it], s)));
       if (list[i] !== it || !v.isConnected) return;
-      const s = it.shot, HOW: Record<string, string> = { region: 'A region', window: 'A window', screen: 'The whole screen', repeat: 'Last region again', scroll: 'Scrolling capture' };
+      const s = it.shot, HOW: Record<string, string> = { region: 'A region', window: 'A window', screen: 'The whole screen', repeat: 'Last region again', areas: 'Several areas, joined', scroll: 'Scrolling capture' };
       const row = (k: string, x: string) => `<tr><th>${k}</th><td>${esc(x)}</td></tr>`;
       el.innerHTML = `<table class="passport">${row('Taken', s?.taken ? zoned(s.taken) : 'Not known')}${row(s?.taken ? 'Saved' : 'Added', zoned(it.created))}${row('Program', s?.app ? `${s.app}${s.version ? ` ${s.version}` : ''}` : 'Not known')}
         ${row('Captured as', HOW[s?.how ?? ''] ?? 'Not known')}${row('Size', `${it.w} × ${it.h}${s?.scale ? `, display scale ${Math.round(s.scale * 100)}%` : ''}`)}${row('Collection', name)}${row('Text', it.text == null ? 'Not read yet' : it.text.trim() ? 'Read, searchable' : 'None found')}
