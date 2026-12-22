@@ -39,6 +39,10 @@ Adeeb asked for the whole roadmap (21 December). Its numbers are targets, not re
   Private text is matched in one place (`src/core/match.ts`). A value's pixels are compared where it stands (`apart` in `src/core/compare.ts`).
   Every capture has a number, and a page of an ended one is not listened to. "Incidents" and "Tutorial" are names no picture can take.
 
+- **Speed pass, 21 December** (measured here with a 4K picture, not on Windows): PNGs in 25 ms, not 325, on every copy and save (`opt-level = 3`); the
+  clipboard is filled before the picture is saved; nothing is copied before the freeze screen shows; two pictures are read at once; Compare lines
+  up once. Left alone as fast enough: the capture page (43 ms at 4K), Collect (3,000 cards in 0.5 s).
+
 ## Decided, don't ask again
 
 - 1.1 is about speed: the capture screen stays loaded, and memory may be a little higher for it.

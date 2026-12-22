@@ -23,15 +23,20 @@ export async function repeatsView(name: string, meta: Meta): Promise<string[] | 
     const say = (t: string) => { const w = v.querySelector('.rv-wait'); if (w) w.textContent = t; };
     const items = meta.items.filter(i => !i.missing).slice(-1500), looks: { item: Item; look: Uint8Array }[] = [];
     const c = new OffscreenCanvas(17, 16), g = c.getContext('2d', { willReadFrequently: true })!;
-    for (const [i, item] of items.entries()) {
+    /* a handful at a time: most of the time goes into waiting for the files */
+    const small = async (item: Item) => { try { return await createImageBitmap(new Blob([await api.read(name, item.file, true) as BlobPart]), { resizeWidth: 17, resizeHeight: 16, resizeQuality: 'medium' }); } catch { return null; } };
+    for (let i = 0; i < items.length; i += 12) {
       if (!v.isConnected) return;
-      if (i % 20 === 0) say(`Looking at ${i + 1} of ${items.length}…`);
-      try {
-        const bmp = await createImageBitmap(new Blob([await api.read(name, item.file, true) as BlobPart]), { resizeWidth: 17, resizeHeight: 16, resizeQuality: 'medium' });
+      say(`Looking at ${i + 1} of ${items.length}…`);
+      const part = items.slice(i, i + 12), got = await Promise.all(part.map(small));
+      for (const [k, item] of part.entries()) {
+        const bmp = got[k];
+        /* a picture that can't be read is left out */
+        if (!bmp) continue;
         g.drawImage(bmp, 0, 0); bmp.close();
         const d = g.getImageData(0, 0, 17, 16).data;
         looks.push({ item, look: lookOf(Array.from({ length: 272 }, (_, k) => d[k * 4] * 0.3 + d[k * 4 + 1] * 0.59 + d[k * 4 + 2] * 0.11)) });
-      } catch { /* a picture that can't be read is left out */ }
+      }
     }
     groups = alike(looks);
     say('Looking for errors…');

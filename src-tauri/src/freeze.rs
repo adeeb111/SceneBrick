@@ -2,6 +2,8 @@
 // after it was taken, while the capture overlay (a web page, so slower) gets ready under it. A press here is kept and
 // handed to the overlay (see `capture::capture_ready`), so a drag started early still counts. Esc cancels. Each window
 // closes once its monitor's overlay shows. Nothing here runs between captures.
+use std::sync::Arc;
+
 #[cfg(windows)]
 pub use win::{close, close_all, show};
 
@@ -15,7 +17,18 @@ pub struct Pane {
     pub h: u32,
     pub iw: u32,
     pub ih: u32,
-    pub rgba: Vec<u8>,
+    /// Shared with the capture, so nothing is copied before the first window shows.
+    pub rgba: Arc<Vec<u8>>,
+}
+
+/// Red and blue change places, in one pass over whole pixels.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn to_bgra(rgba: &[u8]) -> Vec<u8> {
+    let mut out = vec![0u8; rgba.len()];
+    for (o, p) in out.as_chunks_mut::<4>().0.iter_mut().zip(rgba.as_chunks::<4>().0) {
+        *o = [p[2], p[1], p[0], p[3]];
+    }
+    out
 }
 
 #[cfg(not(windows))]
@@ -62,7 +75,7 @@ mod win {
     static CLASS_ONCE: Once = Once::new();
     thread_local! {
         /* the pictures, kept on the thread that owns the windows (window handle as a number, picture in BGRA) */
-        static PICS: RefCell<Vec<(isize, Pane)>> = const { RefCell::new(Vec::new()) };
+        static PICS: RefCell<Vec<(isize, Pane, Vec<u8>)>> = const { RefCell::new(Vec::new()) };
     }
 
     fn post_close(h: isize) {
@@ -129,9 +142,7 @@ mod win {
                 continue;
             }
             /* Windows draws BGRA */
-            for px in pane.rgba.as_chunks_mut::<4>().0 {
-                px.swap(0, 2);
-            }
+            let bgra: Vec<u8> = super::to_bgra(&std::mem::take(&mut pane.rgba));
             let (x, y, w, h, index) = (pane.x, pane.y, pane.w as i32, pane.h as i32, pane.index);
             let Ok(hwnd) = (unsafe {
                 CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, class(), PCWSTR::null(), WS_POPUP, x, y, w, h, None, None, Some(inst), None)
@@ -139,7 +150,7 @@ mod win {
                 continue;
             };
             let key = hwnd.0 as isize;
-            PICS.with(|p| p.borrow_mut().push((key, pane)));
+            PICS.with(|p| p.borrow_mut().push((key, pane, bgra)));
             /* told to close while it was being made: never shown */
             let keep = {
                 let mut b = BOOK.lock().unwrap();
@@ -181,7 +192,7 @@ mod win {
         let x = (lp.0 & 0xFFFF) as u16 as i16 as i32;
         let y = ((lp.0 >> 16) & 0xFFFF) as u16 as i16 as i32;
         PICS.with(|p| {
-            p.borrow().iter().find(|e| e.0 == hwnd.0 as isize).map(|(_, pane)| {
+            p.borrow().iter().find(|e| e.0 == hwnd.0 as isize).map(|(_, pane, _)| {
                 let kx = pane.iw as f32 / pane.w.max(1) as f32;
                 let ky = pane.ih as f32 / pane.h.max(1) as f32;
                 (pane.index, (x as f32 * kx) as i32, (y as f32 * ky) as i32)
@@ -195,7 +206,7 @@ mod win {
                 let mut ps = PAINTSTRUCT::default();
                 let hdc = unsafe { BeginPaint(hwnd, &mut ps) };
                 PICS.with(|p| {
-                    if let Some((_, pane)) = p.borrow().iter().find(|e| e.0 == hwnd.0 as isize) {
+                    if let Some((_, pane, bgra)) = p.borrow().iter().find(|e| e.0 == hwnd.0 as isize) {
                         let bmi = BITMAPINFO {
                             bmiHeader: BITMAPINFOHEADER {
                                 biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
@@ -220,7 +231,7 @@ mod win {
                                 0,
                                 pane.iw as i32,
                                 pane.ih as i32,
-                                Some(pane.rgba.as_ptr() as *const c_void),
+                                Some(bgra.as_ptr() as *const c_void),
                                 &bmi,
                                 DIB_RGB_COLORS,
                                 SRCCOPY,
@@ -272,5 +283,13 @@ mod win {
             }
             _ => unsafe { DefWindowProcW(hwnd, msg, wp, lp) },
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn red_and_blue_change_places_and_nothing_else() {
+        assert_eq!(super::to_bgra(&[1, 2, 3, 4, 5, 6, 7, 8]), [3, 2, 1, 4, 7, 6, 5, 8]);
     }
 }

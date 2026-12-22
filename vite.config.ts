@@ -9,6 +9,7 @@ export default defineConfig({
   define: { __APP_VERSION__: JSON.stringify(version) },
   clearScreen: false,
   server: { port: 1430, strictPort: true },
-  build: { target: 'es2022', sourcemap: true, chunkSizeWarningLimit: 4000 },
+  build: { target: 'es2022', /* not in the packaged app: 6 MB nobody can use there */
+    sourcemap: !process.env.TAURI_ENV_PLATFORM, chunkSizeWarningLimit: 4000 },
   test: { environment: 'node', exclude: ['node_modules/**', 'dist/**', 'src-tauri/**'] },
 } as never);

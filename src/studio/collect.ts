@@ -503,15 +503,15 @@ async function readAll(name: string, meta: Meta): Promise<void> {
   reading = true;
   let done = 0, failed = 0;
   try {
-    const { readWords, wordsToText } = await import('../core/ocr');
-    for (const it of todo) {
+    const { readWords, twoByTwo, wordsToText } = await import('../core/ocr');
+    await twoByTwo(todo, async it => {
       toast(`Reading ${++done} of ${todo.length}…`);
       try {
         const text = wordsToText(await readWords(new Blob([await api.read(name, it.file) as BlobPart]), settings.ocr_lang || 'eng'));
         await api.setText(name, it.file, text);
         it.text = text;
       } catch { failed++; }
-    }
+    });
   } finally { reading = false; }
   toast(failed ? `${todo.length - failed} now searchable, ${failed} could not be read` : `${todo.length} picture${todo.length === 1 ? '' : 's'} now searchable`, failed > 0);
   /* refresh only if the person is still looking at this collection */
