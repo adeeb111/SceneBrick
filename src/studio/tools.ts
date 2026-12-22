@@ -55,15 +55,28 @@ export async function openProject(path?: string): Promise<void> {
     const target = await api.newCollection(`${name} (imported)`, !!meta.evidence);
     const plan = projectItems(meta.items, files);
     let changed = 0, skipped = 0;
+    const now = new Map<string, Item>();
     for (const it of plan.items) {
       /* one picture that can't be saved is skipped; the rest of the project still comes in */
       try {
         /* each picture is checked against the SHA-256 the project recorded */
         if (it.sha256 && it.sha256 !== await sha256(it.bytes)) changed++;
         const saved = await saveImported(target, it, !!it.scene);
+        now.set(it.file, saved);
         if (it.caption) await api.caption(target, saved.file, it.caption);
         if (it.scene) await api.sceneWrite(target, saved.label, strFromU8(it.scene));
       } catch { skipped++; }
+    }
+    if (files['scenes/Incidents.scene']) {
+      /* the pictures have new file names here; a picture that did not come in leaves its incident */
+      const { readIncidents, writeIncidents } = await import('../core/incident');
+      const list = readIncidents(strFromU8(files['scenes/Incidents.scene']));
+      const to = (f: string) => now.get(f)?.file ?? '';
+      for (const i of list) {
+        i.shots = i.shots.filter(s => to(s.file)).map(s => ({ ...s, file: to(s.file) }));
+        i.comparisons = i.comparisons.filter(c => to(c.a) && to(c.b)).map(c => ({ ...c, a: to(c.a), b: to(c.b) }));
+      }
+      if (list.length) await api.sceneWrite(target, 'Incidents', writeIncidents(list)).catch(() => { skipped++; });
     }
     const left = plan.missing + skipped;
     if (changed) toast(`${changed} picture${changed === 1 ? ' does' : 's do'} not match the recorded SHA-256${left ? ` (${left} skipped)` : ''}`, true);
@@ -72,7 +85,7 @@ export async function openProject(path?: string): Promise<void> {
   } catch (e) { toast(errText(e), true); }
 }
 
-export interface ProjectItem { label: string; bytes: Uint8Array; scene?: Uint8Array; caption: string; created: number; sha256: string }
+export interface ProjectItem { file: string; label: string; bytes: Uint8Array; scene?: Uint8Array; caption: string; created: number; sha256: string; shot?: unknown }
 
 /** The pictures a project's list asks for, checked: each picture in the file is used once (a list naming one picture
  *  100,000 times cannot fill the disk), there are never more items than pictures, and labels are unique and sendable. */
@@ -93,7 +106,7 @@ export function projectItems(list: unknown[], files: Record<string, Uint8Array>)
     usedLabels.add(label.toLowerCase());
     const sha = typeof it.sha256 === 'string' && /^[0-9a-f]{64}$/i.test(it.sha256) ? it.sha256.toLowerCase() : '';
     const created = typeof it.created === 'number' && Number.isFinite(it.created) && it.created > 0 ? Math.floor(it.created) : Date.now();
-    items.push({ label, bytes, scene: files[`scenes/${it.label}.scene`], caption: typeof it.caption === 'string' ? wellFormed(it.caption) : '', created, sha256: sha });
+    items.push({ file, label, bytes, scene: files[`scenes/${it.label}.scene`], caption: typeof it.caption === 'string' ? wellFormed(it.caption) : '', created, sha256: sha, shot: it.shot && typeof it.shot === 'object' ? it.shot : undefined });
   }
   return { items, missing };
 }
@@ -104,7 +117,7 @@ export const wellFormed = (s: string) => s.replace(/[\uD800-\uDBFF](?![\uDC00-\u
 /** Saves one picture from a project. A drawing or story (it has a `.scene`) stays a drawing, and the SHA-256 the project
  *  recorded goes along, so a picture that does not match it says so in the Evidence history. */
 function saveImported(collection: string, it: ProjectItem, made: boolean): Promise<Item> {
-  return invoke<Item>('lib_save_named', it.bytes, { headers: { 'x-collection': encodeURIComponent(collection), 'x-label': encodeURIComponent(it.label), 'x-created': String(it.created), 'x-made': made ? '1' : '0', 'x-sha': it.sha256 } });
+  return invoke<Item>('lib_save_named', it.bytes, { headers: { 'x-collection': encodeURIComponent(collection), 'x-label': encodeURIComponent(it.label), 'x-created': String(it.created), 'x-made': made ? '1' : '0', 'x-sha': it.sha256, 'x-shot': it.shot ? encodeURIComponent(wellFormed(JSON.stringify(it.shot)).slice(0, 2000)) : '' } });
 }
 
 async function sha256(b: Uint8Array): Promise<string> {

@@ -6,10 +6,11 @@ import { ask, blobUrl, dialog, esc, when } from '../ui/dom';
 import { go } from '../studio/studio';
 import { onClose } from '../studio/workspace';
 import { FIELDS, ROLES, changeText, checkPackage, newIncident, readIncidents, writeIncidents, type Comparison, type Incident, type Role } from '../core/incident';
+import { takenAt } from '../core/find';
 import { compareView } from './compare';
 
 const KEY = 'Incidents';
-const load = async (coll: string) => readIncidents(await api.sceneRead(coll, KEY));
+export const incidentsOf = async (coll: string) => readIncidents(await api.sceneRead(coll, KEY));
 /* saves run one after another, so an older one can't land last */
 let saving: Promise<unknown> = Promise.resolve();
 const store = (coll: string, list: Incident[]): Promise<void> => {
@@ -20,7 +21,7 @@ const store = (coll: string, list: Incident[]): Promise<void> => {
 };
 
 function put(inc: Incident, items: Item[], cmp?: Comparison | null): void {
-  for (const it of [...items].sort((x, y) => x.created - y.created)) {
+  for (const it of [...items].sort((x, y) => takenAt(x) - takenAt(y))) {
     if (inc.shots.some(s => s.file === it.file)) continue;
     const role: Role = !inc.shots.length ? (items.length > 1 ? 'before' : 'problem') : inc.shots.some(s => s.role === 'problem') ? 'after' : 'problem';
     inc.shots.push({ file: it.file, sha: it.sha256, role, note: it.caption.trim(), masks: [], shown: [] });
@@ -30,7 +31,7 @@ function put(inc: Incident, items: Item[], cmp?: Comparison | null): void {
 
 /** Puts pictures (and a comparison of them) into a new incident or one that is still open, and shows it. */
 export async function addToIncident(coll: string, items: Item[], cmp?: Comparison | null): Promise<void> {
-  const list = await load(coll), open = list.filter(i => !i.closed);
+  const list = await incidentsOf(coll), open = list.filter(i => !i.closed);
   let inc: Incident | undefined;
   if (open.length) {
     const r = await dialog('Add to incident', `<select name="i" style="width:100%" aria-label="Incident">${open.map(i => `<option value="${i.id}">${esc(i.title)}</option>`).join('')}<option value="">New incident…</option></select>`, [['', 'Cancel'], ['ok', 'Add', 'primary']]);
@@ -75,7 +76,7 @@ export const wireFinger = (fp: string) => document.querySelector('.dlg [data-cop
 export async function incident(main: HTMLElement, arg: string): Promise<void> {
   const [coll, id] = arg.split('/');
   const meta = await api.items(coll);
-  const list = await load(coll);
+  const list = await incidentsOf(coll);
   const inc = list.find(i => i.id === id) ?? list[0];
   const item = (f: string) => meta.items.find(i => i.file === f && !i.missing);
   /* a picture renamed in Collect has another file name: it is known by its fingerprint */
@@ -105,7 +106,7 @@ export async function incident(main: HTMLElement, arg: string): Promise<void> {
     return `<li class="tu-step" data-i="${i}"><span class="tu-n" aria-hidden="true">${n}</span>
       <div class="in-th" data-th="${esc(s.file)}">${it ? '' : 'Missing'}</div>
       <div class="tu-text"><div class="row"><select data-k="role" aria-label="What picture ${n} shows">${ROLES.map(([v, l]) => `<option value="${v}" ${v === s.role ? 'selected' : ''}>${l}</option>`).join('')}</select>
-        <span class="sub" style="margin:0">${it ? `${esc(it.label)} · ${esc(when(it.created))}` : esc(s.file)}</span>${it && s.sha && it.sha256 !== s.sha ? '<span class="chip">Edited since</span>' : ''}</div>
+        <span class="sub" style="margin:0">${it ? `${esc(it.label)} · ${esc(when(takenAt(it)))}` : esc(s.file)}</span>${it && s.sha && it.sha256 !== s.sha ? '<span class="chip">Edited since</span>' : ''}</div>
         <textarea data-k="note" rows="2" placeholder="What it shows" aria-label="Note for picture ${n}">${esc(s.note)}</textarea></div>
       <div class="tu-acts"><button class="btn ghost" data-a="up" aria-label="Move picture ${n} up" ${i ? '' : 'disabled'}>↑</button><button class="btn ghost" data-a="down" aria-label="Move picture ${n} down" ${i < inc.shots.length - 1 ? '' : 'disabled'}>↓</button>
         ${i ? `<button class="btn ghost" data-a="cmp" title="Compare with the picture before">${icons.compare} Compare</button>` : ''}<button class="btn ghost" data-a="out" aria-label="Take picture ${n} out" title="Take out">${icons.close}</button></div></li>`;

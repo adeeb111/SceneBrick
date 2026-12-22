@@ -5,9 +5,11 @@ import { api, toast, errText, type Item } from '../api';
 import { icons } from '../ui/icons';
 import { blobUrl, dialog, esc } from '../ui/dom';
 import { covered, type Box } from '../core/compare';
-import { REPORT_CSS, buildPackage, report, reportBody, secrets, toHide, type Comparison, type Hide, type Incident, type Report } from '../core/incident';
+import { REPORT_CSS, buildPackage, report, reportBody, reportPages, secrets, toHide, type Comparison, type Hide, type Incident, type Report } from '../core/incident';
 import { svgPoint, wordsIn } from './compare';
 import { finger, wireFinger } from './incident';
+import { toPdf } from '../core/export';
+import { takenAt } from '../core/find';
 import type { Word } from '../core/ocr';
 
 const flat = (s: string) => s.toLowerCase().replace(/\s+/g, ' ').trim();
@@ -55,7 +57,7 @@ export async function shareView(box: HTMLElement, coll: string, inc: Incident, c
     const secret = () => secrets(pics.map(p => p.words), pics.map((_, i) => hides(i)), inc.shots.map(s => s.shown), inc.terms);
 
     await new Promise<void>(resolve => {
-      let out: Report | null = null, outUrls: string[] = [], working = '', adding: Box | null = null;
+      let out: Report | null = null, outUrls: string[] = [], working = '', adding: Box | null = null, pdf = true;
       const dropOut = () => { outUrls.forEach(URL.revokeObjectURL); outUrls = []; out = null; };
       const canvas = () => { const p = pics[cur]; return `<svg class="cx-pic sh-pic" viewBox="0 0 ${p.w} ${p.h}"><image href="${p.url}" width="${p.w}" height="${p.h}"/>${found[cur].map((h, k) => `<rect class="sh-h ${open(cur, h) ? 'open' : ''}" data-h="${k}" x="${h.x}" y="${h.y}" width="${h.w}" height="${h.h}"/>`).join('')}${inc.shots[cur].masks.map(m => `<rect class="sh-h" x="${m.x}" y="${m.y}" width="${m.w}" height="${m.h}"/>`).join('')}</svg>`; };
       /* text covered by hand here that can still be read in another picture: said, and covered there with one click */
@@ -77,7 +79,7 @@ export async function shareView(box: HTMLElement, coll: string, inc: Incident, c
       const done = () => pics.filter(p => p.ok).length;
       const render = () => {
         if (out) {
-          box.innerHTML = `<div class="page sh"><div class="row"><h1 style="margin:0">This is what leaves</h1><span class="spacer"></span><button class="btn" data-a="review">${icons.prev} Back to the pictures</button><button class="btn primary" data-a="save">${icons.save} Save package</button></div>
+          box.innerHTML = `<div class="page sh"><div class="row"><h1 style="margin:0">This is what leaves</h1><span class="spacer"></span><label class="row"><input type="checkbox" data-pdf ${pdf ? 'checked' : ''}> PDF too</label><button class="btn" data-a="review">${icons.prev} Back to the pictures</button><button class="btn primary" data-a="save">${icons.save} Save package</button></div>
             <p class="sub">A zip with this report, the pictures and a list of fingerprints. No originals, file names or folders.</p><div class="surface sh-out"><style>${REPORT_CSS}</style><div class="rp">${reportBody(out, i => outUrls[i])}</div></div></div>`;
           return;
         }
@@ -109,12 +111,15 @@ export async function shareView(box: HTMLElement, coll: string, inc: Incident, c
         if (bad >= 0) { cur = bad; look(); render(); return toast('Something private could still be read. It is covered now: please check again.', true); }
         dropOut();
         outUrls = flats.map(f => blobUrl(f.png));
-        out = report({ ...inc, comparisons }, f => item(f).created, flats, sec);
+        out = report({ ...inc, comparisons }, f => takenAt(item(f)), flats, sec);
         render(); box.closest('main')?.scrollTo(0, 0);
       };
       const finish = async () => {
         toast('Saving…');
-        const { zip, fingerprint } = await buildPackage(out!, secret());
+        const { zip, fingerprint } = await buildPackage(out!, secret(), pdf ? () => {
+          const w = reportPages(out!);
+          return toPdf(out!.pictures.map((p, i) => ({ label: '', caption: w.captions[i], created: 0, sha256: '', w: p.w, h: p.h, cursor: null, bytes: p.png })), { title: out!.title, template: 'case', captions: true, rings: false, numbered: false, words: w }, api.systemFont);
+        } : undefined);
         const path = await api.saveFile(zip, `${out!.title.replace(/[^\p{L}\p{N} ._-]+/gu, '').trim().slice(0, 60) || 'Incident'} report.zip`);
         if (!path) return toast('Not saved');
         const shown = dialog('Package saved', `<p style="margin:0">${esc(path.split(/[\\/]/).pop()!)} opens on any PC, offline.</p>${finger(fingerprint)}<p class="sub" style="margin:0">Send the fingerprint another way, such as in a call. It shows the package was not changed on the way.</p>`, [['ok', 'OK', 'primary']]);
@@ -141,7 +146,7 @@ export async function shareView(box: HTMLElement, coll: string, inc: Incident, c
         svg.addEventListener('pointermove', move); svg.addEventListener('pointerup', end); svg.addEventListener('pointercancel', end);
       });
       const flip = (t: string) => { const s = inc.shots[cur]; s.shown = s.shown.includes(t) ? s.shown.filter(x => x !== t) : [...s.shown, t]; };
-      box.addEventListener('change', e => { const t = (e.target as HTMLInputElement).dataset.t; if (t === undefined) return; flip(t); undo(); render(); box.querySelector<HTMLElement>(`[data-t="${CSS.escape(t)}"]`)?.focus(); void save(); });
+      box.addEventListener('change', e => { if ((e.target as HTMLElement).matches('[data-pdf]')) { pdf = (e.target as HTMLInputElement).checked; return; } const t = (e.target as HTMLInputElement).dataset.t; if (t === undefined) return; flip(t); undo(); render(); box.querySelector<HTMLElement>(`[data-t="${CSS.escape(t)}"]`)?.focus(); void save(); });
       box.addEventListener('input', e => {
         const t = e.target as HTMLTextAreaElement;
         if (!t.matches('[data-terms]')) return;

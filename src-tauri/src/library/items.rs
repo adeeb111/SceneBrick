@@ -3,26 +3,26 @@
 use super::*;
 
 /// Saves a PNG into a collection as the next number. Returns the new item.
-pub fn save_png(app: &AppHandle, collection: &str, png: &[u8], cursor: Option<(i32, i32)>) -> Result<Item, String> {
+pub fn save_png(app: &AppHandle, collection: &str, png: &[u8], at: Captured) -> Result<Item, String> {
     let _g = lock();
-    save_png_locked(app, collection, png, cursor, false, "taken", "")
+    save_png_locked(app, collection, png, at, false, "taken", "")
 }
 
 /// A picture that was not captured here (added from the PC, or several joined): saved like a capture, and recorded in
 /// the Evidence history under `action` instead of "taken".
 pub fn save_png_as(app: &AppHandle, collection: &str, png: &[u8], action: &str) -> Result<Item, String> {
     let _g = lock();
-    save_png_locked(app, collection, png, None, false, action, "")
+    save_png_locked(app, collection, png, Captured::default(), false, action, "")
 }
 
 /// Like `save_png_as`, for a file from the PC: `source` is the SHA-256 of the file as it was there (before any change to
 /// PNG), kept in the history line's `before`.
 pub fn save_png_from(app: &AppHandle, collection: &str, png: &[u8], action: &str, source: &str) -> Result<Item, String> {
     let _g = lock();
-    save_png_locked(app, collection, png, None, false, action, source)
+    save_png_locked(app, collection, png, Captured::default(), false, action, source)
 }
 
-fn save_png_locked(app: &AppHandle, collection: &str, png: &[u8], cursor: Option<(i32, i32)>, edited: bool, action: &str, source: &str) -> Result<Item, String> {
+fn save_png_locked(app: &AppHandle, collection: &str, png: &[u8], at: Captured, edited: bool, action: &str, source: &str) -> Result<Item, String> {
     let dir = collection_dir(app, collection)?;
     let mut m = read_meta(&dir)?;
     if m.created == 0 {
@@ -38,7 +38,7 @@ fn save_png_locked(app: &AppHandle, collection: &str, png: &[u8], cursor: Option
         }
         num = num.checked_add(1).ok_or("This collection has no capture numbers left. Start a new collection.")?;
     };
-    let item = Item { file: file.clone(), label: format!("ss{num}"), num, created: now_ms(), sha256: sha(png), w, h, cursor, edited, protected: m.evidence && !edited, ..Default::default() };
+    let item = Item { file: file.clone(), label: format!("ss{num}"), num, created: now_ms(), sha256: sha(png), w, h, cursor: at.cursor, shot: at.shot, edited, protected: m.evidence && !edited, ..Default::default() };
     write_logged(&dir.join(&file), png, || log(&dir, m.evidence, if edited { "edited copy" } else { action }, &item.file, &item.sha256, source))?;
     m.next = num.saturating_add(1);
     m.items.push(item.clone());
@@ -311,7 +311,7 @@ fn replace_locked(app: &AppHandle, collection: &str, file: &str, png: &[u8]) -> 
     if !editable || !is_png {
         let before = pos.map(|p| m.items[p].sha256.clone()).unwrap_or_default();
         let protected = pos.map(|p| m.items[p].protected).unwrap_or(false);
-        let it = save_png_locked(app, collection, png, None, true, "", "")?;
+        let it = save_png_locked(app, collection, png, Captured::default(), true, "", "")?;
         log(&dir, m.evidence || protected, "edited copy of", file, &it.sha256, &before)?;
         return Ok(it);
     }
@@ -339,7 +339,7 @@ pub async fn lib_replace(app: AppHandle, request: tauri::ipc::Request<'_>) -> Re
     let png = as_png(png)?;
     let _g = lock();
     if file.is_empty() {
-        return save_png_locked(&app, &collection, &png, None, true, "", "");
+        return save_png_locked(&app, &collection, &png, Captured::default(), true, "", "");
     }
     replace_locked(&app, &collection, &file, &png)
 }
@@ -358,10 +358,17 @@ pub fn replace_by_path(app: &AppHandle, path: &Path, png: &[u8]) -> Result<Optio
     replace_locked(app, &collection, &name.to_string_lossy(), &as_png(png)?).map(Some)
 }
 
+/// Details from a project file, cut to what a real capture could hold.
+fn short_shot(s: ShotInfo) -> ShotInfo {
+    let cut = |t: String| t.chars().filter(|c| !c.is_control()).take(100).collect();
+    ShotInfo { app: cut(s.app), version: cut(s.version), how: cut(s.how), scale: if s.scale.is_finite() { s.scale.clamp(0.0, 10.0) } else { 0.0 }, taken: s.taken }
+}
+
 /// Saves a drawing or story picture under its own name. A name taken by a capture or another picture is refused, so a
 /// screenshot can never be replaced this way; the same drawing (it has a `.scene` beside it) is updated. Headers:
 /// x-collection, x-label, and for imported pictures x-created (ms), x-made ("1": a drawing or story, it has its
-/// `.scene`) and x-sha (the SHA-256 the project recorded; a picture that does not match says so in the history).
+/// `.scene`), x-sha (the SHA-256 the project recorded; a picture that does not match says so in the history) and x-shot
+/// (where the capture came from, as the project recorded it).
 #[tauri::command]
 pub async fn lib_save_named(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<Item, String> {
     let h = request.headers();
@@ -370,6 +377,7 @@ pub async fn lib_save_named(app: AppHandle, request: tauri::ipc::Request<'_>) ->
     let label = clean_name(&get("x-label"));
     let created = get("x-created").parse::<u64>().ok().filter(|t| *t > 0);
     let drawing = get("x-made") == "1";
+    let shot = serde_json::from_str::<ShotInfo>(&get("x-shot")).ok().map(short_shot);
     let recorded = get("x-sha").to_ascii_lowercase();
     let recorded = if recorded.len() == 64 && recorded.bytes().all(|b| b.is_ascii_hexdigit()) { recorded } else { String::new() };
     if label.is_empty() {
@@ -412,7 +420,7 @@ pub async fn lib_save_named(app: AppHandle, request: tauri::ipc::Request<'_>) ->
     }
     /* an imported drawing or story stays a drawing (its `.scene` comes with it); an imported picture is an original */
     let made = !imported || drawing;
-    let it = Item { file: file.clone(), label, num, renamed: true, created: created.unwrap_or_else(now_ms), sha256: sha(&png), w, h: hh, made, protected: imported && !made && m.evidence, ..Default::default() };
+    let it = Item { file: file.clone(), label, num, renamed: true, created: created.unwrap_or_else(now_ms), sha256: sha(&png), w, h: hh, made, protected: imported && !made && m.evidence, shot: shot.filter(|_| imported), ..Default::default() };
     let action = match (imported, mismatch) {
         (false, _) => "added".to_string(),
         (true, false) => if made { "imported drawing" } else { "imported" }.to_string(),

@@ -2,16 +2,21 @@
 // name you gave it) and date on the white strip. Click to select, double-click to open, drag to reorder.
 import { api, toast, errText, type Item, type LibInfo, type Meta } from '../api';
 import { icons } from '../ui/icons';
-import { esc, when, size, dialog, ask, blobUrl, trackDialog, trapTab } from '../ui/dom';
+import { accentColor, esc, when, size, dialog, ask, blobUrl, trackDialog, trapTab } from '../ui/dom';
 import { settings, saveSettings, go, toggleSteps } from './studio';
 import { onClose } from './workspace';
 import { exportDialog } from './exporter';
 import { drawCursorRing, weight } from '../core/marks';
+import type { Word } from '../core/ocr';
 import { hasFiles, importDropped, droppedFiles, ownDrag } from './drop';
+import { matches as found, takenAt, NO_APP } from '../core/find';
+import { zoned } from '../core/time';
 
 let urls: string[] = [];
 let query = '';
-const matches = (it: Item) => !query || [it.label, it.caption, it.text ?? ''].join('\n').toLowerCase().includes(query.toLowerCase());
+/* the program and the days back the page is narrowed to */
+let app = '', days = 0;
+const matches = (it: Item) => found(it, { q: query, app, days });
 const selected = new Set<string>();
 let shownName = '';
 /* one keyboard handler for the page: each refresh replaces it instead of adding another */
@@ -33,10 +38,12 @@ export async function collect(main: HTMLElement, arg: string): Promise<void> {
   const name = arg || info.active;
   const meta = await api.items(name);
   /* a selection belongs to one collection: ss1 here is not ss1 there */
-  if (name !== shownName) { selected.clear(); shownName = name; query = ''; }
+  if (name !== shownName) { selected.clear(); shownName = name; query = ''; app = ''; days = 0; }
   const here = new Set(meta.items.map(i => i.file));
   for (const f of [...selected]) if (!here.has(f)) selected.delete(f);
   const total = Math.max(1, info.bytes);
+  const apps = [...new Set(meta.items.map(i => i.shot?.app || NO_APP))].sort((a, b) => a.localeCompare(b));
+  if (app && !apps.includes(app)) app = '';
   const coll = info.collections.find(c => c.name === name);
   main.innerHTML = `<div class="page">${meta.items.length ? cardSprite() : ''}
     ${cloudWarning(info)}
@@ -66,7 +73,10 @@ export async function collect(main: HTMLElement, arg: string): Promise<void> {
       <button class="btn ghost ${settings.scatter ? 'on' : ''}" data-a="scatter" title="Scatter" aria-label="Scatter" aria-pressed="${!!settings.scatter}">${icons.scatter}</button>
       <button class="btn ghost" data-a="recycle" title="Recycle bin" aria-label="Recycle bin${info.recycled ? ` (${info.recycled})` : ''}">${icons.trash} ${info.recycled || ''}</button>
     </div>
-    <div class="row" style="margin-top:12px"><input type="search" class="find" aria-label="Search" placeholder="Search names, captions and the text in pictures" style="flex:1;max-width:460px" value="${esc(query)}">
+    <div class="row" style="margin-top:12px"><input type="search" class="find" aria-label="Search" placeholder="Search names, captions, programs and the text in pictures" style="flex:1;max-width:460px" value="${esc(query)}">
+      ${apps.length > 1 ? `<select data-k="app" aria-label="Program"><option value="">Any program</option>${apps.map(a => `<option value="${esc(a)}" ${a === app ? 'selected' : ''}>${a === NO_APP ? 'Not known' : esc(a)}</option>`).join('')}</select>` : ''}
+      <select data-k="days" aria-label="When">${[[0, 'Any time'], [1, 'Today'], [7, 'Last 7 days'], [30, 'Last 30 days'], [365, 'Last year']].map(([d, l]) => `<option value="${d}" ${d === days ? 'selected' : ''}>${l}</option>`).join('')}</select>
+      <button class="btn ghost" data-a="seen" ${meta.items.length ? '' : 'disabled'} title="Pictures that look alike, and errors that came back">${icons.repeat} Seen before</button>
       <button class="btn ghost" data-a="readall" title="Read the text in every picture so search finds it">${icons.ocr} Read all</button></div>
     <div class="row" style="margin-top:10px;gap:10px" title="Space used by the screenshots folder">
       <div class="bar" style="width:160px"><i style="width:${Math.min(100, ((coll?.bytes ?? 0) / total) * 100).toFixed(1)}%"></i></div>
@@ -98,7 +108,7 @@ const cardSprite = () => `<svg class="cic" aria-hidden="true" width="0" height="
 
 const card = (meta: Meta) => (it: Item) => `<div class="card ${selected.has(it.file) ? 'sel' : ''} ${it.missing ? 'missing' : ''}" ${matches(it) ? '' : 'hidden'} draggable="true" tabindex="0" role="button" aria-pressed="${selected.has(it.file)}" aria-label="${esc(it.label)}" data-f="${esc(it.file)}">
   <div class="ph"></div>
-  <div class="strip">${meta.evidence ? `<span class="lock" title="Evidence">${ic.lock}</span>` : ''}<span class="lbl" title="${esc(it.label)}">${esc(it.label)}</span><span class="dt">${it.missing ? 'Missing' : esc(when(it.created))}</span></div>
+  <div class="strip">${meta.evidence ? `<span class="lock" title="Evidence">${ic.lock}</span>` : ''}<span class="lbl" title="${esc(it.label)}">${esc(it.label)}</span><span class="dt">${it.missing ? 'Missing' : esc(when(takenAt(it)))}</span></div>
   <div class="acts"><button tabindex="-1" data-c="dragout" title="Drag out to another app or a folder" aria-label="Drag out">${ic.dragout}</button><button tabindex="-1" data-c="copy" title="Copy" aria-label="Copy">${ic.copy}</button><button data-c="ocr" title="Copy the text in it" aria-label="Copy the text in it">${ic.ocr}</button><button data-c="table" title="Copy a table in it, for a spreadsheet" aria-label="Copy a table in it, for a spreadsheet">${ic.grid}</button><button data-c="pin" title="Pin on screen" aria-label="Pin on screen">${ic.pin}</button><button data-c="phone" title="Send to phone" aria-label="Send to phone">${ic.phone}</button>
   <button data-c="edit" title="Edit" aria-label="Edit">${ic.edit}</button><button data-c="rename" title="Rename" aria-label="Rename">${ic.text}</button><button data-c="delete" title="Delete" aria-label="Delete">${ic.trash}</button></div></div>`;
 
@@ -140,6 +150,8 @@ function wire(main: HTMLElement, name: string, meta: Meta): void {
     if (dropped) updateSel(main);
   };
   find.addEventListener('input', () => { query = find.value; applyFind(); });
+  main.querySelector('[data-k="app"]')?.addEventListener('change', e => { app = (e.target as HTMLSelectElement).value; applyFind(); });
+  main.querySelector('[data-k="days"]')!.addEventListener('change', e => { days = Number((e.target as HTMLSelectElement).value); applyFind(); });
   /* nothing the viewer changes (only captions, saved as typed) is on a card: the page is not rebuilt when it closes */
   const afterViewer = async () => { if (stillShown(name) && main.isConnected) applyFind(); };
   main.querySelector<HTMLSelectElement>('.pick')!.addEventListener('change', e => go('collect', (e.target as HTMLSelectElement).value));
@@ -187,6 +199,21 @@ function wire(main: HTMLElement, name: string, meta: Meta): void {
         const some = meta.items.filter(i => selected.has(i.file) && !i.missing);
         if (!some.length) return go('incident', name);
         return await (await import('../incident/incident')).addToIncident(name, some);
+      }
+      if (a === 'seen') {
+        if (busy) return;
+        busy = true;
+        try {
+          const { repeatsView } = await import('../incident/repeats');
+          const pick = await repeatsView(name, meta);
+          if (!pick || !stillShown(name)) return;
+          query = find.value = ''; app = ''; days = 0;
+          main.querySelectorAll<HTMLSelectElement>('[data-k]').forEach(s => { s.selectedIndex = 0; });
+          selected.clear(); pick.forEach(f => selected.add(f));
+          applyFind(); updateSel(main);
+          main.querySelector('.card.sel')?.scrollIntoView({ block: 'nearest' });
+          return;
+        } finally { busy = false; }
       }
       if (a === 'readall') return void readAll(name, meta);
       if (a === 'tutorial') return go('tutorial', name);
@@ -443,7 +470,7 @@ async function sendToPhone(name: string, files: string[]): Promise<void> {
 /** The whole collection in one file (pictures, captions, drawings and stories) to open on another PC. It carries the
  *  originals and anything hidden in drawings, so the person is told before it is made. */
 async function packProject(name: string, meta: Meta): Promise<void> {
-  const ok = await dialog('Save as a project file', `<p style="margin:0">The file holds every original picture${meta.evidence ? ' (unredacted, with their SHA-256 and history)' : ''}, captions, drawings and stories. Share it only with people who may see all of it.</p>`,
+  const ok = await dialog('Save as a project file', `<p style="margin:0">The file holds every original picture${meta.evidence ? ' (unredacted, with their SHA-256 and history)' : ''}, captions, drawings, stories and incidents. Share it only with people who may see all of it.</p>`,
     [['', 'Cancel'], ['ok', 'Save', 'primary']]);
   if (ok?.value !== 'ok') return;
   const { strToU8 } = await import('fflate');
@@ -454,6 +481,9 @@ async function packProject(name: string, meta: Meta): Promise<void> {
     if (scene) files[`scenes/${it.label}.scene`] = strToU8(scene);
     toast(`Packing ${Object.keys(files).length - 1}…`);
   }
+  /* incidents belong to the collection, not to one picture */
+  const told = await api.sceneRead(name, 'Incidents').catch(() => null);
+  if (told) files['scenes/Incidents.scene'] = strToU8(told);
   const { zipAsync } = await import('../core/zip');
   const p = await api.saveFile(await zipAsync(files, 0), `${name}.scenebrick`);
   if (p) toast('Project saved');
@@ -533,11 +563,22 @@ async function viewer(name: string, meta: Meta, file: string, after: () => unkno
     }
     if (my !== seq || !v.isConnected) return;
     let shown = bytes;
-    if (it.cursor) {
+    /* the words searched for are outlined; read again only when the picture's text has them */
+    const q = query.trim().toLowerCase();
+    let hits: Word[] = [];
+    if (q && (it.text ?? '').toLowerCase().includes(q)) {
+      const { wordsIn } = await import('../incident/compare');
+      const parts = q.split(/\s+/);
+      hits = (await wordsIn(bytes, it.sha256).catch(() => [])).filter(w => parts.some(p => w.s.toLowerCase().includes(p)));
+      if (my !== seq || !v.isConnected) return;
+    }
+    if (it.cursor || hits.length) {
       const bmp = await createImageBitmap(new Blob([bytes as BlobPart]));
       const c = new OffscreenCanvas(bmp.width, bmp.height);
       const g = c.getContext('2d')!; g.drawImage(bmp, 0, 0);
-      drawCursorRing(g, it.cursor[0], it.cursor[1], weight(bmp.width, bmp.height));
+      if (it.cursor) drawCursorRing(g, it.cursor[0], it.cursor[1], weight(bmp.width, bmp.height));
+      g.strokeStyle = accentColor(); g.lineWidth = Math.max(2, bmp.width / 600);
+      for (const w of hits) g.strokeRect(w.x - 4, w.y - 4, w.w + 8, w.h + 8);
       bmp.close();
       shown = new Uint8Array(await (await c.convertToBlob()).arrayBuffer());
       if (my !== seq || !v.isConnected) return;
@@ -546,7 +587,7 @@ async function viewer(name: string, meta: Meta, file: string, after: () => unkno
     url = blobUrl(shown);
     v.innerHTML = `<div style="display:flex;flex-direction:column;align-items:center;gap:10px">
       <img src="${url}" alt="${esc(it.label)}">
-      <div class="row" style="color:#fff;gap:12px"><b>${esc(it.label)}</b><span style="opacity:.7">${esc(when(it.created))} · ${it.w} × ${it.h}</span>
+      <div class="row" style="color:#fff;gap:12px"><b>${esc(it.label)}</b><span style="opacity:.7">${esc(when(takenAt(it)))} · ${it.w} × ${it.h}</span>
       ${it.sha256 ? `<span style="opacity:.5;font:11px ui-monospace,monospace" title="SHA-256 of the original">${it.sha256.slice(0, 16)}…</span>` : ''}</div>
       <textarea rows="2" style="width:min(700px,90vw)" aria-label="Caption" placeholder="Caption: the first line is the step's title">${esc(it.caption)}</textarea>
       <div class="info" style="color:#fff;font-size:12px;opacity:.85;max-width:700px"></div>
@@ -594,7 +635,16 @@ async function viewer(name: string, meta: Meta, file: string, after: () => unkno
       const ex = await readExif(await api.read(name, it.file));
       const hist = meta.evidence ? (await api.history(name)).filter(h => h.file === it.file) : [];
       const el = v.querySelector<HTMLElement>('.info')!;
-      el.innerHTML = `<div>SHA-256 ${esc(it.sha256 || 'not recorded')}</div>`
+      /* the picture makes room, so the details are on screen */
+      v.classList.add('details');
+      const { incidentsOf } = await import('../incident/incident');
+      const told = (await incidentsOf(name).catch(() => [])).filter(x => x.shots.some(s => s.file === it.file || (s.sha && s.sha === it.sha256)));
+      if (list[i] !== it || !v.isConnected) return;
+      const s = it.shot, HOW: Record<string, string> = { region: 'A region', window: 'A window', screen: 'The whole screen', repeat: 'Last region again', scroll: 'Scrolling capture' };
+      const row = (k: string, x: string) => `<tr><th>${k}</th><td>${esc(x)}</td></tr>`;
+      el.innerHTML = `<table class="passport">${row('Taken', s?.taken ? zoned(s.taken) : 'Not known')}${row(s?.taken ? 'Saved' : 'Added', zoned(it.created))}${row('Program', s?.app ? `${s.app}${s.version ? ` ${s.version}` : ''}` : 'Not known')}
+        ${row('Captured as', HOW[s?.how ?? ''] ?? 'Not known')}${row('Size', `${it.w} × ${it.h}${s?.scale ? `, display scale ${Math.round(s.scale * 100)}%` : ''}`)}${row('Collection', name)}${row('Text', it.text == null ? 'Not read yet' : it.text.trim() ? 'Read, searchable' : 'None found')}
+        ${told.length ? row('Incidents', told.map(x => x.title).join(', ')) : ''}</table><div>SHA-256 ${esc(it.sha256 || 'not recorded')}</div>`
         + (ex.length ? `<div>${ex.map(([k, x]) => `${esc(k)}: ${esc(x)}`).join(' · ')}<br><i>Exports leave these details out.</i></div>` : '<div>No camera or place details in this picture.</div>')
         + (hist.length ? `<div>History: ${hist.map(h => `${esc(h.action)} ${new Date(h.at).toLocaleString()}`).join(' · ')}</div>` : '');
     })();

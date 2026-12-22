@@ -48,6 +48,28 @@ pub fn lock() -> Lock {
     Lock { _file: file, _g: g }
 }
 
+/// Where a capture came from. A picture brought in from elsewhere has none: what is not known is never filled in.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct ShotInfo {
+    /// When the screen was grabbed (`Item::created` is when it was saved).
+    pub taken: u64,
+    /// The program whose window it shows, and that program's version. Empty: not known, or no single window.
+    pub app: String,
+    pub version: String,
+    /// The monitor's display scale (1.25 is 125%), 0 when not known.
+    pub scale: f32,
+    /// region, window, screen, repeat or scroll.
+    pub how: String,
+}
+
+/// What a capture brings along besides its pixels.
+#[derive(Default)]
+pub struct Captured {
+    pub cursor: Option<(i32, i32)>,
+    pub shot: Option<ShotInfo>,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(default)]
 pub struct Item {
@@ -73,6 +95,7 @@ pub struct Item {
     pub made: bool,
     /// A protected picture whose file is no longer in the folder (deleted outside SceneBrick). It stays listed.
     pub missing: bool,
+    pub shot: Option<ShotInfo>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
