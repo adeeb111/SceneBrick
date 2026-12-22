@@ -190,6 +190,9 @@ pub fn lib_rename(app: AppHandle, collection: String, file: String, label: Strin
     if label.is_empty() {
         return Err("Type a name.".into());
     }
+    if own_name(&label) {
+        return Err(format!("SceneBrick uses the name {label} itself. Pick another name."));
+    }
     let it = m.items.iter_mut().find(|i| i.file == file).ok_or("That picture is gone.")?;
     /* "ss7" always means capture 7, even after it went to the Recycle bin: no other picture may take that name */
     if capture_number(&label) && !label.eq_ignore_ascii_case(&format!("ss{}", it.num)) {
@@ -241,6 +244,9 @@ pub(super) fn capture_number(label: &str) -> bool {
 /// the Recycle bin, so a drawing may not take a capture number. A picture brought in from a project or a run keeps its
 /// "ss7" while 7 is still free here (it becomes number 7); otherwise it is saved as "ss7 (imported)".
 pub(super) fn named_number(label: &str, imported: bool, next: u32) -> Result<(String, u32), String> {
+    if own_name(label) {
+        return if imported { Ok((format!("{label} (imported)"), next)) } else { Err(format!("SceneBrick uses the name {label} itself. Pick another name.")) };
+    }
     if !capture_number(label) {
         return Ok((label.to_string(), next));
     }

@@ -11,6 +11,7 @@ Look up the part you need. `docs/THEORY-OF-EVERYTHING.md` explains each one in p
 - `src/draw/draw.ts`: Draw. Each item is its own `<g>`, rewritten only when its markup changes.
 - `src/story/`: Story and video export.
 - `src/tutorial/tutorial.ts`: Tutorial Studio.
+- `src/core/match.ts`: whether two texts are the same secret; hiding, scrubbing and the last check all ask it.
 - `src/core/compare.ts`: lining two pictures up, changed areas, changed values. `src/incident/compare.ts`: its screen.
 - `src/core/incident.ts`: the incident record, hiding, the package and its check. `src/incident/`: the page and the review.
   - `repeats.ts`: Seen before (look-alikes, errors that came back); its rules are in `src/core/find.ts`.

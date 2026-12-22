@@ -64,6 +64,7 @@ export function lookOf(grey: ArrayLike<number>): Uint8Array {
   return out;
 }
 export const apart = (a: Uint8Array, b: Uint8Array) => { let n = 0; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) n++; return n; };
+const full = (a: Uint8Array) => a.reduce((n, v) => n + (v ? 1 : 0), 0);
 /** Pictures of nearly the same size that look nearly the same, in groups of two or more. */
 export function alike(list: { item: Item; look: Uint8Array }[], near = 10): Item[][] {
   const left = [...list].sort((a, b) => takenAt(a.item) - takenAt(b.item)), out: Item[][] = [];
@@ -71,7 +72,8 @@ export function alike(list: { item: Item; look: Uint8Array }[], near = 10): Item
     const a = left.shift()!, g = [a.item];
     for (let i = 0; i < left.length;) {
       const b = left[i], shape = Math.abs(a.item.w - b.item.w) <= a.item.w * 0.03 && Math.abs(a.item.h - b.item.h) <= a.item.h * 0.03;
-      if (shape && apart(a.look, b.look) <= near) { g.push(b.item); left.splice(i, 1); } else i++;
+      /* judged by the parts that hold something: two nearly blank windows are not alike for being blank */
+      if (shape && apart(a.look, b.look) <= Math.min(near, Math.max(full(a.look), full(b.look)) * 0.15)) { g.push(b.item); left.splice(i, 1); } else i++;
     }
     if (g.length > 1) out.push(g);
   }

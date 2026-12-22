@@ -283,6 +283,12 @@ async def main():
             ok('an ignored area drops its change and says how much is ignored', await p.locator('.cx-f').count() == 0 and '% ignored' in await p.locator('.cx-foot').inner_text())
             await p.click('.cx [data-v="clear"]'); await p.wait_for_timeout(500)
             if not await p.locator('.cx [data-yes].on').count(): await p.click('.cx [data-yes]')
+            await p.click('.cx [data-fix]'); await p.fill('.dlg [name="a"]', 'Down (admin)'); await p.keyboard.press('Enter'); await p.wait_for_timeout(200)
+            await p.click('.cx [data-v="ignore"]'); await p.mouse.move(bb['x'] + 900 * kx, bb['y'] + 500 * kx); await p.mouse.down(); await p.mouse.move(bb['x'] + 1000 * kx, bb['y'] + 560 * kx, steps=3); await p.mouse.up(); await p.wait_for_timeout(400)
+            ok('a correction stays when an area is ignored', 'Down (admin)' in await p.locator('.cx-list').inner_text())
+            await p.click('.cx [data-fix]'); await p.fill('.dlg [name="a"]', 'Down'); await p.keyboard.press('Enter'); await p.wait_for_timeout(200)
+            await p.click('.cx [data-v="add"]'); await p.wait_for_selector('.dlg input:focus'); await p.keyboard.press('Escape'); await p.wait_for_timeout(200)
+            ok('a cancelled name keeps Compare and its answers', await p.locator('.cx .cx-f').count() == 1)
             await p.click('.cx [data-v="add"]'); await p.fill('.dlg input', 'Port down at Acme Bakery'); await p.keyboard.press('Enter'); await p.wait_for_selector('.in .tu-step')
             ok('the incident has both pictures in order and the change', await p.locator('.in .tu-step').count() == 2 and '1/1/2, Oper: Up → Down' in await p.locator('.in-list').inner_text(), await p.locator('.in-list').inner_text())
             await p.fill('[data-f="observed"]', 'Port 1/1/2 lost its link. Seen from 192.168.10.7'); await p.fill('[data-f="idea"]', 'Bad cable'); await p.wait_for_timeout(700)
@@ -299,11 +305,11 @@ async def main():
             await p.click('[data-a="too"]'); await p.wait_for_timeout(300)
             ok('and covered there with one click', await p.locator('.sh aside .warn').count() == 0 and '"masks":[{' in (await p.evaluate("window.__lib['Case 1'].scenes['Incidents']")).split('"shots"')[1].split('"file"')[2])
             await p.screenshot(path=TMP + 'scenebrick-ui-review.png')
-            await p.click('[data-a="ok"]'); await p.wait_for_timeout(300)
+            await p.wait_for_timeout(300); await p.locator('[data-a="ok"]').dblclick(); await p.wait_for_timeout(300)
             ok('nothing leaves before every picture is checked', await p.locator('.sh-out').count() == 0 and '1 of 2' in await p.locator('.sh').inner_text())
             for _ in range(4):
                 if await p.locator('.sh-out').count(): break
-                await p.click('[data-a="ok"]')
+                await p.wait_for_timeout(300); await p.click('[data-a="ok"]')
                 try: await p.wait_for_selector('.sh-out', timeout=30000)
                 except Exception: pass
             ok('the report is shown before it is saved', await p.locator('.sh-out table').count() == 1, ' '.join(await p.locator('.toast').all_text_contents()))
@@ -347,7 +353,15 @@ async def main():
             shown = "[...document.querySelectorAll('.card')].filter(c => !c.hidden).length"
             await p.select_option('[data-k="app"]', 'console'); ok('Collect narrows to a program', await p.evaluate(shown) == 2)
             await p.select_option('[data-k="app"]', ''); await p.select_option('[data-k="days"]', '7'); ok('and to the last days', await p.evaluate(shown) == 2, str(await p.evaluate(shown))); await p.select_option('[data-k="days"]', '0')
-            await p.fill('.find', '5005'); await p.wait_for_timeout(200); await p.locator('.card:not([hidden])').first.dblclick(); await p.wait_for_selector('.viewer img', timeout=30000)
+            # Shift+click goes by what is shown: a hidden picture picked with the others would be deleted with them
+            await p.evaluate("window.__lib['Case 1'].items[1].shot.app = 'other'"); await p.click('.side [data-p="home"]'); await p.click('.side [data-p="collect"]'); await p.wait_for_timeout(600)
+            await p.select_option('[data-k="app"]', 'backup'); await p.wait_for_timeout(100); await p.select_option('[data-k="app"]', ''); await p.fill('.find', 'ss1'); await p.wait_for_timeout(100); await p.fill('.find', '')
+            await p.evaluate("window.__lib['Case 1'].items[2].shot.app = 'console'"); await p.click('.side [data-p="home"]'); await p.click('.side [data-p="collect"]'); await p.wait_for_timeout(600); await p.select_option('[data-k="app"]', 'console'); await p.wait_for_timeout(100)
+            v = p.locator('.card:not([hidden])'); await v.first.click(); await v.last.click(modifiers=['Shift'])
+            ok('Shift+click never picks a hidden picture', await p.locator('.card.sel').count() == 2 and await p.locator('.card.sel[hidden]').count() == 0, str(await p.locator('.card.sel').count()))
+            await p.fill('.find', 'zzz'); ok('no match says so', await p.locator('.nohit').is_visible()); await p.fill('.find', '')
+            await p.evaluate("(() => { const i = window.__lib['Case 1'].items; i[1].shot.app = 'console'; i[2].shot.app = 'backup'; })()"); await p.click('.side [data-p="home"]'); await p.click('.side [data-p="collect"]'); await p.wait_for_timeout(600)
+            await p.select_option('[data-k="app"]', ''); await p.fill('.find', '5005'); await p.wait_for_timeout(200); await p.locator('.card:not([hidden])').first.dblclick(); await p.wait_for_selector('.viewer img', timeout=30000)
             await p.click('.viewer [data-v="info"]'); await p.wait_for_selector('.passport')
             t = await p.locator('.passport').inner_text(); ok('the details say where a capture came from', all(x in t for x in ('backup 2.0.0.0', 'A region', '125%', 'Backup broke')), t.replace('\n', ' | '))
             await p.screenshot(path=TMP + 'scenebrick-ui-details.png'); await p.keyboard.press('Escape'); await p.fill('.find', '')
@@ -641,6 +655,16 @@ async def main():
             got = await p.evaluate(corner)
             ok('the next key shows the new picture', near(got, dim((0x20, 0xa0, 0x50))), str(got))
             ok('capture page life no errors', not errs, '; '.join(errs)[:300])
+            # a page still painting a capture that was cancelled, when the next one has begun: it must not show, end or save it
+            p, errs = await page_for(b, view='overlay&m=0', key=False)
+            old = "window.__TAURI_INTERNALS__.invoke"
+            await press_key(p); await p.keyboard.press('Escape'); await p.wait_for_timeout(100); await p.evaluate("window.__capture()")
+            await p.evaluate(f"(async () => {{ await {old}('capture_ready', {{ m: 0, gen: 1 }}); await {old}('capture_cancel', {{ gen: 1 }}); await {old}('capture_finish', new Uint8Array([1]), {{ headers: {{ 'x-gen': '1', 'x-action': 'tray' }} }}).catch(() => 0); }})()")
+            ok('a cancelled page cannot touch the next capture', await p.evaluate("!window.__cap.shown && window.__saved.length === 0") and await p.evaluate(f"{old}('capture_frame', {{ m: 0 }}).then(() => true, () => false)"))
+            # let go of the button where the page could not see it: the selection must not stick to the mouse
+            p, errs = await page_for(b, view='overlay&m=0'); await p.wait_for_timeout(300)
+            await p.evaluate("(() => { const c = document.querySelector('.ov-canvas'), ev = (t, x, y, b) => new MouseEvent(t, { clientX: x, clientY: y, button: 0, buttons: b, bubbles: true }); c.dispatchEvent(ev('mousedown', 150, 120, 1)); window.dispatchEvent(ev('mousemove', 600, 400, 1)); window.dispatchEvent(ev('mousemove', 610, 410, 0)); })()"); await p.wait_for_timeout(200)
+            ok('a button let go unseen ends the drag', await p.locator('.ov-tools:not(.ov-side)').is_visible())
             # the key pressed while the page is still loading: it starts as soon as it has loaded
             p, errs = await page_for(b, view='overlay&m=0', before="window.__capture('#c02040')", key=False)
             ok('a key press during loading is not lost', await p.evaluate('window.__cap.shown') and near(await p.evaluate(corner), dim((0xc0, 0x20, 0x40))))

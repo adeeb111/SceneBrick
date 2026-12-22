@@ -5,14 +5,15 @@ import { api, toast, errText, type Item } from '../api';
 import { icons } from '../ui/icons';
 import { blobUrl, dialog, esc } from '../ui/dom';
 import { covered, type Box } from '../core/compare';
-import { REPORT_CSS, buildPackage, report, reportBody, reportPages, secrets, toHide, type Comparison, type Hide, type Incident, type Report } from '../core/incident';
+import { REPORT_CSS, buildPackage, hidesOf, isOpen, leaks, openKey, ownTerms, report, reportBody, reportPages, secrets, toHide, type Comparison, type Hide, type Incident, type Report } from '../core/incident';
+import { onClose } from '../studio/workspace';
+import { bare, common, places } from '../core/match';
 import { svgPoint, wordsIn } from './compare';
 import { finger, wireFinger } from './incident';
 import { toPdf } from '../core/export';
 import { takenAt } from '../core/find';
 import type { Word } from '../core/ocr';
 
-const flat = (s: string) => s.toLowerCase().replace(/\s+/g, ' ').trim();
 interface Pic { it: Item; png: Uint8Array; url: string; w: number; h: number; words: Word[]; qr: Box[]; /** found only in the last look */ late: Hide[]; ok: boolean }
 
 const COVER = '#1d1f29';
@@ -49,28 +50,29 @@ export async function shareView(box: HTMLElement, coll: string, inc: Incident, c
       if (gone()) return;
     }
     let cur = 0, found: Hide[][] = [];
-    const look = () => { found = toHide(pics.map(p => p.words), pics.map(p => p.qr), inc.terms).map((h, i) => [...h, ...pics[i].late]); };
+    const look = () => { found = toHide(pics.map(p => p.words), pics.map(p => p.qr), ownTerms(inc.terms)).map((h, i) => [...h, ...pics[i].late]); };
     look();
-    const open = (i: number, h: Hide) => inc.shots[i].shown.includes(flat(h.text));
-    /** Everything covered in a picture: what was found and not uncovered, and what was drawn. */
-    const hides = (i: number): Hide[] => [...found[i].filter(h => !open(i, h)), ...inc.shots[i].masks.map(m => ({ ...m, text: '', by: 'hand' as const }))];
-    const secret = () => secrets(pics.map(p => p.words), pics.map((_, i) => hides(i)), inc.shots.map(s => s.shown), inc.terms);
+    const open = (i: number, h: Hide) => isOpen(h, inc.shots[i].shown);
+    const hides = (i: number): Hide[] => hidesOf(found[i], inc.shots[i]);
+    const secret = () => secrets(pics.map(p => p.words), found, inc.shots, ownTerms(inc.terms));
 
     await new Promise<void>(resolve => {
-      let out: Report | null = null, outUrls: string[] = [], working = '', adding: Box | null = null, pdf = true;
+      /* left by the side bar: the review ends, and lets go of the pictures */
+      onClose(() => { dropOut(); resolve(); });
+      let out: Report | null = null, outUrls: string[] = [], working = '', adding: Box | null = null, pdf = true, since = 0;
       const dropOut = () => { outUrls.forEach(URL.revokeObjectURL); outUrls = []; out = null; };
       const canvas = () => { const p = pics[cur]; return `<svg class="cx-pic sh-pic" viewBox="0 0 ${p.w} ${p.h}"><image href="${p.url}" width="${p.w}" height="${p.h}"/>${found[cur].map((h, k) => `<rect class="sh-h ${open(cur, h) ? 'open' : ''}" data-h="${k}" x="${h.x}" y="${h.y}" width="${h.w}" height="${h.h}"/>`).join('')}${inc.shots[cur].masks.map(m => `<rect class="sh-h" x="${m.x}" y="${m.y}" width="${m.w}" height="${m.h}"/>`).join('')}</svg>`; };
       /* text covered by hand here that can still be read in another picture: said, and covered there with one click */
       const left = () => {
-        const mine = pics[cur].words.filter(w => flat(w.s).length >= 4 && inc.shots[cur].masks.some(m => covered(w, m) > 0.5)).map(w => flat(w.s));
-        return pics.flatMap((p, i) => (i === cur ? [] : p.words.filter(w => mine.includes(flat(w.s)) && !hides(i).some(h => covered(w, h) > 0.5)).map(w => ({ i, w }))));
+        const mine = pics[cur].words.filter(w => bare(w.s).length >= 2 && !common(w.s) && inc.shots[cur].masks.some(m => covered(w, m) > 0.3)).map(w => w.s);
+        return pics.flatMap((p, i) => (i === cur ? [] : p.words.filter(w => places(w.s, mine).length && !hides(i).some(h => covered(w, h) > 0.5)).map(w => ({ i, w }))));
       };
       const elsewhere = () => { const l = left(); return l.length ? `<div class="warn"><span>Still readable in picture ${[...new Set(l.map(x => x.i + 1))].join(', ')}</span><button class="btn" data-a="too">Hide there too</button></div>` : ''; };
       const side = () => {
         const seen = new Set<string>();
-        const rows = found[cur].filter(h => { const k = flat(h.text); return !seen.has(k) && !!seen.add(k); });
+        const rows = found[cur].filter(h => { const k = openKey(h); return !seen.has(k) && !!seen.add(k); });
         const m = inc.shots[cur].masks.length;
-        return `<h3>Hidden in this picture</h3>${rows.length ? `<ul>${rows.map(h => `<li><label class="row"><input type="checkbox" data-t="${esc(flat(h.text))}" ${open(cur, h) ? '' : 'checked'}><code>${esc(h.text)}</code></label></li>`).join('')}</ul>` : '<p class="sub">Nothing found. Look for yourself too.</p>'}
+        return `<h3>Hidden in this picture</h3>${rows.length ? `<ul>${rows.map(h => `<li><label class="row"><input type="checkbox" data-t="${esc(openKey(h))}" ${open(cur, h) ? '' : 'checked'} ${h.by === 'own' ? 'disabled' : ''}><code>${esc(h.text)}</code></label></li>`).join('')}</ul>` : '<p class="sub">Nothing found. Look for yourself too.</p>'}
           ${m ? `<div class="row"><span>${m} area${m === 1 ? '' : 's'} drawn</span><button class="btn ghost" data-a="unmask">${icons.undo} Undo last</button></div>` : ''}
           ${elsewhere()}
           <p class="sub">Drag on the picture to hide more.</p>
@@ -78,6 +80,7 @@ export async function shareView(box: HTMLElement, coll: string, inc: Incident, c
       };
       const done = () => pics.filter(p => p.ok).length;
       const render = () => {
+        since = performance.now();
         if (out) {
           box.innerHTML = `<div class="page sh"><div class="row"><h1 style="margin:0">This is what leaves</h1><span class="spacer"></span><label class="row"><input type="checkbox" data-pdf ${pdf ? 'checked' : ''}> PDF too</label><button class="btn" data-a="review">${icons.prev} Back to the pictures</button><button class="btn primary" data-a="save">${icons.save} Save package</button></div>
             <p class="sub">A zip with this report, the pictures and a list of fingerprints. No originals, file names or folders.</p><div class="surface sh-out"><style>${REPORT_CSS}</style><div class="rp">${reportBody(out, i => outUrls[i])}</div></div></div>`;
@@ -94,14 +97,14 @@ export async function shareView(box: HTMLElement, coll: string, inc: Incident, c
 
       const make = async () => {
         working = 'Making the report…'; toast(working);
-        const sec = secret(), all = pics.map((_, i) => hides(i));
+        const { secret: sec, open: may } = secret(), all = pics.map((_, i) => hides(i));
         const marks = pics.map((p): Box[] => comparisons.flatMap(c => c.finds.filter(f => f.state === 'yes' && f.kind === 'value').flatMap(f => [c.a === p.it.file ? f.a : null, c.b === p.it.file ? f.b : null])).filter((x): x is Box => !!x));
         const flats: { png: Uint8Array; w: number; h: number; hides: Hide[] }[] = [];
         for (const [i, p] of pics.entries()) {
           toast(`Reading picture ${i + 1} of ${pics.length} again, as it will leave…`);
           const png = await flatten(p.png, all[i], marks[i]);
           /* read as a stranger would: anything still readable is brought back to the person */
-          const again = toHide([await wordsIn(png, '')], [[]], sec.filter(s => s.length >= 4).join('\n'))[0]
+          const again = toHide([await wordsIn(png, '')], [[]], sec)[0]
             .filter(h => !open(i, h) && !found[i].some(k => open(i, k) && covered(h, k) > 0.3) && !all[i].some(k => covered(h, k) > 0.3));
           if (again.length) { p.late.push(...again); p.ok = false; }
           flats.push({ png, w: p.w, h: p.h, hides: all[i] });
@@ -111,16 +114,21 @@ export async function shareView(box: HTMLElement, coll: string, inc: Incident, c
         if (bad >= 0) { cur = bad; look(); render(); return toast('Something private could still be read. It is covered now: please check again.', true); }
         dropOut();
         outUrls = flats.map(f => blobUrl(f.png));
-        out = report({ ...inc, comparisons }, f => takenAt(item(f)), flats, sec);
+        out = report({ ...inc, comparisons }, f => takenAt(item(f)), flats, sec, may);
         render(); box.closest('main')?.scrollTo(0, 0);
       };
       const finish = async () => {
         toast('Saving…');
-        const { zip, fingerprint } = await buildPackage(out!, secret(), pdf ? () => {
+        const { secret: sec } = secret();
+        const { zip, fingerprint } = await buildPackage(out!, sec, pdf ? () => {
           const w = reportPages(out!);
           return toPdf(out!.pictures.map((p, i) => ({ label: '', caption: w.captions[i], created: 0, sha256: '', w: p.w, h: p.h, cursor: null, bytes: p.png })), { title: out!.title, template: 'case', captions: true, rings: false, numbered: false, words: w }, api.systemFont);
         } : undefined);
-        const path = await api.saveFile(zip, `${out!.title.replace(/[^\p{L}\p{N} ._-]+/gu, '').trim().slice(0, 60) || 'Incident'} report.zip`);
+        /* the page was left meanwhile: nothing is saved behind the person's back */
+        if (gone()) return;
+        /* taking signs out of the title can bring a hidden name back together, so the name is looked at as it will be */
+        const name = out!.title.replace(/[^\p{L}\p{N} ._-]+/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
+        const path = await api.saveFile(zip, `${name && !leaks([name], sec) ? name : 'Incident'} report.zip`);
         if (!path) return toast('Not saved');
         const shown = dialog('Package saved', `<p style="margin:0">${esc(path.split(/[\\/]/).pop()!)} opens on any PC, offline.</p>${finger(fingerprint)}<p class="sub" style="margin:0">Send the fingerprint another way, such as in a call. It shows the package was not changed on the way.</p>`, [['ok', 'OK', 'primary']]);
         wireFinger(fingerprint);
@@ -139,7 +147,7 @@ export async function shareView(box: HTMLElement, coll: string, inc: Incident, c
           svg.removeEventListener('pointermove', move); svg.removeEventListener('pointerup', end); svg.removeEventListener('pointercancel', end); r.remove();
           const m = adding; adding = null;
           if (m && m.w >= 4 && m.h >= 4) inc.shots[cur].masks.push(m);
-          else if (hit !== undefined) flip(flat(found[cur][Number(hit)].text));
+          else if (hit !== undefined) { const h = found[cur][Number(hit)]; if (h.by === 'own') return; flip(openKey(h)); }
           else return;
           undo(); render(); void save();
         };
@@ -163,6 +171,8 @@ export async function shareView(box: HTMLElement, coll: string, inc: Incident, c
         if (a === 'unmask') { inc.shots[cur].masks.pop(); undo(); render(); return void save(); }
         try {
           if (a === 'ok') {
+            /* a double click must not tick the next picture, which was never looked at */
+            if (e.detail > 1 || performance.now() - since < 250) return;
             pics[cur].ok = true;
             const next = pics.findIndex(p => !p.ok);
             if (next >= 0) { cur = next; return render(); }

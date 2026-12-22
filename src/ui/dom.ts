@@ -40,6 +40,15 @@ const openDialogs = new Set<() => void>();
 export function closeDialogs(): void { for (const cancel of [...openDialogs]) cancel(); }
 /** Another full-window layer (the picture viewer) joins the dialogs closed on leaving the page. Returns the way out. */
 export function trackDialog(cancel: () => void): () => void { openDialogs.add(cancel); return () => openDialogs.delete(cancel); }
+/** Rebuilds a part of a page and puts the keyboard back on the control it was on (known by its data attributes). */
+export function keepFocus(root: HTMLElement, rebuild: () => void): void {
+  const on = document.activeElement as HTMLElement | null, had = !!on && root.contains(on);
+  const sel = had ? Object.entries(on.dataset).map(([k, v]) => `[data-${k.replace(/[A-Z]/g, c => `-${c.toLowerCase()}`)}="${CSS.escape(v ?? '')}"]`).join('') : '';
+  rebuild();
+  if (!had || root.contains(document.activeElement)) return;
+  const to = sel ? root.querySelector<HTMLElement>(sel) : null;
+  (to && !(to as HTMLButtonElement).disabled ? to : root.querySelector<HTMLElement>('button:not(:disabled)'))?.focus();
+}
 /** Tab and Shift+Tab stay inside `root`, going round from the last control to the first. */
 export function trapTab(root: HTMLElement, e: KeyboardEvent): void {
   if (e.key !== 'Tab') return;

@@ -15,6 +15,7 @@ export interface Finding {
   id: string; kind: 'value' | 'area'; label: string; column: string; before: string; after: string;
   a: Box | null; b: Box | null; /** the row's label in each picture */ la?: Box | null; lb?: Box | null;
   /** read clearly in both pictures and backed by changed pixels */ sure: boolean;
+  /** what it was found as: the same change found again, after an area is ignored or by another comparison, has the same */ key: string;
 }
 
 const mid = (b: Box) => b.y + b.h / 2;
@@ -48,7 +49,7 @@ function bestShift(a: Float64Array, b: Float64Array): number {
   return best;
 }
 
-/** What each pixel of the first picture is: 0 the same, 1 changed, 2 not compared (ignored, or outside the second). */
+/** What each pixel of the first picture is: 0 the same, 1 changed, 2 ignored, 3 outside the second picture. */
 export function changedPixels(a: Pixels, b: Pixels, by: Shift, ignore: Box[] = [], step = 1): { map: Uint8Array; changed: number; compared: number; ignored: number } {
   const map = new Uint8Array(a.w * a.h);
   let changed = 0, compared = 0, ignored = 0;
@@ -60,7 +61,7 @@ export function changedPixels(a: Pixels, b: Pixels, by: Shift, ignore: Box[] = [
     const at = y * a.w + x;
     if (map[at]) continue;
     const bx = x + by.x, yb = y + by.y;
-    if (bx < 0 || yb < 0 || bx >= b.w || yb >= b.h) { map[at] = 2; continue; }
+    if (bx < 0 || yb < 0 || bx >= b.w || yb >= b.h) { map[at] = 3; continue; }
     const i = at * 4, j = (yb * b.w + bx) * 4;
     compared++;
     if (Math.abs(a.data[i] - b.data[j]) + Math.abs(a.data[i + 1] - b.data[j + 1]) + Math.abs(a.data[i + 2] - b.data[j + 2]) > 32) { map[at] = 1; changed++; }
@@ -68,16 +69,65 @@ export function changedPixels(a: Pixels, b: Pixels, by: Shift, ignore: Box[] = [
   return { map, changed, compared, ignored };
 }
 
-/** How far the second picture's content moved. Zero unless moving it clearly explains most of the difference. */
+/** How far the second picture's content moved. Zero unless moving it clearly explains most of the difference. What a move
+ *  pushes out of the other picture counts against it: sliding a change out of sight does not explain it. */
 export function align(a: Pixels, b: Pixels): Shift {
   const none = { x: 0, y: 0 };
-  const share = (s: Shift) => { const r = changedPixels(a, b, s, [], 2); return r.compared ? r.changed / r.compared : 1; };
-  const still = share(none);
-  if (still < 0.002) return none;
+  const edge = (p: Pixels, x: number, y: number) => { if (!x) return false; const i = (y * p.w + x) * 4; return Math.abs(p.data[i] - p.data[i - 4]) + Math.abs(p.data[i + 1] - p.data[i - 3]) + Math.abs(p.data[i + 2] - p.data[i - 2]) > 96; };
+  const lost = (p: Pixels, q: Pixels, s: Shift) => {
+    let n = 0;
+    for (let y = 0; y < p.h; y += 2) { const out = y + s.y < 0 || y + s.y >= q.h; for (let x = 0; x < p.w; x += 2) { if (!out && x + s.x >= 0 && x + s.x < q.w) { if (s.x <= 0) break; x = Math.max(x, q.w - s.x - 2); continue; } if (edge(p, x, y)) n++; } }
+    return n;
+  };
+  const cost = (s: Shift) => changedPixels(a, b, s, [], 2).changed + (s.x || s.y ? lost(a, b, s) + lost(b, a, { x: -s.x, y: -s.y }) : 0);
+  const still = cost(none);
+  if (still < (a.w * a.h) / 4 * 0.002) return none;
   const [ra, ca] = profiles(a), [rb, cb] = profiles(b);
-  const s = { x: bestShift(ca, cb), y: bestShift(ra, rb) };
-  return (s.x || s.y) && share(s) < still / 2 ? s : none;
+  const x = bestShift(ca, cb), y = bestShift(ra, rb);
+  let best = none, low = still / 2;
+  /* each direction has to earn its place */
+  for (const s of [{ x: 0, y }, { x, y: 0 }, { x, y }]) { if (!s.x && !s.y) continue; const c = cost(s); if (c < low * (s.x && s.y && best !== none ? 0.8 : 1)) { low = c; best = s; } }
+  return best;
 }
+
+/** Whether two boxes show the same thing: 0 when they do, about 0.1 when a character differs. Null: can't tell (another
+ *  theme, or too big to be a value). Each is compared with itself wherever it stands, so text a wider column pushed
+ *  aside is the same text. Blurred a little: the same text drawn half a pixel lower must not look like other text. */
+export function apart(a: Pixels, b: Pixels, p: Box, q: Box): number | null {
+  const H = Math.ceil(Math.max(p.h, q.h)) + 4, W = Math.ceil(Math.max(p.w, q.w)) + 4;
+  if (W * H > 60_000 || W < 5 || H < 5) return null;
+  const cut = (s: Pixels, bx: Box) => {
+    const raw = new Float32Array(W * H), x0 = Math.floor(bx.x) - 2, y0 = Math.floor(bx.y) - 2;
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const i = (Math.min(s.h - 1, Math.max(0, y0 + y)) * s.w + Math.min(s.w - 1, Math.max(0, x0 + x))) * 4; raw[y * W + x] = s.data[i] * 0.3 + s.data[i + 1] * 0.59 + s.data[i + 2] * 0.11; }
+    const back = Float32Array.from(raw).sort()[raw.length >> 1];
+    let span = 1;
+    for (const v of raw) span = Math.max(span, Math.abs(v - back));
+    const out = new Float32Array(W * H);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { let t = 0; for (let j = -1; j < 2; j++) for (let k = -1; k < 2; k++) t += raw[Math.min(H - 1, Math.max(0, y + j)) * W + Math.min(W - 1, Math.max(0, x + k))]; out[y * W + x] = t / 9; }
+    return { out, back, span };
+  };
+  const A = cut(a, p), B = cut(b, q);
+  if (Math.abs(A.back - B.back) > 60) return null;
+  const span = Math.max(A.span, B.span), k = Math.max(4, Math.round(H * 0.45));
+  let best = Infinity;
+  const col = new Float32Array(W);
+  for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) {
+    const y1 = Math.max(0, -dy), y2 = Math.min(H, H - dy), x1 = Math.max(0, -dx), x2 = Math.min(W, W - dx), n = Math.min(k, x2 - x1);
+    let run = 0, worst = 0;
+    for (let x = x1; x < x2; x++) {
+      let t = 0;
+      for (let y = y1; y < y2; y++) t += Math.abs(A.out[(y + dy) * W + x + dx] - B.out[y * W + x]);
+      col[x] = t / (y2 - y1); run += col[x];
+      if (x - x1 >= n) run -= col[x - n];
+      if (x - x1 >= n - 1) worst = Math.max(worst, run / n);
+    }
+    best = Math.min(best, worst);
+  }
+  return best / span;
+}
+/* measured on 1,600 pairs of rendered text (11 to 16 px, 100 to 150%, light and dark): the same text stays under the
+   first unless it was drawn at another part of a pixel; over the second is always another text */
+const SAME = 0.03, OTHER = 0.075;
 
 /** The changed pixels gathered into boxes. Nothing is too small to count: one changed pixel makes a box. */
 export function areas(map: Uint8Array, w: number, h: number, cell = 14): Box[] {
@@ -141,48 +191,97 @@ const same = (p: string, q: string) => p.replace(/\s+/g, ' ').trim() === q.repla
 const CLEAR = 75;
 
 /** The heading over a cell: from the top row of the block of rows with as many cells, if it holds no numbers. */
-function heading(rows: Row[], r: number, i: number): string {
+function heads(rows: Row[], r: number): string[] | null {
   let top = r;
   while (top > 0 && rows[top - 1].cells.length === rows[r].cells.length && rows[top].y - rows[top - 1].y < rows[r].h * 5) top--;
-  return top < r && rows[top].cells.length > 1 && rows[top].cells.every(c => !/\d/.test(c.s) && !/:$/.test(c.s)) ? rows[top].cells[i].s : '';
+  return top < r && rows[top].cells.length > 1 && rows[top].cells.every(c => !/\d/.test(c.s) && !/:$/.test(c.s)) ? rows[top].cells.map(c => c.s) : null;
+}
+/** The words right above a cell ("CPU load" over "23%"), for a value whose row has no label. */
+function above(rows: Row[], r: number, c: Cell): string {
+  for (let i = r - 1; i >= 0 && rows[r].y - rows[i].y < rows[r].h * 6; i--) {
+    const u = rows[i].cells.find(x => x.x < c.x + c.w && c.x < x.x + x.w);
+    if (u) return /\p{L}{2}/u.test(u.s) ? u.s.replace(/:$/, '') : '';
+  }
+  return '';
 }
 
-/** Values that differ between two pictures' texts. `moved` says whether the pixels of a box changed (null: can't tell).
- *  Rows are matched by their label, so text that only moved is not a change. A label found twice is not guessed at. */
-export function valueChanges(wa: Word[], wb: Word[], moved: (a: Box | null, b: Box | null) => boolean | null = () => null): Finding[] {
+export type Seen = 'same' | 'changed' | 'maybe';
+/** Values that differ between two pictures' texts. `look` says what the pixels of a value show (either box can be null:
+ *  text in one picture only). Rows are matched by label, then by their order between rows that matched, so text that only
+ *  moved is not a change, and a label misread in one picture still finds its row. */
+export function valueChanges(wa: Word[], wb: Word[], look: (a: Box | null, b: Box | null) => Seen = () => 'maybe'): Finding[] {
   const A = toRows(wa), B = toRows(wb), out: Finding[] = [];
   const byKey = (rows: Row[]) => { const m = new Map<string, number[]>(); rows.forEach((r, i) => { const k = key(r.cells[0].s); m.set(k, [...(m.get(k) ?? []), i]); }); return m; };
-  const ka = byKey(A), kb = byKey(B);
-  const usedA = new Set<number>(), usedB = new Set<number>();
-  const add = (f: Omit<Finding, 'id' | 'kind' | 'sure'>, clear: boolean) => {
-    const px = moved(f.a, f.b);
-    /* the same pixels can't hold another text: it was only read differently */
-    if (px === false) return;
-    out.push({ id: `v${out.length + 1}`, kind: 'value', ...f, sure: clear && px === true });
-  };
+  const to = new Map<number, number>(), usedB = new Set<number>(), firm = new Set<number>();
+  const join = (i: number, j: number) => { to.set(i, j); usedB.add(j); };
   const box = (c: Cell | undefined): Box | null => (c ? { x: c.x, y: c.y, w: c.w, h: c.h } : null);
-  const pair = (i: number, j: number) => {
-    usedA.add(i); usedB.add(j);
-    const ca = A[i].cells, cb = B[j].cells, name = cb[0].s.replace(/:$/, '');
-    const even = ca.length === cb.length;
-    for (let n = 1; n < Math.max(ca.length, cb.length); n++) {
-      const p = ca[n], q = cb[n];
-      if (p && q && same(p.s, q.s)) continue;
-      add({ label: name, column: p && q ? heading(B, j, n) : '', before: p?.s ?? '', after: q?.s ?? '', a: box(p), b: box(q), la: box(ca[0]), lb: box(cb[0]) },
-        even && Math.min(p?.c ?? 0, q?.c ?? 0, ca[0].c, cb[0].c) >= CLEAR);
-    }
-  };
-  for (const [k, ia] of ka) { const ib = kb.get(k); if (k && ib && ia.length === 1 && ib.length === 1) pair(ia[0], ib[0]); }
-  /* the same line twice in both pictures, in the same order: nothing to say; otherwise each is matched by all its text */
   const line = (r: Row) => r.cells.map(c => c.s).join(' ');
+  const whole = (r: Row): Box => { const x = r.cells[0].x, e = r.cells[r.cells.length - 1]; return { x, y: r.y, w: e.x + e.w - x, h: r.h }; };
+  const add = (f: Omit<Finding, 'id' | 'kind' | 'sure' | 'key'>, clear: boolean) => {
+    const px = look(f.a, f.b);
+    /* the same pixels can't hold another text: it was only read differently */
+    if (px === 'same') return;
+    const at = (b: Box | null) => (b ? `${Math.round(b.x)},${Math.round(b.y)}` : '');
+    out.push({ id: `v${out.length + 1}`, kind: 'value', ...f, sure: clear && px === 'changed', key: ['v', f.label, f.column, f.before, f.after, at(f.a), at(f.b)].join('|') });
+  };
+
+  const ka = byKey(A), kb = byKey(B);
+  for (const [k, ia] of ka) { const ib = kb.get(k); if (k && ib && ia.length === 1 && ib.length === 1) { join(ia[0], ib[0]); firm.add(ia[0]); } }
   for (let i = 0; i < A.length; i++) {
-    if (usedA.has(i)) continue;
-    const j = B.findIndex((r, n) => !usedB.has(n) && key(line(r)) === key(line(A[i])));
-    if (j >= 0) { usedA.add(i); usedB.add(j); }
+    if (to.has(i)) continue;
+    const l = key(line(A[i])), j = B.findIndex((r, n) => !usedB.has(n) && key(line(r)) === l);
+    /* a line found twice is matched only where the order around it agrees (below) */
+    if (j >= 0 && B.filter(r => key(line(r)) === l).length === 1 && A.filter(r => key(line(r)) === l).length === 1) join(i, j);
   }
+  /* between two rows that matched, as many rows in one picture as in the other: the same rows, in order, if they look
+     alike. Order is asked of matched rows that agree with each other only (a moved window has its own order) */
+  const like = (i: number, j: number) => {
+    const p = A[i].cells, q = B[j].cells;
+    if (p.length !== q.length) return false;
+    /* by the text, or by the pixels where the text was read differently */
+    const n = p.filter((c, k) => same(c.s, q[k].s) || look(box(c), box(q[k])) === 'same').length;
+    return n * 2 >= p.length;
+  };
+  const marks = [[-1, -1], ...[...to].sort((p, q) => p[0] - q[0]), [A.length, B.length]];
+  for (let m = 1; m < marks.length; m++) {
+    const [i0, j0] = marks[m - 1], [i1, j1] = marks[m];
+    if (j1 <= j0) continue;
+    if (i1 - i0 === j1 - j0) { for (let d = 1; d < i1 - i0; d++) if (!usedB.has(j0 + d) && !to.has(i0 + d) && like(i0 + d, j0 + d)) join(i0 + d, j0 + d); continue; }
+    /* lines came or went in between: match on from each end */
+    for (let i = i0 + 1, j = j0 + 1; i0 >= 0 && i < i1 && j < j1 && !usedB.has(j) && like(i, j); i++, j++) join(i, j);
+    for (let i = i1 - 1, j = j1 - 1; i1 < A.length && i > i0 && j > j0 && !to.has(i) && !usedB.has(j) && like(i, j); i--, j--) join(i, j);
+  }
+
+  for (const [i, j] of [...to].sort((p, q) => p[0] - q[0])) {
+    const ca = A[i].cells, cb = B[j].cells, first = same(ca[0].s, cb[0].s) || look(box(ca[0]), box(cb[0])) === 'same';
+    /* the better read of the two names the row */
+    const best = first && ca[0].c > cb[0].c ? ca[0] : cb[0];
+    const label = /\p{L}/u.test(best.s) || ca.length > 2 || /:$/.test(best.s) ? best.s.replace(/:$/, '') : '';
+    const la = box(ca[0]), lb = box(cb[0]), ha = heads(A, i), hb = heads(B, j);
+    let pairs: [Cell | undefined, Cell | undefined, string][];
+    if (ca.length === cb.length) pairs = ca.map((c, n) => [c, cb[n], n && hb ? hb[n] : '']);
+    else {
+      /* a column came or went: by heading where both have one, else by the place in the row */
+      const left = new Set(cb.slice(1));
+      pairs = ca.slice(1).map((c, n) => {
+        const q = [...left].find(x => (ha && hb ? hb[cb.indexOf(x)] === ha[n + 1] : Math.abs(x.x - cb[0].x - (c.x - ca[0].x)) < Math.max(8, c.h)));
+        if (q) left.delete(q);
+        return [c, q, ha ? ha[n + 1] : ''];
+      });
+      for (const q of left) pairs.push([undefined, q, hb ? hb[cb.indexOf(q)] : '']);
+      if (!first) pairs.unshift([ca[0], cb[0], '']);
+    }
+    for (const [p, q, column] of pairs) {
+      if (p && q && (same(p.s, q.s) || (p === ca[0] && first))) continue;
+      const name = p === ca[0] || !label ? above(B, j, (q ?? cb[0])) : label;
+      add({ label: name, column: name === label ? column : '', before: p?.s ?? '', after: q?.s ?? '', a: box(p), b: box(q), la: name === label ? la : null, lb: name === label ? lb : null },
+        !!p && !!q && ca.length === cb.length && (firm.has(i) || first) && Math.min(p.c, q.c) >= CLEAR && best.c >= CLEAR);
+    }
+  }
+
   /* what is left: a line with at least half its words the same is that line, changed; if two fit equally, neither */
   for (let i = 0; i < A.length; i++) {
-    if (usedA.has(i)) continue;
+    if (to.has(i)) continue;
     const ta = line(A[i]).split(/\s+/);
     let best = -1, top = 0, tie = false;
     for (let j = 0; j < B.length; j++) {
@@ -193,24 +292,23 @@ export function valueChanges(wa: Word[], wb: Word[], moved: (a: Box | null, b: B
       if (n * 2 >= ta.length && n > top) { top = n; best = j; tie = false; } else if (n === top && n) tie = true;
     }
     if (best < 0 || tie) continue;
-    usedA.add(i); usedB.add(best);
+    join(i, best);
     const tb = line(B[best]).split(/\s+/), diff = ta.map((t, k) => t !== tb[k]);
-    const whole = (r: Row): Box => { const x = r.cells[0].x, e = r.cells[r.cells.length - 1]; return { x, y: r.y, w: e.x + e.w - x, h: r.h }; };
     add({ label: ta.filter((_, k) => !diff[k]).join(' '), column: '', before: ta.filter((_, k) => diff[k]).join(' '), after: tb.filter((_, k) => diff[k]).join(' '), a: whole(A[i]), b: whole(B[best]) }, false);
   }
   /* lines in one picture only: worth a look, never certain (the reader may have missed them) */
   const alone = (r: Row, first: boolean) => {
     const c = r.cells.filter(x => /[\p{L}\p{N}]{2}/u.test(x.s));
     if (!c.length || Math.max(...c.map(x => x.c)) < 60) return;
-    const b = { x: r.cells[0].x, y: r.y, w: r.cells[r.cells.length - 1].x + r.cells[r.cells.length - 1].w - r.cells[0].x, h: r.h };
-    add({ label: '', column: '', before: first ? line(r) : '', after: first ? '' : line(r), a: first ? b : null, b: first ? null : b }, false);
+    add({ label: '', column: '', before: first ? line(r) : '', after: first ? '' : line(r), a: first ? whole(r) : null, b: first ? null : whole(r) }, false);
   };
-  A.forEach((r, i) => { if (!usedA.has(i)) alone(r, true); });
+  A.forEach((r, i) => { if (!to.has(i)) alone(r, true); });
   B.forEach((r, i) => { if (!usedB.has(i)) alone(r, false); });
   return out;
 }
 
-export interface Result { by: Shift; share: number; ignored: number; map: Uint8Array; finds: Finding[]; /** why the pixels can't be trusted, or '' */ doubt: string }
+const MOST = 40;
+export interface Result { by: Shift; share: number; ignored: number; map: Uint8Array; finds: Finding[]; /** changed areas not listed: only the largest are */ more: number; /** why the pixels can't be trusted, or '' */ doubt: string }
 
 /** Everything at once. `by` given: lined up by hand. `sameShape` false: the pictures can't lie on each other. */
 export function compare(a: Pixels, b: Pixels, wa: Word[] | null, wb: Word[] | null, ignore: Box[] = [], by?: Shift, sameShape = true): Result {
@@ -220,19 +318,34 @@ export function compare(a: Pixels, b: Pixels, wa: Word[] | null, wb: Word[] | nu
   const doubt = !sameShape ? 'These pictures have different shapes, so only their text is compared.'
     : !d.compared ? 'Nothing left to compare.'
     : share > 0.5 ? 'Most of the picture is different, so the areas are not reliable. Check each value.' : '';
-  const pad = 3;
-  const hit = (bx: Box) => {
-    for (let y = Math.max(0, Math.floor(bx.y - pad)); y < Math.min(a.h, bx.y + bx.h + pad); y++) for (let x = Math.max(0, Math.floor(bx.x - pad)); x < Math.min(a.w, bx.x + bx.w + pad); x++) if (d.map[y * a.w + x] === 1) return true;
-    return false;
-  };
   const toA = (bx: Box): Box => ({ ...bx, x: bx.x - s.x, y: bx.y - s.y });
-  const moved = (p: Box | null, q: Box | null) => (doubt ? null : (p ? hit(p) : false) || (q ? hit(toA(q)) : false));
+  /* text in one picture only: the same place in the other says whether it was just not read there */
+  const alone = (bx: Box): Seen => {
+    let n = 0, out = 0, hit = false;
+    for (let y = Math.floor(bx.y) - 3; y < bx.y + bx.h + 3; y++) for (let x = Math.floor(bx.x) - 3; x < bx.x + bx.w + 3; x++) {
+      n++;
+      const v = y < 0 || x < 0 || y >= a.h || x >= a.w ? 3 : d.map[y * a.w + x];
+      if (v === 3) out++; else if (v === 1) hit = true;
+    }
+    return hit || out * 3 > n ? 'maybe' : 'same';
+  };
+  const look = (p: Box | null, q: Box | null): Seen => {
+    if (!p || !q) return doubt ? 'maybe' : alone(p ?? toA(q!));
+    const v = apart(a, b, p, q);
+    /* pictures of other shapes or sizes were never the same pixels, however alike */
+    if (v === null || !sameShape) return 'maybe';
+    /* text that stands where it stood was drawn at the same part of a pixel, so less of a difference is enough */
+    const still = Math.abs(q.x - p.x - s.x) < 1.5 && Math.abs(q.y - p.y - s.y) < 1.5;
+    return v < SAME ? 'same' : v > (still && !doubt ? SAME : OTHER) ? 'changed' : 'maybe';
+  };
   const hidden = (f: Finding) => ignore.some(m => (f.a && covered(f.a, m) > 0.5) || (f.b && covered(toA(f.b), m) > 0.5));
-  const finds = wa && wb ? valueChanges(wa, wb, moved).filter(f => !hidden(f)) : [];
+  let more = 0;
+  const finds = wa && wb ? valueChanges(wa, wb, look).filter(f => !hidden(f)) : [];
   if (!doubt) {
     const told = finds.flatMap(f => [f.a, f.b && toA(f.b)]).filter((x): x is Box => !!x).map(t => ({ x: t.x - 6, y: t.y - 6, w: t.w + 12, h: t.h + 12 }));
-    areas(d.map, a.w, a.h).filter(r => !told.some(t => covered(r, t) > 0.6)).slice(0, 40)
-      .forEach((r, i) => finds.push({ id: `a${i + 1}`, kind: 'area', label: '', column: '', before: '', after: '', a: r, b: { ...r, x: r.x + s.x, y: r.y + s.y }, sure: false }));
+    const rest = areas(d.map, a.w, a.h).filter(r => !told.some(t => covered(r, t) > 0.6));
+    more = Math.max(0, rest.length - MOST);
+    rest.slice(0, MOST).forEach((r, i) => finds.push({ id: `a${i + 1}`, kind: 'area', label: '', column: '', before: '', after: '', a: r, b: { ...r, x: r.x + s.x, y: r.y + s.y }, sure: false, key: `a|${r.x},${r.y},${r.w},${r.h}` }));
   }
-  return { by: s, share, ignored: d.ignored / (a.w * a.h), map: d.map, finds, doubt };
+  return { by: s, share, ignored: d.ignored / (a.w * a.h), map: d.map, finds, more, doubt };
 }

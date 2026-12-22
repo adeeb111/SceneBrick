@@ -8,8 +8,8 @@ Last rewritten 21 December 2026. The only handover and the only list of what is 
 - Work on **1.1** has begun: instant capture (704c954, 13 December). The picture is taken at the key press, a plain window shows it at once, and the
   capture screens stay loaded and hidden.
 - The checks on GitHub pass again (21 December), Windows lint included.
-- Fixed on the way: a key press right after Esc could be sent to a capture page that was still reloading, and nothing
-  showed for 8 seconds. **Not tried on a Windows PC yet**, and neither is the rest of instant capture.
+- Capture faults fixed: Esc while a capture was being put together did not stop it; a cancelled page could come back as a blank screen;
+  a capture just after signing in was thrown away at 8 seconds (now 30, Esc works). **None of it tried on a Windows PC yet.**
 - The version files still say 1.0.0.
 
 ## Next
@@ -34,6 +34,10 @@ Adeeb asked for the whole roadmap (21 December). Its numbers are targets, not re
 - **Details** (Info in the viewer): when it was taken, program and version, scale, incidents. Only captures from now on have them.
 - **Collect** narrows by program and date; the viewer outlines the words searched for. **Seen before**: look-alikes, and errors that came back
   with what helped last time. Project files carry incidents and details.
+
+- **Rechecked 21 December** by three reviewers and on rendered terminals and dashboards; every fault found has a test where one is possible.
+  Private text is matched in one place (`src/core/match.ts`). A value's pixels are compared where it stands (`apart` in `src/core/compare.ts`).
+  Every capture has a number, and a page of an ended one is not listened to. "Incidents" and "Tutorial" are names no picture can take.
 
 ## Decided, don't ask again
 
