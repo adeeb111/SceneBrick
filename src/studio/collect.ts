@@ -278,18 +278,18 @@ function wire(main: HTMLElement, name: string, meta: Meta): void {
       if (c === 'copy') { await api.copy(await api.read(name, f)); return toast(`${it.label} copied`); }
       if (c === 'ocr') {
         toast('Reading…');
-        const { readWords, wordsToText } = await import('../core/ocr');
-        const text = wordsToText(await readWords(new Blob([await api.read(name, f) as BlobPart]), settings.ocr_lang || 'eng'));
+        const { readWords, toCheck, wordsToText, worthCopying } = await import('../core/ocr');
+        const words = worthCopying(await readWords(new Blob([await api.read(name, f) as BlobPart]), settings.ocr_lang || 'eng', 0)), text = wordsToText(words);
         if (!text.trim()) return toast('No text found.');
         await navigator.clipboard.writeText(text);
-        return toast(`Text of ${it.label} copied`);
+        return toast(`Text of ${it.label} copied${toCheck(words)}`);
       }
       if (c === 'table') {
         toast('Reading…');
         const { readWords } = await import('../core/ocr');
         const { copyTable } = await import('../core/table');
-        const got = await copyTable(await readWords(new Blob([await api.read(name, f) as BlobPart]), settings.ocr_lang || 'eng'));
-        return toast(got ? `Table copied: ${got.rows} rows, ${got.cols} columns` : 'No table found.');
+        const got = await copyTable(await readWords(new Blob([await api.read(name, f) as BlobPart]), settings.ocr_lang || 'eng', 0));
+        return toast(got ? `Table copied: ${got.rows} rows, ${got.cols} columns${got.check}` : 'No table found.');
       }
       if (c === 'pin') return void api.pinBytes(await api.read(name, f));
       if (c === 'phone') return void sendToPhone(name, selected.has(f) ? [...selected] : [f]);

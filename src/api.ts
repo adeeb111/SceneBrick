@@ -167,7 +167,8 @@ export function toast(text: string, bad = false): void {
   t.setAttribute('role', bad ? 'alert' : 'status');
   t.textContent = text;
   document.body.append(t);
-  setTimeout(() => t.remove(), 2600);
+  /* a long message needs longer to read */
+  setTimeout(() => t.remove(), text.length > 60 ? 6000 : 2600);
 }
 
 export function errText(e: unknown): string {

@@ -75,6 +75,15 @@ function give(r: Reader): void {
   if (!r.users) r.timer = setTimeout(() => { if (!r.users) end(r); }, 15_000);
 }
 
+/** What goes into a copy, from words read with minConf 0. Port names and addresses are what the reader is least sure of:
+ *  left out without a word, a copy looks complete and isn't. In a table every cell counts (`every`). */
+export const worthCopying = (words: Word[], every = false) => words.filter(w => w.c >= 35 || (every ? /[\p{L}\p{N}]/u.test(w.s) : w.s.length > 2 && /\d/.test(w.s)));
+/** " Check: 1/1/72, vin": the words in a copy that were not read clearly; empty when all were. */
+export function toCheck(words: Word[]): string {
+  const bad = [...new Set(words.filter(w => w.c < 75 && /[\p{L}\p{N}]/u.test(w.s)).map(w => w.s))];
+  return bad.length ? `. Check: ${bad.slice(0, 4).join(', ')}${bad.length > 4 ? ` and ${bad.length - 4} more` : ''}` : '';
+}
+
 /** Runs `f` over a list, two at a time and started in order; the answers come back in order. */
 export async function twoByTwo<T, R>(list: T[], f: (x: T, i: number) => Promise<R>): Promise<R[]> {
   const out: R[] = new Array(list.length);
