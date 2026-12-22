@@ -113,7 +113,9 @@ Check each item by hand. Note anything that fails with the steps to reproduce it
       Evidence never shows. `ai-access.json` can't be read as text. Memory of the tray before and after.
 - Live pin: part of a browser with a download, of a console, of a window on the other monitor, at 100% and 150%. It moves, resizes
       and fades; double-click and Esc close it; it closes with its window; the title bar alone is refused.
-- Pins: fade shows what is under it; clicks go through, and Desk turns that off; two that move together, one on each monitor.
+      Ctrl+scroll shows what is under it. An old program that Windows scales up, at 150%: the right part is shown.
+- Pins: fade shows what is under it; clicks go through, and Desk turns that off; two that move together, one on each monitor;
+      after Win+M and Win+D they are where they were.
 - Desk: Shift+Print Screen opens and closes it; a picture dragged into Teams, Outlook and a folder; "Pin what I copied" with text
       and with a picture. A table copied into Excel: 1/1/2 stays 1/1/2. Memory of the tray with Desk closed again.
 - Ask: a question answered with its picture, two pictures compared, Memory; Studio's memory with Ask open and after leaving it.

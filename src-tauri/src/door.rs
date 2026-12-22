@@ -155,6 +155,8 @@ fn abilities() -> Value {
     let coll = json!({ "type": "string", "description": "The collection's name, as list_collections gives it. Leave out for the one new captures go into." });
     let one = json!({ "type": "string", "description": "Only this collection. Leave out for every shared one." });
     let file = json!({ "type": "string", "maxLength": 260, "description": "The picture's file, as list_pictures gives it (ss12.png)." });
+    /* named each time it is added to, so the yes card says where */
+    let into = json!({ "type": "string", "description": "The collection's name, as list_collections gives it." });
     let words = json!({ "type": "string", "maxLength": 4000 });
     json!({
         "schema_version": "1.0.0", "app_id": APP, "app_version": env!("CARGO_PKG_VERSION"),
@@ -180,11 +182,11 @@ fn abilities() -> Value {
                 "compare": { "type": "boolean", "description": "Compare each picture with the one before it (the first six)." },
                 "observed": words, "expected": words, "steps": words, "tried": words, "result": words, "still_open": words, "guess": words })),
             ability("P1", "open_diagram", 20, "Opens SceneBrick's Draw with a Mermaid flowchart (graph LR …) as boxes and lines the person can move, restyle and save. Other text is added as a text box.", &["mermaid"], json!({ "mermaid": { "type": "string", "maxLength": MAX_DIAGRAM } })),
-            ability("P2", "add_picture", 60, "Saves a picture as the next capture in a collection.", &["data"], json!({
-                "collection": coll,
+            ability("P2", "add_picture", 60, "Saves a picture as the next capture in a collection.", &["collection", "data"], json!({
+                "collection": into,
                 "data": { "type": "string", "maxLength": MAX_ADD, "writeOnly": true, "description": "The picture's file (PNG, JPG, WebP, BMP or GIF), base64: about 650 KB at most." },
                 "caption": { "type": "string", "maxLength": 2000 } })),
-            ability("P2", "set_caption", 20, "Sets the caption line under a picture.", &["file", "caption"], json!({ "collection": coll, "file": file, "caption": { "type": "string", "maxLength": 2000 } }))
+            ability("P2", "set_caption", 20, "Sets the caption line under a picture.", &["collection", "file", "caption"], json!({ "collection": into, "file": file, "caption": { "type": "string", "maxLength": 2000 } }))
         ]
     })
 }
@@ -246,7 +248,13 @@ fn work(app: &AppHandle, kind: &str, args: &Value, folders: Vec<Value>, pics: Ve
     /* a password read beside its label in one picture must be known when another picture shows it alone */
     let texts: Vec<String> = all_shared(app, &json!({}))?.iter().flat_map(|(_, m)| seen(m)).flat_map(|i| [i.text.unwrap_or_default(), i.caption]).filter(|t| !t.is_empty()).collect();
     let q = json!({ "texts": texts, "hide": s.mcp_hide, "words": s.mcp_words, "lang": lang, "folders": folders, "args": args, "now": library::now_ms() });
-    crate::agent::ask(app, kind, q, pics, Duration::from_secs(180))
+    let names: Vec<String> = folders.iter().filter_map(|f| f["name"].as_str().map(str::to_string)).collect();
+    let got = crate::agent::ask(app, kind, q, pics, Duration::from_secs(180))?;
+    /* unticked, or made Evidence, while it was worked out: the answer stays here, and nothing is drafted from it */
+    for n in names {
+        may_see(&library::lib_items(app.clone(), n)?)?;
+    }
+    Ok(got)
 }
 
 fn call(app: &AppHandle, name: &str, args: &Value, go: &dyn Fn() -> Result<(), String>) -> Result<Value, String> {

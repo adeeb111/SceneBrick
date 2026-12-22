@@ -116,6 +116,7 @@ try:
     ok('a password and an own word are covered in the picture', i and d['hidden_areas'] >= 3 and i.getpixel((300, 58)) == (29, 31, 41), d)
     e, d, im = tool('get_picture', file='ss5.png'); ok('a password is out of the text where it stands alone', not e and 'accepted' in json.dumps(d) and 'hunter22' not in json.dumps(d), d)
     e, d, _ = tool('find', query='accepted'); ok('find gives the line, without the password', not e and d['pictures'][0]['file'] == 'ss5.png' and '[hidden]' in d['pictures'][0]['lines'][0], d)
+    ok('a hidden password can not be guessed by searching', all(not tool('find', query=x)[1].get('pictures') for x in ('hunter22', 'hunt', 'password=h', 'acme b')) and not tool('list_pictures', query='hunter')[1]['pictures'] and not tool('find', query='hunter', repeated=True)[1]['errors'])
     e, d, _ = tool('find', repeated=True, collection='Lab'); x = d['errors'][0] if not e and d['errors'] else {}
     ok('errors that came back, and what helped', x.get('times') == 2 and x['incidents'][0].get('result') == 'Restarted the agent' and d.get('not_read') == 2, d)
     e, d, _ = tool('find', like='ss1.png'); ok('look-alikes are found', not e and [q['file'] for q in d['pictures']] == ['ss2.png'], d)
@@ -129,7 +130,7 @@ try:
     big_noise = io.BytesIO(); Image.effect_noise((1500, 1000), 90).convert('RGB').save(big_noise, 'JPEG', quality=30); raw = big_noise.getvalue()
     e, d, _ = tool('add_picture', collection='Lab', data=base64.b64encode(raw).decode(), caption='from a test'); ok('with a yes a picture is added', not e and d['saved'] == 'ss6.png', d)
     e, d, im = tool('get_picture', file='ss6.png'); ok('a picture too heavy for one message still arrives, as a JPEG', not e and im and im['mimeType'] == 'image/jpeg' and len(im['data']) < 1_000_000, (e, str(d)[:200]))
-    e, d, _ = tool('set_caption', file='ss1.png', caption='Before'); ok('and a caption is set', not e and d['captioned'] == 'ss1.png', d)
+    e, d, _ = tool('set_caption', collection='Lab', file='ss1.png', caption='Before'); ok('and a caption is set', not e and d['captioned'] == 'ss1.png', d)
     ok('nothing private was told in any answer', not [w for w in ('hunter22', 'acme', 'secret plan', 'proof error') if w in '\n'.join(seen).lower()], [t[:200] for t in seen if re.search('hunter22|acme|secret plan|proof error', t, re.I)])
     e, d, _ = tool('find', query='1999-7'); ok('2,000 more pictures are searched quickly', not e and len(d['pictures']) == 1 and spent['find'][-1] < 5, (spent['find'], str(d)[:200]))
     ok('bad input is an answer, not a crash', all(tool(t, **a)[0] for t, a in [('compare_pictures', {'before': 'ss1.png', 'after': 'ss1.png'}), ('get_picture', {'file': '../Private/ss1.png'}), ('get_picture', {'file': 'ss1.png', 'area': [5000, 5000, 10, 10]}), ('draft_incident', {'title': '', 'pictures': ['ss1.png']})]))

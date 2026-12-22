@@ -21,7 +21,7 @@ export async function pin(id: number): Promise<void> {
     copy = () => navigator.clipboard.writeText(getSelection()?.toString() || info.text);
   } else {
     const png = await api.pinImage(id), img = body as HTMLImageElement;
-    img.src = URL.createObjectURL(new Blob([png as BlobPart], { type: 'image/png' })); img.draggable = false;
+    img.src = URL.createObjectURL(new Blob([png as BlobPart], { type: 'image/png' })); img.draggable = false; img.alt = 'Pinned picture';
     copy = () => api.copy(png);
     img.addEventListener('mousedown', e => { if (e.button === 0 && e.detail === 1) void win.startDragging(); });
     img.addEventListener('dblclick', close);
@@ -29,9 +29,11 @@ export async function pin(id: number): Promise<void> {
   const bar = document.createElement('div');
   const b = (a: string, icon: string, tip: string, on?: boolean) => `<button data-a="${a}" title="${tip}" aria-label="${tip}"${on === undefined ? '' : ` aria-pressed="${on}"`}>${icon}</button>`;
   const drawBar = () => {
+    const f = (document.activeElement as HTMLElement | null)?.dataset.a;
     bar.className = text ? 'pin-bar stay' : 'pin-bar';
     bar.innerHTML = b('fade', icons.fade, 'Fade') + b('through', icons.through, 'Let clicks through (Desk turns it off)', info.through)
       + b('group', icons.link, 'Move together with other pins that have this on', info.group) + b('copy', icons.copy, 'Copy') + b('close', icons.close, 'Close (Esc)');
+    if (f) bar.querySelector<HTMLElement>(`[data-a="${f}"]`)?.focus();
   };
   drawBar();
   document.body.append(body, bar);

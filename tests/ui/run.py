@@ -309,6 +309,28 @@ async def main():
             await region(p, at(880, 40), at(1120, 280)); await more(p, 'qr'); await p.wait_for_selector('.ov-qr', timeout=15000)
             ok('a QR code is shown before it is opened', await p.locator('.ov-qr p').inner_text() == 'https://example.org/a?b=1' and await p.evaluate('window.__link') is None)
             await p.screenshot(path=TMP + 'scenebrick-ui-qr.png'); await p.locator('[data-q="open"]').click(); await p.wait_for_timeout(300); ok('and opened on a press', await p.evaluate('window.__link') == 'https://example.org/a?b=1')
+            # a black-out holds in every area that shows the place, on the screen and in what is copied
+            px = lambda im, x, y: im.getpixel((round(x), round(y)))
+            async def pic_of(p): return Image.open(io.BytesIO(bytes(await p.evaluate("Array.from(window.__saved.at(-1).bytes)")))).convert('RGB')
+            p, errs = await page_for(b, view='overlay&m=0', before=drawn); await p.wait_for_timeout(500)
+            await region(p, at(690, 30), at(830, 150)); await p.keyboard.press('x'); await region(p, at(705, 45), at(815, 135))
+            await region(p, at(640, 20), at(860, 240), shift=True); ok('Shift+drag outside adds an area with a tool still on', (await p.locator('.ov-size').text_content()).startswith(('219', '220', '221')))
+            await p.locator('[data-act="copy"]').click(); await p.wait_for_timeout(900); im = await pic_of(p)
+            ok('a black-out under a second area is black in both', im.height > 340 and px(im, 70, 60)[0] < 60 and px(im, 120, 132 + 70)[0] < 60 and not any(c == (0xc0, 0x20, 0x40) and n > 5000 for n, c in im.getcolors(1 << 20)), (im.size, px(im, 70, 60), px(im, 120, 202)))
+            # Ctrl+Z, a drag and Shift+drag while private text is looked for: the areas stay as they are
+            secret = "window.__draw = g => { g.fillStyle = '#fff'; g.fillRect(0, 0, 5000, 5000); g.fillStyle = '#111'; g.font = '30px Arial'; g.fillText('password: hunter22', 60, 90); }"
+            p, errs = await page_for(b, view='overlay&m=0', before=secret); await p.wait_for_timeout(500)
+            await region(p, at(40, 40), at(600, 120)); await region(p, at(40, 300), at(600, 380), shift=True); await more(p, 'private')
+            await p.keyboard.press('Control+z'); await region(p, at(700, 300), at(900, 400)); await region(p, at(700, 300), at(900, 400), shift=True)
+            await p.wait_for_function("[...document.querySelectorAll('.toast')].some(t => /blacked out|Nothing private/.test(t.textContent))", timeout=60000); t = await toasts(p)
+            await p.locator('[data-act="copy"]').click(); await p.wait_for_timeout(900); im = await pic_of(p); dark = sum(n for n, c in im.getcolors(1 << 20) if c == (0x1d, 0x1f, 0x29))
+            ok('what is said to be blacked out is, whatever was pressed meanwhile', '1 blacked out' in t and dark > 2000 and abs(im.width - 560) <= 3, (t, dark, im.size))
+            # Esc in the middle of a plain drag brings back the area it was replacing
+            p, errs = await page_for(b, view='overlay&m=0', before=drawn); await p.wait_for_timeout(500)
+            await region(p, at(40, 40), at(600, 220)); await region(p, at(690, 30), at(830, 150), shift=True); size = await p.locator('.ov-size').text_content()
+            await p.mouse.move(*at(900, 400)); await p.mouse.down(); await p.mouse.move(*at(1100, 500), steps=5); await p.keyboard.press('Escape'); await p.mouse.up(); await p.wait_for_timeout(150)
+            ok('Esc during a drag keeps every area', await p.locator('.ov-size').text_content() == size, (size, await p.locator('.ov-size').text_content()))
+            await p.set_viewport_size({'width': 911, 'height': 512}); await p.wait_for_timeout(300); await p.locator('[data-menu="more"]').click(); r = await p.locator('.ov-list').bounding_box(); ok('the menu stays on a small screen', r['y'] >= 0 and r['y'] + r['height'] <= 512, r)
             # pins
             p, errs = await page_for(b, view='pin&id=1', before="window.__pins = [{ id: 1, kind: 'text', text: 'router\\n  port 1/1/2', through: false, group: false }]"); await p.wait_for_timeout(400)
             ok('a text pin shows its text', 'port 1/1/2' in await p.locator('.pin-text').text_content() and await p.locator('.pin-bar').is_visible())
@@ -321,6 +343,7 @@ async def main():
             n = await p.locator('.dk-grid article').count(); ok('Desk shows the newest pictures and the pins', n >= 1 and await p.locator('.dk-pins [data-id]').count() == 2 and await p.locator('.dk-pic img').first.get_attribute('src') is not None, str(n))
             await p.screenshot(path=TMP + 'scenebrick-ui-desk.png')
             await p.locator('[data-id="1"] [data-a="through"]').click(); await p.wait_for_timeout(200); ok('Desk makes a pin clickable again', await p.evaluate('window.__pins[0].through') is False)
+            await p.locator('[data-id="1"] [data-a="group"]').focus(); await p.keyboard.press('Enter'); await p.wait_for_timeout(200); ok('the keyboard stays on its button', await p.evaluate("document.activeElement.dataset.a + document.activeElement.closest('[data-id]')?.dataset.id") == 'group1')
             await p.locator('[data-a="clip"]').click(); await p.wait_for_timeout(200); ok('what was copied is pinned', await p.locator('.dk-pins [data-id]').count() == 3 and 'copied line' in await p.locator('.dk-pins').inner_text())
             box = await p.locator('.dk-pic').first.bounding_box(); await p.mouse.move(box['x'] + 30, box['y'] + 30); await p.mouse.down(); await p.mouse.move(box['x'] + 60, box['y'] + 60, steps=4); await p.mouse.up()
             ok('a picture is dragged out', bool(await p.evaluate('window.__dragged')))

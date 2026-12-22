@@ -4,7 +4,7 @@
 import { strToU8, strFromU8, unzipSync } from 'fflate';
 import { covered, type Box, type Finding } from './compare';
 import { bare, common, forms, places } from './match';
-import { findPrivate } from './private';
+import { findPrivate, type Kind } from './private';
 import { zipAsync } from './zip';
 import { zoned } from './time';
 import type { Word } from './ocr';
@@ -115,10 +115,15 @@ export function secrets(words: Word[][], found: Hide[][], shots: Pick<Shot, 'sho
 }
 
 /** The private details a text holds, as they are written there. */
-export function privateIn(text: string): string[] {
+export function privateIn(text: string, kinds?: Kind[]): string[] {
   const words: Word[] = text.split('\n').flatMap((l, line) => { let x = 0; return l.split(/\s+/).filter(Boolean).map(s => { const w = { s, x, y: line * 20, w: s.length * 8, h: 14, c: 99, line }; x += s.length * 8 + 8; return w; }); });
-  return findPrivate(words).map(f => f.text);
+  return findPrivate(words).filter(f => !kinds || kinds.includes(f.kind)).map(f => f.text);
 }
+/** Passwords, keys, card and account numbers taken out; addresses and names stay. For what is told to the person themself,
+ *  on their own screen. `known`: such texts found elsewhere ("password" can stand in another line than its value). */
+const KEYS: Kind[] = ['secret', 'token', 'card', 'iban'];
+export const keysIn = (text: string) => privateIn(text, KEYS).flatMap(forms);
+export const hideKeys = (text: string, known: string[] = []) => scrub(text, [...known, ...keysIn(text)], [], false);
 /** A person's own text with everything secret taken out, and (`look`) any private detail in the text itself. */
 export function scrub(text: string, secret: string[], open: string[] = [], look = true): string {
   const all = [...secret, ...(look ? privateIn(text) : []).filter(t => !forms(t).some(f => open.includes(bare(f))))];

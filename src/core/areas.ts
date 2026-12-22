@@ -16,10 +16,13 @@ export function layOut(areas: Pick<Area, 'r'>[]): { w: number; h: number; at: [n
   return across ? { w: x - GAP, h: Math.max(...rs.map(r => r.h)), at } : { w: Math.max(...rs.map(r => r.w)), h: y - GAP, at };
 }
 
+/** An area with the black-outs of all of them: what is hidden in one stays hidden where another shows the same place. */
+export const hiddenIn = (areas: Area[], a: Area): Mark[] => [...a.marks, ...areas.filter(b => b !== a).flatMap(b => b.marks.filter(m => m.t === 'redact'))];
+
 export function join(src: CanvasImageSource, areas: Area[]): OffscreenCanvas {
   const { w, h, at } = layOut(areas);
   const c = new OffscreenCanvas(w, h), g = c.getContext('2d')!;
   g.fillStyle = '#fff'; g.fillRect(0, 0, w, h);
-  areas.forEach((a, i) => g.drawImage(cut(src, a.r, a.marks), ...at[i]));
+  areas.forEach((a, i) => g.drawImage(cut(src, a.r, hiddenIn(areas, a)), ...at[i]));
   return c;
 }

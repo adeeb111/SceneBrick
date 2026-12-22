@@ -40,6 +40,8 @@ struct Inner {
     /// The page has asked for work, so it is there.
     alive: bool,
     used: Option<Instant>,
+    /// Counts pages: what one that is closed still waits for is not for the next.
+    page: u64,
 }
 
 #[derive(Default)]
@@ -135,25 +137,39 @@ fn close(app: &AppHandle) {
         }
         std::thread::sleep(Duration::from_millis(50));
     }
-    app.state::<Engine>().inner.lock().unwrap().alive = false;
+    let e = app.state::<Engine>();
+    let mut s = e.inner.lock().unwrap();
+    s.alive = false;
+    s.page += 1;
+    e.bell.notify_all();
 }
 
 /// The page is ready for a question. Waits a while for one; none means: ask again.
 #[tauri::command(async)]
 pub fn agent_next(state: tauri::State<Engine>) -> Option<Job> {
-    let mut s = state.inner.lock().unwrap();
-    s.alive = true;
-    state.bell.notify_all();
-    let until = Instant::now() + Duration::from_secs(10);
-    loop {
-        if let Some(j) = s.job.take() {
-            return Some(j);
+    state.next_job(Duration::from_secs(10))
+}
+
+impl Engine {
+    fn next_job(&self, wait: Duration) -> Option<Job> {
+        let mut s = self.inner.lock().unwrap();
+        s.alive = true;
+        self.bell.notify_all();
+        let page = s.page;
+        let until = Instant::now() + wait;
+        loop {
+            if s.page != page {
+                return None;
+            }
+            if let Some(j) = s.job.take() {
+                return Some(j);
+            }
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return None;
+            }
+            s = self.bell.wait_timeout(s, left).unwrap().0;
         }
-        let left = until.saturating_duration_since(Instant::now());
-        if left.is_zero() {
-            return None;
-        }
-        s = state.bell.wait_timeout(s, left).unwrap().0;
     }
 }
 
@@ -185,6 +201,24 @@ pub fn agent_done(state: tauri::State<Engine>, id: u64, ok: bool, data: Value, i
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_closed_page_does_not_take_the_next_pages_question() {
+        let e = std::sync::Arc::new(Engine::default());
+        let old = { let e = e.clone(); std::thread::spawn(move || e.next_job(Duration::from_secs(10)).is_some()) };
+        while !e.inner.lock().unwrap().alive {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        {
+            /* closed, and asked again at once */
+            let mut s = e.inner.lock().unwrap();
+            s.page += 1;
+            s.job = Some(Job { id: 1, kind: "find".into(), ask: Value::Null });
+        }
+        e.bell.notify_all();
+        assert!(!old.join().unwrap());
+        assert_eq!(e.next_job(Duration::from_millis(50)).unwrap().id, 1);
+    }
 
     #[test]
     fn the_page_reads_only_the_pictures_of_the_question_it_works_on() {

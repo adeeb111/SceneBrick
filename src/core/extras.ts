@@ -149,7 +149,9 @@ export function wordsToTsv(words: Word[]): string {
   const rows = toRows(words).map(r => r.cells);
   const often = new Map<number, number>();
   for (const r of rows) if (r.length > 1) often.set(r.length, (often.get(r.length) ?? 0) + 1);
-  const n = [...often].sort((a, b) => b[1] - a[1] || b[0] - a[0])[0]?.[0] ?? 1;
+  const usual = [...often].sort((a, b) => b[1] - a[1] || b[0] - a[0])[0]?.[0] ?? 1;
+  /* the heading names every column, also one that is mostly empty below it */
+  const n = Math.max(usual, rows.find(r => r.length > 1)?.length ?? 1);
   const full = rows.filter(r => r.length === n);
   const cols = Array.from({ length: n }, (_, i) => ({ x: Math.min(...full.map(r => r[i].x)), x2: Math.max(...full.map(r => r[i].x + r[i].w)) }));
   const far = (c: { x: number; w: number }, k: { x: number; x2: number }) => Math.max(0, k.x - (c.x + c.w), c.x - k.x2) || Math.abs(c.x + c.w / 2 - (k.x + k.x2) / 2) / 1e4;
