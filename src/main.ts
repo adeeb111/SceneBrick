@@ -10,6 +10,7 @@ const view = q.get('view') ?? 'studio';
 const run = view === 'scroll' ? import('./overlay/scroll').then(m => m.scrollWindow())
   : view === 'overlay' ? import('./overlay/overlay').then(m => m.armed(Number(q.get('m') ?? 0)))
   : view === 'pin' ? import('./pin/pin').then(m => m.pin(Number(q.get('id') ?? 0)))
+  : view === 'desk' ? import('./desk/desk').then(m => m.desk())
   : view === 'viewer' ? import('./viewer/viewer').then(m => m.viewer())
   : view === 'agent' ? import('./agent/agent').then(m => m.agent())
   : view === 'note' ? import('./note/note').then(m => m.note())

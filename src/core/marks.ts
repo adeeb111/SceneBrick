@@ -146,14 +146,16 @@ export function drawCursorRing(g: Ctx, x: number, y: number, lw: number): void {
   g.restore();
 }
 
-/** The picture with its marks burned in, as PNG bytes. `src` is the whole picture; `crop` is the part kept. */
-export async function flatten(src: CanvasImageSource, crop: { x: number; y: number; w: number; h: number }, marks: Mark[]): Promise<Uint8Array> {
+/** The picture with its marks burned in. `src` is the whole picture; `crop` is the part kept. */
+export function cut(src: CanvasImageSource, crop: { x: number; y: number; w: number; h: number }, marks: Mark[]): OffscreenCanvas {
   const c = new OffscreenCanvas(Math.max(1, Math.round(crop.w)), Math.max(1, Math.round(crop.h)));
   const g = c.getContext('2d')!;
   g.drawImage(src, crop.x, crop.y, crop.w, crop.h, 0, 0, crop.w, crop.h);
   const shifted = marks.map(m => ({ ...m, x: m.x - crop.x, y: m.y - crop.y, x2: m.x2 - crop.x, y2: m.y2 - crop.y, pts: m.pts?.map(([a, b]) => [a - crop.x, b - crop.y] as [number, number]) }));
   /* redaction reads from what is already on this canvas, so it covers pixels and nothing else */
   drawMarks(g, shifted, weight(crop.w, crop.h), c);
-  const blob = await c.convertToBlob({ type: 'image/png' });
-  return new Uint8Array(await blob.arrayBuffer());
+  return c;
 }
+/** The same as PNG bytes. */
+export async function flatten(...a: Parameters<typeof cut>): Promise<Uint8Array> { return pngOf(cut(...a)); }
+export const pngOf = async (c: OffscreenCanvas) => new Uint8Array(await (await c.convertToBlob({ type: 'image/png' })).arrayBuffer());

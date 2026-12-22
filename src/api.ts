@@ -3,7 +3,7 @@ import type { McpTool, McpPart } from './core/mcp';
 import { invoke } from '@tauri-apps/api/core';
 
 export interface Settings {
-  root: string; active: string; steps: boolean; autoclean_days: number; hotkey: string; job: string;
+  root: string; active: string; steps: boolean; autoclean_days: number; hotkey: string; desk_hotkey?: string; job: string;
   default_mode: 'creative' | 'evidence'; scatter: boolean; cloud_ok: boolean; theme: 'system' | 'light' | 'dark'; accent: string; ocr_lang: string; recipes: unknown[] | null; looks?: unknown[] | null; batch?: unknown[] | null; open_with?: 'view' | 'edit'; note_after_save?: boolean; prtsc_asked?: boolean; keep_warm: boolean; autostart: boolean;
   mcp_hide?: boolean; mcp_words?: string; mcp_client?: boolean; mcp_servers?: McpServer[];
 }
@@ -34,6 +34,9 @@ export interface FrameInfo {
 }
 /** A press on the freeze screen before the overlay showed, in picture pixels; `up` once let go. */
 export interface Press { m: number; x: number; y: number; up: [number, number] | null }
+
+/** A pin: `text` is all of it for its own page, its first line (or the window's name) in Desk's list. */
+export interface PinInfo { id: number; kind: 'picture' | 'text' | 'live'; text: string; through: boolean; group: boolean }
 
 const bytes = (v: unknown) => new Uint8Array(v as ArrayBuffer);
 
@@ -94,6 +97,15 @@ export const api = {
   captureStart: (mode: string, delay = 0) => invoke<void>('capture_start', { mode, delay }),
   pinImage: async (id: number) => bytes(await invoke('pin_image', { id })),
   pinClose: (id: number) => invoke<void>('pin_close', { id }),
+  pinInfo: (id: number) => invoke<PinInfo>('pin_info', { id }),
+  pinSet: (id: number, o: { through?: boolean; group?: boolean }) => invoke<void>('pin_set', { id, through: o.through ?? null, group: o.group ?? null }),
+  pinsList: () => invoke<PinInfo[]>('pins_list'),
+  pinText: (text: string) => invoke<void>('pin_text', { text }),
+  pinClipboard: () => invoke<void>('pin_clipboard'),
+  deskOpen: () => invoke<void>('desk_open'),
+  deskClose: () => invoke<void>('desk_close'),
+  /** Opens a web address in the person's browser. */
+  openLink: (url: string) => invoke<void>('open_link', { url }),
   pinBytes: (png: Uint8Array) => invoke<void>('pin_bytes', png),
   copy: (png: Uint8Array) => invoke<void>('copy_bytes', png),
   quit: () => invoke<void>('quit_app'),

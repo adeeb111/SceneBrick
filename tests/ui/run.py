@@ -216,7 +216,7 @@ async def main():
     async with async_playwright() as pw:
         chrome = os.environ.get('CHROME') or next((c for c in ['/usr/bin/google-chrome', r'C:\Program Files\Google\Chrome\Application\chrome.exe'] if os.path.exists(c)), None)
         b = await pw.chromium.launch(executable_path=chrome, args=['--no-sandbox', '--enable-unsafe-swiftshader'])
-        which = sys.argv[1:] or ['home', 'collect', 'export', 'edit', 'draw', 'story', 'overlay', 'automate', 'settings', 'more', 'video', 'keys', 'photo', 'adjust', 'tutorial', 'hunt', 'viewer', 'batch', 'quick', 'note', 'incident', 'ask']
+        which = sys.argv[1:] or ['home', 'collect', 'export', 'edit', 'draw', 'story', 'overlay', 'automate', 'settings', 'more', 'video', 'keys', 'photo', 'adjust', 'tutorial', 'hunt', 'viewer', 'batch', 'quick', 'note', 'incident', 'ask', 'daily']
         if 'home' in which:
             p, errs = await page_for(b)
             ok('home renders tiles', await p.locator('.tile').count() >= 10)
@@ -263,6 +263,70 @@ async def main():
             ok('viewer stays within the search', 'ss3' in (await p.locator('.viewer b').first.text_content() or ''))
             await p.keyboard.press('Escape'); await p.wait_for_timeout(300)
             ok('collect safety no errors', not errs, '; '.join(errs)[:300])
+        if 'daily' in which:
+            # right after a capture: several areas, a table, a QR code, the text on a pin; then pins and Desk
+            qr = '1fc927f/1053a41/175f25d/174e45d/1750f5d/105a241/1fd557f/19400/1a64b76/1986041/1e4c113/8b0b10/be19cb/49f0ed/15d91f5/f91f12/19d77fc/10319/1fd4b5b/104651c/1742dfa/1754a3c/1748435/1051dc8/1fdafe3'
+            drawn = """window.__draw = g => { g.fillStyle = '#fff'; g.fillRect(0, 0, 5000, 5000); g.fillStyle = '#16181d'; g.font = '26px Arial';
+              [['Port', 'Admin', 'Oper'], ['1/1/1', 'Up', 'Up'], ['1/1/2', 'Up', 'Down']].forEach((r, y) => r.forEach((c, x) => g.fillText(c, 60 + x * 180, 80 + y * 50)));
+              g.fillStyle = '#c02040'; g.fillRect(700, 40, 120, 100); g.fillStyle = '#111';
+              '%s'.split('/').forEach((h, y) => parseInt(h, 16).toString(2).padStart(25, '0').split('').forEach((b, x) => { if (b === '1') g.fillRect(900 + x * 8, 60 + y * 8, 8, 8); })); }""" % qr
+            async def region(p, a, z, shift=False):
+                if shift: await p.keyboard.down('Shift')
+                await p.mouse.move(*a); await p.mouse.down(); await p.mouse.move(*z, steps=5); await p.mouse.up()
+                if shift: await p.keyboard.up('Shift')
+            async def more(p, act): await p.locator('[data-menu="more"]').click(); await p.locator(f'.ov-list [data-act="{act}"]').click()
+            async def clip(p, wait='!!t'):
+                for _ in range(100):
+                    t = await p.evaluate("navigator.clipboard.readText().catch(() => '')")
+                    if t: return t
+                    await p.wait_for_timeout(300)
+                return ''
+            p, errs = await page_for(b, view='overlay&m=0', before=drawn); await p.wait_for_timeout(500)
+            k = await p.evaluate('innerWidth / document.querySelector(".ov-canvas").width * (window.devicePixelRatio || 1)')
+            z = await p.evaluate("window.__TAURI_INTERNALS__.invoke('capture_info', { m: 0 }).then(i => innerWidth / i.w)")
+            at = lambda x, y: (x * z, y * z)
+            await region(p, at(40, 40), at(600, 220)); await p.evaluate("navigator.clipboard.writeText('')")
+            await more(p, 'table'); t = await clip(p)
+            ok('a table is copied with its rows and columns', t.replace('\r', '') == 'Port\tAdmin\tOper\n1/1/1\tUp\tUp\n1/1/2\tUp\tDown', repr(t))
+            h = await p.evaluate("navigator.clipboard.read().then(async l => (await (await l[0].getType('text/html')).text()))")
+            ok('and pastes as a table', '<table' in h and '1/1/2' in h, h[:200])
+            await region(p, at(690, 30), at(830, 150), shift=True); ok('Shift+drag adds an area', (await p.locator('.ov-size').text_content()).startswith(('139', '140', '141')) and await p.locator('.ov-tools:not(.ov-side)').is_visible(), await p.locator('.ov-size').text_content())
+            await p.screenshot(path=TMP + 'scenebrick-ui-areas.png')
+            await more(p, 'live'); await p.wait_for_timeout(200); ok('a live pin says it takes one area', 'one area' in await toasts(p) and not await saved(p), await toasts(p))
+            await p.locator('[data-act="copy"]').click(); await p.wait_for_timeout(900); s = await saved(p)
+            from PIL import Image
+            im = Image.open(io.BytesIO(bytes(await p.evaluate("Array.from(window.__saved.at(-1).bytes)")))).convert('RGB')
+            ok('both areas come out as one picture, side by side', s[-1]['name'] == 'capture-copy' and abs(im.width - (560 + 12 + 140)) <= 4 and abs(im.height - 180) <= 3 and im.getpixel((560 + 12 + 70, 60)) == (0xc0, 0x20, 0x40), str(im.size))
+            ok('no errors with areas', not errs, '; '.join(errs)[:300])
+            # Esc and Ctrl+Z step back to the area before, never out of the capture
+            p, errs = await page_for(b, view='overlay&m=0', before=drawn); await p.wait_for_timeout(500)
+            await region(p, at(40, 40), at(600, 220)); size = await p.locator('.ov-size').text_content(); await more(p, 'more-area'); await p.keyboard.press('Escape'); await p.wait_for_timeout(150)
+            ok('Esc goes back to the area before', await p.locator('.ov-size').text_content() == size and 'capture_cancel' not in await p.evaluate('window.__calls'), size)
+            await region(p, at(690, 30), at(830, 150), shift=True); await p.keyboard.press('Control+z'); await p.wait_for_timeout(150); ok('Ctrl+Z takes the last area back', await p.locator('.ov-size').text_content() == size)
+            await more(p, 'pintext'); await p.wait_for_function('window.__pinText', timeout=60000)
+            ok('the text goes on a pin and the capture ends', '1/1/2' in await p.evaluate('window.__pinText') and 'capture_cancel' in await p.evaluate('window.__calls'))
+            p, errs = await page_for(b, view='overlay&m=0', before=drawn); await p.wait_for_timeout(500)
+            await region(p, at(880, 40), at(1120, 280)); await more(p, 'qr'); await p.wait_for_selector('.ov-qr', timeout=15000)
+            ok('a QR code is shown before it is opened', await p.locator('.ov-qr p').inner_text() == 'https://example.org/a?b=1' and await p.evaluate('window.__link') is None)
+            await p.screenshot(path=TMP + 'scenebrick-ui-qr.png'); await p.locator('[data-q="open"]').click(); await p.wait_for_timeout(300); ok('and opened on a press', await p.evaluate('window.__link') == 'https://example.org/a?b=1')
+            # pins
+            p, errs = await page_for(b, view='pin&id=1', before="window.__pins = [{ id: 1, kind: 'text', text: 'router\\n  port 1/1/2', through: false, group: false }]"); await p.wait_for_timeout(400)
+            ok('a text pin shows its text', 'port 1/1/2' in await p.locator('.pin-text').text_content() and await p.locator('.pin-bar').is_visible())
+            await p.locator('[data-a="group"]').click(); await p.wait_for_timeout(200); ok('moving together is kept and shown', await p.evaluate('window.__pins[0].group') and await p.locator('[data-a="group"]').get_attribute('aria-pressed') == 'true')
+            await p.locator('[data-a="fade"]').click(); ok('and it fades', await p.evaluate("document.querySelector('.pin-text').style.opacity") == '0.7')
+            await p.evaluate("getSelection().removeAllRanges()"); await p.locator('[data-a="copy"]').click(); await p.wait_for_timeout(200); ok('its text is copied', 'port 1/1/2' in await p.evaluate('navigator.clipboard.readText()'))
+            await p.screenshot(path=TMP + 'scenebrick-ui-pin.png', clip={'x': 0, 'y': 0, 'width': 420, 'height': 200}); ok('no errors on a pin', not errs, '; '.join(errs)[:300])
+            # Desk
+            p, errs = await page_for(b, view='desk', before="window.__pins = [{ id: 1, kind: 'picture', text: '', through: true, group: false }, { id: 2, kind: 'live', text: 'Download', through: false, group: false }]"); await p.set_viewport_size({'width': 400, 'height': 560}); await p.wait_for_timeout(600)
+            n = await p.locator('.dk-grid article').count(); ok('Desk shows the newest pictures and the pins', n >= 1 and await p.locator('.dk-pins [data-id]').count() == 2 and await p.locator('.dk-pic img').first.get_attribute('src') is not None, str(n))
+            await p.screenshot(path=TMP + 'scenebrick-ui-desk.png')
+            await p.locator('[data-id="1"] [data-a="through"]').click(); await p.wait_for_timeout(200); ok('Desk makes a pin clickable again', await p.evaluate('window.__pins[0].through') is False)
+            await p.locator('[data-a="clip"]').click(); await p.wait_for_timeout(200); ok('what was copied is pinned', await p.locator('.dk-pins [data-id]').count() == 3 and 'copied line' in await p.locator('.dk-pins').inner_text())
+            box = await p.locator('.dk-pic').first.bounding_box(); await p.mouse.move(box['x'] + 30, box['y'] + 30); await p.mouse.down(); await p.mouse.move(box['x'] + 60, box['y'] + 60, steps=4); await p.mouse.up()
+            ok('a picture is dragged out', bool(await p.evaluate('window.__dragged')))
+            await p.fill('.dk-find', 'zzz'); await p.wait_for_timeout(400); ok('nothing found says so', await p.locator('.dk-grid article').count() == 0 and 'Nothing with' in await p.locator('.dk-grid').inner_text())
+            await p.keyboard.press('Escape'); await p.wait_for_timeout(300); ok('Esc clears the search first', await p.locator('.dk-grid article').count() == n and not await p.evaluate('window.__deskClosed'))
+            await p.keyboard.press('Escape'); await p.wait_for_timeout(100); ok('then closes Desk', await p.evaluate('window.__deskClosed') is True); ok('no errors in Desk', not errs, '; '.join(errs)[:300])
         if 'ask' in which:
             # Ask: MindBot over the text on the screenshots, the picture behind each answer one press away
             p, errs = await page_for(b)

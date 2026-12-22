@@ -111,6 +111,11 @@ Check each item by hand. Note anything that fails with the steps to reproduce it
       On "Yes, and add pictures": adding one shows AppDoor's card (SceneBrick's name, icon and teal); Don't allow, Esc and a
       minute's wait each add nothing. SceneBrick quit: the AI app is told to open it, and works again once it is open.
       Evidence never shows. `ai-access.json` can't be read as text. Memory of the tray before and after.
+- Live pin: part of a browser with a download, of a console, of a window on the other monitor, at 100% and 150%. It moves, resizes
+      and fades; double-click and Esc close it; it closes with its window; the title bar alone is refused.
+- Pins: fade shows what is under it; clicks go through, and Desk turns that off; two that move together, one on each monitor.
+- Desk: Shift+Print Screen opens and closes it; a picture dragged into Teams, Outlook and a folder; "Pin what I copied" with text
+      and with a picture. A table copied into Excel: 1/1/2 stays 1/1/2. Memory of the tray with Desk closed again.
 - Ask: a question answered with its picture, two pictures compared, Memory; Studio's memory with Ask open and after leaving it.
 - AI tools in Draw: add a tool program in Settings (SceneBrick's own `"…\scenebrick.exe" --mcp` works as one),
       Draw's spark button lists its tools, a run brings pictures and text in, and no tool program is left running.

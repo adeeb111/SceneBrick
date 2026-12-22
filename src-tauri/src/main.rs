@@ -18,6 +18,9 @@ mod note;
 mod jumplist;
 mod mcp;
 mod door;
+mod pins;
+mod live;
+mod desk;
 mod agent;
 
 use tauri::{Emitter, Manager};
@@ -68,6 +71,7 @@ fn main() {
                     let _ = w.emit("parked", ());
                 }
             }
+            tauri::WindowEvent::Moved(p) => pins::moved(w.app_handle(), w.label(), p.x, p.y),
             /* an overlay or pin closed some other way (Alt+F4, a crash) still frees its picture and the hotkey */
             tauri::WindowEvent::Destroyed => {
                 capture::window_gone(w.app_handle(), w.label());
@@ -172,9 +176,17 @@ fn main() {
             capture::capture_cancel,
             capture::capture_finish,
             capture::capture_start,
-            capture::pin_image,
-            capture::pin_close,
-            capture::pin_bytes,
+            pins::pin_image,
+            pins::pin_close,
+            pins::pin_bytes,
+            pins::pin_info,
+            pins::pin_text,
+            pins::pin_clipboard,
+            pins::pin_set,
+            pins::pins_list,
+            desk::desk_open,
+            desk::desk_close,
+            desk::open_link,
             capture::copy_bytes,
             tray::set_steps,
             tray::quit_app,

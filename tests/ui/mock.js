@@ -46,6 +46,7 @@
     g.fillStyle = back; g.fillRect(0, 0, frame.w, frame.h);
     g.fillStyle = '#fff'; g.fillRect(200, 150, 900, 500);
     g.fillStyle = '#111'; g.font = '30px Arial'; g.fillText('Server 10.20.30.40 token abcdEFGH1234ijklMNOP5678', 240, 260);
+    if (window.__draw) window.__draw(g);
     const d = g.getImageData(0, 0, frame.w, frame.h).data;
     const out = new Uint8Array(8 + d.length);
     new DataView(out.buffer).setUint32(0, frame.w, true); new DataView(out.buffer).setUint32(4, frame.h, true);
@@ -118,6 +119,10 @@
     clip_abort: () => { window.__clip = null; },
     lib_import_bytes: async (body, h) => { const it = await add(decodeURIComponent(h['x-collection']), new Uint8Array(body), ''); it.caption = `From ${decodeURIComponent(h['x-name'])}`; return it; },
     lib_import: async a => { const out = []; for (const p of a.paths) { const it = await add(a.collection, lib['Case 1'].files['ss1.png'], ''); it.caption = `From ${p.split('/').pop()}`; out.push(it); } return out; },
+    pin_info: a => ({ ...((window.__pins ?? []).find(p => p.id === a.id) ?? { id: a.id, kind: 'picture', text: '', through: false, group: false }) }), pins_list: () => window.__pins ?? [],
+    pin_set: a => { const p = (window.__pins ??= [{ id: a.id, kind: 'picture', text: '', through: false, group: false }]).find(x => x.id === a.id); if (a.through !== null) p.through = a.through; if (a.group !== null) p.group = a.group; window.__emit('pins-changed'); },
+    pin_text: a => { window.__pinText = a.text; }, pin_clipboard: () => { (window.__pins ??= []).push({ id: 9, kind: 'text', text: 'copied line', through: false, group: false }); window.__emit('pins-changed'); },
+    desk_open: () => {}, desk_close: () => { window.__deskClosed = true; }, open_link: a => { window.__link = a.url; },
     pin_image: () => lib['Case 1'].files['ss1.png'].buffer.slice(0), pin_close: () => {},
     lib_set_root: a => { settings.root = a.path; }, set_autostart: () => {}, open_default_apps: () => {}, quit_app: () => {}, open_studio: () => {},
     lib_open_folder: () => {}, lib_stitch: async a => add(a.collection, lib[a.collection].files[a.files[0]], ''),
