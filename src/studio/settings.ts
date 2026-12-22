@@ -58,6 +58,7 @@ export async function settingsPage(main: HTMLElement): Promise<void> {
     <div class="tiles" style="grid-template-columns:repeat(auto-fill,minmax(300px,1fr))">
     ${q('Where do screenshots go?', `<span title="${esc(info.root)}">${esc(info.root)}</span><div class="row"><button class="btn" data-a="root">${icons.folder} Change</button><button class="btn" data-a="open">${icons.open} Open</button></div>`)}
     ${q('Which key takes a screenshot?', sel('hotkey', KEYS.map(k => [k, k.replace('PrintScreen', 'Print Screen')]), settings.hotkey) + `<span class="hk-ps">${psHtml(ps0, settings.hotkey)}</span>`)}
+    ${q('Which key opens Desk?', sel('desk_hotkey', [['Shift+PrintScreen', 'Shift+Print Screen'], ['Ctrl+PrintScreen', 'Ctrl+Print Screen'], ['Ctrl+Shift+Space', 'Ctrl+Shift+Space'], ['', 'None']], settings.desk_hotkey ?? 'Shift+PrintScreen') + `<span>Your newest pictures and pins in a small window.</span><div class="row"><button class="btn" data-a="desk">${icons.desk} Open Desk</button></div>`)}
     ${q('Clean up old captures?', sel('autoclean_days', [['0', 'Never'], ['7', 'After 7 days'], ['30', 'After 30 days'], ['90', 'After 90 days']], String(settings.autoclean_days)) + '<span>Evidence collections are never cleaned up. Clean-up goes to the Recycle bin first.</span>')}
     ${q('New collections start as', sel('default_mode', [['creative', 'Creative'], ['evidence', 'Evidence']], settings.default_mode))}
     ${q('What do you do?', sel('job', JOBS, settings.job || 'everyday') + '<span>Draw shows these icons first.</span>')}
@@ -113,6 +114,7 @@ export async function settingsPage(main: HTMLElement): Promise<void> {
     }
     const a = (e.target as HTMLElement).closest<HTMLElement>('[data-a]')?.dataset.a;
     if (a === 'open') return void api.openFolder();
+    if (a === 'desk') return void api.deskOpen();
     if (a === 'ps-take' || a === 'ps-back') {
       try {
         const ps = await (a === 'ps-take' ? api.printScreenTake() : api.printScreenGiveBack());

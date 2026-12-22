@@ -94,6 +94,8 @@
     "allow-printscreen-take",
     "allow-printscreen-give-back",
     "allow-lib-import-bytes",
-    "allow-drag-items"
+    "allow-drag-items",
+    "allow-pin-text",
+    "allow-desk-open"
   ]
 }

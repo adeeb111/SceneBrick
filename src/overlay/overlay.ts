@@ -1,12 +1,13 @@
 // The capture overlay: the frozen screen of one monitor. Drag a region (or click a window); the drawing tools sit down
 // its right side, the actions along its bottom. Keyboard: Ctrl+C (or a double-click) copies, Enter saves to the
 // collection, Ctrl+S saves as a file, Esc cancels, Ctrl+Z undoes a mark, L takes the last region again, C copies the
-// colour under the mouse.
+// colour under the mouse. Shift+drag adds another area; they come out as one picture.
 import { accentColor } from '../ui/dom';
 import { listen } from '@tauri-apps/api/event';
 import { api, toast, errText, type FrameInfo } from '../api';
 import { icons } from '../ui/icons';
-import { COLORS, drawMarks, flatten, weight, type Mark, type Tool } from '../core/marks';
+import { COLORS, cut, drawMarks, pngOf, weight, type Mark, type Tool } from '../core/marks';
+import { join, type Area } from '../core/areas';
 
 type Rect = { x: number; y: number; w: number; h: number };
 const COLOR_NAMES = ['Red', 'Orange', 'Green', 'Blue', 'Black'];
@@ -70,6 +71,8 @@ async function start(m: number, info: FrameInfo, raw: Awaited<ReturnType<typeof 
   let openText: (() => void) | null = null;
   const commitText = () => openText?.();
   const marks: Mark[] = [];
+  /* the areas picked before this one, each with its own marks */
+  const parts: Area[] = [];
   let tool: Tool | 'ruler' | null = null;
   let color = COLORS[0];
   let ruler: { x: number; y: number; x2: number; y2: number } | null = null;
@@ -122,6 +125,7 @@ async function start(m: number, info: FrameInfo, raw: Awaited<ReturnType<typeof 
   const setHint = () => {
     hint.hidden = seen >= 3 && !info.steps && info.mode !== 'window';
     hint.textContent = info.mode === 'window' ? 'Click a window · Esc cancels'
+      : parts.length ? 'Drag the next area · Esc: enough'
       : seen >= 3 ? 'Steps mode is on' : `Drag a region or click a window · Enter: ${hoverWin ? 'this window' : 'whole screen'}${info.last ? ' · L: last region' : ''} · Esc cancels`;
   };
   setHint();
@@ -147,11 +151,24 @@ async function start(m: number, info: FrameInfo, raw: Awaited<ReturnType<typeof 
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.imageSmoothingQuality = 'high';
     g.drawImage(shot, 0, 0, pw * k, ph * k);
+    /* the areas picked before, lit and numbered; under the one being picked now, so its edge stays clear */
+    const lit = () => parts.forEach((p, i) => {
+      const { x, y, w, h } = p.r;
+      g.save();
+      g.beginPath(); g.rect(x * k, y * k, w * k, h * k); g.clip();
+      g.drawImage(shot, 0, 0, pw * k, ph * k);
+      g.scale(k, k); drawMarks(g, p.marks, weight(w, h), shot);
+      g.restore();
+      g.strokeStyle = accent; g.lineWidth = 1.5; g.strokeRect(x * k + 0.5, y * k + 0.5, w * k - 1, h * k - 1);
+      g.fillStyle = accent; g.fillRect(x * k, y * k, 20, 20);
+      g.fillStyle = '#fff'; g.font = '600 12px "Segoe UI", sans-serif'; g.textAlign = 'center'; g.fillText(String(i + 1), x * k + 10, y * k + 14); g.textAlign = 'start';
+    });
     const r = sel ?? (drag && !drag.h && drag.moved ? norm(drag.from, mouse) : hoverWin);
     g.fillStyle = 'rgba(8,10,20,0.45)';
     if (r) {
       const s = { x: r.x * k, y: r.y * k, w: r.w * k, h: r.h * k };
       g.beginPath(); g.rect(0, 0, innerWidth, innerHeight); g.rect(s.x, s.y + s.h, s.w, -s.h); g.fill('evenodd');
+      lit();
       g.save();
       g.beginPath(); g.rect(s.x, s.y, s.w, s.h); g.clip();
       g.scale(k, k);
@@ -170,6 +187,7 @@ async function start(m: number, info: FrameInfo, raw: Awaited<ReturnType<typeof 
       sizeEl.style.top = `${s.y > 26 ? s.y - 24 : s.y + 6}px`;
     } else {
       g.fillRect(0, 0, innerWidth, innerHeight);
+      lit();
       sizeEl.hidden = true;
     }
     if (ruler) {
@@ -243,6 +261,7 @@ async function start(m: number, info: FrameInfo, raw: Awaited<ReturnType<typeof 
     ['redact', icons.redact, 'Black out, for good (X)'], ['magnify', icons.magnify, 'Magnify (Z)'],
   ];
   const MORE: [string, string, string][] = [
+    ['more-area', icons.plus, 'Add an area (Shift+drag)'], ['table', icons.grid, 'Copy as a table'], ['qr', icons.qr, 'Read a QR code'], ['pintext', icons.text, 'Pin the text'], ['live', icons.live, 'Live pin: keeps up'],
     ['private', icons.lock, 'Find private info'], ['ruler', icons.ruler, 'Measure (M)'],
     ['scroll', icons.scrolldown, 'Scrolling capture'], ['saveas', icons.doc, 'Save as file… (Ctrl+S)'],
   ];
@@ -264,7 +283,7 @@ async function start(m: number, info: FrameInfo, raw: Awaited<ReturnType<typeof 
       + (menu === 'color' ? `<div class="ov-menu ov-colors">${COLORS.slice(0, 5).map((c, i) => `<button data-color="${c}" title="${COLOR_NAMES[i]}" aria-label="${COLOR_NAMES[i]}" aria-pressed="${c === color}" class="${c === color ? 'on' : ''}"><span class="sw" style="background:${c}"></span></button>`).join('')}</div>` : '')
       + '<span class="sep"></span>' + btn('data-act', 'undo', icons.undo, 'Undo (Ctrl+Z)');
     tools.innerHTML = ACTS.map(([id, ic, tip]) => btn('data-act', id, ic, tip, id === 'copy' ? 'primary' : '')).join('')
-      + btn(opener('more'), 'more', icons.more, 'More: private info, measure, scrolling capture, save as file', menu === 'more' ? 'open' : '')
+      + btn(opener('more'), 'more', icons.more, 'More: another area, table, QR code, pin the text, live pin, private info, measure, scrolling, save as file', menu === 'more' ? 'open' : '')
       + (menu === 'more' ? `<div class="ov-menu ov-list">${MORE.map(([id, ic, tip]) => `<button data-${id === 'ruler' ? 'tool' : 'act'}="${id}" title="${tip}">${ic}<span>${tip}</span></button>`).join('')}</div>` : '')
       + '<span class="sep"></span>' + btn('data-act', 'cancel', icons.close, 'Close (Esc)');
     tools.hidden = side.hidden = false;
@@ -318,6 +337,30 @@ async function start(m: number, info: FrameInfo, raw: Awaited<ReturnType<typeof 
     });
   }
 
+  /** Keeps this area and lets the person pick another. */
+  function nextArea(): void {
+    if (!sel || reading || finishing) return;
+    commitText();
+    parts.push({ r: sel, marks: marks.splice(0) });
+    sel = null; stage = 'pick'; tool = null; ruler = null; menu = null; replaced = null; hoverWin = null;
+    tools.hidden = side.hidden = true;
+    setHint(); hint.hidden = false;
+    draw();
+  }
+  /** Back to the area picked before; what is picked now is dropped. */
+  function lastArea(): void {
+    const p = parts.pop();
+    if (!p) return;
+    marks.splice(0, marks.length, ...p.marks);
+    sel = p.r; stage = 'edit'; hint.hidden = true; menu = null; replaced = null;
+    showTools(); draw();
+  }
+  const areas = (): Area[] => [...parts, ...(sel ? [{ r: sel, marks }] : [])];
+  /** What will be saved: this area, or all of them joined. */
+  const result = () => (parts.length ? join(pic, areas()) : cut(pic, sel!, marks));
+  /** The same to read text from: black-outs stay, so what is hidden is not read; drawn marks would only be in the way. */
+  const toRead = () => join(pic, areas().map(a => ({ ...a, marks: a.marks.filter(q => q.t === 'redact') })));
+
   let finishing = false;
   /* set while text is being read: saving now would leave out the black-outs that are about to be added */
   let reading = false;
@@ -327,20 +370,25 @@ async function start(m: number, info: FrameInfo, raw: Awaited<ReturnType<typeof 
     if (a === 'undo') {
       if (marks.length) marks.pop();
       else if (replaced) { sel = replaced.sel; marks.push(...replaced.marks); replaced = null; stage = 'edit'; hint.hidden = true; showTools(); }
+      else lastArea();
       draw();
       return;
     }
+    if (a === 'more-area') { nextArea(); return; }
     if (a === 'cancel') { await api.captureCancel(info.gen); return; }
-    if (a === 'ocr' || a === 'private') { if (sel && !reading) await readText(a); return; }
+    if (['ocr', 'private', 'table', 'qr', 'pintext'].includes(a)) { if (sel && !reading) await readText(a); return; }
     if (reading) { toast('Still reading the text. Save again in a moment.', true); return; }
     /* a scrolling capture grabs the live screen: black-outs could not be kept, so the private text would be saved */
     if (a === 'scroll' && marks.some(x => x.t === 'redact')) { toast('Black-outs cannot be kept in a scrolling capture. Use Copy or Save instead.', true); return; }
     if (a === 'scroll' && marks.length && !scrollWarned) { scrollWarned = true; toast('Marks are not kept in a scrolling capture. Pick it again to go on.'); return; }
+    /* a live pin and a scrolling capture show the live screen: one area, with nothing drawn on it */
+    if ((a === 'scroll' || a === 'live') && parts.length) { toast('That works with one area only.', true); return; }
+    if (a === 'live' && marks.length) { toast('A live pin can\'t keep marks or black-outs. Undo them first, or use Pin.', true); return; }
     if (!sel || finishing) return;
     finishing = true;
     try {
-      const png = await flatten(pic, sel, marks);
-      const cur = info.cursor && info.cursor[0] >= sel.x && info.cursor[1] >= sel.y && info.cursor[0] < sel.x + sel.w && info.cursor[1] < sel.y + sel.h
+      const png = await pngOf(result());
+      const cur = !parts.length && info.cursor && info.cursor[0] >= sel.x && info.cursor[1] >= sel.y && info.cursor[0] < sel.x + sel.w && info.cursor[1] < sel.y + sel.h
         ? `${Math.round(info.cursor[0] - sel.x)},${Math.round(info.cursor[1] - sel.y)}` : '';
       await api.captureFinish(png, {
         'x-action': a, 'x-gen': String(info.gen), 'x-monitor': String(m),
@@ -356,30 +404,67 @@ async function start(m: number, info: FrameInfo, raw: Awaited<ReturnType<typeof 
   async function readText(a: string): Promise<void> {
     if (!sel) return;
     /* the area read is fixed now: black-outs land where the text was read, even if the selection moves meanwhile */
-    const r0 = { ...sel };
+    const r0 = { ...sel }, m0 = marks;
     reading = true;
     toast('Reading…');
     try {
-      const c = new OffscreenCanvas(Math.round(r0.w), Math.round(r0.h));
-      c.getContext('2d')!.drawImage(pic, r0.x, r0.y, r0.w, r0.h, 0, 0, r0.w, r0.h);
+      /* what is blacked out stays unread: see toRead */
+      if (a === 'qr') {
+        const { readQr } = await import('../core/qr');
+        const said = await readQr(toRead());
+        return said ? showQr(said) : toast('No QR code found here.');
+      }
       const { readWords, wordsToText } = await import('../core/ocr');
-      /* for private info every word counts: random passwords and keys are what OCR is least sure of */
-      const words = await readWords(c, info.ocr_lang || 'eng', a === 'private' ? 0 : 35);
-      if (a === 'ocr') {
-        const text = wordsToText(words);
+      if (a === 'table') {
+        const { copyTable } = await import('../core/table');
+        const got = await copyTable(await readWords(toRead(), info.ocr_lang || 'eng'));
+        return toast(got ? `Table copied: ${got.rows} rows, ${got.cols} columns` : 'No table found here.');
+      }
+      if (a === 'ocr' || a === 'pintext') {
+        const text = wordsToText(await readWords(toRead(), info.ocr_lang || 'eng'));
         if (!text.trim()) return toast('No text found here.');
+        if (a === 'pintext') { await api.pinText(text); return void api.captureCancel(info.gen); }
         await navigator.clipboard.writeText(text);
         return toast(`${text.split(/\s+/).length} words copied`);
       }
+      /* for private info every word counts: random passwords and keys are what OCR is least sure of */
       const { findPrivate } = await import('../core/private');
       const { findQr } = await import('../core/qr');
-      const found = [...findPrivate(words), ...await findQr(c)];
-      if (!found.length) return toast('Nothing private found. Check by eye too.');
-      for (const f of found) marks.push({ t: 'redact', color: '#1d1f29', x: r0.x + f.x, y: r0.y + f.y, x2: r0.x + f.x + f.w, y2: r0.y + f.y + f.h });
+      let n = 0;
+      /* each area on its own, so every black-out lands on the area it was found in */
+      for (const { r, marks: to } of [...parts, { r: r0, marks: m0 }]) {
+        const c = cut(pic, r, []);
+        const found = [...findPrivate(await readWords(c, info.ocr_lang || 'eng', 0)), ...await findQr(c)];
+        for (const f of found) to.push({ t: 'redact', color: '#1d1f29', x: r.x + f.x, y: r.y + f.y, x2: r.x + f.x + f.w, y2: r.y + f.y + f.h });
+        n += found.length;
+      }
+      if (!n) return toast('Nothing private found. Check by eye too.');
       draw();
-      toast(`${found.length} blacked out. Ctrl+Z takes one back.`);
+      toast(`${n} blacked out. Ctrl+Z takes one back.`);
     } catch (e) { toast(errText(e), true); }
     finally { reading = false; }
+  }
+
+  /** What a QR code says, before anything is done with it. */
+  function showQr(said: string): void {
+    document.querySelector('.ov-qr')?.remove();
+    const box = document.createElement('div');
+    box.className = 'ov-qr'; box.setAttribute('role', 'dialog'); box.setAttribute('aria-label', 'QR code');
+    const web = /^https?:\/\//i.test(said);
+    box.innerHTML = `<p></p><div class="row">${web ? `<button class="btn primary" data-q="open">${icons.link} Open in browser</button>` : ''}<button class="btn" data-q="copy">${icons.copy} Copy</button><button class="btn ghost" data-q="close">Close</button></div>`;
+    box.querySelector('p')!.textContent = said;
+    for (const t of ['mousedown', 'dblclick'] as const) box.addEventListener(t, e => e.stopPropagation());
+    box.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Escape') box.remove(); });
+    box.addEventListener('click', async e => {
+      const q = (e.target as HTMLElement).closest<HTMLElement>('[data-q]')?.dataset.q;
+      try {
+        if (q === 'copy') { await navigator.clipboard.writeText(said); toast('Copied'); }
+        if (q === 'open') { await api.openLink(said); void api.captureCancel(info.gen); }
+        if (q) box.remove();
+      } catch (err) { toast(errText(err), true); }
+    });
+    document.body.append(box);
+    box.querySelector<HTMLElement>('button')?.focus();
   }
 
   function textAt(p: { x: number; y: number }): void {
@@ -413,13 +498,14 @@ async function start(m: number, info: FrameInfo, raw: Awaited<ReturnType<typeof 
     if (e.button !== 0) return;
     commitText();
     const p = toPic(e);
+    if (e.shiftKey && stage === 'edit' && sel && !tool) nextArea();
     if (stage === 'pick') { drag = { from: p, moved: false }; return; }
     if (tool === 'ruler') { ruler = { x: p.x, y: p.y, x2: p.x, y2: p.y }; drag = { from: p, moved: false }; return; }
     const h = handleAt(e.clientX, e.clientY);
     /* the handles resize even while a tool is picked; marks start only inside the selection */
     if (h && h !== 'move' && sel) { drag = { from: p, h, start: { ...sel }, moved: false }; return; }
     if (tool && sel && inSel(p)) {
-      if (tool === 'num') { marks.push({ t: 'num', color, x: p.x, y: p.y, x2: p.x, y2: p.y, n: marks.filter(x => x.t === 'num').length + 1 }); draw(); return; }
+      if (tool === 'num') { marks.push({ t: 'num', color, x: p.x, y: p.y, x2: p.x, y2: p.y, n: areas().flatMap(q => q.marks).filter(x => x.t === 'num').length + 1 }); draw(); return; }
       if (tool === 'text') { textAt(p); return; }
       drag = { from: p, moved: false, mark: { t: tool, color: tool === 'marker' && color === COLORS[0] ? '#ffe14d' : color, x: p.x, y: p.y, x2: p.x, y2: p.y, pts: tool === 'pen' ? [[p.x, p.y]] : undefined } };
       return;
@@ -493,6 +579,7 @@ async function start(m: number, info: FrameInfo, raw: Awaited<ReturnType<typeof 
       hoverWin = winAt(mouse);
       if (d.moved && info.mode !== 'window') choose(norm(d.from, mouse));
       else if (hoverWin) choose(hoverWin);
+      else if (parts.length) draw();
       else if (info.mode !== 'window') choose({ x: 0, y: 0, w: pw, h: ph });
       return;
     }
@@ -506,6 +593,7 @@ async function start(m: number, info: FrameInfo, raw: Awaited<ReturnType<typeof 
     const key = e.key.toLowerCase();
     const onButton = (e.target as HTMLElement).closest('button');
     if (e.key === 'Escape' && menu) { menu = null; showTools(); return; }
+    if (e.key === 'Escape' && stage === 'pick' && parts.length) { drag = null; lastArea(); return; }
     if (e.key === 'Escape') { if (tool) { tool = null; ruler = null; showTools(); draw(); } else void api.captureCancel(info.gen); return; }
     if (stage === 'pick') {
       if (key === 'l' && info.last) { const [x, y, w, h] = info.last; choose({ x, y, w, h }); }
@@ -515,7 +603,7 @@ async function start(m: number, info: FrameInfo, raw: Awaited<ReturnType<typeof 
       }
       if (e.key === 'Enter') {
         if (info.mode === 'window') { if (hoverWin) choose(hoverWin); }
-        else choose(hoverWin ?? { x: 0, y: 0, w: pw, h: ph });
+        else if (hoverWin || !parts.length) choose(hoverWin ?? { x: 0, y: 0, w: pw, h: ph });
       }
       return;
     }
@@ -544,7 +632,7 @@ async function start(m: number, info: FrameInfo, raw: Awaited<ReturnType<typeof 
   /* right-click cancels only before any mark; after that it just puts the tool down */
   addEventListener('contextmenu', e => {
     e.preventDefault();
-    if (!marks.length && !openText && !replaced) { void api.captureCancel(info.gen); return; }
+    if (!marks.length && !openText && !replaced && !parts.length) { void api.captureCancel(info.gen); return; }
     if (tool) { tool = null; ruler = null; showTools(); draw(); }
   });
 

@@ -5,7 +5,7 @@ Last rewritten 21 December 2026. The only handover and the only list of what is 
 ## In one minute
 
 - Branch `dev-1.0`. Live release: **1.0.0** (6 December 2026), signed, on `main` and the website.
-- Work on **1.1** has begun: instant capture (704c954, 13 December). The picture is taken at the key press, a plain window shows it at once, and the
+- **Everything goes in 1.1** (Adeeb, 21 December), the daily-use tools below included. First in it: instant capture (704c954, 13 December). The picture is taken at the key press, a plain window shows it at once, and the
   capture screens stay loaded and hidden.
 - The checks on GitHub pass again (21 December), Windows lint included.
 - Capture faults fixed: Esc while a capture was being put together did not stop it; a cancelled page could come back as a blank screen;
@@ -16,7 +16,7 @@ Last rewritten 21 December 2026. The only handover and the only list of what is 
 
 | # | What | State |
 | --- | --- | --- |
-| 1 | A signed test build on Adeeb's PC: `scripts/test-build.ps1` (new, **never run yet**). First note 1.0.0's delay, then Settings, Speed, "Key to picture taken". Also Esc and the key again at once, two monitors, after sleep | **Adeeb** |
+| 1 | A signed test build on Adeeb's PC: `scripts/test-build.ps1` (new, **never run yet**). First note 1.0.0's delay, then Settings, Speed, "Key to picture taken". Also Esc and the key again at once, two monitors, after sleep. **Live pins, see-through and click-through pins, dragging from Desk into Teams or Outlook, a table into Excel** | **Adeeb** |
 | 2 | The rest of P0: 30 warm and 5 first captures, 200 capture and cancel rounds with memory before and after, mixed scaling, a monitor unplugged, locked screen, upgrade and going back | after 1 |
 | 3 | Try Compare and Incident on real screenshots (small fonts, dark mode, long tables). Built and tested on drawn pictures only | with 1 |
 | 4 | Left out of P1 and P2 on purpose: reading text by itself after each capture (it costs CPU; Read all does it), redaction profiles, the display scale of a scrolling capture | ask him |
@@ -55,8 +55,16 @@ Adeeb asked for the whole roadmap (21 December). Its numbers are targets, not re
   - For MindBot's own repo: pictures in AppDoor's answers and the patched signature library (both done here, `vendor/README.md`); Enter doesn't send in `mindbot/ui` (done in `ask.ts`);
     "is port 1/1/2 up?" is sometimes read as a network port.
 
+- **Daily use** (21 December): right after a capture, more than one area (Shift+drag, joined as one picture), copy as a table (1/1/2 stays text in a
+  spreadsheet), read a QR code, pin the text, live pin. **Pins** (`pins.rs`): see-through, clicks go through (Desk turns that off), move together, text,
+  what was copied. **Live pins** (`live.rs`): Windows draws part of another window (a DWM thumbnail), nothing is captured; it can stop while that window
+  is minimized. **Desk** (`desk.rs`, `src/desk`): Shift+Print Screen; newest pictures to drag out, and the pins; gone when closed.
+  Tested in a browser (`run.py daily`, 24); Desk, its key and a text pin seen in the real program on Linux. **Live pins have only been compiled.**
+
 ## Decided, don't ask again
 
+- No clipboard history, no meeting tools, receipts, reminders or translation (21 December). Later, not now: saved searches in Collect, screenshots on a
+  board in Draw, promo graphics. By default only Print Screen keys are taken, so no other app loses a shortcut.
 - 1.1 is about speed: the capture screen stays loaded, and memory may be a little higher for it.
 - SceneBrick is for capture to documentation: evidence, privacy, steps and story, diagrams. It doesn't chase photo editors.
 - Offline, no admin rights, no telemetry. Video without sound. One accent, teal. No company or product names.

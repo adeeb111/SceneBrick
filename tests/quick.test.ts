@@ -1,0 +1,38 @@
+import { describe, it, expect } from 'vitest';
+import { layOut } from '../src/core/areas';
+import { rowsOf, tableHtml } from '../src/core/table';
+import { wordsToTsv } from '../src/core/extras';
+import type { Word } from '../src/core/ocr';
+
+const r = (x: number, y: number, w: number, h: number) => ({ r: { x, y, w, h } });
+
+describe('several areas as one picture', () => {
+  it('puts areas side by side when they stand beside each other, else under each other in the order picked', () => {
+    expect(layOut([r(0, 0, 100, 50), r(300, 10, 80, 50)])).toEqual({ w: 192, h: 50, at: [[0, 0], [112, 0]] });
+    expect(layOut([r(0, 400, 100, 50), r(0, 0, 80, 60)])).toEqual({ w: 100, h: 122, at: [[0, 0], [0, 62]] });
+    /* beside each other but at other heights: under each other */
+    expect(layOut([r(0, 0, 100, 50), r(300, 300, 80, 50)]).h).toBe(112);
+    expect(layOut([r(5, 5, 30, 20)])).toEqual({ w: 30, h: 20, at: [[0, 0]] });
+  });
+});
+
+describe('a table from a picture', () => {
+  const w = (s: string, x: number, y: number, line: number): Word => ({ s, x, y, w: s.length * 10, h: 16, c: 90, line });
+  /* read column by column, as the reader often does: the lines are the columns */
+  const port = [w('Port', 0, 0, 0), w('1/1/1', 0, 30, 1), w('1/1/2', 0, 60, 2), w('Admin', 200, 0, 3), w('Up', 200, 30, 4), w('Up', 200, 60, 5), w('Errors', 400, 0, 6), w('0', 450, 30, 7), w('12', 440, 60, 8)];
+  it('keeps the rows, whatever order the text was read in, and numbers under their heading', () => {
+    expect(rowsOf(wordsToTsv(port))).toEqual([['Port', 'Admin', 'Errors'], ['1/1/1', 'Up', '0'], ['1/1/2', 'Up', '12']]);
+  });
+  it('leaves an empty cell where a row has none', () => {
+    expect(rowsOf(wordsToTsv([...port, w('1/1/3', 0, 90, 9), w('7', 450, 90, 10)]))[3]).toEqual(['1/1/3', '', '7']);
+  });
+  it('marks what is not a plain number as text, so 1/1/2 is no date', () => {
+    const h = tableHtml([['Port', 'In'], ['1/1/2', '1,204'], ['007', '<b>'], ['=1+1', '-3.5']]);
+    expect(h).toContain("'\\@'\">1/1/2</td>");
+    expect(h).toContain("'\\@'\">007</td>");
+    expect(h).toContain("'\\@'\">=1+1</td>");
+    expect(h).toContain('<td>1,204</td>');
+    expect(h).toContain('<td>-3.5</td>');
+    expect(h).toContain('&lt;b&gt;');
+  });
+});

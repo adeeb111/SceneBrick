@@ -277,11 +277,9 @@ function wire(main: HTMLElement, name: string, meta: Meta): void {
       if (c === 'table') {
         toast('Reading…');
         const { readWords } = await import('../core/ocr');
-        const { wordsToTsv } = await import('../core/extras');
-        const tsv = wordsToTsv(await readWords(new Blob([await api.read(name, f) as BlobPart]), settings.ocr_lang || 'eng'));
-        if (!tsv.trim()) return toast('No table found.');
-        await navigator.clipboard.writeText(tsv);
-        return toast('Table copied. Paste it into a spreadsheet.');
+        const { copyTable } = await import('../core/table');
+        const got = await copyTable(await readWords(new Blob([await api.read(name, f) as BlobPart]), settings.ocr_lang || 'eng'));
+        return toast(got ? `Table copied: ${got.rows} rows, ${got.cols} columns` : 'No table found.');
       }
       if (c === 'pin') return void api.pinBytes(await api.read(name, f));
       if (c === 'phone') return void sendToPhone(name, selected.has(f) ? [...selected] : [f]);

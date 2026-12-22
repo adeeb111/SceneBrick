@@ -1,5 +1,6 @@
 // Smaller tools shared by Collect, Edit and Automate: presentation frames, PowerPoint, the evidence manifest,
 // before/after comparison, tables from a picture, colour palette and contrast, and plain-background removal.
+import { toRows } from './compare';
 import { strToU8 } from 'fflate';
 import { zipAsync } from './zip';
 import { cleanPng, xmlText, type Shot } from './export';
@@ -142,28 +143,23 @@ export function textDiff(a: string, b: string): { gone: string[]; added: string[
 }
 
 // ------------------------------------------------------------------ tables from pictures
-/** Words to tab-separated rows: columns are split where a line has a wide gap, then lined up across lines. */
+/** Words to tab-separated rows. Rows go by height on the picture (a table is often read column by column); the columns are
+ *  those of the rows with the usual number of cells, and a row with fewer puts each cell under the column it stands in. */
 export function wordsToTsv(words: Word[]): string {
-  const lines = new Map<number, Word[]>();
-  for (const w of words) lines.set(w.line, [...(lines.get(w.line) ?? []), w]);
-  const rows = [...lines.values()].map(ws => {
-    ws.sort((p, q) => p.x - q.x);
-    const ch = ws.reduce((t, w) => t + w.w / Math.max(1, w.s.length), 0) / ws.length || 8;
-    const cells: { x: number; s: string }[] = [];
-    let end = -1e9;
-    for (const w of ws) {
-      if (w.x - end > ch * 1.8 || !cells.length) cells.push({ x: w.x, s: w.s }); else cells[cells.length - 1].s += ` ${w.s}`;
-      end = w.x + w.w;
-    }
-    return cells;
-  });
-  /* column starts from all rows, merged when close */
-  const starts = rows.flat().map(c => c.x).sort((p, q) => p - q);
-  const cols: number[] = [];
-  for (const s of starts) if (!cols.length || s - cols[cols.length - 1] > 24) cols.push(s);
+  const rows = toRows(words).map(r => r.cells);
+  const often = new Map<number, number>();
+  for (const r of rows) if (r.length > 1) often.set(r.length, (often.get(r.length) ?? 0) + 1);
+  const n = [...often].sort((a, b) => b[1] - a[1] || b[0] - a[0])[0]?.[0] ?? 1;
+  const full = rows.filter(r => r.length === n);
+  const cols = Array.from({ length: n }, (_, i) => ({ x: Math.min(...full.map(r => r[i].x)), x2: Math.max(...full.map(r => r[i].x + r[i].w)) }));
+  const far = (c: { x: number; w: number }, k: { x: number; x2: number }) => Math.max(0, k.x - (c.x + c.w), c.x - k.x2) || Math.abs(c.x + c.w / 2 - (k.x + k.x2) / 2) / 1e4;
   return rows.map(r => {
     const out = cols.map(() => '');
-    for (const c of r) { let k = 0; for (let i = 0; i < cols.length; i++) if (Math.abs(cols[i] - c.x) < Math.abs(cols[k] - c.x)) k = i; out[k] = out[k] ? `${out[k]} ${c.s}` : c.s; }
+    r.forEach((c, i) => {
+      let k = i;
+      if (r.length !== n) { k = 0; cols.forEach((q, j) => { if (far(c, q) < far(c, cols[k])) k = j; }); }
+      out[k] = out[k] ? `${out[k]} ${c.s}` : c.s;
+    });
     return out.join('\t');
   }).join('\n');
 }

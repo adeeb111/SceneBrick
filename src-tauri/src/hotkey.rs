@@ -192,6 +192,21 @@ pub fn register(app: &AppHandle) {
     if (used.is_empty() || keep) && take(FALLBACK) {
         used.push(FALLBACK);
     }
+    /* Desk's key, unless it is the capture's: that one goes first */
+    let desk = crate::settings::load(app).desk_hotkey;
+    if !desk.is_empty() && !used.iter().any(|u| u.eq_ignore_ascii_case(&desk)) {
+        let took = desk.parse::<Shortcut>().is_ok_and(|sc| {
+            gs.on_shortcut(sc, |app, _sc, ev| {
+                if ev.state == ShortcutState::Pressed {
+                    crate::desk::toggle(app);
+                }
+            })
+            .is_ok()
+        });
+        if !took {
+            let _ = app.emit("toast", format!("{desk} is taken by another app. Pick another key for Desk in Settings."));
+        }
+    }
     let shown: Vec<String> = used.iter().map(|k| k.replace("PrintScreen", "Print Screen")).collect();
     crate::tray::set_hotkey_label(app, &shown.join(" or "));
     if !valid {

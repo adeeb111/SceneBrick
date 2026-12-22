@@ -16,6 +16,8 @@ pub struct Settings {
     pub autoclean_days: u32,
     /// The capture hotkey, in Tauri's shortcut words.
     pub hotkey: String,
+    /// The key that opens Desk; empty: none.
+    pub desk_hotkey: String,
     /// "What do you do?" from the first run: decides which device icons Draw shows first.
     pub job: String,
     /// New projects start in Evidence or Creative mode.
@@ -64,6 +66,7 @@ impl Default for Settings {
             steps: false,
             autoclean_days: 0,
             hotkey: "PrintScreen".into(),
+            desk_hotkey: "Shift+PrintScreen".into(),
             job: String::new(),
             default_mode: "creative".into(),
             scatter: false,
@@ -138,14 +141,14 @@ pub fn get_settings(app: AppHandle) -> Settings {
 
 #[tauri::command]
 pub fn set_settings(app: AppHandle, settings: Settings) -> Result<(), String> {
-    let mut old_hotkey = String::new();
+    let mut old = (String::new(), String::new());
     let saved = update(&app, |s| {
-        old_hotkey = s.hotkey.clone();
+        old = (s.hotkey.clone(), s.desk_hotkey.clone());
         /* the page's copy can be out of date on what other commands own: the folder, the active collection, Steps and the
            AI tool programs */
         *s = Settings { root: s.root.clone(), active: s.active.clone(), steps: s.steps, mcp_servers: s.mcp_servers.clone(), ..settings };
     })?;
-    if old_hotkey != saved.hotkey {
+    if old != (saved.hotkey, saved.desk_hotkey) {
         crate::hotkey::register(&app);
     }
     Ok(())

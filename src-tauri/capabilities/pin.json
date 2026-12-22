@@ -11,6 +11,8 @@
     "core:window:allow-set-size",
     "allow-pin-image",
     "allow-pin-close",
-    "allow-copy-bytes"
+    "allow-copy-bytes",
+    "allow-pin-info",
+    "allow-pin-set"
   ]
 }

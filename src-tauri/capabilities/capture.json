@@ -12,6 +12,8 @@
     "allow-capture-frame",
     "allow-capture-ready",
     "allow-capture-cancel",
-    "allow-capture-finish"
+    "allow-capture-finish",
+    "allow-pin-text",
+    "allow-open-link"
   ]
 }

@@ -1,6 +1,13 @@
 // QR codes in a picture (a QR can carry a Wi-Fi password, a login link or a ticket): found so they can be blacked out.
 import type { Finding } from './private';
 
+/** What the first QR code in a picture says; empty when there is none. */
+export async function readQr(src: OffscreenCanvas): Promise<string> {
+  const { default: jsQR } = await import('jsqr');
+  const d = src.getContext('2d')!.getImageData(0, 0, src.width, src.height);
+  return jsQR(d.data, src.width, src.height)?.data ?? '';
+}
+
 export async function findQr(src: ImageBitmap | OffscreenCanvas | HTMLCanvasElement): Promise<Finding[]> {
   const { default: jsQR } = await import('jsqr');
   const c = new OffscreenCanvas(src.width, src.height);

@@ -21,6 +21,9 @@ pub struct WinRect {
     /// Its program (0: not known). Only used here, to look up the version of the one captured.
     #[serde(skip)]
     pub pid: u32,
+    /// Its handle, for a live pin (0: not known).
+    #[serde(skip)]
+    pub hwnd: isize,
 }
 
 #[derive(Serialize, Clone)]
@@ -68,8 +71,6 @@ pub struct CaptureState {
     frames: Vec<Frame>,
     busy: bool,
     last: Option<(usize, i32, i32, u32, u32)>,
-    pins: Vec<(u32, Vec<u8>)>,
-    next_pin: u32,
     /// Counts captures, so a watchdog from an earlier one cannot end the next.
     gen: u32,
     /// An overlay of this capture has its pictures; one has shown itself (see `watch`).
@@ -176,7 +177,7 @@ fn run(app: &AppHandle, mode: &str, pressed: u64) {
             .filter(|r| r.x < x + w as i32 && r.y < y + h as i32 && r.x + r.w as i32 > x && r.y + r.h as i32 > y)
             .map(|r| {
                 let (lx, ly) = local(r.x, r.y);
-                WinRect { x: lx, y: ly, w: (r.w as f32 * kx) as u32, h: (r.h as f32 * ky) as u32, title: r.title.clone(), app: r.app.clone(), pid: r.pid }
+                WinRect { x: lx, y: ly, w: (r.w as f32 * kx) as u32, h: (r.h as f32 * ky) as u32, title: r.title.clone(), app: r.app.clone(), pid: r.pid, hwnd: r.hwnd }
             })
             .collect();
         let info = FrameInfo {
@@ -334,7 +335,7 @@ pub fn window_gone(app: &AppHandle, label: &str) {
             close_overlays(app);
         }
     } else if let Some(id) = label.strip_prefix("pin-").and_then(|n| n.parse::<u32>().ok()) {
-        app.state::<State>().lock().unwrap().pins.retain(|p| p.0 != id);
+        crate::pins::gone(app, id);
     }
 }
 
@@ -403,7 +404,7 @@ fn window_list() -> Vec<WinRect> {
             let mut cls = [0u16; 64];
             let n = GetClassNameW(h, &mut cls).max(0) as usize;
             let class = String::from_utf16_lossy(&cls[..n]);
-            if class == "Progman" || class == "Button" || class == "SceneBrickFreeze" {
+            if class == "Progman" || class == "Button" || class == "SceneBrickFreeze" || class == "SceneBrickLive" {
                 continue;
             }
             let mut cloaked = 0u32;
@@ -428,7 +429,7 @@ fn window_list() -> Vec<WinRect> {
             let mut pid = 0u32;
             GetWindowThreadProcessId(h, Some(&mut pid as *mut u32));
             let app = names.entry(pid).or_insert_with(|| exe_name(pid)).clone();
-            out.push(WinRect { x: r.left, y: r.top, w: ww, h: hh, title, app, pid });
+            out.push(WinRect { x: r.left, y: r.top, w: ww, h: hh, title, app, pid, hwnd: raw });
         }
     }
     out
@@ -522,7 +523,7 @@ fn window_list() -> Vec<WinRect> {
             if ww < 40 || hh < 30 || title == "SceneBrick capture" {
                 return None;
             }
-            Some(WinRect { x, y, w: ww, h: hh, title, app, pid: 0 })
+            Some(WinRect { x, y, w: ww, h: hh, title, app, pid: 0, hwnd: 0 })
         })
         .collect()
 }
@@ -626,7 +627,7 @@ pub fn capture_cancel(app: AppHandle, gen: Option<u32>) {
     }
 }
 
-/// The finished picture comes back as the raw PNG body. Headers: x-action (copy, save, saveas, tray, pin, edit),
+/// The finished picture comes back as the raw PNG body. Headers: x-action (copy, save, saveas, tray, pin, live, edit),
 /// x-gen, x-monitor, x-region "x,y,w,h" (to remember for "repeat last region") and x-cursor "x,y" (in the picture).
 #[tauri::command]
 pub async fn capture_finish(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<String, String> {
@@ -649,7 +650,8 @@ pub async fn capture_finish(app: AppHandle, request: tauri::ipc::Request<'_>) ->
     let from = app.state::<State>().lock().unwrap().frames.iter().find(|f| f.info.index == monitor).map(|f| {
         let win = shown_window(&f.info.windows, &region);
         let shot = ShotInfo { taken: f.info.grabbed, app: win.map(|w| w.app.clone()).unwrap_or_default(), version: String::new(), scale: f.info.scale, how: f.info.mode.clone() };
-        (shot, win.map_or(0, |w| w.pid))
+        let live = win.map(|w| (w.hwnd, f.info.x, f.info.y, if w.title.is_empty() { w.app.clone() } else { w.title.clone() }));
+        (shot, win.map_or(0, |w| w.pid), live)
     });
     close_overlays(&app);
     if action == "scroll" && region.len() == 4 {
@@ -660,8 +662,15 @@ pub async fn capture_finish(app: AppHandle, request: tauri::ipc::Request<'_>) ->
         }
         return Ok(String::new());
     }
+    if action == "live" && region.len() == 4 {
+        let made = match from.and_then(|f| f.2) {
+            Some((hwnd, x, y, name)) => crate::live::start(&app, hwnd, (x + region[0], y + region[1], region[2], region[3]), name),
+            None => Err("Pick a part of one window for a live pin.".into()),
+        };
+        return made.map(|_| String::new()).inspect_err(|e| crate::studio::notify(&app, e.clone()));
+    }
     let cursor = if cursor.len() == 2 { Some((cursor[0], cursor[1])) } else { None };
-    let shot = from.map(|(s, pid)| ShotInfo { version: if action == "copy" { String::new() } else { app_version(pid) }, ..s });
+    let shot = from.map(|(s, pid, _)| ShotInfo { version: if action == "copy" { String::new() } else { app_version(pid) }, ..s });
     /* the overlay is gone by now, so the result (or the error) is shown in Studio, never lost */
     match deliver(&app, &action, png, Captured { cursor, shot }) {
         Ok(msg) => {
@@ -714,7 +723,7 @@ pub fn deliver(app: &AppHandle, action: &str, png: Vec<u8>, at: Captured) -> Res
         }
         "scroll" => Ok(String::new()),
         "pin" => {
-            pin(app, png);
+            crate::pins::picture(app, png);
             Ok(String::new())
         }
         "edit" => {
@@ -794,54 +803,6 @@ pub fn grab_region(mon: &xcap::Monitor, x: i32, y: i32, w: u32, h: u32) -> Optio
     Some(image::imageops::crop_imm(&img, x, y, w, h).to_image())
 }
 
-/// A picture floating above every window, as a reference while you work.
-pub fn pin(app: &AppHandle, png: Vec<u8>) {
-    let (w, h) = crate::library::dims(&png).unwrap_or((400, 300));
-    let st = app.state::<State>();
-    let id = {
-        let mut s = st.lock().unwrap();
-        s.next_pin += 1;
-        let id = s.next_pin;
-        s.pins.push((id, png));
-        id
-    };
-    let label = format!("pin-{id}");
-    let url = WebviewUrl::App(format!("index.html?view=pin&id={id}").into());
-    let scale = app.primary_monitor().ok().flatten().map(|m| m.scale_factor()).unwrap_or(1.0);
-    let (lw, lh) = ((w as f64 / scale).min(900.0), (h as f64 / scale).min(700.0));
-    let k = (lw / (w as f64 / scale)).min(lh / (h as f64 / scale));
-    let _ = WebviewWindowBuilder::new(app, &label, url)
-        .title("SceneBrick pin")
-        .decorations(false)
-        .always_on_top(true)
-        .skip_taskbar(true)
-        .shadow(true)
-        .inner_size((w as f64 / scale) * k, (h as f64 / scale) * k)
-        .build();
-}
-
-#[tauri::command]
-pub fn pin_image(state: tauri::State<State>, id: u32) -> Result<tauri::ipc::Response, String> {
-    let s = state.lock().unwrap();
-    s.pins.iter().find(|p| p.0 == id).map(|p| tauri::ipc::Response::new(p.1.clone())).ok_or("Gone.".into())
-}
-
-#[tauri::command]
-pub fn pin_close(app: AppHandle, id: u32) {
-    app.state::<State>().lock().unwrap().pins.retain(|p| p.0 != id);
-    if let Some(w) = app.get_webview_window(&format!("pin-{id}")) {
-        let _ = w.destroy();
-    }
-}
-
-/// Pins a picture that is already in the screenshots folder.
-#[tauri::command(async)]
-pub fn pin_bytes(app: AppHandle, request: tauri::ipc::Request) -> Result<(), String> {
-    let tauri::ipc::InvokeBody::Raw(png) = request.body() else { return Err("No picture.".into()) };
-    pin(&app, png.clone());
-    Ok(())
-}
-
 /// The page sends a finished picture to the clipboard (Studio's Copy).
 #[tauri::command(async)]
 pub fn copy_bytes(request: tauri::ipc::Request) -> Result<(), String> {
@@ -876,7 +837,7 @@ mod tests {
 
     #[test]
     fn a_region_belongs_to_the_front_window_that_fills_it() {
-        let win = |x, y, w, h, app: &str| WinRect { x, y, w, h, title: String::new(), app: app.into(), pid: 1 };
+        let win = |x, y, w, h, app: &str| WinRect { x, y, w, h, title: String::new(), app: app.into(), pid: 1, hwnd: 0 };
         let all = [win(100, 100, 200, 200, "front"), win(0, 0, 1000, 800, "back")];
         let app = |r: &[i32]| shown_window(&all, r).map(|w| w.app.as_str());
         assert_eq!(app(&[120, 120, 50, 50]), Some("front"));
