@@ -549,7 +549,7 @@ async function remove(name: string, meta: Meta, files: string[]): Promise<void> 
 }
 
 /** A picture at full size, with its caption (Steps mode writes the step text here) and its SHA-256. */
-async function viewer(name: string, meta: Meta, file: string, after: () => unknown): Promise<void> {
+export async function viewer(name: string, meta: Meta, file: string, after: () => unknown): Promise<void> {
   /* the arrows walk the pictures the search shows */
   const list = meta.items.filter(x => matches(x) || x.file === file);
   let i = list.findIndex(x => x.file === file);

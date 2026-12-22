@@ -106,9 +106,12 @@ Check each item by hand. Note anything that fails with the steps to reproduce it
       update (installing a new version over the old) does NOT give the key back.
 - With Studio closed, Enter on a capture shows the note in the corner for 5 s; Edit on it opens the picture.
 - Batch: 1,000 pictures to a folder, memory stays flat (Task Manager); Stop works; nothing is overwritten.
-- AI apps (MCP): with Settings > "Let AI apps use SceneBrick?" on No, an AI app running `scenebrick.exe --mcp`
-      gets "not shared" on every tool. On Yes: list, look at, add (not into Evidence) and caption pictures; open_diagram
-      opens Draw. Evidence collections never show. The `--mcp` process has no window and ends when its input closes.
+- AI apps (MCP): with Settings > "Let AI apps use SceneBrick?" on No, an AI app running `scenebrick.exe --mcp` lists no
+      tools. On "Yes, look and draft" and with a collection ticked: search, compare, look at a picture, draft an incident.
+      On "Yes, and add pictures": adding one shows AppDoor's card (SceneBrick's name, icon and teal); Don't allow, Esc and a
+      minute's wait each add nothing. SceneBrick quit: the AI app is told to open it, and works again once it is open.
+      Evidence never shows. `ai-access.json` can't be read as text. Memory of the tray before and after.
+- Ask: a question answered with its picture, two pictures compared, Memory; Studio's memory with Ask open and after leaving it.
 - AI tools in Draw: add a tool program in Settings (SceneBrick's own `"…\scenebrick.exe" --mcp` works as one),
       Draw's spark button lists its tools, a run brings pictures and text in, and no tool program is left running.
 

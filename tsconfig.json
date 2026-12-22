@@ -12,7 +12,8 @@
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     "noImplicitReturns": true,
-    "noFallthroughCasesInSwitch": true
+    "noFallthroughCasesInSwitch": true,
+    "paths": { "mindbot": ["./vendor/mindbot/index.d.ts"], "mindbot/*": ["./vendor/mindbot/*.d.ts"] }
   },
   "include": ["src", "tests"]
 }

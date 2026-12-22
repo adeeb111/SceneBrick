@@ -1,0 +1,16 @@
+export declare const LIGHT: Set<string>;
+export declare const IFS: string;
+export declare const EXCEPT: RegExp;
+export declare const FIXED: RegExp;
+export declare const DAYS: Record<string, string[]>;
+export declare const DAY: RegExp;
+export declare const PART_OF_DAY: RegExp;
+export declare const COLOUR: RegExp;
+export declare const OFTEN: RegExp;
+export declare const SIZE: RegExp;
+export declare const OVER: string, UNDER: string;
+export declare const BIGGER: RegExp, SMALLER: RegExp;
+export declare const NUMBERS: Record<string, number>;
+export declare const NEXT: RegExp, PREVIOUS: RegExp, LAST: RegExp, FIRST: RegExp, BETWEEN: RegExp;
+export declare const NOT_SO: RegExp;
+export declare const ALLOWED: RegExp;

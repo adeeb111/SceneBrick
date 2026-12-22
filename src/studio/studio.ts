@@ -7,9 +7,9 @@ import { endSession } from './workspace';
 import { hasFiles, importDropped, firstPicture, holdDropped, droppedFiles, ownDrag } from './drop';
 let drops = 0;
 
-export type Page = 'home' | 'collect' | 'edit' | 'draw' | 'story' | 'automate' | 'batch' | 'settings' | 'recycle' | 'tutorial' | 'incident';
+export type Page = 'home' | 'collect' | 'edit' | 'draw' | 'story' | 'automate' | 'batch' | 'settings' | 'recycle' | 'tutorial' | 'incident' | 'ask';
 const NAV: [Page, string, string][] = [
-  ['home', icons.home, 'Home'], ['collect', icons.collect, 'Collect'], ['edit', icons.edit, 'Edit'], ['draw', icons.draw, 'Draw'],
+  ['home', icons.home, 'Home'], ['collect', icons.collect, 'Collect'], ['ask', icons.ask, 'Ask'], ['edit', icons.edit, 'Edit'], ['draw', icons.draw, 'Draw'],
   ['story', icons.story, 'Story'], ['batch', icons.grid, 'Batch'], ['automate', icons.automate, 'Automate'],
 ];
 
@@ -108,6 +108,7 @@ export async function render(keepScroll = false): Promise<void> {
       : page === 'batch' ? (await import('../batch/batch')).batch
       : page === 'tutorial' ? (await import('../tutorial/tutorial')).tutorial
       : page === 'incident' ? (await import('../incident/incident')).incident
+      : page === 'ask' ? (await import('../ask/ask')).ask
       : page === 'edit' ? (await import('../edit/editor')).editor
       : null;
     if (stale()) return;
@@ -115,7 +116,7 @@ export async function render(keepScroll = false): Promise<void> {
     /* the old page stays up until the new one is ready, so a refresh does not flash */
     const old = [...main.children];
     /* editors measure their canvas while starting, so they are shown at once */
-    const swap = page === 'collect' || page === 'recycle' || page === 'settings' || page === 'automate' || page === 'batch' || page === 'tutorial' || page === 'incident';
+    const swap = page === 'collect' || page === 'recycle' || page === 'settings' || page === 'automate' || page === 'batch' || page === 'tutorial' || page === 'incident' || page === 'ask';
     if (swap) { host.hidden = true; main.append(host); } else { main.replaceChildren(host); old.length = 0; }
     await run(host, arg);
     if (stale()) { host.remove(); return; }
@@ -202,7 +203,7 @@ async function openFile(path: string): Promise<void> {
 
 function routeFrom(r: string): void {
   const [p, ...rest] = r.split('/');
-  const page = (['home', 'collect', 'edit', 'draw', 'story', 'automate', 'batch', 'settings', 'recycle', 'tutorial', 'incident'].includes(p) ? p : 'home') as Page;
+  const page = (['home', 'collect', 'edit', 'draw', 'story', 'automate', 'batch', 'settings', 'recycle', 'tutorial', 'incident', 'ask'].includes(p) ? p : 'home') as Page;
   const dec = (s: string) => { try { return decodeURIComponent(s); } catch { return s; } };
   go(page, rest.map(dec).join('/'));
 }

@@ -1,7 +1,7 @@
 // Pictures ready to be compared, read and covered: shared by the screens and by what AI apps ask (src/agent), so both
 // see the same changes and hide the same things.
 import { readWords, type Word } from './ocr';
-import type { Box, Pixels } from './compare';
+import { compare, type Box, type Pixels } from './compare';
 
 const open = (png: Uint8Array) => createImageBitmap(new Blob([png as BlobPart]));
 
@@ -40,6 +40,13 @@ export async function wordsOf(png: Uint8Array, sha: string, lang: string): Promi
     if (k) { read.set(k, w); if (read.size > 40) read.delete(read.keys().next().value!); }
     return w;
   } finally { bmp.close(); }
+}
+
+/** Two pictures compared as Compare does it, by their fingerprints and bytes. */
+export async function both(a: { sha256: string }, b: { sha256: string }, ba: Uint8Array, bb: Uint8Array, lang: string) {
+  const [pair, wa, w2] = await Promise.all([pairUp(ba, bb), wordsOf(ba, a.sha256, lang), wordsOf(bb, b.sha256, lang)]);
+  const res = compare(pair.pa, pair.pb, wa, pair.words(w2), [], undefined, pair.shape);
+  return { wa, w2, res, finds: res.finds.map(f => ({ ...f, b: pair.own(f.b), lb: pair.own(f.lb) })) };
 }
 
 /** A flattened copy: hidden areas are solid pixels, `marks` are outlined, nothing else of the file is kept. `part` cuts

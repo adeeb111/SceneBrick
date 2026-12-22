@@ -25,5 +25,8 @@ Look up the part you need. `docs/THEORY-OF-EVERYTHING.md` explains each one in p
   - Kept edits (`.edits/`).
 - `src/agent/answers.ts`: what AI apps are told; `src-tauri/src/agent.rs`: the hidden page it runs in, and its gate.
   - `tests/mcp/run.py` asks the real program as an AI app would.
-- `src-tauri/src/mcp.rs`: MCP both ways (server for `--mcp`, client for Draw's AI tools); `src/core/mcp.ts`: forms.
+- `src-tauri/src/door.rs`: what AI apps may ask and how it is done, behind AppDoor (`vendor/appdoor`); `--mcp` is its relay.
+- `src-tauri/src/mcp.rs`: Draw's AI tools (the client); `src/core/mcp.ts`: forms.
+- `src/ask`: the Ask page. `pictures.ts`: which pictures a question gets, and what SceneBrick answers itself; `howto.ts`: how-tos;
+  the engine and the screen are MindBot's (`vendor/mindbot`, copied as `vendor/README.md` says).
 - `tests/ui/mock.js` stands in for the Rust side in the UI suite. When a command is added in Rust, add it there too.

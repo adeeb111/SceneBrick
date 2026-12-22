@@ -28,7 +28,7 @@ Fix the cause, not the one case. Say "not checked on Windows" when it wasn't. Ne
 
 ## Hard rules
 - **Offline.** No network code anywhere. No telemetry. Nothing uploads.
-  MCP (`mcp.rs`) talks over a program's stdin and stdout only, and both ways are off by default.
+  MCP talks over a program's stdin and stdout, and AppDoor's pipe (this PC, this user only); both ways are off by default.
 - **No admin.** Per-user install; the hotkey uses RegisterHotKey (Tauri global-shortcut), never a keyboard hook.
 - **Penny app.** Between captures only the tray and the capture overlays run: the overlays stay loaded and hidden so
   Print Screen is instant (Adeeb's call for 1.1). Pins and Studio are made on demand and destroyed on close.
@@ -41,7 +41,8 @@ Fix the cause, not the one case. Say "not checked on Windows" when it wasn't. Ne
 
 ## Layout
 - `src-tauri/src`: `capture.rs` (monitors, overlays, finish, pins), `library.rs` (folder, collections, Recycle bin),
-  `tray.rs`, `hotkey.rs`, `studio.rs`, `settings.rs`, `mcp.rs` (AI apps use SceneBrick with `--mcp`; Draw's AI tools).
+  `tray.rs`, `hotkey.rs`, `studio.rs`, `settings.rs`, `door.rs` (AI apps, through AppDoor), `mcp.rs` (Draw's AI tools).
+- `src/ask`: Ask, on MindBot. `vendor/`: MindBot and AppDoor, replaced only as a whole (`vendor/README.md`).
 - `setup/`: SceneBrick's own setup window (plain Win32). `npm run setup:pack` appends the installer `tauri build` made.
 - `src/overlay`: the capture overlay. `src/pin`: pinned pictures. `src/studio`: Studio pages.
 - `src/core`: shared engines (marks, export; TopoDraw, OCR and the object model arrive here). This folder becomes the

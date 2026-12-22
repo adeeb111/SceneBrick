@@ -117,6 +117,12 @@ body.pin:hover .pin-bar, .pin-bar:focus-within { opacity: 1; }
 .side .grow { flex: 1; }
 .main { overflow: auto; position: relative; }
 .page { padding: 22px 28px; max-width: 1400px; }
+/* Ask: the chat fills the page, its question box always in sight */
+.page.ask { height: 100vh; padding: 16px 20px; }
+.ask-box { height: 100%; max-width: 900px; margin: 0 auto; }
+.ask-box .mb-shell { height: 100%; min-height: 0; }
+/* one mode, nothing to study and no voice: those choices would do nothing here */
+.ask-box .mb-shell .mb-modes, .ask-box .mb-tabs [data-tab="academy"], .ask-box .mb-tabs [data-tab="settings"] { display: none; }
 .page h1 { font-size: 22px; font-weight: 600; margin: 0 0 4px; }
 .page .sub { color: var(--mute); margin: 0 0 18px; }
 .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px; }

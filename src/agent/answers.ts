@@ -2,11 +2,11 @@
 // be). Answers are short text, so an AI app rarely needs the picture itself. Private details are taken out of every
 // text and picture here, by the same rules as a package that is shared.
 import type { Item } from '../api';
-import { compare, covered, type Box } from '../core/compare';
+import { covered, type Box } from '../core/compare';
 import { alike, errorsIn, lookOf, matches, repeats, takenAt, type Ref } from '../core/find';
 import { changeText, HIDDEN, newIncident, ownTerms, privateIn, readIncidents, scrub, secrets, toHide, withDrafts, FIELDS, ROLES, type Comparison, type Hide, type Incident } from '../core/incident';
 import { forms } from '../core/match';
-import { flatten, pairUp, wordsOf } from '../core/pair';
+import { both, flatten, wordsOf } from '../core/pair';
 import { findQr } from '../core/qr';
 import { zoned } from '../core/time';
 import type { Word } from '../core/ocr';
@@ -129,16 +129,9 @@ async function picture(q: Ask, read: Read): Promise<Answer> {
   return { image: await small(out.png), data: { ...about(f, i, clean), sent: [out.w, out.h], hidden_areas: hides[0].length, text: clean(wordsToText(left)).slice(0, 12000), note: NOTE } };
 }
 
-/** Two pictures compared as Compare does it, with nothing hidden yet. */
-async function both(q: Ask, a: Item, b: Item, ba: Uint8Array, bb: Uint8Array) {
-  const [pair, wa, w2] = await Promise.all([pairUp(ba, bb), wordsOf(ba, a.sha256, q.lang), wordsOf(bb, b.sha256, q.lang)]);
-  const res = compare(pair.pa, pair.pb, wa, pair.words(w2), [], undefined, pair.shape);
-  return { wa, w2, res, finds: res.finds.map(f => ({ ...f, b: pair.own(f.b), lb: pair.own(f.lb) })) };
-}
-
 async function compared(q: Ask, read: Read): Promise<Answer> {
   const f = q.folders[0], [a, b] = f.items, [ba, bb] = [await read(0), await read(1)];
-  const { wa, w2, res, finds } = await both(q, a, b, ba, bb);
+  const { wa, w2, res, finds } = await both(a, b, ba, bb, q.lang);
   const { hides, secret } = await covers(q, [{ png: ba, words: wa }, { png: bb, words: w2 }]);
   const clean = (t: string) => scrub(t, secret, [], q.hide);
   const under = (n: 0 | 1, x?: Box | null) => !!x && hides[n].some(h => covered(x, h) > 0.1);
@@ -184,7 +177,7 @@ async function draft(q: Ask, read: Read): Promise<Answer> {
   const items = f.items.map((i, n) => ({ i, n })).sort((x, y) => takenAt(x.i) - takenAt(y.i));
   inc.shots = items.map(({ i }) => ({ file: i.file, sha: i.sha256, num: i.num, role: 'other', note: '', masks: [], shown: [] }));
   if (a.compare === true) for (let k = 1; k < Math.min(items.length, 6); k++) {
-    const [x, y] = [items[k - 1], items[k]], r = await both(q, x.i, y.i, await read(x.n), await read(y.n));
+    const [x, y] = [items[k - 1], items[k]], r = await both(x.i, y.i, await read(x.n), await read(y.n), q.lang);
     const c: Comparison = { a: x.i.file, b: y.i.file, sa: x.i.sha256, sb: y.i.sha256, made: q.now, share: r.res.share, ignored: 0, doubt: r.res.doubt, masks: [], by: null, finds: r.finds.map(v => ({ ...v, state: 'ask' as const })) };
     inc.comparisons.push(c);
   }
