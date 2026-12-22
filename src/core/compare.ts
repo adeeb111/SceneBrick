@@ -216,7 +216,7 @@ export type Seen = 'same' | 'changed' | 'maybe';
 export function valueChanges(wa: Word[], wb: Word[], look: (a: Box | null, b: Box | null) => Seen = () => 'maybe'): Finding[] {
   const A = toRows(wa), B = toRows(wb), out: Finding[] = [];
   const byKey = (rows: Row[]) => { const m = new Map<string, number[]>(); rows.forEach((r, i) => { const k = key(r.cells[0].s); m.set(k, [...(m.get(k) ?? []), i]); }); return m; };
-  const to = new Map<number, number>(), usedB = new Set<number>(), firm = new Set<number>();
+  const to = new Map<number, number>(), usedB = new Set<number>();
   const join = (i: number, j: number) => { to.set(i, j); usedB.add(j); };
   const box = (c: Cell | undefined): Box | null => (c ? { x: c.x, y: c.y, w: c.w, h: c.h } : null);
   const line = (r: Row) => r.cells.map(c => c.s).join(' ');
@@ -230,7 +230,7 @@ export function valueChanges(wa: Word[], wb: Word[], look: (a: Box | null, b: Bo
   };
 
   const ka = byKey(A), kb = byKey(B);
-  for (const [k, ia] of ka) { const ib = kb.get(k); if (k && ib && ia.length === 1 && ib.length === 1) { join(ia[0], ib[0]); firm.add(ia[0]); } }
+  for (const [k, ia] of ka) { const ib = kb.get(k); if (k && ib && ia.length === 1 && ib.length === 1) join(ia[0], ib[0]); }
   for (let i = 0; i < A.length; i++) {
     if (to.has(i)) continue;
     const l = key(line(A[i])), j = B.findIndex((r, n) => !usedB.has(n) && key(line(r)) === l);
@@ -279,7 +279,7 @@ export function valueChanges(wa: Word[], wb: Word[], look: (a: Box | null, b: Bo
       if (p && q && (same(p.s, q.s) || (p === ca[0] && first))) continue;
       const name = p === ca[0] || !label ? above(B, j, (q ?? cb[0])) : label;
       add({ label: name, column: name === label ? column : '', before: p?.s ?? '', after: q?.s ?? '', a: box(p), b: box(q), la: name === label ? la : null, lb: name === label ? lb : null },
-        !!p && !!q && ca.length === cb.length && (firm.has(i) || first) && Math.min(p.c, q.c) >= CLEAR && best.c >= CLEAR);
+        !!p && !!q && ca.length === cb.length && same(ca[0].s, cb[0].s) && Math.min(p.c, q.c) >= CLEAR && best.c >= CLEAR);
     }
   }
 
@@ -314,8 +314,9 @@ export function valueChanges(wa: Word[], wb: Word[], look: (a: Box | null, b: Bo
 const MOST = 40;
 export interface Result { by: Shift; share: number; ignored: number; map: Uint8Array; finds: Finding[]; /** changed areas not listed: only the largest are */ more: number; /** why the pixels can't be trusted, or '' */ doubt: string }
 
-/** Everything at once. `by` given: lined up by hand. `sameShape` false: the pictures can't lie on each other. */
-export function compare(a: Pixels, b: Pixels, wa: Word[] | null, wb: Word[] | null, ignore: Box[] = [], by?: Shift, sameShape = true): Result {
+/** Everything at once. `by` given: lined up by hand. `sameShape` false: the pictures can't lie on each other. `scaled`:
+ *  one was brought to the other's size, so its pixels are not its own. */
+export function compare(a: Pixels, b: Pixels, wa: Word[] | null, wb: Word[] | null, ignore: Box[] = [], by?: Shift, sameShape = true, scaled = false): Result {
   const s = by ?? align(a, b);
   const d = changedPixels(a, b, s, ignore);
   const share = d.compared ? d.changed / d.compared : 0;
@@ -340,7 +341,7 @@ export function compare(a: Pixels, b: Pixels, wa: Word[] | null, wb: Word[] | nu
     if (v === null || !sameShape) return 'maybe';
     /* text that stands where it stood was drawn at the same part of a pixel, so less of a difference is enough */
     const still = Math.abs(q.x - p.x - s.x) < 1.5 && Math.abs(q.y - p.y - s.y) < 1.5;
-    return v < SAME ? 'same' : v > (still && !doubt ? SAME : OTHER) ? 'changed' : 'maybe';
+    return v < SAME ? 'same' : scaled ? 'maybe' : v > (still && !doubt ? SAME : OTHER) ? 'changed' : 'maybe';
   };
   const hidden = (f: Finding) => ignore.some(m => (f.a && covered(f.a, m) > 0.5) || (f.b && covered(toA(f.b), m) > 0.5));
   let more = 0;

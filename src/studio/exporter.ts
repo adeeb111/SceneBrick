@@ -57,20 +57,27 @@ export async function exportDialog(collection: string, items: Item[]): Promise<v
   try {
     const shots: Shot[] = [];
     const small = q<HTMLSelectElement>('q').value === 'small' && (fmt === 'pdf' || fmt === 'docx');
-    for (const it of items) shots.push({ ...it, bytes: small ? await shrink(await api.read(collection, it.file)) : await api.read(collection, it.file) });
+    for (const it of items) shots.push({ ...it, bytes: await api.read(collection, it.file) });
     /* private details are blacked out in what leaves, never in the originals */
     let hidden = 0, pics = 0;
     if (q<HTMLInputElement>('priv').checked && fmt !== 'manifest') {
       /* nothing leaves unchecked: if the pictures cannot be read, the export stops and says why */
       try {
-        const finder = await privateFinder();
-        for (const [i, s] of shots.entries()) {
+        const [finder, { twoByTwo }, { scrub }, { forms }] = await Promise.all([privateFinder(), import('../core/ocr'), import('../core/incident'), import('../core/match')]);
+        const texts = new Set<string>();
+        await twoByTwo(shots, async (s, i) => {
           toast(`Checking for private details ${i + 1} of ${shots.length}…`);
           const r2 = await blackout(s.bytes, finder);
-          if (r2.n) { s.bytes = r2.bytes; hidden += r2.n; pics++; }
-        }
+          if (r2.n) { s.bytes = r2.bytes; hidden += r2.n; pics++; r2.texts.flatMap(forms).forEach(t => texts.add(t)); }
+        });
+        /* what is covered in the pictures, or private itself, does not stand beside them either */
+        const clean = (t: string) => scrub(t, [...texts]);
+        for (const s of shots) { s.caption = clean(s.caption); s.label = clean(s.label); }
+        o.title = clean(o.title);
       } catch { return toast("Couldn't read the pictures to black out private details. Untick it to export anyway.", true); }
     }
+    /* only now: text is read at its full size */
+    if (small) for (const s of shots) await shrink(s);
     if (q<HTMLInputElement>('report').checked && (fmt === 'docx' || fmt === 'pdf' || fmt === 'md')) o.report = await evidenceReport(collection, items, pics);
     const base = (o.title || collection).replace(/[^\w .-]+/g, '_');
     let out: Uint8Array, name: string;
@@ -107,23 +114,24 @@ export async function exportDialog(collection: string, items: Item[]): Promise<v
   finally { busy = false; exportProgress(null); }
 }
 
-type Finder = (c: OffscreenCanvas) => Promise<{ x: number; y: number; w: number; h: number }[]>;
+type Finder = (c: OffscreenCanvas) => Promise<{ x: number; y: number; w: number; h: number; text?: string }[]>;
 /** Finds private details in a picture: IPs, emails, tokens, keys (read with OCR) and QR codes. */
 async function privateFinder(): Promise<Finder> {
   const [{ readWords }, { findPrivate }, { findQr }] = await Promise.all([import('../core/ocr'), import('../core/private'), import('../core/qr')]);
   return async c => [...findPrivate(await readWords(c, settings.ocr_lang || 'eng', 0)), ...await findQr(c)];
 }
 
-/** The picture with its private details blacked out, as a new PNG; `n` is how many were found (0: the bytes as they were). */
-async function blackout(bytes: Uint8Array, find: Finder): Promise<{ bytes: Uint8Array; n: number }> {
+/** The picture with its private details blacked out, as a new PNG; `n` is how many were found (0: the bytes as they were),
+ *  `texts` what they said. */
+async function blackout(bytes: Uint8Array, find: Finder): Promise<{ bytes: Uint8Array; n: number; texts: string[] }> {
   const bmp = await createImageBitmap(new Blob([bytes as BlobPart]));
   const c = new OffscreenCanvas(bmp.width, bmp.height);
   c.getContext('2d')!.drawImage(bmp, 0, 0); bmp.close();
   const found = await find(c);
-  if (!found.length) return { bytes, n: 0 };
+  if (!found.length) return { bytes, n: 0, texts: [] };
   const { drawMarks, weight } = await import('../core/marks');
   drawMarks(c.getContext('2d')!, found.map(f => ({ t: 'redact' as const, color: '#1d1f29', x: f.x, y: f.y, x2: f.x + f.w, y2: f.y + f.h })), weight(c.width, c.height), c);
-  return { bytes: new Uint8Array(await (await c.convertToBlob({ type: 'image/png' })).arrayBuffer()), n: found.length };
+  return { bytes: new Uint8Array(await (await c.convertToBlob({ type: 'image/png' })).arrayBuffer()), n: found.length, texts: found.map(f => f.text ?? '').filter(Boolean) };
 }
 
 /** The last page of an Evidence export: what was checked, each original's SHA-256, what happened to them, and how a
@@ -160,12 +168,15 @@ async function evidenceReport(collection: string, items: Item[], blacked: number
 }
 
 /** Pictures at most 1600 px wide, so a PDF or Word file stays small enough to email. Still PNG (sharp text). */
-async function shrink(bytes: Uint8Array): Promise<Uint8Array> {
-  const b = await createImageBitmap(new Blob([bytes as BlobPart]));
-  if (b.width <= 1600) { b.close(); return bytes; }
+async function shrink(s: Shot): Promise<void> {
+  const b = await createImageBitmap(new Blob([s.bytes as BlobPart]));
+  if (b.width <= 1600) return b.close();
   const k = 1600 / b.width, c = new OffscreenCanvas(1600, Math.round(b.height * k)), g = c.getContext('2d')!;
   g.imageSmoothingQuality = 'high'; g.drawImage(b, 0, 0, c.width, c.height); b.close();
-  return new Uint8Array(await (await c.convertToBlob({ type: 'image/png' })).arrayBuffer());
+  s.bytes = new Uint8Array(await (await c.convertToBlob({ type: 'image/png' })).arrayBuffer());
+  s.w = c.width; s.h = c.height;
+  /* the ring stands in the picture's own pixels */
+  if (s.cursor) s.cursor = [s.cursor[0] * k, s.cursor[1] * k];
 }
 
 /** The PDF in WebView2's own viewer, with Save and Cancel. */

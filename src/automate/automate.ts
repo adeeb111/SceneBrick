@@ -64,7 +64,7 @@ async function editRecipe(r: Recipe): Promise<Recipe | null> {
 }
 
 /** One picture through the recipe's steps. The original is never changed. */
-async function process(bytes: Uint8Array, r: Recipe, n: number): Promise<Uint8Array> {
+async function process(bytes: Uint8Array, r: Recipe, n: number, hid: Set<string>): Promise<Uint8Array> {
   let bmp = await createImageBitmap(new Blob([bytes as BlobPart]));
   let c = new OffscreenCanvas(bmp.width, bmp.height);
   let g = c.getContext('2d')!;
@@ -74,6 +74,7 @@ async function process(bytes: Uint8Array, r: Recipe, n: number): Promise<Uint8Ar
     const { findPrivate } = await import('../core/private');
     const { findQr } = await import('../core/qr');
     const found = [...findPrivate(await readWords(c, settings.ocr_lang || 'eng', 0)), ...await findQr(c)];
+    for (const f of found) if ('text' in f && f.text) hid.add(f.text);
     const marks: Mark[] = found.map(f => ({ t: 'redact', color: '#1d1f29', x: f.x, y: f.y, x2: f.x + f.w, y2: f.y + f.h }));
     drawMarks(g, marks, weight(c.width, c.height), c);
   }
@@ -94,6 +95,12 @@ async function process(bytes: Uint8Array, r: Recipe, n: number): Promise<Uint8Ar
   if (r.frame) out = await prettyFrame(out, { bg: FRAME_BGS[0], pad: 6, radius: 12, shadow: true, window: r.frame === 'window' }) as Uint8Array<ArrayBuffer>;
   bmp.close(); bmp = null as never;
   return out;
+}
+
+/** A caption without what was blacked out in the pictures, or is private itself. */
+async function clean(caption: string, hid: Set<string>): Promise<string> {
+  const [{ scrub }, { forms }] = await Promise.all([import('../core/incident'), import('../core/match')]);
+  return scrub(caption, [...hid].flatMap(forms));
 }
 
 /** A zip may not hold two files with one name: the second becomes "name (2).png". */
@@ -119,24 +126,28 @@ async function run(r: Recipe, collection: string): Promise<void> {
   if (!items.length) return toast('That collection is empty.');
   const shots: Shot[] = [];
   /* a picture that cannot be read is skipped, and counted, instead of losing the whole run */
-  let skipped = 0, firstErr: unknown = null;
+  let skipped = 0, firstErr: unknown = null, done = 0;
+  const hid = new Set<string>();
+  /* a new collection is filled as it goes: a long run holds one picture at a time, and one that is stopped keeps its work */
+  let target = '';
   for (const [i, it] of items.entries()) {
     toast(`${r.name}: ${i + 1} of ${items.length}…`);
     try {
-      const bytes = await process(await api.read(collection, it.file), r, shots.length + 1);
-      shots.push({ ...it, bytes, label: it.label });
+      const bytes = await process(await api.read(collection, it.file), r, done + 1, hid);
+      const caption = r.redact ? await clean(it.caption, hid) : it.caption;
+      if (r.output === 'collection') {
+        target ||= await api.newCollection(`${collection} (${r.name})`, false);
+        const kept = await api.saveNamed(target, it.label, bytes, it.created);
+        if (caption) await api.caption(target, kept.file, caption);
+      } else shots.push({ ...it, bytes, caption });
+      done++;
     } catch (err) { skipped++; firstErr ??= err; }
   }
-  if (!shots.length) throw firstErr ?? new Error('No picture could be read.');
+  if (!done) throw firstErr ?? new Error('No picture could be read.');
   const skip = skipped ? `. ${skipped} skipped` : '';
   const base = `${collection} ${r.name}`.replace(/[^\w .-]+/g, '_');
   if (r.output === 'collection') {
-    const target = await api.newCollection(`${collection} (${r.name})`, false);
-    for (const s of shots) {
-      const it = await api.saveNamed(target, s.label, s.bytes, s.created);
-      if (s.caption) await api.caption(target, it.file, s.caption);
-    }
-    toast(`Done: ${shots.length} in ${target}${skip}`, !!skipped);
+    toast(`Done: ${done} in ${target}${skip}`, !!skipped);
     /* the person may have moved to another page while it ran */
     if (location.hash.slice(1).split('/')[0] !== 'automate') return;
     return go('collect', target);

@@ -63,7 +63,7 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
   const keyOf = (s: Scene | undefined) => (s?.ref ? `${s.ref.collection}/${s.ref.file}` : '');
   const decode = (ref: NonNullable<Scene['ref']>) => api.read(ref.collection, ref.file).then(b => createImageBitmap(new Blob([b as BlobPart]))).catch(() => null);
   const pic = async (s: Scene | undefined): Promise<ImageBitmap | null> => {
-    if (!s?.ref || closed) return null;
+    if (!s?.ref || (closed && !exporting)) return null;
     const key = keyOf(s);
     if (livePic && key === liveKey) return livePic;
     let p = cache.get(key);
@@ -513,6 +513,8 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
       }
       if (exporting) return toast('An export is still running');
       exporting = true;
+      /* the story as it is now: scenes changed or removed while the video is made don't change it halfway */
+      const now = structuredClone(st), nowPic = (i: number) => pic(now.scenes[i]);
       let stop = false;
       /* a progress line of its own (.keep), so other messages do not remove it */
       const bar = document.createElement('div'); bar.className = 'toast keep'; bar.setAttribute('role', 'status');
@@ -522,12 +524,12 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
       const prog = (f: number) => { bar.querySelector('span')!.textContent = `${Math.round(f * 100)}%`; };
       try {
         if (kind === 'frames') {
-          const zip = await makeFrames(st, picAt, 10, prog, () => stop);
+          const zip = await makeFrames(now, nowPic, 10, prog, () => stop);
           bar.remove();
           const p = await api.saveFile(zip, `${name} frames.zip`); if (p) toast('Saved');
           return;
         }
-        const out = kind === 'gif' ? await makeGif(st, picAt, prog, () => stop) : await makeVideo(st, picAt, prog, () => stop);
+        const out = kind === 'gif' ? await makeGif(now, nowPic, prog, () => stop) : await makeVideo(now, nowPic, prog, () => stop);
         bar.remove();
         const p = await api.saveFile(out.bytes, `${name}.${out.ext}`);
         if (p) toast(`Saved ${p.split(/[\\/]/).pop()}`);

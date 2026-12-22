@@ -6,12 +6,15 @@ const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replac
 /* a plain number is left a number; anything else is marked as text, or a spreadsheet turns 1/1/2 into a date and 007 into 7 */
 const NUMBER = /^-?(?:0|[1-9]\d{0,14}|[1-9]\d{0,2}(?:,\d{3})+)(?:\.\d+)?$/;
 
+/** How a number is written, so 7.10 does not come out as 7.1. */
+const shape = (c: string) => `${c.includes(',') ? '#\\,##0' : '0'}${c.includes('.') ? `\\.${'0'.repeat(c.length - c.indexOf('.') - 1)}` : ''}`;
+
 export function rowsOf(tsv: string): string[][] {
   return tsv.split('\n').filter(l => l.trim()).map(l => l.split('\t').map(c => c.trim()));
 }
 export function tableHtml(rows: string[][]): string {
   const wide = Math.max(0, ...rows.map(r => r.length));
-  return `<table>${rows.map(r => `<tr>${Array.from({ length: wide }, (_, i) => r[i] ?? '').map(c => (NUMBER.test(c) ? `<td>${c}</td>` : `<td style="mso-number-format:'\\@'">${esc(c)}</td>`)).join('')}</tr>`).join('')}</table>`;
+  return `<table>${rows.map(r => `<tr>${Array.from({ length: wide }, (_, i) => r[i] ?? '').map(c => (NUMBER.test(c) ? (/\.\d*0$/.test(c) ? `<td style="mso-number-format:'${shape(c)}'">${c}</td>` : `<td>${c}</td>`) : `<td style="mso-number-format:'\\@'">${esc(c)}</td>`)).join('')}</tr>`).join('')}</table>`;
 }
 
 /** Copies the table in these words; null when they are not one (fewer than two columns or rows). */

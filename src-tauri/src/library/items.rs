@@ -214,6 +214,15 @@ pub fn lib_set_evidence(app: AppHandle, collection: String, evidence: bool) -> R
     if m.evidence == evidence {
         return Ok(());
     }
+    /* what each picture is now, before anything is written: it can have been changed in another program since it was
+       taken, and one that can't be read can't be vouched for */
+    let mut now = std::collections::HashMap::new();
+    if evidence {
+        for i in m.items.iter().filter(|i| !i.edited && !i.made && !i.missing && (!i.protected || i.sha256.is_empty())) {
+            let b = std::fs::read(dir.join(&i.file)).map_err(|e| format!("{} can't be read ({e}), so Evidence was not turned on.", i.file))?;
+            now.insert(i.file.clone(), sha(&b));
+        }
+    }
     /* the switch itself is always in the history, so turning Evidence off and back on leaves a trace */
     log(&dir, true, if evidence { "Evidence turned on" } else { "Evidence turned off" }, "", "", "")?;
     m.evidence = evidence;
@@ -222,10 +231,8 @@ pub fn lib_set_evidence(app: AppHandle, collection: String, evidence: bool) -> R
        turning it off leaves originals protected */
     if evidence {
         for i in m.items.iter_mut().filter(|i| !i.edited && !i.made && !i.missing) {
-            if i.sha256.is_empty() {
-                i.sha256 = std::fs::read(dir.join(&i.file)).map(|b| sha(&b)).unwrap_or_default();
-            }
-            if !i.protected && !i.sha256.is_empty() {
+            if let Some(s) = now.remove(&i.file) {
+                i.sha256 = s;
                 log(&dir, true, "original", &i.file, &i.sha256, "")?;
             }
             i.protected = true;
@@ -255,6 +262,8 @@ pub fn lib_rename(app: AppHandle, collection: String, file: String, label: Strin
     }
     let ext = it.file.rsplit_once('.').map(|(_, e)| e.to_string()).unwrap_or("png".into());
     let new_file = format!("{label}.{ext}");
+    /* what was moved, to move back if the history can't be written: from, to */
+    let mut moved: Vec<(PathBuf, PathBuf)> = vec![];
     if new_file != it.file {
         /* a change of capitals only is the same file to Windows, so it is not "already there" */
         if !new_file.eq_ignore_ascii_case(&it.file) && dir.join(&new_file).exists() {
@@ -269,6 +278,7 @@ pub fn lib_rename(app: AppHandle, collection: String, file: String, label: Strin
                 return Err(format!("A drawing named {label} is already here."));
             }
             std::fs::rename(&old_scene, &new_scene).map_err(|e| format!("The drawing could not be renamed: {e}"))?;
+            moved.push((old_scene.clone(), new_scene.clone()));
         }
         if let Err(e) = std::fs::rename(dir.join(&it.file), dir.join(&new_file)) {
             if scene {
@@ -276,8 +286,12 @@ pub fn lib_rename(app: AppHandle, collection: String, file: String, label: Strin
             }
             return Err(e.to_string());
         }
+        moved.push((dir.join(&it.file), dir.join(&new_file)));
         if let Ok(td) = sub_dir(&dir, THUMBS, false) {
-            let _ = std::fs::rename(td.join(format!("{}.jpg", it.file)), td.join(format!("{new_file}.jpg")));
+            let (from, to) = (td.join(format!("{}.jpg", it.file)), td.join(format!("{new_file}.jpg")));
+            if std::fs::rename(&from, &to).is_ok() {
+                moved.push((from, to));
+            }
         }
         it.file = new_file;
     }
@@ -285,8 +299,18 @@ pub fn lib_rename(app: AppHandle, collection: String, file: String, label: Strin
     it.renamed = true;
     let out = it.clone();
     /* an original keeps its history under its new name, even with Evidence turned off */
-    log(&dir, m.evidence || out.protected, "renamed", &out.file, &out.sha256, &file)?;
-    write_meta(&dir, &m)?;
+    let evidence = m.evidence || out.protected;
+    let back = || {
+        for (from, to) in moved.iter().rev() {
+            let _ = std::fs::rename(to, from);
+        }
+    };
+    log(&dir, evidence, "renamed", &out.file, &out.sha256, &file).inspect_err(|_| back())?;
+    /* the list could not be written: the files go back, and the history says so */
+    write_meta(&dir, &m).inspect_err(|_| {
+        back();
+        let _ = log(&dir, evidence, "renamed", &file, &out.sha256, &out.file);
+    })?;
     Ok(out)
 }
 
@@ -329,9 +353,36 @@ pub fn lib_caption(app: AppHandle, collection: String, file: String, caption: St
     update_item(&app, &collection, &file, |it| it.caption = caption.chars().take(2000).collect())
 }
 
+/// The text read from a picture, with the SHA-256 of the picture it was read from.
+#[derive(serde::Deserialize)]
+pub struct ReadText {
+    file: String,
+    sha: String,
+    text: String,
+}
+
+/// Keeps the text read from pictures, many in one write: Read all goes through thousands. A picture that is gone, or was
+/// saved again while it was being read (a black-out), keeps none of it. Returns the files it was kept for.
 #[tauri::command(async)]
-pub fn lib_set_text(app: AppHandle, collection: String, file: String, text: String) -> Result<(), String> {
-    update_item(&app, &collection, &file, |it| it.text = Some(text.chars().take(200_000).collect()))
+pub fn lib_set_texts(app: AppHandle, collection: String, texts: Vec<ReadText>) -> Result<Vec<String>, String> {
+    let _g = lock();
+    let dir = existing_dir(&app, &collection)?;
+    let mut m = read_meta(&dir)?;
+    let kept = put_texts(&mut m.items, texts);
+    write_meta(&dir, &m)?;
+    Ok(kept)
+}
+
+pub(crate) fn put_texts(items: &mut [Item], texts: Vec<ReadText>) -> Vec<String> {
+    let mut by: std::collections::HashMap<String, ReadText> = texts.into_iter().map(|t| (t.file.clone(), t)).collect();
+    let mut kept = vec![];
+    for i in items {
+        if let Some(t) = by.remove(&i.file).filter(|t| t.sha == i.sha256) {
+            i.text = Some(t.text.chars().take(200_000).collect());
+            kept.push(i.file.clone());
+        }
+    }
+    kept
 }
 
 #[tauri::command(async)]
@@ -384,6 +435,8 @@ fn replace_locked(app: &AppHandle, collection: &str, file: &str, png: &[u8]) -> 
     it.sha256 = new_sha;
     it.w = w;
     it.h = h;
+    /* read from the picture as it was: what is blacked out now must not stay findable */
+    it.text = None;
     let out = it.clone();
     write_meta(&dir, &m)?;
     let _ = make_thumb(&dir, &out.file);
@@ -467,6 +520,7 @@ pub async fn lib_save_named(app: AppHandle, request: tauri::ipc::Request<'_>) ->
         it.sha256 = new_sha;
         it.w = w;
         it.h = hh;
+        it.text = None;
         let out = it.clone();
         write_meta(&dir, &m)?;
         let _ = make_thumb(&dir, &out.file);
@@ -495,6 +549,15 @@ pub async fn lib_save_named(app: AppHandle, request: tauri::ipc::Request<'_>) ->
     Ok(it)
 }
 
+/// Whether this is what SceneBrick itself keeps under that name ("Incidents", "Tutorial").
+pub(crate) fn own_notes(label: &str, json: &str) -> bool {
+    #[derive(serde::Deserialize)]
+    struct Kind {
+        kind: String,
+    }
+    serde_json::from_str::<Kind>(json).is_ok_and(|k| k.kind.eq_ignore_ascii_case(label.trim()))
+}
+
 /// A drawing or story's own file (`<label>.scene`, JSON) beside its picture, so it can be opened and edited again.
 #[tauri::command(async)]
 pub fn lib_scene_write(app: AppHandle, collection: String, label: String, json: String) -> Result<(), String> {
@@ -503,6 +566,11 @@ pub fn lib_scene_write(app: AppHandle, collection: String, label: String, json: 
     let label = clean_name(&label);
     if label.is_empty() || json.len() > 200 * 1024 * 1024 {
         return Err("Can't save that.".into());
+    }
+    /* SceneBrick's own notes are kept this way too: only they may be written under their names, or a drawing called
+       "Incidents" would take the place of every incident here */
+    if own_name(&label) && !own_notes(&label, &json) {
+        return Err(format!("SceneBrick uses the name {label} itself. Pick another name."));
     }
     /* a drawing file is never put beside a picture that is not a drawing: that would let it be written over */
     let m = read_meta(&dir)?;

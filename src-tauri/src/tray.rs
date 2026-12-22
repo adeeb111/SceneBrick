@@ -38,12 +38,13 @@ pub fn set_hotkey_label(app: &AppHandle, key: &str) {
 /// Studio's Quit: the only way the app ends.
 #[tauri::command]
 pub fn quit_app(app: AppHandle) {
+    crate::clip::quitting();
     app.exit(0);
 }
 
 /// Studio's "Repeat last region".
 #[tauri::command]
 pub fn repeat_last(app: AppHandle) {
-    crate::capture::repeat_last(&app);
+    crate::capture::repeat_from_studio(&app);
 }
 

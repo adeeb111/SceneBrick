@@ -1,6 +1,6 @@
 # Handover: what is true now
 
-Last rewritten 21 December 2026. The only handover and the only list of what is next. Rewrite it at the end of your session.
+Last rewritten 22 December 2026. The only handover and the only list of what is next. Rewrite it at the end of your session.
 
 ## In one minute
 
@@ -9,7 +9,7 @@ Last rewritten 21 December 2026. The only handover and the only list of what is 
   capture screens stay loaded and hidden.
 - The checks on GitHub pass again (21 December), Windows lint included.
 - Capture faults fixed: Esc while a capture was being put together did not stop it; a cancelled page could come back as a blank screen;
-  a capture just after signing in was thrown away at 8 seconds (now 30, Esc works). **None of it tried on a Windows PC yet.**
+  a capture just after signing in was thrown away at 8 seconds (now 30, Esc works). Tried on Windows with a test copy (22 December): tray, capture, tools, table, Esc, Collect, Settings.
 - The version files still say 1.0.0.
 
 ## Next
@@ -35,13 +35,8 @@ Adeeb asked for the whole roadmap (21 December). Its numbers are targets, not re
 - **Collect** narrows by program and date; the viewer outlines the words searched for. **Seen before**: look-alikes, and errors that came back
   with what helped last time. Project files carry incidents and details.
 
-- **Rechecked 21 December** by three reviewers and on rendered terminals and dashboards; every fault found has a test where one is possible.
-  Private text is matched in one place (`src/core/match.ts`). A value's pixels are compared where it stands (`apart` in `src/core/compare.ts`).
-  Every capture has a number, and a page of an ended one is not listened to. "Incidents" and "Tutorial" are names no picture can take.
-
-- **Speed pass, 21 December** (measured here with a 4K picture, not on Windows): PNGs in 25 ms, not 325, on every copy and save (`opt-level = 3`); the
-  clipboard is filled before the picture is saved; nothing is copied before the freeze screen shows; two pictures are read at once; Compare lines
-  up once. Left alone as fast enough: the capture page (43 ms at 4K), Collect (3,000 cards in 0.5 s).
+- **Speed** (4K picture): PNGs in 25 ms, not 325 (`opt-level = 3`); the clipboard is filled before the picture is saved.
+  Private text is matched in one place (`src/core/match.ts`). "Incidents" and "Tutorial" are names no picture can take.
 
 - **MindBot's SDK** (Adeeb, 21 December: wire it and build on it). Copies in `vendor/`, commit 9614ea6.
   - **AI apps** go through **AppDoor** (`door.rs`): the sealed switch (No; look and draft; also add pictures, each with a yes), its card, limits
@@ -60,10 +55,19 @@ Adeeb asked for the whole roadmap (21 December). Its numbers are targets, not re
   what was copied. **Live pins** (`live.rs`): Windows draws part of another window (a DWM thumbnail), nothing is captured; it can stop while that window
   is minimized. **Desk** (`desk.rs`, `src/desk`): Shift+Print Screen; newest pictures to drag out, and the pins; gone when closed.
   Tested in a browser (`run.py daily`, 30); Desk, its key and a text pin seen in the real program on Linux. **Live pins have only been compiled.**
-- **Checked by two reviewers, 21 December**; what they found is fixed, each with a test where one is possible. The rules it left: a black-out holds in every
-  area that shows the place (`hiddenIn`); nothing moves while text is read; AI apps search the cleaned text, never the original (`plain`), and get no
-  answer from a collection unticked meanwhile; Ask hides passwords in its own lists (`hideKeys`). Open: a live pin of an old program that Windows
-  scales up may show the wrong part (try one at 150%).
+- **Rules to keep**: a black-out holds in every area that shows the place (`hiddenIn`); nothing moves while text is read; AI apps search the
+  cleaned text, never the original (`plain`), and get no answer from a collection unticked meanwhile; Ask hides passwords in its own lists.
+
+## The check of 21 and 22 December
+
+- Fixed with tests: a second reviewer's 13 findings (black-out while drawing, incidents by number, Ask's months and collections, sharing after a damaged
+  list, rename, Recycle bin, one frozen monitor, joined areas, hidden words in collection names) and some 60 found here.
+- **The last batch of Rust is not compiled or tested yet** (`capture.rs`, `door.rs`, `items.rs`, `recycle.rs`, `library/mod.rs`). TypeScript passes.
+- Speed on Adeeb's PC before the last batch: key to capture screen about 200 ms, 100 of them handing the picture to the page. The picture now goes over
+  in shared memory (`give`). **Not measured.** Every capture left some 8 MB in the graphics process (521 MB after 45); with the canvas in plain
+  memory it was 60 MB there after 25. Resting pages are told to use little (`ease`).
+- Next on Windows: build, measure both again, dragging still smooth, Studio's window above the taskbar (`fits`), uninstall and update (`hooks.nsh`, `setup`).
+- Still fails: `run.py daily`, a table's `1/1/2` cell comes out empty (2 checks) and the text on a pin (1). It was so before.
 
 ## Decided, don't ask again
 

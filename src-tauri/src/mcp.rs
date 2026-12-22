@@ -79,9 +79,49 @@ impl<W: Write> Session<W> {
     }
 }
 
+/// A Windows job: every program in it, and what those start, ends when the job's handle closes (SceneBrick crashing, too).
+#[cfg(windows)]
+struct Job(windows::Win32::Foundation::HANDLE);
+#[cfg(not(windows))]
+struct Job;
+
+#[cfg(windows)]
+impl Job {
+    fn with(child: &std::process::Child) -> Option<Job> {
+        use std::os::windows::io::AsRawHandle;
+        use windows::Win32::Foundation::HANDLE;
+        use windows::Win32::System::JobObjects::{
+            AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        };
+        unsafe {
+            let job = Job(CreateJobObjectW(None, windows::core::PCWSTR::null()).ok()?);
+            let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            SetInformationJobObject(job.0, JobObjectExtendedLimitInformation, (&raw const info).cast(), std::mem::size_of_val(&info) as u32).ok()?;
+            AssignProcessToJobObject(job.0, HANDLE(child.as_raw_handle())).ok()?;
+            Some(job)
+        }
+    }
+}
+#[cfg(not(windows))]
+impl Job {
+    fn with(_: &std::process::Child) -> Option<Job> {
+        None
+    }
+}
+#[cfg(windows)]
+impl Drop for Job {
+    fn drop(&mut self) {
+        let _ = unsafe { windows::Win32::Foundation::CloseHandle(self.0) };
+    }
+}
+
 /// A started tool program. Dropping it closes its input (most end at once) and then ends it.
 struct Running {
     child: std::process::Child,
+    /// Ends whatever the program started itself (npx starts node), when this is dropped.
+    _job: Option<Job>,
     session: Option<Session<std::process::ChildStdin>>,
 }
 
@@ -129,6 +169,7 @@ fn start(s: &Server) -> Result<Running, String> {
         .map(|p| p.to_string_lossy().to_string())
         .unwrap_or_else(|| s.command.clone());
     let mut child = make(&program, &[]).spawn().map_err(|e| format!("{} could not start: {e}", s.name))?;
+    let job = Job::with(&child);
     let out = child.stdin.take().ok_or("The tool has no input.")?;
     let stdout = child.stdout.take().ok_or("The tool has no output.")?;
     let (tx, rx) = std::sync::mpsc::channel();
@@ -142,7 +183,7 @@ fn start(s: &Server) -> Result<Running, String> {
             }
         }
     });
-    let mut r = Running { child, session: Some(Session { out, rx, next: 0 }) };
+    let mut r = Running { child, _job: job, session: Some(Session { out, rx, next: 0 }) };
     r.session.as_mut().ok_or("The tool stopped.")?.hello()?;
     Ok(r)
 }

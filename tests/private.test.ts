@@ -25,6 +25,24 @@ describe('private things', () => {
     expect(f.map(x => x.kind)).toEqual(['secret', 'phone']);
     expect(f[0].text).toBe('hunter22');
   });
+  it('finds secrets in commands, scripts and connection strings', () => {
+    const texts = (s: string) => { let x = 0; return findPrivate(s.split(' ').map(t => { const n = w(t, x); x += t.length * 8 + 8; return n; })).map(f => f.text); };
+    expect(texts('login --password hunter')).toEqual(['hunter']);
+    expect(texts('-Token abc123')).toEqual(['abc123']);
+    expect(texts('$env:DB_PASSWORD="Winter25"')).toHaveLength(1);
+    expect(texts('Server=db1;User=sa;Password=hunter22;Encrypt=yes')).toHaveLength(1);
+    expect(texts('{"user":"bob","token":"abc123"}')).toHaveLength(1);
+    expect(texts('postgres://bob:hunter22@db1/app')).toHaveLength(1);
+    expect(texts('https://example.com/help - see page')).toEqual([]);
+    expect(texts('Server=db1;Encrypt=yes')).toEqual([]);
+  });
+  it('takes the whole column under a Password heading, and no other column', () => {
+    const row = (cells: string[], line: number) => cells.map((c, i) => w(c, i * 160, line));
+    const t = [...row(['User', 'Password', 'Role'], 0), ...row(['bob', 'hunter', 'admin'], 1), ...row(['eve', 'letmein', 'guest'], 2), ...row(['Total', '', ''], 9).slice(0, 1)];
+    expect(findPrivate(t).map(f => f.text)).toEqual(['hunter', 'letmein']);
+    /* in a sentence it heads nothing */
+    expect(findPrivate([w('The', 0), w('password', 32), w('page', 104), w('Open', 0, 1), w('settings', 40, 1)])).toEqual([]);
+  });
   it('finds secrets the way they are written', () => {
     const one = (s: string) => findPrivate([w(s, 0)]).map(x => x.kind);
     expect(one('password=Winter2025')).toEqual(['secret']);

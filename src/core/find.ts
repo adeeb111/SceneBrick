@@ -17,7 +17,7 @@ export function matches(it: Item, f: Filter, now = Date.now()): boolean {
 /* ------------------------------------------------------------------ errors */
 /* NAME_WITH_UNDERSCORES, 0x80070005, ERR-1234, "error code: 5005". Zero and O are read for each other in hex codes */
 const CODES = [/\b0[xX][0-9A-Fa-fOo]{4,16}\b/g, /\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b/g, /\b[A-Z]{2,}-\d{3,}\b/g];
-const NUMBERED = /\b(?:error|exception|exit|status|stop|event)(?:\s+(?:code|id|number))?\s*[:#=]?\s*(\d{3,6})\b/gi;
+const NUMBERED = /\b(error|exception|exit|status|stop|event)(?:\s+(?:code|id|number))?\s*[:#=]?\s*(\d{3,6})\b/gi;
 const BAD = /\b(error|errors|failed|failure|exception|denied|refused|timed out|timeout|unreachable|cannot|can't|unable|not found|invalid|crashed|fatal|panic)\b/i;
 export interface Err { key: string; text: string; code: boolean }
 /** The errors a picture's text names: codes, and lines that say something went wrong with their numbers, addresses and
@@ -30,7 +30,11 @@ export function errorsIn(text: string): Err[] {
     let had = false;
     /* codes count only where something went wrong: a settings page is full of NAMES_LIKE_THIS */
     if (wrong) for (const r of CODES) for (const [c] of l.matchAll(r)) { const k = /^0x/i.test(c) ? c.toLowerCase().replace(/o/g, '0') : c; if (k.length > 5) { out.set(`c:${k}`, { key: `c:${k}`, text: c, code: true }); had = true; } }
-    for (const m of l.matchAll(NUMBERED)) { const k = `n:${m[1]}`; out.set(k, { key: k, text: m[0], code: true }); had = true; }
+    for (const m of l.matchAll(NUMBERED)) {
+      /* "status 200" is no error by itself */
+      if (!wrong && /^(status|stop|event)$/i.test(m[1])) continue;
+      const k = `n:${m[2]}`; out.set(k, { key: k, text: m[0], code: true }); had = true;
+    }
     if (had || !BAD.test(l) || l.length < 12) continue;
     const norm = l.toLowerCase().replace(/"[^"]*"|'[^']{2,}'/g, '#').replace(/\S*[\d\\/@]\S*/g, '#').replace(/[^\p{L}# ]+/gu, ' ').replace(/(# ?)+/g, '# ').replace(/\s+/g, ' ').trim();
     if (norm.replace(/[# ]/g, '').length >= 10) out.set(`t:${norm}`, { key: `t:${norm}`, text: l, code: false });

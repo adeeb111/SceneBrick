@@ -13,6 +13,8 @@ type Rect = { x: number; y: number; w: number; h: number };
 const COLOR_NAMES = ['Red', 'Orange', 'Green', 'Blue', 'Black'];
 type Handle = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw' | 'move';
 
+interface Host { addEventListener?(type: 'sharedbufferreceived', f: (e: { getBuffer(): ArrayBuffer; additionalData: FrameInfo }) => void): void; releaseBuffer(b: ArrayBuffer): void }
+
 /** A loaded overlay, hidden, waits for the next capture of its monitor (it is reloaded after each one). */
 export async function armed(m: number): Promise<void> {
   let started = false;
@@ -21,6 +23,15 @@ export async function armed(m: number): Promise<void> {
     started = true;
     void overlay(m);
   };
+  /* the quick way: the picture comes in memory shared with the app, ready to draw, with what there is to know about it */
+  const host = (window as unknown as { chrome?: { webview?: Host } }).chrome?.webview;
+  host?.addEventListener?.('sharedbufferreceived', e => {
+    const buf = e.getBuffer(), done = () => host.releaseBuffer(buf);
+    if (started) { done(); return; }
+    started = true;
+    document.body.className = 'overlay';
+    void begin(m, e.additionalData, new Uint8ClampedArray(buf), done);
+  });
   await listen<number>('capture-go', e => { if (e.payload === m) go(); });
   if (await api.captureArmed(m)) go();
 }
@@ -31,23 +42,28 @@ async function overlay(m: number): Promise<void> {
   const got = await Promise.all([api.captureInfo(m), api.captureFrame(m)]).catch(() => null);
   /* over before this page had it (Esc on the freeze screen): it loads again and waits for the next one */
   if (!got) { location.reload(); return; }
-  try { await start(m, ...got); } catch (e) { toast(errText(e), true); void api.captureCancel(got[0].gen); }
+  const [info, raw] = got;
+  await begin(m, info, new Uint8ClampedArray(raw.buffer, raw.byteOffset + 8, info.w * info.h * 4), () => undefined);
 }
 
-async function start(m: number, info: FrameInfo, raw: Awaited<ReturnType<typeof api.captureFrame>>): Promise<void> {
-  const dv = new DataView(raw.buffer, raw.byteOffset, 8);
-  const pw = dv.getUint32(0, true), ph = dv.getUint32(4, true);
+async function begin(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuffer>, done: () => void): Promise<void> {
+  try { await start(m, info, px, done); } catch (e) { toast(errText(e), true); void api.captureCancel(info.gen); }
+}
+
+async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuffer>, done: () => void): Promise<void> {
+  const pw = info.w, ph = info.h;
+  /* both canvases live in plain memory: on the graphics chip every capture left some 8 MB behind that never came back */
   const pic = new OffscreenCanvas(pw, ph);
   const pg = pic.getContext('2d', { willReadFrequently: true })!;
-  pg.putImageData(new ImageData(new Uint8ClampedArray(raw.buffer, raw.byteOffset + 8, pw * ph * 4), pw, ph), 0, 0);
-  /* a GPU copy for drawing: the readable canvas above lives in memory, and drawing it each frame would upload the
-     whole screen every time */
-  const shot = await createImageBitmap(pic);
+  pg.putImageData(new ImageData(px, pw, ph), 0, 0);
+  done();
+  const shot = pic;
 
   const cv = document.createElement('canvas');
   cv.className = 'ov-canvas';
   document.body.append(cv);
-  const g = cv.getContext('2d')!;
+  const g = cv.getContext('2d', { willReadFrequently: true })!;
+  addEventListener('pagehide', () => { pic.width = pic.height = cv.width = cv.height = 0; });
   /* read every time: the window is moved onto its monitor after loading, and that monitor's scale can differ */
   let dpr = devicePixelRatio || 1;
   let k = 1;
@@ -73,6 +89,8 @@ async function start(m: number, info: FrameInfo, raw: Awaited<ReturnType<typeof 
   const marks: Mark[] = [];
   /* the areas picked before this one, each with its own marks */
   const parts: Area[] = [];
+  /* the black-outs Find private info made, and where: undo takes them back one by one */
+  const priv: { to: Mark[]; m: Mark }[] = [];
   let tool: Tool | 'ruler' | null = null;
   let color = COLORS[0];
   let ruler: { x: number; y: number; x2: number; y2: number } | null = null;
@@ -382,9 +400,15 @@ async function start(m: number, info: FrameInfo, raw: Awaited<ReturnType<typeof 
   let scrollWarned = false;
   async function act(a: string): Promise<void> {
     commitText();
+    /* a key pressed with the mouse still down: what is being drawn (a black-out) counts, as it shows on screen */
+    if (stage === 'edit') letGo();
     if (reading && a !== 'cancel') { toast('Still reading the text. Try again in a moment.', true); return; }
     if (a === 'undo') {
+      while (priv.length && !priv[priv.length - 1].to.includes(priv[priv.length - 1].m)) priv.pop();
+      const p = priv[priv.length - 1];
       if (marks.length) marks.pop();
+      /* a black-out that Find private info put in an area picked before */
+      else if (p) { p.to.splice(p.to.indexOf(p.m), 1); priv.pop(); }
       else if (replaced) bringBack();
       else lastArea();
       draw();
@@ -407,7 +431,7 @@ async function start(m: number, info: FrameInfo, raw: Awaited<ReturnType<typeof 
         ? `${Math.round(info.cursor[0] - sel.x)},${Math.round(info.cursor[1] - sel.y)}` : '';
       await api.captureFinish(png, {
         'x-action': a, 'x-gen': String(info.gen), 'x-monitor': String(m),
-        'x-region': [sel.x, sel.y, sel.w, sel.h].map(Math.round).join(','), 'x-cursor': info.steps ? cur : '',
+        'x-region': [sel.x, sel.y, sel.w, sel.h].map(Math.round).join(','), 'x-areas': areas().map(p => [p.r.x, p.r.y, p.r.w, p.r.h].map(Math.round).join(',')).join(';'), 'x-cursor': info.steps ? cur : '',
       });
     } catch (e) {
       finishing = false;
@@ -450,7 +474,10 @@ async function start(m: number, info: FrameInfo, raw: Awaited<ReturnType<typeof 
       for (const { r, marks: to } of [...parts, { r: r0, marks: m0 }]) {
         const c = cut(pic, r, []);
         const found = [...findPrivate(await readWords(c, info.ocr_lang || 'eng', 0)), ...await findQr(c)];
-        for (const f of found) to.push({ t: 'redact', color: '#1d1f29', x: r.x + f.x, y: r.y + f.y, x2: r.x + f.x + f.w, y2: r.y + f.y + f.h });
+        for (const f of found) {
+          const m: Mark = { t: 'redact', color: '#1d1f29', x: r.x + f.x, y: r.y + f.y, x2: r.x + f.x + f.w, y2: r.y + f.y + f.h };
+          to.push(m); priv.push({ to, m });
+        }
         n += found.length;
       }
       if (!n) return toast('Nothing private found. Check by eye too.');

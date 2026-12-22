@@ -149,7 +149,8 @@ export function drawCursorRing(g: Ctx, x: number, y: number, lw: number): void {
 /** The picture with its marks burned in. `src` is the whole picture; `crop` is the part kept. */
 export function cut(src: CanvasImageSource, crop: { x: number; y: number; w: number; h: number }, marks: Mark[]): OffscreenCanvas {
   const c = new OffscreenCanvas(Math.max(1, Math.round(crop.w)), Math.max(1, Math.round(crop.h)));
-  const g = c.getContext('2d')!;
+  /* in plain memory: it is read back at once, to be saved */
+  const g = c.getContext('2d', { willReadFrequently: true })!;
   g.drawImage(src, crop.x, crop.y, crop.w, crop.h, 0, 0, crop.w, crop.h);
   const shifted = marks.map(m => ({ ...m, x: m.x - crop.x, y: m.y - crop.y, x2: m.x2 - crop.x, y2: m.y2 - crop.y, pts: m.pts?.map(([a, b]) => [a - crop.x, b - crop.y] as [number, number]) }));
   /* redaction reads from what is already on this canvas, so it covers pixels and nothing else */

@@ -53,7 +53,7 @@ pub struct Engine {
 }
 
 /// Asks the page one question and waits for its answer. Any failure is an error, never a half-hidden answer.
-pub fn ask(app: &AppHandle, kind: &str, ask: Value, pics: Vec<Pic>, wait: Duration) -> Done {
+pub fn ask(app: &AppHandle, kind: &str, ask: Value, pics: Vec<Pic>, wait: Duration, go: &dyn Fn() -> Result<(), String>) -> Done {
     let e = app.state::<Engine>();
     let _gate = e.gate.lock().unwrap();
     open(app)?;
@@ -77,10 +77,11 @@ pub fn ask(app: &AppHandle, kind: &str, ask: Value, pics: Vec<Pic>, wait: Durati
         }
         let end = if s.alive { until } else { until.min(start) };
         let left = end.saturating_duration_since(Instant::now());
-        if left.is_zero() {
+        /* looked at a few times a second: one the AI app or the person stopped must not hold up the next */
+        if left.is_zero() || go().is_err() {
             break None;
         }
-        s = e.bell.wait_timeout(s, left).unwrap().0;
+        s = e.bell.wait_timeout(s, left.min(Duration::from_millis(250))).unwrap().0;
     };
     debug_assert_eq!(s.now, id);
     let alive = s.alive;
@@ -94,6 +95,7 @@ pub fn ask(app: &AppHandle, kind: &str, ask: Value, pics: Vec<Pic>, wait: Durati
         None => {
             /* a page that is stuck is not asked again */
             close(app);
+            go()?;
             Err(if alive { "That took too long. Ask about fewer or smaller pictures.".into() } else { "SceneBrick could not start its reader.".to_string() })
         }
     }

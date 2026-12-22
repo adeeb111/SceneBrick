@@ -47,6 +47,8 @@ function labelKind(bare: string, prev = ''): LabelKind | null {
   if (p.length > 1 && last === 'key' && KEY_KIND.test(before)) return 'strong';
   return null;
 }
+/* what stands before a name in a command or a script: "--password", "-Token", "$env:DB_PASSWORD" */
+const LEAD = /^[{("'`]*(?:\$env:|\$\{?|--?(?=[A-Za-z]))/i;
 /* brackets, quotes and trailing punctuation around a word, as OCR reads them in mail headers and code */
 const unwrap = (s: string) => s.replace(/^[<(\[{"'`]+/, '').replace(/[>)\]}"'`,.;]+$/, '');
 
@@ -65,6 +67,9 @@ function validIpv4(s: string): boolean {
   return !!m && m[0].split('.').every(o => Number(o) <= 255);
 }
 
+/* postgres://user:password@host */
+const LOGIN_URL = /^[a-z][a-z0-9+.-]*:\/\/[^\s/@:]*:[^\s/@]+@/i;
+
 /** What kind of private thing a single word is, if any. */
 export function classify(raw: string): Kind | null {
   /* "ip=10.0.0.1", "<john@x.com>", "'10.0.0.1'": judge the value, not its wrapping */
@@ -74,7 +79,7 @@ export function classify(raw: string): Kind | null {
   if (MAC.test(s)) return 'mac';
   if (IPV4.test(s) && validIpv4(s)) return 'ip';
   if (IPV6.test(s) && (s.match(/:/g)?.length ?? 0) >= 2 && /[0-9a-f]{2,}/i.test(s) && !/^\d+:\d+(:\d+)?$/.test(s)) return 'ip';
-  if (/^https?:\/\//i.test(s) && URL_KEY.test(s)) return 'url';
+  if (LOGIN_URL.test(s) || (/^https?:\/\//i.test(s) && URL_KEY.test(s))) return 'url';
   const digits = s.replace(/[\s()-]/g, '');
   if (/^\d{13,19}$/.test(digits) && luhn(digits)) return 'card';
   if (iban(s)) return 'iban';
@@ -97,7 +102,13 @@ function looksLikePath(s: string): boolean {
 /** "password=hunter2", "DB_PASSWORD=x" in one word: the value after the label, or null. A label that needs a digit
  *  ("session=", "cvv=") gives no value without one. */
 function labelled(word: string): { value: string } | null {
-  const m = word.match(/^["'`]?([A-Za-z][A-Za-z0-9_.-]{1,39})["'`]?\s*[:=]\s*(.*)$/);
+  /* "Server=db;User=sa;Password=x", "{\"token\":\"x\"": each part can be a label with its value */
+  const cut = word.split(/[;&{?,]/).filter(Boolean);
+  if (cut.length > 1) {
+    const got = cut.map(labelled);
+    return got.find(g => g && g.value.length >= 3) ?? got[got.length - 1];
+  }
+  const m = word.replace(LEAD, '').match(/^["'`]?([A-Za-z][A-Za-z0-9_.-]{1,39})["'`]?\s*[:=]\s*(.*)$/);
   const k = m ? labelKind(m[1]) : null;
   if (!m || !k) return null;
   const value = unwrap(m[2]);
@@ -119,7 +130,7 @@ const LINK = /^(is|was|=|:|-|–|—|:=)$/i;
 const MESSAGE = /^(required|incorrect|invalid|wrong|too|not|missing|empty|correct|weak|strong|expired|optional|case|changed|saved|set|reset|hidden|shown|needed|the|a|an|to|for|and|or|of|in|on|at|by|with|from|must|should|will|can|cannot|has|have|does|do|manager|field|settings|policy|length|strength|hint|again|here|below|above)$/i;
 /* "API key", "license key": a weak label that is a strong one after these words */
 const KEY_KIND = /^(api|secret|private|access|license|licence|product|recovery|encryption|wifi|wi-fi|network|security|activation)$/i;
-const bareOf = (s: string) => unwrap(s).replace(/[:=]$/, '');
+const bareOf = (s: string) => unwrap(s.replace(LEAD, '')).replace(/[:=]$/, '');
 /* the next label on a line ends a value: "token:", "Password", but not "secret123", which is a value */
 const nextLabel = (s: string) => labelKind(bareOf(s)) === 'strong' && (/[:=]$/.test(s) || !/\d/.test(s));
 
@@ -158,6 +169,26 @@ function valueBelow(words: Word[], i: number): Word[] {
   return out;
 }
 
+/** A label that heads a column of a table: the values under it, row by row. Empty when it is no such heading. */
+function columnBelow(words: Word[], i: number): Word[][] {
+  const lab = words[i], row = words.filter(n => n.line === lab.line).sort((a, b) => a.x - b.x), k = row.indexOf(lab);
+  const wide = (a?: Word, b?: Word) => !a || !b || b.x - (a.x + a.w) > 1.4 * Math.max(a.h, b.h);
+  if (row.length < 2 || !wide(row[k - 1], lab) || !wide(lab, row[k + 1])) return [];
+  const from = Math.max(lab.x - 2 * lab.h, k ? row[k - 1].x + row[k - 1].w : -Infinity), to = row[k + 1]?.x ?? Infinity;
+  const lines = new Map<number, Word[]>();
+  for (const n of words) if (n.line !== lab.line && n.y > lab.y + lab.h / 2) lines.set(n.line, [...(lines.get(n.line) ?? []), n]);
+  const out: Word[][] = [];
+  let end = lab.y + lab.h;
+  for (const ws of [...lines.values()].sort((a, b) => a[0].y - b[0].y)) {
+    if (ws[0].y - end > 2 * lab.h) break;
+    end = Math.max(end, ws[0].y + ws[0].h);
+    const mine = ws.filter(n => n.x >= from && n.x < to - lab.h / 2).sort((a, b) => a.x - b.x);
+    /* a rule under the headings, an empty cell */
+    if (/[\p{L}\p{N}]/u.test(mine.map(n => n.s).join(''))) out.push(mine);
+  }
+  return out;
+}
+
 /** Everything private on the page, each with the box to black out. */
 export function findPrivate(words: Word[]): Finding[] {
   const out: Finding[] = [];
@@ -187,6 +218,8 @@ export function findPrivate(words: Word[]): Finding[] {
        its line. Key, pass and pin count only with a ":", "=" or "is" and a value with a digit or sign ("the key point",
        "Pin on screen" are not secrets), or a number right after ("PIN 4821"), or as "API key". */
     const sep = /[:=]$/.test(w.s) || (lab !== null && !lab.value);
+    /* "--password hunter" on a command line needs no sign in its value */
+    const flag = /^["'`]?--?[A-Za-z]/.test(w.s);
     const first = value[0] ? unwrap(value[0].s) : '';
     const text = value.map(x => x.s).join(' ');
     const weak = kind === 'weak' && (
@@ -195,10 +228,14 @@ export function findPrivate(words: Word[]): Finding[] {
       || (/^(pin|pass)$/i.test(bare) && /^\d{3,12}$/.test(first))
       || (!!prevWord && prevWord.line === w.line && KEY_KIND.test(unwrap(prevWord.s)) && /^key$/i.test(bare) && (after.linked || /\d/.test(first))));
     /* without ":", "=" or "is", a value must hold a digit or a sign: "Secret Santa party" and "Token ring" are words */
-    const plain = sep || after.linked || /[\d\p{P}\p{S}]/u.test(first);
+    const plain = sep || flag || after.linked || /[\d\p{P}\p{S}]/u.test(first);
     const strong = (kind === 'strong' && plain) || (kind === 'digit' && /\d/.test(text))
       || (kind === 'scheme' && /^[A-Za-z0-9+/=_.~-]{8,}$/.test(first)) || (lab !== null && !lab.value && (kind !== 'digit' || /\d/.test(text)));
     const message = !sep && MESSAGE.test(first);
+    if (!sep && (kind === 'strong' || kind === 'digit')) {
+      const col = columnBelow(words, i).map(ws => ws.filter(x => !used.has(x))).filter(ws => ws.map(x => x.s).join('').length >= 3 && (kind === 'strong' || ws.some(x => /\d/.test(x.s))));
+      if (col.length) { col.forEach(secret); continue; }
+    }
     if ((strong || weak) && value.length && long && !message) { secret(value); continue; }
     const k = classify(w.s);
     if (k) { out.push({ kind: k, text: w.s, words: [w], ...box([w]) }); used.add(w); continue; }

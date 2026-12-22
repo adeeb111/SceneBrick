@@ -15,14 +15,24 @@ pub fn open(app: &AppHandle, route: Option<String>) {
     }
     let r = route.unwrap_or_default();
     let url = WebviewUrl::App(format!("index.html?view=studio#{r}").into());
+    let (w, h) = fits(app);
     let _ = WebviewWindowBuilder::new(app, "studio", url)
         .title("SceneBrick")
-        .inner_size(1280.0, 800.0)
+        .inner_size(w, h)
         .min_inner_size(900.0, 600.0)
         .center()
         /* the page handles drops itself: Windows' file-drop handler would also stop dragging scenes and cards */
         .disable_drag_drop_handler()
         .build();
+}
+
+/// Studio's size: 1280 × 800, or what the screen has room for. A laptop at 125 or 150% has less than that, and the
+/// bottom of the window (Quit) would be under the taskbar.
+fn fits(app: &AppHandle) -> (f64, f64) {
+    let Some(m) = app.cursor_position().ok().and_then(|p| app.monitor_from_point(p.x, p.y).ok().flatten()).or_else(|| app.primary_monitor().ok().flatten()) else { return (1280.0, 800.0) };
+    let area = m.work_area().size.to_logical::<f64>(m.scale_factor());
+    /* 40: the title bar and a little air */
+    (1280f64.min(area.width - 16.0).max(900.0), 800f64.min(area.height - 40.0).max(600.0))
 }
 
 /// Window creation from a command must not run on the main thread (WebView2 can deadlock), hence `async`.
@@ -36,8 +46,17 @@ pub fn open_studio(app: AppHandle, route: Option<String>) {
 static NOTICES: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 pub fn notify(app: &AppHandle, msg: String) {
-    if app.get_webview_window("studio").is_some() {
-        let _ = app.emit("toast", msg);
+    if let Some(w) = app.get_webview_window("studio") {
+        /* hidden ("Open faster") or minimized for the capture: it comes back first, or nobody would see the message */
+        if w.is_visible().unwrap_or(true) && !w.is_minimized().unwrap_or(false) {
+            let _ = app.emit("toast", msg);
+        } else {
+            let a = app.clone();
+            let _ = app.run_on_main_thread(move || {
+                open(&a, None);
+                let _ = a.emit("toast", msg);
+            });
+        }
         return;
     }
     NOTICES.lock().unwrap().push(msg);
@@ -246,10 +265,7 @@ pub async fn write_start_file(app: AppHandle, request: tauri::ipc::Request<'_>) 
     let (target, bytes) = if lower.ends_with(".png") {
         (p.to_path_buf(), crate::library::as_png(png)?)
     } else if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
-        let img = crate::library::decode(png)?.to_rgb8();
-        let mut out = vec![];
-        image::DynamicImage::ImageRgb8(img).write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Jpeg).map_err(|e| e.to_string())?;
-        (p.to_path_buf(), out)
+        (p.to_path_buf(), crate::library::to_jpeg(png)?)
     } else {
         let stem = p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or("picture".into());
         let mut t = p.with_file_name(format!("{stem}.png"));
@@ -264,6 +280,35 @@ pub async fn write_start_file(app: AppHandle, request: tauri::ipc::Request<'_>) 
     let s = target.to_string_lossy().to_string();
     OPENED.lock().unwrap().push(s.clone());
     Ok(s)
+}
+
+/// The page has answered the last "closing".
+static ANSWERED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The window's X: the page closes it, or asks first when there is unsaved work. A page that does not answer (it hangs,
+/// or never loaded) does not keep the window open.
+pub fn ask_close(app: &AppHandle) {
+    use std::sync::atomic::Ordering;
+    ANSWERED.store(false, Ordering::SeqCst);
+    let _ = app.emit_to("studio", "closing", ());
+    let a = app.clone();
+    std::thread::spawn(move || {
+        /* long enough for a page that is only busy: its unsaved work would be lost */
+        std::thread::sleep(std::time::Duration::from_secs(8));
+        if !ANSWERED.load(Ordering::SeqCst) {
+            if let Some(w) = a.get_webview_window("studio") {
+                let _ = w.destroy();
+            }
+        }
+    });
+}
+
+#[tauri::command]
+pub fn studio_close(app: AppHandle, now: bool) {
+    ANSWERED.store(true, std::sync::atomic::Ordering::SeqCst);
+    if let Some(w) = app.get_webview_window("studio").filter(|_| now) {
+        let _ = w.destroy();
+    }
 }
 
 /// Saves an export the page made (a Word file, a PDF, a long picture …) where the person picks. Returns the path, or
@@ -282,6 +327,9 @@ pub async fn save_file(app: AppHandle, request: tauri::ipc::Request<'_>) -> Resu
         d = d.add_filter(ext.to_uppercase(), &[ext.as_str()]);
     }
     let Some(path) = d.blocking_save_file().and_then(|p| p.into_path().ok()) else { return Ok(String::new()) };
+    if crate::library::is_kept(&app, &path) {
+        return Err("That file belongs to a collection. Pick another name or folder.".into());
+    }
     crate::library::write_atomic(&path, bytes)?;
     Ok(path.to_string_lossy().to_string())
 }

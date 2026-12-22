@@ -12,7 +12,7 @@ import { sideHtml } from './side';
 import { photo } from './photo';
 import { AI } from './adjust';
 import { go } from '../studio/studio';
-import { startEdit, isLive, isShown, savedBoth, modeSwitch, wireModeSwitch, onClose, pictureReshaped } from '../studio/workspace';
+import { startEdit, syncDraw, isLive, isShown, savedBoth, modeSwitch, wireModeSwitch, onClose, pictureReshaped } from '../studio/workspace';
 import { takeDropped } from '../studio/drop';
 
 type T = 'view' | 'persp' | 'select' | 'lasso' | 'magic' | 'pen' | 'move' | 'pencil' | 'brush' | 'eraser' | 'fill' | 'line' | 'arrow' | 'box' | 'ellipse' | 'text' | 'pick' | 'clone' | 'heal' | 'maskpaint';
@@ -905,7 +905,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     const row = t.closest<HTMLElement>('[data-l]');
     if (row) {
       const l = layers.find(x => x.id === Number(row.dataset.l))!;
-      if (t.closest('[data-la="eye"]')) { l.visible = !l.visible; dirty = loose = true; } else active = l;
+      if (t.closest('[data-la="eye"]')) { l.visible = !l.visible; hist.changes++; dirty = loose = true; } else active = l;
       renderSide(); paint(); return;
     }
     const adj = t.closest<HTMLElement>('[data-adj]')?.dataset.adj;
@@ -939,8 +939,10 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
       case 'copysel': case 'savecut': {
         const b = selBounds();
         if (!b) { toast('Select something first.'); return; }
-        const png = await pngOf(selectedOutput(b));
-        if (s === 'copysel') { await api.copy(png); toast('Copied'); } else { const p = await api.saveFile(png, `${src.name.replace(/\.\w+$/, '')} cut-out.png`); if (p) toast('Saved'); }
+        try {
+          const png = await pngOf(selectedOutput(b));
+          if (s === 'copysel') { await api.copy(png); toast('Copied'); } else { const p = await api.saveFile(png, `${src.name.replace(/\.\w+$/, '')} cut-out.png`); if (p) toast('Saved'); }
+        } catch (err) { toast(errText(err), true); }
         return;
       }
       case 'maskfromsel': {
@@ -954,8 +956,10 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
         toast('Finding the subject… (the first time takes a few seconds)');
         try {
           const { subjectMask } = await import('../core/cutout');
-          const src = flat();
+          const src = flat(), was = hist.changes;
           const mask = await subjectMask(src);
+          /* it was cut out of a picture that is no longer this one */
+          if (!isLive(cv) || hist.changes !== was) { if (isLive(cv)) toast('The picture changed meanwhile. Try again.', true); return; }
           const m = canvas(W, H); m.getContext('2d')!.putImageData(mask, 0, 0);
           const l = addLayer('AI cut-out (edited)', src);
           l.mask = m;
@@ -997,8 +1001,8 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
   }
   side.addEventListener('input', e => {
     const t = e.target as HTMLInputElement;
-    if (t.dataset.s === 'opacity') { active.opacity = Number(t.value) / 100; dirty = loose = true; paint(); }
-    if (t.dataset.s === 'blend') { active.blend = t.value as GlobalCompositeOperation; dirty = loose = true; paint(); }
+    if (t.dataset.s === 'opacity') { active.opacity = Number(t.value) / 100; hist.changes++; dirty = loose = true; paint(); }
+    if (t.dataset.s === 'blend') { active.blend = t.value as GlobalCompositeOperation; hist.changes++; dirty = loose = true; paint(); }
   });
   side.addEventListener('keydown', e => {
     /* Enter or Space on a layer's name picks that layer */
@@ -1275,6 +1279,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
   /* unsaved work is kept every 30 seconds (only when something changed), so a crash or power cut loses at most that */
   let kept = -1;
   const keepNow = async () => {
+    await syncDraw().catch(() => undefined);
     /* while saving, the save writes the picture (and clears the recovery copy): nothing is kept meanwhile */
     if (saving || !dirty || kept === hist.changes) return;
     const at = hist.changes, seq = savedSeq;

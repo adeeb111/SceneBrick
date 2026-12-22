@@ -57,6 +57,26 @@ export function withDrafts(list: Incident[], drafts: string[]): Incident[] {
     comparisons: i.comparisons.map(c => ({ ...c, finds: c.finds.map(f => ({ ...f, state: 'ask' as const })) })) }));
   return [...got.filter(d => !list.some(i => i.id === d.id)), ...list];
 }
+type Known = { file: string; num: number; sha256: string };
+/** The picture an incident means. A file name says little (it can be given to another picture), so its number and its
+ *  fingerprint decide; undefined: no picture is certainly the one. */
+export function itemOf<T extends Known>(items: T[], s: Pick<Shot, 'file' | 'sha' | 'num'>): T | undefined {
+  const n = s.num ? items.find(i => i.num === s.num) : undefined;
+  if (n && (!s.sha || n.sha256 === s.sha)) return n;
+  const same = s.sha ? items.filter(i => i.sha256 === s.sha) : [];
+  /* the name counts alone only for a picture put into the folder by hand, which has no number */
+  return same.find(i => i.file === s.file) ?? n ?? same[0] ?? (s.num ? undefined : items.find(i => i.file === s.file && !i.num));
+}
+/** Brings an incident's file names up to date with the pictures as they are called now. A picture that is gone while
+ *  another took its name gets a "?" in front, which no file can have: never the other picture. True: something changed. */
+export function settle(inc: Pick<Incident, 'shots' | 'comparisons'>, items: Known[]): boolean {
+  const was = inc.shots.map(s => s.file), is = inc.shots.map(s => itemOf(items, s));
+  const now = was.map((f, i) => is[i]?.file ?? (items.some(x => x.file === f) ? `?${f}` : f));
+  const to = (file: string, sha: string) => { const at = was.flatMap((f, i) => (f === file ? [i] : [])), i = at.find(x => is[x]?.sha256 === sha) ?? at[0]; return i === undefined ? file : now[i]; };
+  for (const c of inc.comparisons) { c.a = to(c.a, c.sa); c.b = to(c.b, c.sb); }
+  inc.shots.forEach((s, i) => { s.file = now[i]; });
+  return now.some((f, i) => f !== was[i]);
+}
 export const writeIncidents = (list: Incident[]) => JSON.stringify({ kind: 'incidents', v: 1, list });
 
 /* ------------------------------------------------------------------ hiding */
@@ -116,7 +136,7 @@ export function secrets(words: Word[][], found: Hide[][], shots: Pick<Shot, 'sho
 
 /** The private details a text holds, as they are written there. */
 export function privateIn(text: string, kinds?: Kind[]): string[] {
-  const words: Word[] = text.split('\n').flatMap((l, line) => { let x = 0; return l.split(/\s+/).filter(Boolean).map(s => { const w = { s, x, y: line * 20, w: s.length * 8, h: 14, c: 99, line }; x += s.length * 8 + 8; return w; }); });
+  const words: Word[] = text.split('\n').flatMap((l, line) => [...l.matchAll(/\S+/g)].map(m => ({ s: m[0], x: m.index * 8, y: line * 20, w: m[0].length * 8, h: 14, c: 99, line })));
   return findPrivate(words).filter(f => !kinds || kinds.includes(f.kind)).map(f => f.text);
 }
 /** Passwords, keys, card and account numbers taken out; addresses and names stay. For what is told to the person themself,

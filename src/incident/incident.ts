@@ -5,7 +5,7 @@ import { icons } from '../ui/icons';
 import { ask, blobUrl, dialog, esc, when } from '../ui/dom';
 import { go } from '../studio/studio';
 import { onClose } from '../studio/workspace';
-import { FIELDS, ROLES, changeText, checkPackage, newIncident, readIncidents, withDrafts, writeIncidents, type Comparison, type Incident, type Role } from '../core/incident';
+import { FIELDS, ROLES, changeText, checkPackage, newIncident, readIncidents, settle, withDrafts, writeIncidents, type Comparison, type Incident, type Role } from '../core/incident';
 import { takenAt } from '../core/find';
 import { compareView } from './compare';
 
@@ -32,7 +32,7 @@ export async function incidentsOf(coll: string): Promise<Incident[]> {
 
 function put(inc: Incident, items: Item[], cmp?: Comparison | null): void {
   for (const it of [...items].sort((x, y) => takenAt(x) - takenAt(y))) {
-    if (inc.shots.some(s => s.file === it.file)) continue;
+    if (inc.shots.some(s => (s.num && it.num ? s.num === it.num : s.file === it.file))) continue;
     /* what a picture shows is for the person to say: only two pictures compared come with a start */
     const role: Role = cmp && !inc.shots.length ? 'before' : cmp && inc.shots.length === 1 ? 'problem' : 'other';
     inc.shots.push({ file: it.file, sha: it.sha256, num: it.num, role, note: it.caption.trim(), masks: [], shown: [] });
@@ -93,15 +93,7 @@ export async function incident(main: HTMLElement, arg: string): Promise<void> {
   const inc = list.find(i => i.id === id) ?? list[0];
   const item = (f: string) => meta.items.find(i => i.file === f && !i.missing);
   /* a picture renamed in Collect has another file name: it is known by its number, or by its fingerprint */
-  let moved = false;
-  for (const s of inc?.shots ?? []) {
-    if (meta.items.some(i => i.file === s.file)) continue;
-    const it = (s.num && meta.items.find(i => i.num === s.num)) || (s.sha && meta.items.find(i => i.sha256 === s.sha));
-    if (!it) continue;
-    moved = true;
-    for (const c of inc!.comparisons) { if (c.a === s.file) c.a = it.file; if (c.b === s.file) c.b = it.file; }
-    s.file = it.file;
-  }
+  const moved = !!inc && settle(inc, meta.items);
   if (moved) await store(coll, list).catch(() => undefined);
   const urls = new Map<string, string>();
   let timer: ReturnType<typeof setTimeout> | null = null, gone = false;
@@ -122,7 +114,7 @@ export async function incident(main: HTMLElement, arg: string): Promise<void> {
     return `<li class="tu-step" data-i="${i}"><span class="tu-n" aria-hidden="true">${n}</span>
       <div class="in-th" data-th="${esc(s.file)}">${it ? '' : 'Missing'}</div>
       <div class="tu-text"><div class="row"><select data-k="role" aria-label="What picture ${n} shows">${ROLES.map(([v, l]) => `<option value="${v}" ${v === s.role ? 'selected' : ''}>${l}</option>`).join('')}</select>
-        <span class="sub" style="margin:0">${it ? `${esc(it.label)} · ${esc(when(takenAt(it)))}` : esc(s.file)}</span>${it && s.sha && it.sha256 !== s.sha ? '<span class="chip">Edited since</span>' : ''}</div>
+        <span class="sub" style="margin:0">${it ? `${esc(it.label)} · ${esc(when(takenAt(it)))}` : esc(s.file.replace(/^\?/, ''))}</span>${it && s.sha && it.sha256 !== s.sha ? '<span class="chip">Edited since</span>' : ''}</div>
         <textarea data-k="note" rows="2" placeholder="What it shows" aria-label="Note for picture ${n}">${esc(s.note)}</textarea></div>
       <div class="tu-acts"><button class="btn ghost" data-a="up" aria-label="Move picture ${n} up" ${i ? '' : 'disabled'}>↑</button><button class="btn ghost" data-a="down" aria-label="Move picture ${n} down" ${i < inc.shots.length - 1 ? '' : 'disabled'}>↓</button>
         ${i ? `<button class="btn ghost" data-a="cmp" title="Compare with the picture before">${icons.compare} Compare</button>` : ''}<button class="btn ghost" data-a="out" aria-label="Take picture ${n} out" title="Take out">${icons.close}</button></div></li>`;

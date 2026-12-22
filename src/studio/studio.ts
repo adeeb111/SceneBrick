@@ -3,7 +3,7 @@ import { listen } from '@tauri-apps/api/event';
 import { api, toast, errText, type Settings } from '../api';
 import { icons } from '../ui/icons';
 import { el, esc, dialog, applyLook, closeDialogs } from '../ui/dom';
-import { endSession } from './workspace';
+import { endSession, closePage } from './workspace';
 import { hasFiles, importDropped, firstPicture, holdDropped, droppedFiles, ownDrag } from './drop';
 let drops = 0;
 
@@ -118,6 +118,7 @@ export async function render(keepScroll = false): Promise<void> {
     /* editors measure their canvas while starting, so they are shown at once */
     const swap = page === 'collect' || page === 'recycle' || page === 'settings' || page === 'automate' || page === 'batch' || page === 'tutorial' || page === 'incident' || page === 'ask';
     if (swap) { host.hidden = true; main.append(host); } else { main.replaceChildren(host); old.length = 0; }
+    closePage();
     await run(host, arg);
     if (stale()) { host.remove(); return; }
     old.forEach(o => o.remove());
@@ -150,6 +151,14 @@ export async function studio(): Promise<void> {
   await listen<string>('toast', e => toast(e.payload));
   /* closed while kept ready: a page with nothing unsaved is let go, so the hidden window holds no pictures */
   await listen('parked', () => { if (current !== 'home' && !leaveCheck?.()) void go('home'); });
+  /* the window's X: asks first when there is unsaved work */
+  await listen('closing', async () => {
+    if (!leaveCheck?.()) return void api.studioClose(true);
+    void api.studioClose(false);
+    if (document.querySelector('.dlg [data-closing]')) return;
+    const r = await dialog('Close without saving?', '<p style="margin:0" data-closing>Changes since the last save will be lost.</p>', [['', 'Stay'], ['leave', 'Close', 'primary']]);
+    if (r?.value === 'leave') { onLeave?.(); void api.studioClose(true); }
+  });
   await listen('open-files', async () => { const f = await api.startFiles().catch(() => [] as string[]); if (f[0]) void openFile(f[0]); });
   /* a picture dropped where no page takes it goes into the active collection; nothing dropped ever opens as a page */
   addEventListener('dragover', e => { if (hasFiles(e)) e.preventDefault(); });
@@ -266,7 +275,7 @@ function home(main: HTMLElement): void {
     if (a === 'project') { const { openProject } = await import('./tools'); return void openProject(); }
     if (a === 'clip') { const { recordClip } = await import('./clip'); return void recordClip(); }
     if (a === 'recent') return go('collect', (e.target as HTMLElement).closest<HTMLElement>('[data-c]')!.dataset.c!);
-    if (a === 'repeat') { void api.repeatLast(); return toast('Taken into the tray'); }
+    if (a === 'repeat') return void api.repeatLast();
     if (a === 'steps') {
       /* a double-click turns it once */
       if (stepping) return;
@@ -282,7 +291,7 @@ function home(main: HTMLElement): void {
 }
 
 async function quit(): Promise<void> {
-  const r = await dialog('Quit SceneBrick?', '<p style="margin:0">The tray icon closes too, so Print Screen stops taking screenshots until you open SceneBrick again.</p>',
+  const r = await dialog('Quit SceneBrick?', `${leaveCheck?.() ? '<p style="margin:0 0 8px"><b>Changes since the last save will be lost.</b></p>' : ''}<p style="margin:0">The tray icon closes too, so Print Screen stops taking screenshots until you open SceneBrick again.</p>`,
     [['', 'Cancel'], ['ok', 'Quit', 'primary']]);
   if (r?.value === 'ok') await api.quit();
 }

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
-import { buildPackage, checkPackage, leaks, hidesOf, newIncident, pngBlocks, readIncidents, report, scrub, secrets, toHide, writeIncidents, HIDDEN, type Hide, type Incident } from '../src/core/incident';
+import { buildPackage, checkPackage, leaks, hidesOf, newIncident, pngBlocks, readIncidents, report, scrub, secrets, toHide, writeIncidents, HIDDEN, type Hide, type Incident, itemOf, settle } from '../src/core/incident';
 import type { Word } from '../src/core/ocr';
 
 const line = (s: string, n: number): Word[] => { let x = 10; return s.split(' ').map(p => { const w = { s: p, x, y: n * 30, w: p.length * 10, h: 16, c: 90, line: n }; x += p.length * 10 + 8; return w; }); };
@@ -119,5 +119,32 @@ describe('incident', () => {
     expect(c.ok).toBe(false);
     expect(Object.fromEntries(c.files.map(x => [x.name, x.state]))).toEqual({ 'report.html': 'changed', 'pictures/01.png': 'match', 'pictures/02.png': 'missing', 'new.txt': 'extra' });
     await expect(checkPackage(strToU8('no'))).rejects.toThrow('not a SceneBrick package');
+  });
+});
+
+describe('which picture an incident means', () => {
+  const it_ = (file: string, num: number, sha256: string) => ({ file, num, sha256 });
+  const shot = (file: string, num: number, sha: string) => ({ file, num, sha, role: 'other' as const, note: '', masks: [], shown: [] });
+  const cmp = (a: string, b: string, sa: string, sb: string) => ({ a, b, sa, sb, made: 1, share: 1, ignored: 0, doubt: '', finds: [], masks: [], by: null });
+  it('is known by its number, never by a name another picture took', () => {
+    const inc = { shots: [shot('Before.png', 1, 'A')], comparisons: [] };
+    expect(settle(inc, [it_('NewName.png', 1, 'A'), it_('Before.png', 2, 'B')])).toBe(true);
+    expect(inc.shots[0].file).toBe('NewName.png');
+  });
+  it('is missing when only the name is left, and comes back when the picture does', () => {
+    const inc = { shots: [shot('Before.png', 1, 'A')], comparisons: [] };
+    settle(inc, [it_('Before.png', 2, 'B')]);
+    expect(inc.shots[0].file).toBe('?Before.png');
+    settle(inc, [it_('Before.png', 2, 'B'), it_('Before (restored).png', 1, 'A')]);
+    expect(inc.shots[0].file).toBe('Before (restored).png');
+  });
+  it('keeps comparisons right when two pictures swapped names', () => {
+    const inc = { shots: [shot('a.png', 1, 'A'), shot('b.png', 2, 'B')], comparisons: [cmp('a.png', 'b.png', 'A', 'B')] };
+    settle(inc, [it_('b.png', 1, 'A'), it_('a.png', 2, 'B')]);
+    expect([inc.shots[0].file, inc.shots[1].file, inc.comparisons[0].a, inc.comparisons[0].b]).toEqual(['b.png', 'a.png', 'b.png', 'a.png']);
+  });
+  it('stays the same picture after an edit', () => {
+    expect(itemOf([it_('ss1.png', 1, 'edited')], shot('ss1.png', 1, 'A'))?.num).toBe(1);
+    expect(itemOf([it_('photo.png', 0, 'edited')], shot('photo.png', 0, 'A'))?.file).toBe('photo.png');
   });
 });

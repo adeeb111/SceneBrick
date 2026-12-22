@@ -38,6 +38,8 @@ describe('a table from a picture', () => {
     expect(h).toContain("'\\@'\">007</td>");
     expect(h).toContain("'\\@'\">=1+1</td>");
     expect(h).toContain('<td>1,204</td>');
+    /* still a number, and written as it was */
+    expect(tableHtml([['7.10', '1,204.50']])).toContain(`<td style="mso-number-format:'0\\.00'">7.10</td><td style="mso-number-format:'#\\,##0\\.00'">1,204.50</td>`);
     expect(h).toContain('<td>-3.5</td>');
     expect(h).toContain('&lt;b&gt;');
   });

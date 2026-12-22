@@ -196,13 +196,14 @@ mod win {
                 LRESULT(0)
             }
             WM_MOUSEWHEEL => {
-                let up = ((wp.0 >> 16) as u16 as i16) > 0;
+                /* one notch of a wheel is 120; a touchpad sends many small parts of one */
+                let turn = f32::from((wp.0 >> 16) as u16 as i16) / 120.0;
                 /* the low word says which keys are held: 8 is Ctrl */
                 if wp.0 & 8 != 0 {
                     /* the whole window fades, so what is under it shows, not its own teal */
                     let to = VIEW.with(|v| {
                         v.borrow_mut().as_mut().map(|v| {
-                            v.opacity = if up { v.opacity.saturating_add(25) } else { v.opacity.saturating_sub(25).max(60) };
+                            v.opacity = (f32::from(v.opacity) + 25.0 * turn).round().clamp(60.0, 255.0) as u8;
                             v.opacity
                         })
                     });
@@ -215,7 +216,7 @@ mod win {
                 let mut c = RECT::default();
                 let _ = unsafe { GetClientRect(hwnd, &mut c) };
                 if let Some((sw, sh)) = size {
-                    let w = ((c.right - 2 * EDGE) as f32 * if up { 1.1 } else { 1.0 / 1.1 }).clamp(80.0, 3000.0);
+                    let w = ((c.right - 2 * EDGE) as f32 * 1.1f32.powf(turn)).clamp(80.0, 3000.0);
                     let h = (w * sh as f32 / sw as f32).max(8.0);
                     let _ = unsafe { SetWindowPos(hwnd, None, 0, 0, w as i32 + 2 * EDGE, h as i32 + 2 * EDGE, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE) };
                 }
