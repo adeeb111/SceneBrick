@@ -53,6 +53,9 @@ function bestShift(a: Float64Array, b: Float64Array): number {
 export function changedPixels(a: Pixels, b: Pixels, by: Shift, ignore: Box[] = [], step = 1): { map: Uint8Array; changed: number; compared: number; ignored: number } {
   const map = new Uint8Array(a.w * a.h);
   let changed = 0, compared = 0, ignored = 0;
+  /* most pixels are exactly the same: a whole one is compared at once, and its colours only when it differs */
+  const whole = (p: Pixels) => (p.data.byteOffset % 4 ? null : new Uint32Array(p.data.buffer, p.data.byteOffset, p.data.length >> 2));
+  const wa = whole(a), wb = whole(b);
   for (const m of ignore) {
     const x2 = Math.min(a.w, Math.ceil(m.x + m.w)), y2 = Math.min(a.h, Math.ceil(m.y + m.h));
     for (let y = Math.max(0, Math.floor(m.y)); y < y2; y++) for (let x = Math.max(0, Math.floor(m.x)); x < x2; x++) if (!map[y * a.w + x]) { map[y * a.w + x] = 2; ignored++; }
@@ -62,8 +65,9 @@ export function changedPixels(a: Pixels, b: Pixels, by: Shift, ignore: Box[] = [
     if (map[at]) continue;
     const bx = x + by.x, yb = y + by.y;
     if (bx < 0 || yb < 0 || bx >= b.w || yb >= b.h) { map[at] = 3; continue; }
-    const i = at * 4, j = (yb * b.w + bx) * 4;
     compared++;
+    if (wa && wb && wa[at] === wb[yb * b.w + bx]) continue;
+    const i = at * 4, j = (yb * b.w + bx) * 4;
     if (Math.abs(a.data[i] - b.data[j]) + Math.abs(a.data[i + 1] - b.data[j + 1]) + Math.abs(a.data[i + 2] - b.data[j + 2]) > 32) { map[at] = 1; changed++; }
   }
   return { map, changed, compared, ignored };

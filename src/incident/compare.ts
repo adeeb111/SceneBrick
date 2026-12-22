@@ -4,7 +4,7 @@ import { api, toast, errText, type Item } from '../api';
 import { icons } from '../ui/icons';
 import { esc, blobUrl, dialog, keepFocus, trackDialog, trapTab, when } from '../ui/dom';
 import { settings } from '../studio/studio';
-import { compare, type Box, type Pixels, type Result, type Shift } from '../core/compare';
+import { align, compare, type Box, type Pixels, type Result, type Shift } from '../core/compare';
 import type { Change, Comparison } from '../core/incident';
 import { takenAt } from '../core/find';
 import type { Word } from '../core/ocr';
@@ -68,12 +68,14 @@ async function open(name: string, two: Item[], add: (c: Comparison) => Promise<b
   let by: Shift | undefined = old?.by ?? undefined;
   const masks: Box[] = [...old?.masks ?? []];
   let res!: Result;
+  /* worked out once: it does not depend on what is ignored or read */
+  const auto = shape ? align(pa, pb) : { x: 0, y: 0 };
   let finds: Change[] = [];
   /* an answer already given to a change stays with it when the comparison is made again */
   const said = new Map((old?.finds ?? []).filter(f => f.key).map(f => [f.key, f]));
   const redo = () => {
     for (const f of finds) said.set(f.key, f);
-    res = compare(pa, pb, wa, wb, masks, by, shape);
+    res = compare(pa, pb, wa, wb, masks, by ?? auto, shape);
     finds = res.finds.map(f => {
       const w = said.get(f.key);
       return w ? { ...f, state: w.state, edited: w.edited, ...(w.edited ? { label: w.label, before: w.before, after: w.after } : {}) } : { ...f, state: f.sure ? 'yes' : 'ask' };
@@ -219,8 +221,8 @@ async function open(name: string, two: Item[], add: (c: Comparison) => Promise<b
     });
     void (async () => {
       try {
-        wa = await wordsIn(ba, a.sha256);
-        const w2 = await wordsIn(bb, b.sha256);
+        const [w1, w2] = await Promise.all([wordsIn(ba, a.sha256), wordsIn(bb, b.sha256)]);
+        wa = w1;
         wb = scaled ? w2.map(w => ({ ...w, x: w.x * kx, y: w.y * ky, w: w.w * kx, h: w.h * ky })) : w2;
         reading = '';
         if (v.isConnected) redo();

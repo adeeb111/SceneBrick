@@ -12,7 +12,7 @@ import { svgPoint, wordsIn } from './compare';
 import { finger, wireFinger } from './incident';
 import { toPdf } from '../core/export';
 import { takenAt } from '../core/find';
-import type { Word } from '../core/ocr';
+import { twoByTwo, type Word } from '../core/ocr';
 
 interface Pic { it: Item; png: Uint8Array; url: string; w: number; h: number; words: Word[]; qr: Box[]; /** found only in the last look */ late: Hide[]; ok: boolean }
 
@@ -37,18 +37,21 @@ export async function shareView(box: HTMLElement, coll: string, inc: Incident, c
   const { findQr } = await import('../core/qr');
   const pics: Pic[] = [];
   const wait = (t: string, n: number, all: number) => { box.innerHTML = `<div class="page"><h1>Review and share</h1><p class="sub">${esc(t)} ${n} of ${all}…</p><div class="bar" style="width:240px"><i style="width:${(n / all) * 100}%"></i></div></div>`; };
-  const free = () => pics.forEach(p => URL.revokeObjectURL(p.url));
+  const urls: string[] = [], free = () => urls.forEach(u => URL.revokeObjectURL(u));
   try {
-    for (const [i, s] of inc.shots.entries()) {
-      wait('Looking for private details in picture', i + 1, inc.shots.length);
+    let begun = 0;
+    const got = await twoByTwo(inc.shots, async (s): Promise<Pic | null> => {
+      if (gone()) return null;
+      wait('Looking for private details in picture', ++begun, inc.shots.length);
       const it = item(s.file), png = await api.read(coll, s.file);
       const sha = [...new Uint8Array(await crypto.subtle.digest('SHA-256', png as BufferSource))].map(v => v.toString(16).padStart(2, '0')).join('');
       if (it.sha256 && sha !== it.sha256) throw new Error(`${it.label} was changed outside SceneBrick, so it can't be shared as it was taken.`);
       const words = await wordsIn(png, it.sha256);
       const bmp = await createImageBitmap(new Blob([png as BlobPart]));
-      try { pics.push({ it, png, url: blobUrl(png), w: bmp.width, h: bmp.height, words, qr: await findQr(bmp), late: [], ok: false }); } finally { bmp.close(); }
-      if (gone()) return;
-    }
+      try { const qr = await findQr(bmp), p = { it, png, url: blobUrl(png), w: bmp.width, h: bmp.height, words, qr, late: [], ok: false }; urls.push(p.url); return p; } finally { bmp.close(); }
+    });
+    if (gone()) return;
+    pics.push(...got.filter((p): p is Pic => !!p));
     let cur = 0, found: Hide[][] = [];
     const look = () => { found = toHide(pics.map(p => p.words), pics.map(p => p.qr), ownTerms(inc.terms)).map((h, i) => [...h, ...pics[i].late]); };
     look();
@@ -99,16 +102,16 @@ export async function shareView(box: HTMLElement, coll: string, inc: Incident, c
         working = 'Making the report…'; toast(working);
         const { secret: sec, open: may } = secret(), all = pics.map((_, i) => hides(i));
         const marks = pics.map((p): Box[] => comparisons.flatMap(c => c.finds.filter(f => f.state === 'yes' && f.kind === 'value').flatMap(f => [c.a === p.it.file ? f.a : null, c.b === p.it.file ? f.b : null])).filter((x): x is Box => !!x));
-        const flats: { png: Uint8Array; w: number; h: number; hides: Hide[] }[] = [];
-        for (const [i, p] of pics.entries()) {
-          toast(`Reading picture ${i + 1} of ${pics.length} again, as it will leave…`);
+        let begun = 0;
+        const flats = await twoByTwo(pics, async (p, i) => {
+          toast(`Reading picture ${++begun} of ${pics.length} again, as it will leave…`);
           const png = await flatten(p.png, all[i], marks[i]);
           /* read as a stranger would: anything still readable is brought back to the person */
           const again = toHide([await wordsIn(png, '')], [[]], sec)[0]
             .filter(h => !open(i, h) && !found[i].some(k => open(i, k) && covered(h, k) > 0.3) && !all[i].some(k => covered(h, k) > 0.3));
           if (again.length) { p.late.push(...again); p.ok = false; }
-          flats.push({ png, w: p.w, h: p.h, hides: all[i] });
-        }
+          return { png, w: p.w, h: p.h, hides: all[i] };
+        });
         if (gone()) return;
         const bad = pics.findIndex(p => !p.ok);
         if (bad >= 0) { cur = bad; look(); render(); return toast('Something private could still be read. It is covered now: please check again.', true); }

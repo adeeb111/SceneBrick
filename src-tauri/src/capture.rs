@@ -5,7 +5,7 @@
 // clicks a window); the page sends back the finished PNG with what to do with it. When a capture ends its pictures
 // are dropped, and the overlays hide and reload, ready for the next one.
 use serde::Serialize;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindowBuilder};
 
 use crate::library::{self, Captured, ShotInfo};
@@ -51,7 +51,7 @@ pub struct FrameInfo {
 
 struct Frame {
     info: FrameInfo,
-    rgba: Vec<u8>,
+    rgba: Arc<Vec<u8>>,
 }
 
 /// A press on the freeze screen before the overlay showed, in that monitor's picture pixels; `up` once let go.
@@ -141,26 +141,32 @@ fn run(app: &AppHandle, mode: &str, pressed: u64) {
         Err(e) => return fail(app, &e),
     };
     let grabbed = library::now_ms();
+    let shots: Vec<(Shot, Arc<Vec<u8>>)> = shots
+        .into_iter()
+        .map(|mut s| {
+            let p = Arc::new(std::mem::take(&mut s.img).into_raw());
+            (s, p)
+        })
+        .collect();
     let cursor = cursor_now(app);
     crate::freeze::show(
         app,
         gen,
         shots
             .iter()
-            .map(|s| crate::freeze::Pane { index: s.index, x: s.x, y: s.y, w: s.w, h: s.h, iw: s.img.width(), ih: s.img.height(), rgba: s.img.as_raw().clone() })
+            .map(|(s, p)| crate::freeze::Pane { index: s.index, x: s.x, y: s.y, w: s.w, h: s.h, iw: s.iw, ih: s.ih, rgba: p.clone() })
             .collect(),
     );
     let wins = list.join().unwrap_or_default();
     let set = crate::settings::load(app);
     let steps = set.steps;
     let ocr_lang = if set.ocr_lang.is_empty() { "eng".to_string() } else { set.ocr_lang.clone() };
-    let geo: Vec<Place> = shots.iter().map(|s| (s.index, (s.x, s.y, s.w, s.h))).collect();
+    let geo: Vec<Place> = shots.iter().map(|(s, _)| (s.index, (s.x, s.y, s.w, s.h))).collect();
     let last = st.lock().unwrap().last;
     let mut frames = vec![];
-    for shot in shots {
-        let Shot { index, x, y, w, h, scale, primary, img } = shot;
+    for (shot, rgba) in shots {
+        let Shot { index, x, y, w, h, scale, primary, iw, ih, .. } = shot;
         /* the image can come back at a different size than the monitor reports (scaling); use the image's own size */
-        let (iw, ih) = (img.width(), img.height());
         let kx = iw as f32 / w.max(1) as f32;
         let ky = ih as f32 / h.max(1) as f32;
         let local = |px: i32, py: i32| (((px - x) as f32 * kx) as i32, ((py - y) as f32 * ky) as i32);
@@ -191,7 +197,7 @@ fn run(app: &AppHandle, mode: &str, pressed: u64) {
             pressed,
             grabbed,
         };
-        frames.push(Frame { info, rgba: img.into_raw() });
+        frames.push(Frame { info, rgba });
     }
     /* overlays already waiting get the capture now; one still loading asks for it when it is ready (capture_armed) */
     let go: Vec<usize> = {
@@ -341,6 +347,9 @@ struct Shot {
     h: u32,
     scale: f32,
     primary: bool,
+    /// The picture's own size, which can differ from the monitor's.
+    iw: u32,
+    ih: u32,
     img: image::RgbaImage,
 }
 
@@ -354,7 +363,7 @@ fn grab_monitors() -> Result<Vec<Shot>, String> {
         .filter_map(|(index, m)| {
             let (x, y, w, h) = (m.x().ok()?, m.y().ok()?, m.width().ok()?, m.height().ok()?);
             let img = m.capture_image().map_err(|e| why = Some(e.to_string())).ok()?;
-            Some(Shot { index, x, y, w, h, scale: m.scale_factor().unwrap_or(1.0), primary: m.is_primary().unwrap_or(false), img })
+            Some(Shot { index, x, y, w, h, scale: m.scale_factor().unwrap_or(1.0), primary: m.is_primary().unwrap_or(false), iw: img.width(), ih: img.height(), img })
         })
         .collect();
     match why {
@@ -715,9 +724,11 @@ pub fn deliver(app: &AppHandle, action: &str, png: Vec<u8>, at: Captured) -> Res
         }
         _ => {
             // "tray" and "save": into the active collection, and on the clipboard too, the way people expect
+            // the clipboard first: that is what the person waits for to paste, and saving also makes the small picture
+            let copied = copy_png(&png);
             let item = library::save_png(app, &collection, &png, at)?;
             let _ = app.emit("library-changed", &collection);
-            let msg = match copy_png(&png) {
+            let msg = match copied {
                 Ok(()) => format!("{} saved in {collection} and copied", item.label),
                 Err(e) => format!("{} saved in {collection} (not copied: {e})", item.label),
             };
@@ -860,7 +871,7 @@ mod tests {
             gen: 1, index, x: 0, y: 0, w: 1, h: 1, scale: 1.0, primary: true, windows: vec![], cursor: None, mode: "region".into(),
             steps: false, ocr_lang: "eng".into(), last: None, pressed: 0, grabbed: 0,
         };
-        Frame { info, rgba: vec![0; 4] }
+        Frame { info, rgba: Arc::new(vec![0; 4]) }
     }
 
     #[test]
