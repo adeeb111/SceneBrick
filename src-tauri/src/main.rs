@@ -17,6 +17,7 @@ mod launch;
 mod note;
 mod jumplist;
 mod mcp;
+mod agent;
 
 use tauri::{Emitter, Manager};
 
@@ -110,6 +111,10 @@ fn main() {
             library::lib_new_collection,
             library::lib_set_active,
             library::lib_set_evidence,
+            library::lib_set_ai,
+            library::lib_drafts,
+            library::lib_draft_done,
+            settings::mcp_log,
             library::lib_rename,
             library::lib_caption,
             library::lib_reorder,

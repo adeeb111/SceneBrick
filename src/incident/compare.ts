@@ -4,32 +4,13 @@ import { api, toast, errText, type Item } from '../api';
 import { icons } from '../ui/icons';
 import { esc, blobUrl, dialog, keepFocus, trackDialog, trapTab, when } from '../ui/dom';
 import { settings } from '../studio/studio';
-import { align, compare, type Box, type Pixels, type Result, type Shift } from '../core/compare';
+import { align, compare, type Box, type Result, type Shift } from '../core/compare';
 import type { Change, Comparison } from '../core/incident';
 import { takenAt } from '../core/find';
+import { pairUp, wordsOf } from '../core/pair';
 import type { Word } from '../core/ocr';
 
-/** A picture's words, read once while Studio is open (by fingerprint; pictures without one are read each time). */
-const read = new Map<string, Word[]>();
-export async function wordsIn(png: Uint8Array, sha: string): Promise<Word[]> {
-  const k = sha && `${sha} ${settings.ocr_lang}`, had = k ? read.get(k) : undefined;
-  if (had) return had;
-  const { readWords } = await import('../core/ocr');
-  const bmp = await createImageBitmap(new Blob([png as BlobPart]));
-  try {
-    const w = await readWords(bmp, settings.ocr_lang || 'eng', 0);
-    if (k) { read.set(k, w); if (read.size > 40) read.delete(read.keys().next().value!); }
-    return w;
-  } finally { bmp.close(); }
-}
-
-async function pixels(png: Uint8Array, as?: { w: number; h: number }): Promise<Pixels> {
-  const bmp = await createImageBitmap(new Blob([png as BlobPart]));
-  const w = as?.w ?? bmp.width, h = as?.h ?? bmp.height;
-  const c = new OffscreenCanvas(w, h), g = c.getContext('2d', { willReadFrequently: true })!;
-  g.drawImage(bmp, 0, 0, w, h); bmp.close();
-  return { data: g.getImageData(0, 0, w, h).data, w, h };
-}
+export const wordsIn = (png: Uint8Array, sha: string): Promise<Word[]> => wordsOf(png, sha, settings.ocr_lang || 'eng');
 
 const rect = (b: Box | null | undefined, cls: string, i = '', pad = 0) => (b ? `<rect class="${cls}" ${i} x="${b.x - pad}" y="${b.y - pad}" width="${b.w + 2 * pad}" height="${b.h + 2 * pad}"/>` : '');
 /** Where the mouse is in a picture drawn as an SVG, in picture pixels. */
@@ -54,12 +35,9 @@ export async function compareView(name: string, two: Item[], add: (c: Comparison
 async function open(name: string, two: Item[], add: (c: Comparison) => Promise<boolean>, before: Comparison | undefined, left: () => boolean, ready: () => void): Promise<void> {
   const [a, b] = [...two].sort((x, y) => takenAt(x) - takenAt(y));
   const [ba, bb] = [await api.read(name, a.file), await api.read(name, b.file)];
-  const pa = await pixels(ba), own = await pixels(bb);
-  /* the same shape at another size (another display scale) is brought to the first one's size */
-  const shape = Math.abs(pa.w / pa.h - own.w / own.h) < 0.01, scaled = shape && pa.w !== own.w;
-  const pb = scaled ? await pixels(bb, pa) : own;
+  const pair = await pairUp(ba, bb);
+  const { pa, pb, shape, scaled } = pair;
   if (left()) return;
-  const kx = pb.w / own.w, ky = pb.h / own.h;
   const ua = blobUrl(ba), ub = blobUrl(bb);
   let ud = '', mode: Mode = 'side', pick = '', ignoring = false, show = true, slide = 50, drawing = false;
   let wa: Word[] | null = null, wb: Word[] | null = null, reading = 'Reading the text…';
@@ -206,7 +184,7 @@ async function open(name: string, two: Item[], add: (c: Comparison) => Promise<b
         adding = true;
         void add({ a: a.file, b: b.file, sa: a.sha256, sb: b.sha256, made: Date.now(), share: res.share, ignored: res.ignored, doubt: res.doubt, masks: [...masks], by: by ?? null,
           /* kept in each picture's own pixels */
-          finds: finds.map(f => { const o = (x?: Box | null) => (x ? { x: x.x / kx, y: x.y / ky, w: x.w / kx, h: x.h / ky } : null); return { ...f, b: o(f.b), lb: o(f.lb) }; }) }).then(ok => { if (ok && v.isConnected) close(false); }, err => toast(errText(err), true)).finally(() => { adding = false; });
+          finds: finds.map(f => ({ ...f, b: pair.own(f.b), lb: pair.own(f.lb) })) }).then(ok => { if (ok && v.isConnected) close(false); }, err => toast(errText(err), true)).finally(() => { adding = false; });
         return;
       }
       const f = finds.find(x => x.id === id);
@@ -223,7 +201,7 @@ async function open(name: string, two: Item[], add: (c: Comparison) => Promise<b
       try {
         const [w1, w2] = await Promise.all([wordsIn(ba, a.sha256), wordsIn(bb, b.sha256)]);
         wa = w1;
-        wb = scaled ? w2.map(w => ({ ...w, x: w.x * kx, y: w.y * ky, w: w.w * kx, h: w.h * ky })) : w2;
+        wb = pair.words(w2);
         reading = '';
         if (v.isConnected) redo();
       } catch (err) { reading = `The text could not be read: ${errText(err)}`; }

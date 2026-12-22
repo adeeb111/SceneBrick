@@ -49,6 +49,7 @@ export async function collect(main: HTMLElement, arg: string): Promise<void> {
     ${cloudWarning(info)}
     <div class="row" style="margin-bottom:4px"><h1 style="margin:0">${esc(name)}</h1>
       ${meta.evidence ? `<span class="chip on" title="Evidence: originals are never changed or cleaned up">${icons.lock} Evidence</span>` : ''}
+      ${meta.ai && !meta.evidence && settings.mcp_server ? `<button class="chip on" data-a="ai" title="AI apps can see this collection. Change it in Settings">${icons.spark} AI apps can see this</button>` : ''}
       ${meta.evidence || meta.items.some(i => i.protected) ? `<button class="btn ghost" data-a="verify" title="Check every original against its recorded SHA-256, and the history">${icons.check} Verify</button>` : ''}
       <span class="spacer"></span>
       <select class="pick" aria-label="Collection">${info.collections.map(c => `<option ${c.name === name ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}${info.collections.some(c => c.name === name) ? '' : `<option selected>${esc(name)}</option>`}</select>
@@ -182,6 +183,7 @@ function wire(main: HTMLElement, name: string, meta: Meta): void {
         if (!left) return await again(a);
         return;
       }
+      if (a === 'ai') return go('settings');
       if (a === 'folder') return void api.openFolder(name);
       if (a === 'compare' || a === 'verify') {
         /* a double-click opens it once */

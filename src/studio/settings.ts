@@ -1,7 +1,7 @@
 // Settings as a few plain questions. Every change saves at once.
 import { api, toast, errText } from '../api';
 import { icons } from '../ui/icons';
-import { esc, dialog } from '../ui/dom';
+import { esc, dialog, when } from '../ui/dom';
 import { splitCommand, joinCommand } from '../core/mcp';
 import type { McpServer } from '../api';
 import { settings, saveSettings, go } from './studio';
@@ -16,6 +16,19 @@ export async function settingsPage(main: HTMLElement): Promise<void> {
   const [info, ps0, mcpCmd] = await Promise.all([api.info(), api.printScreen().catch(() => null), api.mcpCommand().catch(() => '')]);
   let servers: McpServer[] = [...(settings.mcp_servers ?? [])];
   /* the tool programs Draw's AI tools start: each one a name and its command line */
+  /* what AI apps may see: nothing until a collection is ticked here */
+  const TOOL: Record<string, string> = { list_collections: 'Listed collections', list_pictures: 'Listed pictures', find: 'Searched', compare_pictures: 'Compared', get_picture: 'Looked at', read_incident: 'Read an incident', draft_incident: 'Drafted an incident', add_picture: 'Added a picture', set_caption: 'Captioned', open_diagram: 'Opened a diagram' };
+  const aiHtml = async () => {
+    if (!settings.mcp_server) return '';
+    const log = await api.aiLog().catch(() => []), all = info.collections, can = all.filter(c => !c.evidence), on = can.filter(c => c.ai).length;
+    return `<div class="ai"><div class="row"><span>${on} of ${all.length} shared</span><span class="bar" style="width:80px"><i style="width:${all.length ? (on / all.length) * 100 : 0}%"></i></span></div>
+      <div class="ai-list">${can.map(c => `<label class="row"><input type="checkbox" data-ai="${esc(c.name)}" ${c.ai ? 'checked' : ''}> ${esc(c.name)}</label>`).join('')}${all.filter(c => c.evidence).map(c => `<span class="row sub">${icons.lock} ${esc(c.name)}: Evidence, never shared</span>`).join('')}</div>
+      <label class="row"><input type="checkbox" data-hide ${settings.mcp_hide === false ? '' : 'checked'}> Hide private details first</label>
+      <label class="col"><span>Always hide these words</span><textarea rows="2" data-words placeholder="Customer, site… one a line">${esc(settings.mcp_words ?? '')}</textarea></label>
+      <span>Hiding can miss things. What an AI app reads may leave this PC.</span>
+      ${log.length ? `<details><summary>What AI apps did</summary><ul>${log.map(l => `<li>${esc(when(l.at))} · ${esc(TOOL[l.tool] ?? l.tool)}${l.files.length ? ` ${esc(l.files.join(', '))}` : ''}${l.collection ? `, ${esc(l.collection)}` : ''}${l.ok ? '' : ' (refused)'}</li>`).join('')}</ul></details>` : ''}</div>`;
+  };
+  const aiFirst = await aiHtml();
   const serversHtml = () => servers.map((v, i) => `<div class="row"><span title="${esc(joinCommand([v.command, ...v.args]))}"><b>${esc(v.name)}</b> ${esc(joinCommand([v.command, ...v.args]))}</span><span class="spacer"></span><button class="btn ghost" data-a="mcp-del" data-i="${i}" title="Remove ${esc(v.name)}" aria-label="Remove ${esc(v.name)}">${icons.trash}</button></div>`).join('');
   /* Print Screen: one click to take it from Windows' own capture tool, one to give it back */
   /* while SceneBrick holds the key it can always be given back, whichever key captures now */
@@ -53,7 +66,7 @@ export async function settingsPage(main: HTMLElement): Promise<void> {
     ${q('After a capture is saved', sel('note_after_save', [['true', 'Show a small note'], ['false', 'Nothing']], String(settings.note_after_save ?? true)) + '<span>Only when Studio is closed. Edit and Open are on it.</span>')}
     ${speedTile()}
     ${q('Pictures open in', sel('open_with', [['view', 'Quick view (fast)'], ['edit', 'Edit']], settings.open_with ?? 'view') + `<span>← → next picture, E edit, Delete to the Recycle Bin. To make SceneBrick your viewer, pick it in Windows:</span><div class="row"><button class="btn" data-a="defaults">${icons.open} Default apps</button>${noAsk ? `<button class="btn ghost" data-a="ask-again" title="Quick view deletes without asking">${icons.trash} Ask before deleting</button>` : ''}</div>`)}
-    ${q('Let AI apps use SceneBrick?', sel('mcp_server', [['false', 'No'], ['true', 'Yes']], String(settings.mcp_server ?? false)) + `<span>An AI app on this PC can look at, add and caption pictures, and open diagrams in Draw. Evidence stays hidden. In the AI app, add this command (MCP):</span><div class="row"><code class="mcp-cmd" style="overflow-wrap:anywhere">${esc(mcpCmd)}</code><button class="btn ghost" data-a="mcp-copy" title="Copy" aria-label="Copy the command">${icons.copy}</button></div>`)}
+    ${q('Let AI apps use SceneBrick?', sel('mcp_server', [['false', 'No'], ['true', 'Yes']], String(settings.mcp_server ?? false)) + `<span>It can search, compare and look at pictures, and draft incidents for you to check. It can't share or delete.</span><div class="ai-box">${aiFirst}</div><span>In the AI app, add this command (MCP):</span><div class="row"><code class="mcp-cmd" style="overflow-wrap:anywhere">${esc(mcpCmd)}</code><button class="btn ghost" data-a="mcp-copy" title="Copy" aria-label="Copy the command">${icons.copy}</button></div>`)}
     ${q('AI tools in Draw?', sel('mcp_client', [['false', 'No'], ['true', 'Yes']], String(settings.mcp_client ?? false)) + `<span>Tool programs (MCP) you add here can make pictures and diagrams. SceneBrick stays offline; a tool you add may not.</span><div class="mcp-list">${serversHtml()}</div><div class="row"><button class="btn" data-a="mcp-add">${icons.plus} Add a tool program</button></div>`)}
     ${q('Look', sel('theme', [['system', 'Like Windows'], ['light', 'Light'], ['dark', 'Dark']], settings.theme)
       + `<div class="swatches" role="group" aria-label="Accent colour">${ACCENTS.map(([id, name, c]) => `<button data-accent="${id}" title="${name}" aria-label="${name}" aria-pressed="${(settings.accent || 'teal') === id}" style="background:${c}"></button>`).join('')}</div>`)}
@@ -67,9 +80,25 @@ export async function settingsPage(main: HTMLElement): Promise<void> {
       await saveSettings({ [s.name]: v } as never);
       toast('Saved');
       before = s.value;
+      if (s.name === 'mcp_server') main.querySelector('.ai-box')!.innerHTML = await aiHtml();
       if (s.name === 'hotkey') main.querySelector('.hk-ps')!.innerHTML = psHtml(await api.printScreen().catch(() => null), s.value);
     } catch (e) { s.value = before; toast(errText(e), true); }
   }); });
+  main.querySelector('.ai-box')!.addEventListener('change', async e => {
+    const t = e.target as HTMLInputElement, name = t.dataset.ai;
+    try {
+      if (name !== undefined) {
+        await api.setAi(name, t.checked);
+        const c = info.collections.find(x => x.name === name); if (c) c.ai = t.checked;
+        const on = info.collections.filter(x => x.ai && !x.evidence).length, row = main.querySelector('.ai .row')!;
+        row.querySelector('span')!.textContent = `${on} of ${info.collections.length} shared`; row.querySelector('i')!.style.width = `${(on / info.collections.length) * 100}%`;
+        return toast(t.checked ? `AI apps can see ${name}` : `${name} is not shared any more`);
+      }
+      if (t.dataset.hide !== undefined) await saveSettings({ mcp_hide: t.checked });
+      if (t.dataset.words !== undefined) await saveSettings({ mcp_words: t.value });
+      toast('Saved');
+    } catch (err) { if (t.type === 'checkbox') t.checked = !t.checked; toast(errText(err), true); }
+  });
   main.querySelector('.page')!.addEventListener('click', async e => {
     const acc = (e.target as HTMLElement).closest<HTMLElement>('[data-accent]')?.dataset.accent;
     if (acc) {

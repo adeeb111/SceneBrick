@@ -1,0 +1,103 @@
+# The real program as an AI app uses it: `scenebrick --mcp` on its input and output, with its hidden page, its text
+# reader and a screenshots folder made here. Linux with a display (xvfb-run). Build it first:
+#   npx tauri build --debug --no-bundle && xvfb-run -a python3 tests/mcp/run.py
+import base64, io, json, os, queue, re, subprocess, sys, tempfile, threading, time
+from PIL import Image, ImageDraw, ImageFont
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+EXE = os.environ.get('SCENEBRICK') or os.path.join(ROOT, 'src-tauri', 'target', 'debug', 'scenebrick')
+if not os.path.exists(EXE): sys.exit('Build first: npx tauri build --debug --no-bundle')
+home = tempfile.mkdtemp(prefix='sb-mcp-'); shots = os.path.join(home, 'shots'); conf = os.path.join(home, 'config', 'io.github.adeeb111.scenebrick')
+results = []
+def ok(name, cond, info=''):
+    results.append(bool(cond)); print(('PASS ' if cond else 'FAIL ') + name + (f'  [{str(info)[:400]}]' if info != '' and not cond else ''), flush=True)
+
+FONT = next((f for f in ('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf', '/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf') if os.path.exists(f)), None)
+def pic(rows, w=1280, h=640):
+    im = Image.new('RGB', (w, h), 'white'); d = ImageDraw.Draw(im); f = ImageFont.truetype(FONT, 30) if FONT else ImageFont.load_default(30)
+    for y, r in enumerate(rows):
+        for x, c in enumerate(r if isinstance(r, list) else [r]): d.text((60 + x * 300, 40 + y * 70), c, fill='#16181d', font=f)
+    b = io.BytesIO(); im.save(b, 'PNG'); return b.getvalue()
+table = lambda oper: [['Port', 'Admin', 'Oper'], ['1/1/1', 'Up', 'Up'], ['1/1/2', 'Up', oper]]
+import hashlib
+def collection(name, pics, **meta):
+    d = os.path.join(shots, name); os.makedirs(d); items = []
+    for n, (rows, more) in enumerate(pics, 1):
+        b = pic(rows); open(os.path.join(d, f'ss{n}.png'), 'wb').write(b)
+        items.append({'file': f'ss{n}.png', 'label': f'ss{n}', 'num': n, 'created': 1766000000000 + n * 60000, 'sha256': hashlib.sha256(b).hexdigest(), 'w': 1280, 'h': 640, 'caption': '', **more})
+    json.dump({'next': len(pics) + 1, 'created': 1, 'items': items, **meta}, open(os.path.join(d, '.scenebrick.json'), 'w'))
+shot = lambda t, app: {'taken': t, 'app': app, 'version': '4.1', 'scale': 1.0, 'how': 'region'}
+day = 86400000; now = int(time.time() * 1000)
+collection('Lab', [
+    (table('Up'), {'shot': shot(now - 3 * day, 'console')}), (table('Down'), {'shot': shot(now - 2 * day, 'console')}),
+    (['user password=hunter22 login', 'Welcome to Acme', 'Bakery today'], {'text': 'user password=hunter22 login\nWelcome to Acme\nBakery today', 'caption': 'pw hunter22'}),
+    (['Backup failed: error 5005'], {'text': 'Backup failed: error 5005', 'shot': shot(now - 9 * day, 'backup')}),
+    (['Backup stopped, error 5005', 'then hunter22 was accepted'], {'text': 'Backup stopped, error 5005\nthen hunter22 was accepted', 'shot': shot(now - day, 'backup')}),
+], ai=True)
+json.dump({'kind': 'incidents', 'v': 1, 'list': [{'id': 'old1', 'title': 'Backup broke at Acme Bakery', 'closed': True, 'outcome': 'Restarted the agent', 'idea': 'Full disk', 'shots': [{'file': 'ss4.png', 'sha': ''}]}]}, open(os.path.join(shots, 'Lab', 'Incidents.scene'), 'w'))
+# a big one, to see that looking through all of it stays quick
+big = [([f'row {k}'], {'text': '\n'.join(f'1/1/{j} Up Up 1514 netw null xcme {k}-{j}' for j in range(40))}) for k in range(3)]
+collection('Big', big, ai=True)
+m = json.load(open(os.path.join(shots, 'Big', '.scenebrick.json'))); one = m['items'][0]
+for k in range(4, 2001):
+    os.link(os.path.join(shots, 'Big', 'ss1.png'), os.path.join(shots, 'Big', f'ss{k}.png')); m['items'].append({**one, 'file': f'ss{k}.png', 'label': f'ss{k}', 'num': k, 'text': one['text'].replace(' 0-', f' {k}-')})
+json.dump(m, open(os.path.join(shots, 'Big', '.scenebrick.json'), 'w'))
+collection('Private', [(['secret plan'], {'text': 'secret plan error 5005'})])
+collection('Proof', [(['proof'], {'text': 'proof error 5005', 'protected': True})], ai=True, evidence=True)
+def settings(**s):
+    os.makedirs(conf, exist_ok=True); json.dump({'root': shots, 'active': 'Lab', 'mcp_server': True, 'mcp_words': 'Acme Bakery', **s}, open(os.path.join(conf, 'settings.json'), 'w'))
+settings()
+
+env = {**os.environ, 'XDG_CONFIG_HOME': os.path.join(home, 'config'), 'XDG_DATA_HOME': os.path.join(home, 'data'), 'XDG_CACHE_HOME': os.path.join(home, 'cache')}
+err = open(os.path.join(home, 'err.txt'), 'w')
+p = subprocess.Popen([EXE, '--mcp'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, env=env, text=True, bufsize=1)
+got = queue.Queue(); threading.Thread(target=lambda: [got.put(l) for l in p.stdout] and None, daemon=True).start()
+n = 0; spent = {}
+def ask(method, params=None, wait=200):
+    global n; n += 1
+    p.stdin.write(json.dumps({'jsonrpc': '2.0', 'id': n, 'method': method, 'params': params or {}}) + '\n'); p.stdin.flush()
+    r = json.loads(got.get(timeout=wait)); assert r['id'] == n, r; return r['result']
+seen = []
+def tool(name, **a):
+    t = time.time(); r = ask('tools/call', {'name': name, 'arguments': a}); spent.setdefault(name, []).append(time.time() - t)
+    txt = next(c['text'] for c in r['content'] if c['type'] == 'text'); seen.append(txt)
+    try: d = json.loads(txt)
+    except ValueError: d = txt
+    return r['isError'], d, next((c for c in r['content'] if c['type'] == 'image'), None)
+try:
+    ok('it introduces itself', ask('initialize', {'protocolVersion': '2025-06-18'})['serverInfo']['name'] == 'scenebrick')
+    e, d, _ = tool('list_collections'); ok('only the shared collections are listed', sorted(c['name'] for c in d['collections']) == ['Big', 'Lab'], d)
+    for c in ('Private', 'Proof', 'Nope'):
+        ok(f'{c} is refused by every tool', all(tool(t, collection=c, **a)[0] for t, a in [('list_pictures', {}), ('find', {'query': '5005'}), ('get_picture', {'file': 'ss1.png'}), ('compare_pictures', {'before': 'ss1.png', 'after': 'ss2.png'}), ('read_incident', {}), ('draft_incident', {'title': 'x', 'pictures': ['ss1.png']}), ('add_picture', {'data': base64.b64encode(pic(['x'])).decode()}), ('set_caption', {'file': 'ss1.png', 'caption': 'x'})]))
+    ok('a refused collection was not made', not os.path.exists(os.path.join(shots, 'Nope')))
+    e, d, _ = tool('compare_pictures', before='ss1.png', after='ss2.png')
+    ok('compare says what changed, in text', not e and [(c['where'], c['column'], c['before'], c['after'], c['certain']) for c in d['changes']] == [('1/1/2', 'Oper', 'Up', 'Down', True)], d)
+    ok('and is far smaller than the pictures', len(json.dumps(d)) < 3000, len(json.dumps(d)))
+    area = d['changes'][0]['area_after'] if not e else [0, 0, 9, 9]
+    e, d2, im = tool('get_picture', file='ss2.png', area=[area[0] - 20, area[1] - 20, area[2] + 40, area[3] + 40]); i = Image.open(io.BytesIO(base64.b64decode(im['data']))) if im else None
+    ok('a small area can be looked at', i and i.size == (area[2] + 40, area[3] + 40) and 'Down' in d2['text'], (i and i.size, d2))
+    e, d, im = tool('get_picture', file='ss3.png'); i = Image.open(io.BytesIO(base64.b64decode(im['data']))).convert('RGB') if im else None
+    ok('a password and an own word are covered in the picture', i and d['hidden_areas'] >= 3 and i.getpixel((300, 58)) == (29, 31, 41), d)
+    e, d, im = tool('get_picture', file='ss5.png'); ok('a password is out of the text where it stands alone', not e and 'accepted' in json.dumps(d) and 'hunter22' not in json.dumps(d), d)
+    e, d, _ = tool('find', query='accepted'); ok('find gives the line, without the password', not e and d['pictures'][0]['file'] == 'ss5.png' and '[hidden]' in d['pictures'][0]['lines'][0], d)
+    e, d, _ = tool('find', repeated=True, collection='Lab'); x = d['errors'][0] if not e and d['errors'] else {}
+    ok('errors that came back, and what helped', x.get('times') == 2 and x['incidents'][0].get('result') == 'Restarted the agent' and d.get('not_read') == 2, d)
+    e, d, _ = tool('find', like='ss1.png'); ok('look-alikes are found', not e and [q['file'] for q in d['pictures']] == ['ss2.png'], d)
+    e, d, _ = tool('list_pictures'); ok('pictures say when and which program', not e and len(d['pictures']) == 5 and any(q['program'] == 'console 4.1' for q in d['pictures']), d)
+    e, d, _ = tool('read_incident', id='old1'); ok('an incident, its guess kept apart', not e and d['guess_at_cause'] == 'Full disk' and '[hidden]' in d['title'], d)
+    e, d, _ = tool('draft_incident', title='Port 1/1/2 down', pictures=['ss2.png', 'ss1.png'], compare=True, observed='Oper went from Up to Down', guess='Bad cable')
+    ok('a draft is left for the person', not e and d['status'] == 'drafted' and d['changes_to_confirm'] == 1 and 'draft' not in d, d)
+    e, d2, _ = tool('draft_incident', title='Port 1/1/2 down', pictures=['ss1.png', 'ss2.png'], compare=True); ok('the same draft twice is made once', d2.get('status') == 'exists' and d2['id'] == d['id'], d2)
+    f = os.listdir(os.path.join(shots, 'Lab', '.drafts')); body = json.load(open(os.path.join(shots, 'Lab', '.drafts', f[0]))); ok('one draft on disk, its changes all waiting, pictures in time order', len(f) == 1 and all(v['state'] == 'ask' for c in body['comparisons'] for v in c['finds']) and [s['file'] for s in body['shots']] == ['ss1.png', 'ss2.png'], body)
+    e, d, _ = tool('read_incident', id=d2['id']); ok('a draft reads as not confirmed', d['drafted_by_ai'] and not d['confirmed_changes'] and len(d['not_confirmed']) == 1, d)
+    ok('nothing private was told in any answer', not [w for w in ('hunter22', 'acme', 'secret plan', 'proof error') if w in '\n'.join(seen).lower()], [t[:200] for t in seen if re.search('hunter22|acme|secret plan|proof error', t, re.I)])
+    e, d, _ = tool('find', query='1999-7'); ok('2,000 more pictures are searched quickly', not e and len(d['pictures']) == 1 and spent['find'][-1] < 5, (spent['find'], str(d)[:200]))
+    ok('bad input is an answer, not a crash', all(tool(t, **a)[0] for t, a in [('compare_pictures', {'before': 'ss1.png', 'after': 'ss1.png'}), ('get_picture', {'file': '../Private/ss1.png'}), ('get_picture', {'file': 'ss1.png', 'area': [5000, 5000, 10, 10]}), ('draft_incident', {'title': '', 'pictures': ['ss1.png']})]))
+    settings(mcp_hide=False); e, d, _ = tool('get_picture', file='ss3.png'); ok('hiding turned off by the person: only their own words go', 'hunter22' in d['text'] and 'acme' not in json.dumps(d).lower(), d)
+    settings(mcp_server=False); ok('turned off: the next call is refused', tool('list_collections')[0])
+    log = [json.loads(l) for l in open(os.path.join(conf, 'ai-use.log'))]; ok('what it did is listed, without what was in it', len(log) > 30 and 'hunter22' not in json.dumps(log) and any(l['tool'] == 'compare_pictures' and l['files'] == ['ss1.png', 'ss2.png'] for l in log), log[:3])
+    p.stdin.close(); ok('it ends when the AI app does', p.wait(15) == 0)
+except Exception as ex:
+    ok('finished', False, f'{type(ex).__name__}: {ex}'); print(open(os.path.join(home, 'err.txt')).read()[-1500:])
+finally:
+    if p.poll() is None: p.kill()
+print({k: [round(x, 1) for x in v if x > .05] for k, v in spent.items()}); print(f'\n{sum(results)}/{len(results)} passed'); sys.exit(0 if all(results) else 1)

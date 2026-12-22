@@ -12,24 +12,10 @@ import { svgPoint, wordsIn } from './compare';
 import { finger, wireFinger } from './incident';
 import { toPdf } from '../core/export';
 import { takenAt } from '../core/find';
+import { flatten } from '../core/pair';
 import { twoByTwo, type Word } from '../core/ocr';
 
 interface Pic { it: Item; png: Uint8Array; url: string; w: number; h: number; words: Word[]; qr: Box[]; /** found only in the last look */ late: Hide[]; ok: boolean }
-
-const COVER = '#1d1f29';
-/** A flattened copy: hidden areas are solid pixels, confirmed changes are outlined, nothing else of the file is kept. */
-async function flatten(png: Uint8Array, hides: Box[], marks: Box[]): Promise<Uint8Array> {
-  const bmp = await createImageBitmap(new Blob([png as BlobPart]));
-  const c = new OffscreenCanvas(bmp.width, bmp.height), g = c.getContext('2d')!;
-  g.drawImage(bmp, 0, 0); bmp.close();
-  g.lineWidth = Math.max(2, Math.round(c.width / 500)); g.strokeStyle = '#e5484d';
-  const p = g.lineWidth + 3;
-  for (const m of marks) g.strokeRect(m.x - p, m.y - p, m.w + 2 * p, m.h + 2 * p);
-  /* whole pixels, outwards: no half-covered edge is left to read. Last, so nothing is drawn over them */
-  g.fillStyle = COVER;
-  for (const h of hides) { const x = Math.floor(h.x), y = Math.floor(h.y); g.fillRect(x, y, Math.ceil(h.x + h.w) - x, Math.ceil(h.y + h.h) - y); }
-  return new Uint8Array(await (await c.convertToBlob({ type: 'image/png' })).arrayBuffer());
-}
 
 /** Shows the review in `box`; resolves when the person closes it. `comparisons`: those still
  *  true of the pictures as they are. */
@@ -105,7 +91,7 @@ export async function shareView(box: HTMLElement, coll: string, inc: Incident, c
         let begun = 0;
         const flats = await twoByTwo(pics, async (p, i) => {
           toast(`Reading picture ${++begun} of ${pics.length} again, as it will leave…`);
-          const png = await flatten(p.png, all[i], marks[i]);
+          const { png } = await flatten(p.png, all[i], marks[i]);
           /* read as a stranger would: anything still readable is brought back to the person */
           const again = toHide([await wordsIn(png, '')], [[]], sec)[0]
             .filter(h => !open(i, h) && !found[i].some(k => open(i, k) && covered(h, k) > 0.3) && !all[i].some(k => covered(h, k) > 0.3));

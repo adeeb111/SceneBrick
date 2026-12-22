@@ -5,7 +5,7 @@ import { icons } from '../ui/icons';
 import { ask, blobUrl, dialog, esc, when } from '../ui/dom';
 import { go } from '../studio/studio';
 import { onClose } from '../studio/workspace';
-import { FIELDS, ROLES, changeText, checkPackage, newIncident, readIncidents, writeIncidents, type Comparison, type Incident, type Role } from '../core/incident';
+import { FIELDS, ROLES, changeText, checkPackage, newIncident, readIncidents, withDrafts, writeIncidents, type Comparison, type Incident, type Role } from '../core/incident';
 import { takenAt } from '../core/find';
 import { compareView } from './compare';
 
@@ -13,13 +13,22 @@ const KEY = 'Incidents';
 /* saves run one after another, so an older one can't land last; and a read waits for them, so it never brings back the
    incidents as they were before the last words typed */
 let saving: Promise<unknown> = Promise.resolve();
-export const incidentsOf = async (coll: string) => { await saving.catch(() => undefined); return readIncidents(await api.sceneRead(coll, KEY)); };
 const store = (coll: string, list: Incident[]): Promise<void> => {
   const json = writeIncidents(list);
   const run = saving.catch(() => undefined).then(() => api.sceneWrite(coll, KEY, json));
   saving = run;
   return run;
 };
+export async function incidentsOf(coll: string): Promise<Incident[]> {
+  await saving.catch(() => undefined);
+  const list = readIncidents(await api.sceneRead(coll, KEY)), drafts = await api.drafts(coll).catch(() => []);
+  if (!drafts.length) return list;
+  /* drafts from an AI app are taken in here: stored first, let go after, so none is lost in between */
+  const all = withDrafts(list, drafts.map(d => d[1]));
+  await store(coll, all);
+  for (const [id] of drafts) await api.draftDone(coll, id).catch(() => undefined);
+  return all;
+}
 
 function put(inc: Incident, items: Item[], cmp?: Comparison | null): void {
   for (const it of [...items].sort((x, y) => takenAt(x) - takenAt(y))) {
@@ -130,7 +139,8 @@ export async function incident(main: HTMLElement, arg: string): Promise<void> {
       <div class="row tu-head"><input class="tu-title" type="text" value="${esc(inc.title)}" aria-label="Incident title">
         <button class="btn ${inc.closed ? 'on' : ''}" data-a="closed" aria-pressed="${inc.closed}">${inc.closed ? icons.check : icons.flag} ${inc.closed ? 'Solved' : 'Open'}</button>
         <button class="btn primary" data-a="share" ${inc.shots.length ? '' : 'disabled'}>${icons.doc} Review and share</button></div>
-      <div class="row tu-sub">${list.length > 1 ? `<select data-a="which" aria-label="Incident">${list.map(i => `<option value="${i.id}" ${i === inc ? 'selected' : ''}>${esc(i.title)}</option>`).join('')}</select>` : ''}
+      <div class="row tu-sub">${list.length > 1 ? `<select data-a="which" aria-label="Incident">${list.map(i => `<option value="${i.id}" ${i === inc ? 'selected' : ''}>${esc(i.title)}${i.ai ? ' (AI draft)' : ''}</option>`).join('')}</select>` : ''}
+        ${inc.ai ? `<span class="chip">${icons.spark} Drafted by an AI app: check it</span>` : ''}
         <span class="row">${icons.lock.replace('<svg', '<svg width="14" height="14"')} Private until you share it</span><span class="spacer"></span>
         <button class="btn ghost" data-a="collect">${icons.collect} ${esc(coll)}</button><button class="btn ghost" data-a="check">${icons.check} Check a package</button><button class="btn ghost" data-a="delete" aria-label="Delete this incident" title="Delete">${icons.trash}</button></div>
       <ol class="tu-steps">${shots()}</ol>${inc.shots.length ? '' : `<div class="surface"><div class="empty">${icons.collect}<p>Pick pictures in Collect and choose Incident.</p></div></div>`}
