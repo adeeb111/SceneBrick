@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { layOut } from '../src/core/areas';
 import { rowsOf, tableHtml } from '../src/core/table';
 import { wordsToTsv } from '../src/core/extras';
-import type { Word } from '../src/core/ocr';
+import { toCheck, worthCopying, type Word } from '../src/core/ocr';
 
 const r = (x: number, y: number, w: number, h: number) => ({ r: { x, y, w, h } });
 
@@ -42,5 +42,14 @@ describe('a table from a picture', () => {
     expect(tableHtml([['7.10', '1,204.50']])).toContain(`<td style="mso-number-format:'0\\.00'">7.10</td><td style="mso-number-format:'#\\,##0\\.00'">1,204.50</td>`);
     expect(h).toContain('<td>-3.5</td>');
     expect(h).toContain('&lt;b&gt;');
+  });
+  it('keeps cells the reader was unsure of, and says which to check', () => {
+    const unsure = [...port.filter(x => x.s !== '1/1/2'), { ...w('1/1/72', 0, 60, 2), c: 7 }, { ...w('|', 600, 60, 9), c: 5 }];
+    const kept = worthCopying(unsure, true);
+    expect(rowsOf(wordsToTsv(kept))[2]).toEqual(['1/1/72', 'Up', '12']);
+    expect(toCheck(kept)).toBe('. Check: 1/1/72');
+    expect(toCheck(port)).toBe('');
+    /* plain text keeps ports and addresses, not the specks around them */
+    expect(worthCopying([{ ...w('10.0.0.1', 0, 0, 0), c: 9 }, { ...w('0', 90, 0, 0), c: 9 }, { ...w('ae', 120, 0, 0), c: 9 }]).map(x => x.s)).toEqual(['10.0.0.1']);
   });
 });

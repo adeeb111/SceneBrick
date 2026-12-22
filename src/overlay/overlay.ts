@@ -453,18 +453,18 @@ async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuff
         const said = await readQr(toRead());
         return said ? showQr(said) : toast('No QR code found here.');
       }
-      const { readWords, wordsToText } = await import('../core/ocr');
+      const { readWords, toCheck, wordsToText, worthCopying } = await import('../core/ocr');
       if (a === 'table') {
         const { copyTable } = await import('../core/table');
-        const got = await copyTable(await readWords(toRead(), info.ocr_lang || 'eng'));
-        return toast(got ? `Table copied: ${got.rows} rows, ${got.cols} columns` : 'No table found here.');
+        const got = await copyTable(await readWords(toRead(), info.ocr_lang || 'eng', 0));
+        return toast(got ? `Table copied: ${got.rows} rows, ${got.cols} columns${got.check}` : 'No table found here.');
       }
       if (a === 'ocr' || a === 'pintext') {
-        const text = wordsToText(await readWords(toRead(), info.ocr_lang || 'eng'));
+        const words = worthCopying(await readWords(toRead(), info.ocr_lang || 'eng', 0)), text = wordsToText(words);
         if (!text.trim()) return toast('No text found here.');
         if (a === 'pintext') { await api.pinText(text); return void api.captureCancel(info.gen); }
         await navigator.clipboard.writeText(text);
-        return toast(`${text.split(/\s+/).length} words copied`);
+        return toast(`${text.split(/\s+/).length} words copied${toCheck(words)}`);
       }
       /* for private info every word counts: random passwords and keys are what OCR is least sure of */
       const { findPrivate } = await import('../core/private');

@@ -110,14 +110,14 @@ export async function viewer(): Promise<void> {
     reading = true;
     toast('Reading…');
     try {
-      const { readWords, wordsToText } = await import('../core/ocr');
+      const { readWords, toCheck, wordsToText, worthCopying } = await import('../core/ocr');
       const s = await api.settings().catch(() => null);
       const c = new OffscreenCanvas(img.naturalWidth, img.naturalHeight);
       c.getContext('2d')!.drawImage(img, 0, 0);
-      const text = wordsToText(await readWords(c, s?.ocr_lang || 'eng'));
+      const words = worthCopying(await readWords(c, s?.ocr_lang || 'eng', 0)), text = wordsToText(words);
       if (!text.trim()) return toast('No text found here.');
       await navigator.clipboard.writeText(text);
-      toast(`${text.split(/\s+/).length} words copied`);
+      toast(`${text.split(/\s+/).length} words copied${toCheck(words)}`);
     } catch (e) { toast(errText(e), true); }
     finally { reading = false; }
   }
