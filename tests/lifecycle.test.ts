@@ -2,7 +2,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 
 vi.mock('../src/studio/studio', () => ({ guardLeave: () => undefined }));
-const made: { terminate: ReturnType<typeof vi.fn> }[] = [];
+const made: { recognize: ReturnType<typeof vi.fn>; terminate: ReturnType<typeof vi.fn> }[] = [];
 vi.mock('tesseract.js', () => ({
   createWorker: vi.fn(async () => {
     const w = { recognize: vi.fn(async () => ({ data: { blocks: [] } })), terminate: vi.fn(async () => undefined) };
