@@ -6,6 +6,7 @@ import { esc, blobUrl, dialog, trackDialog, trapTab, when } from '../ui/dom';
 import { settings } from '../studio/studio';
 import { compare, type Box, type Pixels, type Result, type Shift } from '../core/compare';
 import type { Change, Comparison } from '../core/incident';
+import { takenAt } from '../core/find';
 import type { Word } from '../core/ocr';
 
 /** A picture's words, read once while Studio is open (by fingerprint; pictures without one are read each time). */
@@ -43,7 +44,7 @@ const MODES: [Mode, string][] = [['side', 'Side by side'], ['slider', 'Slider'],
 /** Opens Compare. Resolves with the comparison when the person adds it to an incident, or null. */
 export async function compareView(name: string, two: Item[]): Promise<Comparison | null> {
   if (two.length !== 2) return null;
-  const [a, b] = [...two].sort((x, y) => x.created - y.created);
+  const [a, b] = [...two].sort((x, y) => takenAt(x) - takenAt(y));
   const [ba, bb] = [await api.read(name, a.file), await api.read(name, b.file)];
   const pa = await pixels(ba), own = await pixels(bb);
   /* the same shape at another size (another display scale) is brought to the first one's size */
@@ -74,7 +75,7 @@ export async function compareView(name: string, two: Item[]): Promise<Comparison
 
   const head = () => {
     const pct = 100 * res.share;
-    at('.cx-head').innerHTML = `<b title="${esc(when(a.created))}">${esc(a.label)}</b> → <b title="${esc(when(b.created))}">${esc(b.label)}</b>
+    at('.cx-head').innerHTML = `<b title="${esc(when(takenAt(a)))}">${esc(a.label)}</b> → <b title="${esc(when(takenAt(b)))}">${esc(b.label)}</b>
       <div class="bar" style="width:90px"><i style="width:${Math.min(100, Math.max(pct ? 2 : 0, pct))}%"></i></div><span class="sub">${pct && pct < 0.01 ? 'under 0.01' : pct.toFixed(2)}% changed</span>
       <span class="spacer"></span><div class="seg">${MODES.map(([m, l]) => `<button data-m="${m}" aria-pressed="${m === mode}" ${shape || m === 'side' ? '' : 'disabled'}>${l}</button>`).join('')}</div>
       <button class="btn ghost" data-v="close" aria-label="Close">${icons.close}</button>`;
@@ -88,8 +89,8 @@ export async function compareView(name: string, two: Item[]): Promise<Comparison
     if (!v.isConnected) return;
     const toA = `<g transform="translate(${-res.by.x} ${-res.by.y})">${marks('b')}</g>`;
     at('.cx-stage').innerHTML = mode === 'side'
-      ? `<figure>${one(A + marks('a') + ig)}<figcaption>${esc(a.label)} · ${esc(when(a.created))}</figcaption></figure>
-         <figure><svg class="cx-pic" viewBox="0 0 ${pb.w} ${pb.h}" data-s="b"><image href="${ub}" width="${pb.w}" height="${pb.h}" preserveAspectRatio="none"/>${marks('b')}</svg><figcaption>${esc(b.label)} · ${esc(when(b.created))}</figcaption></figure>`
+      ? `<figure>${one(A + marks('a') + ig)}<figcaption>${esc(a.label)} · ${esc(when(takenAt(a)))}</figcaption></figure>
+         <figure><svg class="cx-pic" viewBox="0 0 ${pb.w} ${pb.h}" data-s="b"><image href="${ub}" width="${pb.w}" height="${pb.h}" preserveAspectRatio="none"/>${marks('b')}</svg><figcaption>${esc(b.label)} · ${esc(when(takenAt(b)))}</figcaption></figure>`
       : mode === 'slider' ? `<figure>${one(`${A}<clipPath id="cx-clip"><rect width="${pa.w * slide / 100}" height="${pa.h}"/></clipPath><g clip-path="url(#cx-clip)">${B}</g>${ig}`)}<input type="range" min="0" max="100" value="${slide}" aria-label="Slider"></figure>`
       : mode === 'over' ? `<figure>${one(`${A}<g opacity="${slide / 100}">${B}</g>${ig}`)}<input type="range" min="0" max="100" value="${slide}" aria-label="How much of the second picture"></figure>`
       : `<figure>${one(`<image href="${ud}" width="${pa.w}" height="${pa.h}"/>${toA}${ig}`)}</figure>`;

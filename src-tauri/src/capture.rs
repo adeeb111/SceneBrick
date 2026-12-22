@@ -8,7 +8,7 @@ use serde::Serialize;
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindowBuilder};
 
-use crate::library;
+use crate::library::{self, Captured, ShotInfo};
 
 #[derive(Serialize, Clone)]
 pub struct WinRect {
@@ -18,6 +18,9 @@ pub struct WinRect {
     pub h: u32,
     pub title: String,
     pub app: String,
+    /// Its program (0: not known). Only used here, to look up the version of the one captured.
+    #[serde(skip)]
+    pub pid: u32,
 }
 
 #[derive(Serialize, Clone)]
@@ -152,7 +155,7 @@ fn run(app: &AppHandle, mode: &str, pressed: u64) {
             .filter(|r| r.x < x + w as i32 && r.y < y + h as i32 && r.x + r.w as i32 > x && r.y + r.h as i32 > y)
             .map(|r| {
                 let (lx, ly) = local(r.x, r.y);
-                WinRect { x: lx, y: ly, w: (r.w as f32 * kx) as u32, h: (r.h as f32 * ky) as u32, title: r.title.clone(), app: r.app.clone() }
+                WinRect { x: lx, y: ly, w: (r.w as f32 * kx) as u32, h: (r.h as f32 * ky) as u32, title: r.title.clone(), app: r.app.clone(), pid: r.pid }
             })
             .collect();
         let info = FrameInfo {
@@ -360,7 +363,7 @@ fn window_list() -> Vec<WinRect> {
             let mut pid = 0u32;
             GetWindowThreadProcessId(h, Some(&mut pid as *mut u32));
             let app = names.entry(pid).or_insert_with(|| exe_name(pid)).clone();
-            out.push(WinRect { x: r.left, y: r.top, w: ww, h: hh, title, app });
+            out.push(WinRect { x: r.left, y: r.top, w: ww, h: hh, title, app, pid });
         }
     }
     out
@@ -369,6 +372,11 @@ fn window_list() -> Vec<WinRect> {
 /// A process's program name ("chrome" for chrome.exe), without opening the program file.
 #[cfg(windows)]
 fn exe_name(pid: u32) -> String {
+    std::path::Path::new(&exe_path(pid)).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+#[cfg(windows)]
+fn exe_path(pid: u32) -> String {
     use windows::core::PWSTR;
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION};
@@ -381,9 +389,60 @@ fn exe_name(pid: u32) -> String {
         if !ok {
             return String::new();
         }
-        let path = String::from_utf16_lossy(&buf[..len as usize]);
-        std::path::Path::new(&path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
+        String::from_utf16_lossy(&buf[..len as usize])
     }
+}
+
+/// A program's version ("12.3.4.0"), read from its file once the capture is over. Empty when it has none.
+#[cfg(windows)]
+fn app_version(pid: u32) -> String {
+    use std::ffi::c_void;
+    use windows::core::{w, HSTRING};
+    use windows::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW, VS_FIXEDFILEINFO};
+    let path = if pid == 0 { String::new() } else { exe_path(pid) };
+    /* a program run from the network could keep the save waiting */
+    if path.is_empty() || path.starts_with(r"\\") {
+        return String::new();
+    }
+    let path = HSTRING::from(path);
+    unsafe {
+        let size = GetFileVersionInfoSizeW(&path, None);
+        if size == 0 {
+            return String::new();
+        }
+        /* u32s, so the block is aligned for what is read out of it */
+        let mut block = vec![0u32; (size as usize).div_ceil(4)];
+        let at = block.as_mut_ptr() as *mut c_void;
+        let (mut found, mut len) = (std::ptr::null_mut::<c_void>(), 0u32);
+        if GetFileVersionInfoW(&path, None, size, at).is_err()
+            || !VerQueryValueW(at, w!("\\"), &mut found, &mut len).as_bool()
+            || found.is_null()
+            || (len as usize) < std::mem::size_of::<VS_FIXEDFILEINFO>()
+        {
+            return String::new();
+        }
+        let v = std::ptr::read_unaligned(found as *const VS_FIXEDFILEINFO);
+        format!("{}.{}.{}.{}", v.dwFileVersionMS >> 16, v.dwFileVersionMS & 0xFFFF, v.dwFileVersionLS >> 16, v.dwFileVersionLS & 0xFFFF)
+    }
+}
+#[cfg(not(windows))]
+fn app_version(_pid: u32) -> String {
+    String::new()
+}
+
+/// The window a region shows: the frontmost one over its middle, if it fills at least half of the region.
+fn shown_window<'a>(windows: &'a [WinRect], region: &[i32]) -> Option<&'a WinRect> {
+    let [x, y, w, h] = *region else { return None };
+    let (cx, cy) = (x + w / 2, y + h / 2);
+    let r = windows.iter().find(|r| cx >= r.x && cy >= r.y && cx < r.x + r.w as i32 && cy < r.y + r.h as i32)?;
+    let over = |a: i32, al: i32, b: i32, bl: i32| ((a + al).min(b + bl) - a.max(b)).max(0) as i64;
+    let part = over(x, w, r.x, r.w as i32) * over(y, h, r.y, r.h as i32);
+    (part * 2 >= w as i64 * h as i64).then_some(r)
+}
+
+/// The details of a picture taken without the overlay: which window it shows is not known.
+pub fn from_screen(how: &str, scale: f32) -> Captured {
+    Captured { cursor: None, shot: Some(ShotInfo { taken: library::now_ms(), how: how.into(), scale, ..Default::default() }) }
 }
 
 #[cfg(not(windows))]
@@ -398,7 +457,7 @@ fn window_list() -> Vec<WinRect> {
             if ww < 40 || hh < 30 || title == "SceneBrick capture" {
                 return None;
             }
-            Some(WinRect { x, y, w: ww, h: hh, title, app })
+            Some(WinRect { x, y, w: ww, h: hh, title, app, pid: 0 })
         })
         .collect()
 }
@@ -510,6 +569,12 @@ pub async fn capture_finish(app: AppHandle, request: tauri::ipc::Request<'_>) ->
     if region.len() == 4 {
         app.state::<State>().lock().unwrap().last = Some((monitor, region[0], region[1], region[2].max(1) as u32, region[3].max(1) as u32));
     }
+    /* read before the capture's pictures and windows are dropped */
+    let from = app.state::<State>().lock().unwrap().frames.iter().find(|f| f.info.index == monitor).map(|f| {
+        let win = shown_window(&f.info.windows, &region);
+        let shot = ShotInfo { taken: f.info.grabbed, app: win.map(|w| w.app.clone()).unwrap_or_default(), version: String::new(), scale: f.info.scale, how: f.info.mode.clone() };
+        (shot, win.map_or(0, |w| w.pid))
+    });
     close_overlays(&app);
     if action == "scroll" && region.len() == 4 {
         /* the overlay is gone by now: a refusal is shown in Studio, never lost */
@@ -520,8 +585,9 @@ pub async fn capture_finish(app: AppHandle, request: tauri::ipc::Request<'_>) ->
         return Ok(String::new());
     }
     let cursor = if cursor.len() == 2 { Some((cursor[0], cursor[1])) } else { None };
+    let shot = from.map(|(s, pid)| ShotInfo { version: if action == "copy" { String::new() } else { app_version(pid) }, ..s });
     /* the overlay is gone by now, so the result (or the error) is shown in Studio, never lost */
-    match deliver(&app, &action, png, cursor) {
+    match deliver(&app, &action, png, Captured { cursor, shot }) {
         Ok(msg) => {
             if !msg.is_empty() {
                 let _ = app.emit("toast", &msg);
@@ -536,7 +602,7 @@ pub async fn capture_finish(app: AppHandle, request: tauri::ipc::Request<'_>) ->
 }
 
 /// Does what the person picked with a finished picture. Returns a short line for the toast.
-pub fn deliver(app: &AppHandle, action: &str, png: Vec<u8>, cursor: Option<(i32, i32)>) -> Result<String, String> {
+pub fn deliver(app: &AppHandle, action: &str, png: Vec<u8>, at: Captured) -> Result<String, String> {
     let collection = library::active_name(app);
     match action {
         "copy" => {
@@ -553,12 +619,12 @@ pub fn deliver(app: &AppHandle, action: &str, png: Vec<u8>, cursor: Option<(i32,
                 .add_filter("JPEG picture", &["jpg", "jpeg"])
                 .blocking_save_file();
             /* the overlay is already gone: a cancelled dialog or a failed write keeps the picture in the collection */
-            let keep = |why: &str| -> Result<String, String> {
-                let item = library::save_png(app, &collection, &png, cursor)?;
+            let keep = move |why: &str, at: Captured, png: &[u8]| -> Result<String, String> {
+                let item = library::save_png(app, &collection, png, at)?;
                 let _ = app.emit("library-changed", &collection);
                 Ok(format!("{why}; kept in {collection} as {}", item.label))
             };
-            let Some(path) = path.and_then(|p| p.into_path().ok()) else { return keep("Not saved as a file") };
+            let Some(path) = path.and_then(|p| p.into_path().ok()) else { return keep("Not saved as a file", at, &png) };
             let lower = path.to_string_lossy().to_lowercase();
             let written = if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
                 crate::library::decode(&png).and_then(|img| img.to_rgb8().save_with_format(&path, image::ImageFormat::Jpeg).map_err(|e| e.to_string()))
@@ -567,7 +633,7 @@ pub fn deliver(app: &AppHandle, action: &str, png: Vec<u8>, cursor: Option<(i32,
             };
             match written {
                 Ok(()) => Ok("Saved".into()),
-                Err(e) => keep(&format!("Not saved as a file ({e})")),
+                Err(e) => keep(&format!("Not saved as a file ({e})"), at, &png),
             }
         }
         "scroll" => Ok(String::new()),
@@ -576,13 +642,13 @@ pub fn deliver(app: &AppHandle, action: &str, png: Vec<u8>, cursor: Option<(i32,
             Ok(String::new())
         }
         "edit" => {
-            let item = library::save_png(app, &collection, &png, cursor)?;
+            let item = library::save_png(app, &collection, &png, at)?;
             crate::studio::open(app, Some(format!("edit/{}/{}", library::pct_encode(&collection), library::pct_encode(&item.file))));
             Ok(String::new())
         }
         _ => {
             // "tray" and "save": into the active collection, and on the clipboard too, the way people expect
-            let item = library::save_png(app, &collection, &png, cursor)?;
+            let item = library::save_png(app, &collection, &png, at)?;
             let _ = app.emit("library-changed", &collection);
             let msg = match copy_png(&png) {
                 Ok(()) => format!("{} saved in {collection} and copied", item.label),
@@ -618,9 +684,10 @@ fn repeat_last_now(app: &AppHandle) {
     let Ok(monitors) = xcap::Monitor::all() else { return };
     let Some(mon) = monitors.get(m) else { return };
     let Some(part) = grab_region(mon, x, y, w, h) else { return };
+    let at = from_screen("repeat", mon.scale_factor().unwrap_or(0.0));
     let mut png = vec![];
     if image::DynamicImage::ImageRgba8(part).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).is_ok() {
-        match deliver(app, "tray", png, None) {
+        match deliver(app, "tray", png, at) {
             Ok(msg) => { let _ = app.emit("toast", msg); }
             Err(e) => crate::studio::notify(app, format!("The screenshot was not saved: {e}")),
         }
@@ -727,6 +794,20 @@ mod tests {
             steps: false, ocr_lang: "eng".into(), last: None, pressed: 0, grabbed: 0,
         };
         Frame { info, rgba: vec![0; 4] }
+    }
+
+    #[test]
+    fn a_region_belongs_to_the_front_window_that_fills_it() {
+        let win = |x, y, w, h, app: &str| WinRect { x, y, w, h, title: String::new(), app: app.into(), pid: 1 };
+        let all = [win(100, 100, 200, 200, "front"), win(0, 0, 1000, 800, "back")];
+        let app = |r: &[i32]| shown_window(&all, r).map(|w| w.app.as_str());
+        assert_eq!(app(&[120, 120, 50, 50]), Some("front"));
+        assert_eq!(app(&[400, 400, 100, 100]), Some("back"));
+        /* its middle is over the front window, which covers only a corner of it: no single window */
+        assert_eq!(app(&[-100, -100, 500, 500]), None);
+        assert_eq!(app(&[-600, -600, 1600, 1600]), None);
+        assert_eq!(app(&[2000, 0, 10, 10]), None);
+        assert_eq!(app(&[]), None);
     }
 
     #[test]

@@ -19,7 +19,7 @@ Last rewritten 21 December 2026. The only handover and the only list of what is 
 | 1 | A signed test build on Adeeb's PC: `scripts/test-build.ps1` (new, **never run yet**). First note 1.0.0's delay, then Settings, Speed, "Key to picture taken". Also Esc and the key again at once, two monitors, after sleep | **Adeeb** |
 | 2 | The rest of P0: 30 warm and 5 first captures, 200 capture and cancel rounds with memory before and after, mixed scaling, a monitor unplugged, locked screen, upgrade and going back | after 1 |
 | 3 | Try Compare and Incident on real screenshots (small fonts, dark mode, long tables). Built and tested on drawn pictures only | with 1 |
-| 4 | What P1 and P2 still lack: capture details (app, version, scale), search by date and app, recurring errors, look-alikes, PDF of the report, incidents inside a project file | next |
+| 4 | Left out of P1 and P2 on purpose: reading text by itself after each capture (it costs CPU; Read all does it), redaction profiles, the display scale of a scrolling capture | ask him |
 | 5 | P5 compare for AI apps and tests, P4 guides that share a step, P3 rules, P6 short replay last | after |
 
 Adeeb asked for the whole roadmap (21 December). Its numbers are targets, not results.
@@ -29,8 +29,11 @@ Adeeb asked for the whole roadmap (21 December). Its numbers are targets, not re
 - **Compare**: names the row, column and both values, marks them in both pictures; asks where the text was not read clearly; slider, overlay,
   changes, ignore an area, line up by hand.
 - **Incident** (Collect): pictures in order, confirmed changes, notes; a guess at the cause is kept apart.
-- **Review and share**: every picture looked over, then a zip with an offline report, pictures and fingerprints. Text hidden in a picture is
+- **Review and share**: every picture looked over, then a zip with an offline report, a PDF, pictures and fingerprints. Text hidden in a picture is
   hidden in the notes too. "Check a package" finds changed, missing and added files.
+- **Details** (Info in the viewer): when it was taken, program and version, scale, incidents. Only captures from now on have them.
+- **Collect** narrows by program and date; the viewer outlines the words searched for. **Seen before**: look-alikes, and errors that came back
+  with what helped last time. Project files carry incidents and details.
 
 ## Decided, don't ask again
 
@@ -48,6 +51,7 @@ over MCP, signing and SceneBrick's own setup window.
 ## Traps that cost time before
 
 - With Windows' own Print Screen tool on, Windows can take the key. Ctrl+Shift+X then works too.
-- Windows clippy runs only on GitHub or on the PC, never in a Linux session.
+- Windows clippy runs in a Linux session too: `rustup target add x86_64-pc-windows-msvc`, then `cargo clippy --target x86_64-pc-windows-msvc
+  --all-targets -- -D warnings`. It checks, it can't run the app.
 - `tests/names.test.ts` fails on a company or product name anywhere, texts included.
 - The release is signed with a code from Adeeb's phone, so GitHub can't finish it: `scripts/finish-release.ps1 v<version> -Publish` on his PC.

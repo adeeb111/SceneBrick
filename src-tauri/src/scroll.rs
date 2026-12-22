@@ -180,7 +180,7 @@ fn finish(app: &AppHandle, frames: Vec<RgbaImage>) -> Result<String, String> {
     let (out, cut) = if frames.len() == 1 { (frames[0].clone(), false) } else { stitch(&frames).ok_or("Nothing to stitch.")? };
     let mut png = vec![];
     image::DynamicImage::ImageRgba8(out).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).map_err(|e| e.to_string())?;
-    let mut msg = crate::capture::deliver(app, "tray", png, None)?;
+    let mut msg = crate::capture::deliver(app, "tray", png, crate::capture::from_screen("scroll", 0.0))?;
     if cut {
         msg.push_str(". The page was longer than 16,000 pixels, so the end was left out.");
     }

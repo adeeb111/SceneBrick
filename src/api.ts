@@ -12,7 +12,9 @@ export interface McpServer { name: string; command: string; args: string[] }
 export interface PrintScreen { windows: boolean; taken: boolean; waiting?: boolean }
 export interface Item {
   file: string; label: string; num: number; renamed: boolean; created: number; sha256: string; w: number; h: number;
-  caption: string; cursor: [number, number] | null; text?: string | null; protected?: boolean; missing?: boolean; made?: boolean }
+  caption: string; cursor: [number, number] | null; text?: string | null; protected?: boolean; missing?: boolean; made?: boolean; shot?: ShotInfo | null }
+/** Where a capture came from. None for a picture brought in from elsewhere. */
+export interface ShotInfo { taken: number; app: string; version: string; scale: number; how: string }
 export interface Meta { next: number; evidence: boolean; created: number; items: Item[] }
 export interface CollectionInfo { name: string; count: number; bytes: number; evidence: boolean; created: number }
 export interface LibInfo { root: string; cloud: boolean; cloud_ok: boolean; active: string; collections: CollectionInfo[]; recycled: number; bytes: number }

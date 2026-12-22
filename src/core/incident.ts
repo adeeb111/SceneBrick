@@ -5,7 +5,9 @@ import { strToU8, strFromU8, unzipSync } from 'fflate';
 import { covered, type Box, type Finding } from './compare';
 import { findPrivate } from './private';
 import { zipAsync } from './zip';
+import { zoned } from './time';
 import type { Word } from './ocr';
+import type { Section } from './export';
 
 export type Role = 'before' | 'problem' | 'tried' | 'after' | 'other';
 export const ROLES: [Role, string][] = [['before', 'Before'], ['problem', 'Problem'], ['tried', 'Tried'], ['after', 'Recovered'], ['other', 'Other']];
@@ -133,12 +135,6 @@ export function report(inc: Incident, taken: (file: string) => number, pics: { p
 }
 
 const esc = (s: string) => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
-/** A time with its zone, so it reads the same anywhere: "2026-12-21 17:05:09 -05:00". */
-export function zoned(ms: number): string {
-  if (!ms) return 'Time not known';
-  const d = new Date(ms), off = -d.getTimezoneOffset(), p = (n: number) => String(Math.floor(Math.abs(n))).padStart(2, '0');
-  return `${new Date(ms + off * 60000).toISOString().slice(0, 19).replace('T', ' ')} ${off < 0 ? '-' : '+'}${p(off / 60)}:${p(off % 60)}`;
-}
 const role = (r: Role) => ROLES.find(x => x[0] === r)![1];
 export const changeText = (c: { label: string; column: string; before: string; after: string }) =>
   `${[c.label, c.column].filter(Boolean).join(', ')}${c.label || c.column ? ': ' : ''}${c.before || '(nothing)'} → ${c.after || '(nothing)'}`;
@@ -157,6 +153,19 @@ export const REPORT_CSS = `.rp{max-width:960px;margin:0 auto;font:15px/1.5 "Sego
 const hex = async (b: Uint8Array) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', b as BufferSource))].map(v => v.toString(16).padStart(2, '0')).join('');
 function base64(b: Uint8Array): string { let s = ''; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000)); return btoa(s); }
 
+/** The report as pages, for the PDF: what the web page says. No arrows: a PC without the right font can't print them. */
+export function reportPages(r: Report): { before: Section[]; after: Section[]; captions: string[] } {
+  const p = (t: string): Section[] => t.split('\n').map(l => l.trim()).filter(Boolean).map(text => ({ kind: 'p', text }));
+  const h = (text: string): Section => ({ kind: 'h2', text });
+  return {
+    before: [{ kind: 'h1', text: r.title }, { kind: 'meta', text: `${r.closed ? 'Solved' : 'Open'} · made ${zoned(r.made)}` },
+      ...(r.changes.length ? [h('What changed'), ...r.changes.flatMap(c => p(`${[c.label, c.column].filter(Boolean).join(', ') || 'Text'}: was ${c.before || '(nothing)'}, now ${c.after || '(nothing)'} (pictures ${c.from} and ${c.to}${c.edited ? ', corrected by hand' : ''})`))] : []),
+      ...r.fields.flatMap(([l, v]) => [h(l), ...p(v)]), ...(r.guess ? [h('Possible cause'), { kind: 'hint' as const, text: 'A guess, not something the pictures show.' }, ...p(r.guess)] : []), h('Pictures')],
+    after: [h('Checking this package'), ...p("manifest.json lists each file's SHA-256. A match shows the file is the one that was sent. It does not prove what the picture shows, or when.")],
+    captions: r.pictures.map((x, i) => `${i + 1}. ${role(x.role)}, ${zoned(x.taken)}\n${[x.note, x.hidden ? `${x.hidden} area${x.hidden === 1 ? '' : 's'} hidden` : ''].filter(Boolean).join('\n')}`),
+  };
+}
+
 /** The kinds of blocks in a PNG. Only these may leave: none of them can hold text. */
 const PLAIN = new Set(['IHDR', 'PLTE', 'tRNS', 'IDAT', 'IEND', 'sRGB', 'gAMA', 'cHRM', 'pHYs', 'sBIT']);
 export function pngBlocks(b: Uint8Array): string[] {
@@ -167,9 +176,9 @@ export function pngBlocks(b: Uint8Array): string[] {
   return out;
 }
 
-/** The package: report.html (opens anywhere, offline), the pictures as files, and manifest.json. Everything is looked
+/** The package: report.html (opens anywhere, offline), report.pdf if asked for, the pictures and manifest.json. Everything is looked
  *  over again as it will leave; if a secret or a hidden note is in it, nothing is made. */
-export async function buildPackage(r: Report, secret: string[]): Promise<{ zip: Uint8Array; fingerprint: string }> {
+export async function buildPackage(r: Report, secret: string[], pdf?: () => Promise<Uint8Array>): Promise<{ zip: Uint8Array; fingerprint: string }> {
   const files: Record<string, Uint8Array> = {};
   r.pictures.forEach((p, i) => { files[`pictures/${String(i + 1).padStart(2, '0')}.png`] = p.png; });
   for (const [n, b] of Object.entries(files)) { const odd = pngBlocks(b).filter(k => !PLAIN.has(k)); if (odd.length) throw new Error(`${n} still carries notes (${odd[0]}). Nothing was saved.`); }
@@ -180,6 +189,8 @@ export async function buildPackage(r: Report, secret: string[]): Promise<{ zip: 
   if (bad.length) throw new Error('Something hidden is still in the text. Nothing was saved.');
   files['report.html'] = strToU8(`<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'"><title>${esc(r.title)}</title><style>body{margin:32px 20px;background:#fff}${REPORT_CSS}</style></head><body><main class="rp">${reportBody(r, i => `data:image/png;base64,${base64(r.pictures[i].png)}`)}
 <h2>Checking this package</h2><p class="m">manifest.json lists each file's SHA-256. In PowerShell: Get-FileHash report.html. A match shows the file is the one that was sent. It does not prove what the picture shows, or when.</p></main></body></html>`);
+  /* made only now, from the words and pictures that have just passed */
+  if (pdf) files['report.pdf'] = await pdf();
   const manifest = { schema: 1, app: 'SceneBrick', kind: 'incident', title: r.title, state: r.closed ? 'solved' : 'open', made: zoned(r.made),
     files: await Promise.all(Object.entries(files).map(async ([name, b]) => ({ name, bytes: b.length, sha256: await hex(b) }))),
     pictures: r.pictures.map((p, i) => ({ number: i + 1, role: p.role, taken: p.taken ? zoned(p.taken) : null, width: p.w, height: p.h, hidden_areas: p.hidden })),

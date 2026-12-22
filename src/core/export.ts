@@ -11,6 +11,8 @@ export interface Options {
   title: string; template: Template; captions: boolean; rings: boolean; numbered: boolean;
   /** Pages added at the end (the Evidence report), in Word, PDF and Markdown. */
   report?: Section[];
+  /** The words around the pictures, instead of a template's (an incident's report). */
+  words?: { before: Section[]; after: Section[] };
 }
 
 export const TEMPLATES: [Template, string][] = [['howto', 'How-to guide'], ['bug', 'Bug report'], ['case', 'Case report'], ['lesson', 'Lesson handout']];
@@ -77,6 +79,7 @@ function outline(o: Options, n: number): { before: Section[]; heading: (i: numbe
     const cap = s.caption.trim().split('\n')[0];
     return o.numbered ? `Step ${i + 1}${cap ? `: ${cap}` : ''}` : (cap || s.label);
   };
+  if (o.words) return { ...o.words, heading: (_, s) => s.caption.trim().split('\n')[0], meta: false };
   switch (o.template) {
     case 'bug':
       return {

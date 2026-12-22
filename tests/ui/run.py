@@ -310,7 +310,7 @@ async def main():
             await p.screenshot(path=TMP + 'scenebrick-ui-report.png')
             await p.click('[data-a="save"]'); await p.wait_for_function('window.__saved?.length', timeout=30000); await p.wait_for_timeout(300)
             raw = bytes(await p.evaluate("Array.from(window.__saved.at(-1).bytes)")); z = zipfile.ZipFile(io.BytesIO(raw))
-            ok('the package holds the report, two pictures and the list', sorted(z.namelist()) == ['manifest.json', 'pictures/01.png', 'pictures/02.png', 'report.html'], str(z.namelist()))
+            ok('the package holds the report, two pictures and the list', sorted(z.namelist()) == ['manifest.json', 'pictures/01.png', 'pictures/02.png', 'report.html', 'report.pdf'], str(z.namelist()))
             # the text of the files: the encoded pictures hold every short run of letters by chance
             import re
             body = re.sub(r'data:image/png;base64,[A-Za-z0-9+/=]+', '', z.read('report.html').decode('utf-8')).lower() + z.read('manifest.json').decode('utf-8').lower() + (await p.evaluate("window.__saved.at(-1).name")).lower()
@@ -321,6 +321,7 @@ async def main():
             ok('hidden pixels are one flat colour in both pictures', all(len(im.crop((70, 142, 440, 160)).getcolors(99999)) <= 2 for im in ims) and len(ims[0].crop((60, 60, 280, 100)).getcolors(99999)) == 1, str([im.crop((70, 142, 440, 160)).getcolors(99) for im in ims])[:200])
             await p.keyboard.press('Escape')
             open(TMP + 'scenebrick-ui-package.zip', 'wb').write(raw)
+            ok('the PDF is in the package and is a PDF', z.read('report.pdf')[:5] == b'%PDF-'); open(TMP + 'scenebrick-ui-report.pdf', 'wb').write(z.read('report.pdf'))
             # the report opens on its own, with no network and nothing missing
             open(TMP + 'scenebrick-ui-report.html', 'wb').write(z.read('report.html'))
             ctx = await b.new_context(offline=True, viewport={'width': 1100, 'height': 900}); q = await ctx.new_page(); await q.goto('file://' + TMP + 'scenebrick-ui-report.html')
@@ -339,6 +340,28 @@ async def main():
             await (await fc.value).set_files(TMP + 'scenebrick-ui-bad.zip'); await p.wait_for_selector('.dlg')
             t = await p.locator('.dlg').inner_text(); ok('a changed file is named', 'report.html: Changed' in t, t.replace('\n', ' | ')); await p.keyboard.press('Escape')
             ok('incident no errors', not errs, '; '.join(errs)[:400])
+            # found again: where captures came from, errors that came back, look-alikes, and all of it in a project file
+            p, errs = await page_for(b); await p.evaluate(seed([table('Up'), table('Down'), 'Backup failed: error 5005\\ncould not reach server', 'Something else\\nBackup stopped, error 5005']))
+            await p.evaluate("(() => { const c = window.__lib['Case 1']; c.items.forEach((i, n) => { i.created = Date.now() - (3 - n) * 86400000 * 5; i.shot = n < 3 ? { taken: i.created - 2000, app: n < 2 ? 'console' : 'backup', version: n < 2 ? '4.1.0.0' : '2.0.0.0', scale: 1.25, how: 'region' } : { taken: 0, app: 'backup', version: '2.1.0.0', scale: 0, how: 'scroll' }; }); c.items[2].text = 'Backup failed: error 5005'; c.items[3].text = 'Backup stopped, error 5005'; c.scenes['Incidents'] = JSON.stringify({ kind: 'incidents', v: 1, list: [{ id: 'old1', title: 'Backup broke', closed: true, outcome: 'Restarted the agent', shots: [{ file: c.items[2].file, sha: c.items[2].sha256 }] }] }); })()")
+            await p.click('.side [data-p="collect"]'); await p.wait_for_timeout(700)
+            shown = "[...document.querySelectorAll('.card')].filter(c => !c.hidden).length"
+            await p.select_option('[data-k="app"]', 'console'); ok('Collect narrows to a program', await p.evaluate(shown) == 2)
+            await p.select_option('[data-k="app"]', ''); await p.select_option('[data-k="days"]', '7'); ok('and to the last days', await p.evaluate(shown) == 2, str(await p.evaluate(shown))); await p.select_option('[data-k="days"]', '0')
+            await p.fill('.find', '5005'); await p.wait_for_timeout(200); await p.locator('.card:not([hidden])').first.dblclick(); await p.wait_for_selector('.viewer img', timeout=30000)
+            await p.click('.viewer [data-v="info"]'); await p.wait_for_selector('.passport')
+            t = await p.locator('.passport').inner_text(); ok('the details say where a capture came from', all(x in t for x in ('backup 2.0.0.0', 'A region', '125%', 'Backup broke')), t.replace('\n', ' | '))
+            await p.screenshot(path=TMP + 'scenebrick-ui-details.png'); await p.keyboard.press('Escape'); await p.fill('.find', '')
+            await p.click('[data-a="seen"]'); await p.wait_for_selector('.rv ul', timeout=30000); await p.wait_for_timeout(300)
+            t = await p.locator('.rv').inner_text(); ok('the error that came back, its versions and what helped', all(x in t for x in ('2 times', '2.0.0.0, 2.1.0.0', 'Backup broke: Restarted the agent', '2 pictures not read yet')), t.replace('\n', ' | '))
+            ok('the two port tables look alike', await p.locator('.rv [data-g]').count() == 1 and await p.locator('.rv [data-th]').count() == 2, str(await p.locator('.rv [data-th]').count()))
+            await p.screenshot(path=TMP + 'scenebrick-ui-seen.png')
+            await p.click('.rv [data-g="0"]'); await p.wait_for_timeout(300); ok('Select picks them in Collect', await p.locator('.card.sel').count() == 2 and await p.locator('[data-a="compare"]').is_enabled())
+            await p.click('[data-a="pack"]'); await p.locator('.dlg [data-v="ok"]').click(); await p.wait_for_function('window.__saved?.length', timeout=20000)
+            await p.evaluate("(() => { const i = window.__TAURI_INTERNALS__, o = i.invoke, f = window.__saved.at(-1).bytes; i.invoke = (c, a, h) => c === 'pick' || c === 'plugin:dialog|open' ? Promise.resolve(['/x.scenebrick']) : c === 'read_start_file' ? Promise.resolve(f.buffer.slice(0)) : o(c, a, h).then(r => { if (c === 'lib_save_named') { (window.__shots ??= []).push(h.headers['x-shot']); } return r; }); })()")
+            await p.evaluate("location.hash"); await p.click('.side [data-p="home"]'); await p.wait_for_timeout(300); await p.click('[data-a="project"]'); await p.wait_for_function("Object.keys(window.__lib).length > 1 && Object.values(window.__lib).at(-1).scenes.Incidents", timeout=20000)
+            got = await p.evaluate("(() => { const c = Object.values(window.__lib).at(-1), i = JSON.parse(c.scenes.Incidents).list[0]; return [i.title, i.shots.length, c.items.some(x => x.file === i.shots[0].file), window.__shots.filter(s => decodeURIComponent(s).includes('backup')).length]; })()")
+            ok('a project file carries incidents and details', got == ['Backup broke', 1, True, 2], str(got))
+            ok('found again no errors', not errs, '; '.join(errs)[:400])
         if 'export' in which:
             for fmt, check in [('docx', 'zip'), ('pdf', 'pdf'), ('pptx', 'zip'), ('md', 'zip'), ('vstrip', 'png'), ('sheet', 'png'), ('pretty', 'zip'), ('manifest', 'json')]:
                 p, errs = await page_for(b, hash='#collect')
