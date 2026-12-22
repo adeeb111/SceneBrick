@@ -52,7 +52,7 @@ Adeeb asked for the whole roadmap (21 December). Its numbers are targets, not re
     pictures. It can't change anything, keeps no chat, runs only while its page is open. Memory keeps what the person tells it.
   - Tested with the real program on Linux (`tests/mcp/run.py`, 35) and in a browser (`run.py ask`, 13). **Not on Windows: the yes card, the sealed
     switch, memory.** It adds about 10 MB to the installed app.
-  - For MindBot's own repo: pictures in AppDoor's answers (patched here, `vendor/README.md`); Enter doesn't send in `mindbot/ui` (done in `ask.ts`);
+  - For MindBot's own repo: pictures in AppDoor's answers and the patched signature library (both done here, `vendor/README.md`); Enter doesn't send in `mindbot/ui` (done in `ask.ts`);
     "is port 1/1/2 up?" is sometimes read as a network port.
 
 ## Decided, don't ask again
