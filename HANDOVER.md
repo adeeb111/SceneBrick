@@ -20,7 +20,7 @@ Last rewritten 21 December 2026. The only handover and the only list of what is 
 | 2 | The rest of P0: 30 warm and 5 first captures, 200 capture and cancel rounds with memory before and after, mixed scaling, a monitor unplugged, locked screen, upgrade and going back | after 1 |
 | 3 | Try Compare and Incident on real screenshots (small fonts, dark mode, long tables). Built and tested on drawn pictures only | with 1 |
 | 4 | Left out of P1 and P2 on purpose: reading text by itself after each capture (it costs CPU; Read all does it), redaction profiles, the display scale of a scrolling capture | ask him |
-| 5 | P5 compare for AI apps and tests, P4 guides that share a step, P3 rules, P6 short replay last | after |
+| 5 | Then: capture by AI apps and the PC monitor link (after 1), P4 guides that share a step, P3 rules, P6 short replay last | after |
 
 Adeeb asked for the whole roadmap (21 December). Its numbers are targets, not results.
 
@@ -42,6 +42,12 @@ Adeeb asked for the whole roadmap (21 December). Its numbers are targets, not re
 - **Speed pass, 21 December** (measured here with a 4K picture, not on Windows): PNGs in 25 ms, not 325, on every copy and save (`opt-level = 3`); the
   clipboard is filled before the picture is saved; nothing is copied before the freeze screen shows; two pictures are read at once; Compare lines
   up once. Left alone as fast enough: the capture page (43 ms at 4K), Collect (3,000 cards in 0.5 s).
+
+- **AI apps** (`--mcp`, from the review of 21 December): they see only collections ticked in Settings (none at first, Evidence never), with private
+  details taken out. Ten tools, answers in text: `find` (also errors that came back, look-alikes), `compare_pictures`, `read_incident`,
+  `draft_incident`. A draft waits for the person; an AI app can't confirm, close or share. Settings lists what they did. The work is done by a
+  hidden page with the app's own engines (`src-tauri/src/agent.rs`, `src/agent`). Tested with the real program on Linux (`tests/mcp/run.py`), **not on
+  Windows**. Whoever used AI apps in 1.0.0 has to tick their collections after 1.1.
 
 ## Decided, don't ask again
 

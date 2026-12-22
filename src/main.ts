@@ -11,6 +11,7 @@ const run = view === 'scroll' ? import('./overlay/scroll').then(m => m.scrollWin
   : view === 'overlay' ? import('./overlay/overlay').then(m => m.armed(Number(q.get('m') ?? 0)))
   : view === 'pin' ? import('./pin/pin').then(m => m.pin(Number(q.get('id') ?? 0)))
   : view === 'viewer' ? import('./viewer/viewer').then(m => m.viewer())
+  : view === 'agent' ? import('./agent/agent').then(m => m.agent())
   : view === 'note' ? import('./note/note').then(m => m.note())
   : import('./studio/studio').then(m => m.studio());
 run.catch(e => {

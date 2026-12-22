@@ -18,6 +18,7 @@ export interface Comparison { a: string; b: string; /** fingerprints of the pict
 export interface Incident {
   id: string; title: string; closed: boolean; made: number; shots: Shot[]; comparisons: Comparison[];
   expected: string; observed: string; steps: string; tried: string; outcome: string; open: string; idea: string; /** words to hide everywhere, one a line */ terms: string;
+  /** drafted by an AI app, for the person to check */ ai: boolean;
 }
 export const FIELDS: [keyof Incident & ('expected' | 'observed' | 'steps' | 'tried' | 'outcome' | 'open' | 'idea'), string, string][] = [
   ['observed', 'What was seen', 'Only what the pictures or people showed'], ['expected', 'What was expected', 'How it normally looks'],
@@ -25,7 +26,7 @@ export const FIELDS: [keyof Incident & ('expected' | 'observed' | 'steps' | 'tri
   ['outcome', 'Result', 'How it ended'], ['open', 'Still open', 'What nobody knows yet'], ['idea', 'Possible cause (a guess)', 'Kept apart from what was seen'],
 ];
 
-export const newIncident = (title: string, now = Date.now()): Incident => ({ id: now.toString(36), title, closed: false, made: now, shots: [], comparisons: [], expected: '', observed: '', steps: '', tried: '', outcome: '', open: '', idea: '', terms: '' });
+export const newIncident = (title: string, now = Date.now()): Incident => ({ id: now.toString(36), title, closed: false, made: now, shots: [], comparisons: [], expected: '', observed: '', steps: '', tried: '', outcome: '', open: '', idea: '', terms: '', ai: false });
 
 /** The incidents kept with a collection. Anything damaged or unknown in the file is left out, never trusted. */
 export function readIncidents(json: string | null): Incident[] {
@@ -40,7 +41,7 @@ export function readIncidents(json: string | null): Incident[] {
   return arr(obj(j).list).filter(o => /^[a-z0-9]{1,20}$/.test(str(o.id))).map(o => {
     const text = Object.fromEntries(FIELDS.map(([k]) => [k, str(o[k])])) as Pick<Incident, 'expected' | 'observed' | 'steps' | 'tried' | 'outcome' | 'open' | 'idea'>;
     return {
-      ...text, id: str(o.id), title: str(o.title), closed: o.closed === true, made: num(o.made), terms: str(o.terms),
+      ...text, id: str(o.id), title: str(o.title), closed: o.closed === true, made: num(o.made), terms: str(o.terms), ai: o.ai === true,
       shots: arr(o.shots).filter(s => str(s.file)).map(s => ({ file: str(s.file), sha: str(s.sha), num: num(s.num), role: ROLES.find(r => r[0] === s.role)?.[0] ?? 'other', note: str(s.note),
         masks: arr(s.masks).map(box).filter((b): b is Box => !!b), shown: Array.isArray(s.shown) ? s.shown.map(str).filter(Boolean) : [] })),
       comparisons: arr(o.comparisons).filter(c => str(c.a) && str(c.b)).map(c => ({ a: str(c.a), b: str(c.b), sa: str(c.sa), sb: str(c.sb), made: num(c.made), share: num(c.share), ignored: num(c.ignored), doubt: str(c.doubt), masks: arr(c.masks).map(box).filter((b): b is Box => !!b), by: c.by ? { x: Math.round(num(obj(c.by).x)), y: Math.round(num(obj(c.by).y)) } : null,
@@ -48,6 +49,13 @@ export function readIncidents(json: string | null): Incident[] {
           a: box(f.a), b: box(f.b), la: box(f.la), lb: box(f.lb), sure: f.sure === true, state: f.state === 'yes' || f.state === 'no' ? f.state : 'ask' as const, edited: f.edited === true })) })),
     };
   });
+}
+/** Drafts an AI app left, joined to the incidents already there: each once, and never over one that is there. */
+export function withDrafts(list: Incident[], drafts: string[]): Incident[] {
+  const got = drafts.flatMap(d => { try { return readIncidents(JSON.stringify({ kind: 'incidents', list: [JSON.parse(d)] })); } catch { return []; } }).map(i => ({ ...i, ai: true, closed: false,
+    /* whatever a file says, only the person confirms a change */
+    comparisons: i.comparisons.map(c => ({ ...c, finds: c.finds.map(f => ({ ...f, state: 'ask' as const })) })) }));
+  return [...got.filter(d => !list.some(i => i.id === d.id)), ...list];
 }
 export const writeIncidents = (list: Incident[]) => JSON.stringify({ kind: 'incidents', v: 1, list });
 
@@ -58,12 +66,12 @@ export const ownTerms = (t: string) => t.split('\n').map(x => x.trim()).filter(x
 export interface Hide extends Box { text: string; /** found by looking for it, one of the person's own words, or drawn by hand */ by: 'found' | 'own' | 'hand' }
 const QR = 'QR code';
 /** What to hide in each picture: private details, the person's own words, and every other place the same text shows.
- *  `words` and `extra` (QR codes) are per picture. */
-export function toHide(words: Word[][], extra: Box[][], own: string[]): Hide[][] {
+ *  `words` and `extra` (QR codes) are per picture. `also`: private texts known from elsewhere. */
+export function toHide(words: Word[][], extra: Box[][], own: string[], also: string[] = []): Hide[][] {
   const out = words.map((ws, i): Hide[] => [
     ...findPrivate(ws).map(f => ({ x: f.x, y: f.y, w: f.w, h: f.h, text: f.text, by: 'found' as const })),
     ...extra[i].map(b => ({ x: b.x, y: b.y, w: b.w, h: b.h, text: QR, by: 'found' as const }))]);
-  const known = out.flat().filter(h => h.text !== QR).flatMap(h => forms(h.text));
+  const known = [...also, ...out.flat().filter(h => h.text !== QR).flatMap(h => forms(h.text))];
   words.forEach((ws, i) => {
     /* the whole picture as one text, so a name that runs over a line end is found; and where each word lies in it */
     let s = '';
@@ -106,10 +114,14 @@ export function secrets(words: Word[][], found: Hide[][], shots: Pick<Shot, 'sho
   return { secret: [...new Set(out)].filter(s => bare(s).length >= 2 && (mine.has(bare(s)) || !open.has(bare(s)))), open: [...open] };
 }
 
-/** A person's own text with everything secret taken out, and any private detail in the text itself. */
-export function scrub(text: string, secret: string[], open: string[] = []): string {
+/** The private details a text holds, as they are written there. */
+export function privateIn(text: string): string[] {
   const words: Word[] = text.split('\n').flatMap((l, line) => { let x = 0; return l.split(/\s+/).filter(Boolean).map(s => { const w = { s, x, y: line * 20, w: s.length * 8, h: 14, c: 99, line }; x += s.length * 8 + 8; return w; }); });
-  const all = [...secret, ...findPrivate(words).flatMap(f => (forms(f.text).some(t => open.includes(bare(t))) ? [] : [f.text]))];
+  return findPrivate(words).map(f => f.text);
+}
+/** A person's own text with everything secret taken out, and (`look`) any private detail in the text itself. */
+export function scrub(text: string, secret: string[], open: string[] = [], look = true): string {
+  const all = [...secret, ...(look ? privateIn(text) : []).filter(t => !forms(t).some(f => open.includes(bare(f))))];
   let out = '', at = 0;
   for (const [from, to] of places(text, all)) { out += text.slice(at, from) + HIDDEN; at = to; }
   return out + text.slice(at);
@@ -119,7 +131,7 @@ export const leaks = (texts: string[], secret: string[]) => texts.some(t => plac
 /* ------------------------------------------------------------------ what leaves */
 export interface Out { png: Uint8Array; w: number; h: number; taken: number; role: Role; note: string; hidden: number }
 export interface Said { from: number; to: number; label: string; column: string; before: string; after: string; edited: boolean }
-export interface Report { title: string; closed: boolean; made: number; pictures: Out[]; changes: Said[]; fields: [string, string][]; guess: string }
+export interface Report { title: string; closed: boolean; /** drafted by an AI app */ ai: boolean; made: number; pictures: Out[]; changes: Said[]; fields: [string, string][]; guess: string }
 
 /** The report's texts, scrubbed. A changed value under a hidden area is not told; only changes the person confirmed are. */
 export function report(inc: Incident, taken: (file: string) => number, pics: { png: Uint8Array; w: number; h: number; hides: Box[] }[], secret: string[], open: string[] = [], now = Date.now()): Report {
@@ -133,7 +145,7 @@ export function report(inc: Incident, taken: (file: string) => number, pics: { p
       label: under(from, f.la) || under(to, f.lb) ? HIDDEN : t(f.label), column: t(f.column), before: under(from, f.a) ? HIDDEN : t(f.before), after: under(to, f.b) ? HIDDEN : t(f.after) }));
   });
   return {
-    title: t(inc.title) || 'Incident', closed: inc.closed, made: now, changes,
+    title: t(inc.title) || 'Incident', closed: inc.closed, ai: inc.ai, made: now, changes,
     pictures: inc.shots.map((s, i) => ({ png: pics[i].png, w: pics[i].w, h: pics[i].h, taken: taken(s.file), role: s.role, note: t(s.note), hidden: pics[i].hides.length })),
     fields: FIELDS.filter(([k]) => k !== 'idea').map(([k, l]): [string, string] => [l, t(inc[k])]).filter(f => f[1]), guess: t(inc.idea),
   };
@@ -147,7 +159,7 @@ export const changeText = (c: { label: string; column: string; before: string; a
 /** The report's body. `src` gives each picture's address (embedded in the file that leaves, a blob in the preview). */
 export function reportBody(r: Report, src: (i: number) => string): string {
   const text = (s: string) => s.split('\n').map(l => l.trim()).filter(Boolean).map(l => `<p>${esc(l)}</p>`).join('');
-  return `<h1>${esc(r.title)}</h1><p class="m">${r.closed ? 'Solved' : 'Open'} · ${r.pictures.length} picture${r.pictures.length === 1 ? '' : 's'} · made ${zoned(r.made)}</p>
+  return `<h1>${esc(r.title)}</h1><p class="m">${r.closed ? 'Solved' : 'Open'} · ${r.pictures.length} picture${r.pictures.length === 1 ? '' : 's'} · made ${zoned(r.made)}${r.ai ? ' · drafted with an AI app' : ''}</p>
 ${r.changes.length ? `<h2>What changed</h2><table><thead><tr><th>Where</th><th>Before</th><th>After</th><th>Pictures</th></tr></thead><tbody>${r.changes.map(c => `<tr><td>${esc([c.label, c.column].filter(Boolean).join(', '))}</td><td>${esc(c.before || '(nothing)')}</td><td><b>${esc(c.after || '(nothing)')}</b></td><td>${c.from} → ${c.to}${c.edited ? ' · corrected by hand' : ''}</td></tr>`).join('')}</tbody></table>` : ''}
 ${r.fields.map(([l, v]) => `<h2>${esc(l)}</h2>${text(v)}`).join('\n')}
 ${r.guess ? `<h2>Possible cause</h2><div class="g"><p><b>A guess, not something the pictures show.</b></p>${text(r.guess)}</div>` : ''}
@@ -163,7 +175,7 @@ export function reportPages(r: Report): { before: Section[]; after: Section[]; c
   const p = (t: string): Section[] => t.split('\n').map(l => l.trim()).filter(Boolean).map(text => ({ kind: 'p', text }));
   const h = (text: string): Section => ({ kind: 'h2', text });
   return {
-    before: [{ kind: 'h1', text: r.title }, { kind: 'meta', text: `${r.closed ? 'Solved' : 'Open'} · made ${zoned(r.made)}` },
+    before: [{ kind: 'h1', text: r.title }, { kind: 'meta', text: `${r.closed ? 'Solved' : 'Open'} · made ${zoned(r.made)}${r.ai ? ' · drafted with an AI app' : ''}` },
       ...(r.changes.length ? [h('What changed'), ...r.changes.flatMap(c => p(`${[c.label, c.column].filter(Boolean).join(', ') || 'Text'}: was ${c.before || '(nothing)'}, now ${c.after || '(nothing)'} (pictures ${c.from} and ${c.to}${c.edited ? ', corrected by hand' : ''})`))] : []),
       ...r.fields.flatMap(([l, v]) => [h(l), ...p(v)]), ...(r.guess ? [h('Possible cause'), { kind: 'hint' as const, text: 'A guess, not something the pictures show.' }, ...p(r.guess)] : []), h('Pictures')],
     after: [h('Checking this package'), ...p("manifest.json lists each file's SHA-256. A match shows the file is the one that was sent. It does not prove what the picture shows, or when.")],

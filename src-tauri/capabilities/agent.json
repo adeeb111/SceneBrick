@@ -1,0 +1,13 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "agent",
+  "description": "The hidden page that works out an AI app's questions: it takes a question, reads that question's pictures, and answers. Nothing else.",
+  "windows": [
+    "agent"
+  ],
+  "permissions": [
+    "allow-agent-next",
+    "allow-agent-picture",
+    "allow-agent-done"
+  ]
+}

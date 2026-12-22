@@ -62,7 +62,7 @@ pub fn lib_info(app: AppHandle) -> LibInfo {
             let m = read_meta(&e.path()).unwrap_or_default();
             let b = dir_bytes(&e.path());
             bytes += b;
-            collections.push(CollectionInfo { name, count: m.items.len(), bytes: b, evidence: m.evidence, created: m.created });
+            collections.push(CollectionInfo { name, count: m.items.len(), bytes: b, evidence: m.evidence, ai: m.ai && !m.evidence, created: m.created });
         }
     }
     collections.sort_by(|a, b| b.created.cmp(&a.created).then(b.name.cmp(&a.name)));
@@ -117,7 +117,7 @@ pub fn lib_new_collection(app: AppHandle, name: String, evidence: bool) -> Resul
     if dir.join(META).exists() {
         return Err("A collection with that name is already there. Pick another name.".into());
     }
-    let m = Meta { next: 1, evidence, created: now_ms(), items: vec![] };
+    let m = Meta { next: 1, evidence, ai: false, created: now_ms(), items: vec![] };
     write_meta(&dir, &m)?;
     log(&dir, evidence, "collection made (Evidence)", "", "", "")?;
     Ok(dir.file_name().unwrap_or_default().to_string_lossy().to_string())
@@ -152,6 +152,60 @@ pub fn lib_set_active(app: AppHandle, name: String) -> Result<(), String> {
     settings::update(&app, |s| s.active = active).map(|_| ())
 }
 
+/// Shares a collection with AI apps, or stops.
+#[tauri::command(async)]
+pub fn lib_set_ai(app: AppHandle, collection: String, on: bool) -> Result<(), String> {
+    let _g = lock();
+    let dir = existing_dir(&app, &collection)?;
+    let mut m = read_meta(&dir)?;
+    if on && m.evidence {
+        return Err("Evidence collections are never shared with AI apps.".into());
+    }
+    m.ai = on;
+    write_meta(&dir, &m)
+}
+
+const DRAFTS: &str = ".drafts";
+
+/// An incident an AI app drafted, kept apart until Studio takes it in: Studio may have the collection's incidents open,
+/// and would write over a change made behind its back.
+pub fn save_draft(app: &AppHandle, collection: &str, id: &str, json: &str) -> Result<(), String> {
+    if id.is_empty() || id.len() > 20 || !id.bytes().all(|b| b.is_ascii_alphanumeric()) || json.is_empty() || json.len() > 20_000_000 {
+        return Err("Can't save that.".into());
+    }
+    let _g = lock();
+    let d = sub_dir(&existing_dir(app, collection)?, DRAFTS, true)?;
+    if std::fs::read_dir(&d).map(|r| r.count()).unwrap_or(0) >= 100 {
+        return Err("There are 100 drafts waiting for the person already.".into());
+    }
+    write_atomic(&d.join(format!("{id}.json")), json.as_bytes())
+}
+
+/// The drafts waiting in a collection: each one's id and text.
+#[tauri::command(async)]
+pub fn lib_drafts(app: AppHandle, collection: String) -> Result<Vec<(String, String)>, String> {
+    let Ok(dir) = existing_dir(&app, &collection) else { return Ok(vec![]) };
+    let Ok(rd) = std::fs::read_dir(sub_dir(&dir, DRAFTS, false)?) else { return Ok(vec![]) };
+    Ok(rd
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().to_string();
+            let id = name.strip_suffix(".json").filter(|i| !i.is_empty() && i.bytes().all(|b| b.is_ascii_alphanumeric()))?.to_string();
+            Some((id, std::fs::read_to_string(e.path()).ok()?))
+        })
+        .collect())
+}
+
+/// Studio has taken a draft in.
+#[tauri::command(async)]
+pub fn lib_draft_done(app: AppHandle, collection: String, id: String) -> Result<(), String> {
+    if id.is_empty() || !id.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        return Err("That is not a draft.".into());
+    }
+    let _g = lock();
+    std::fs::remove_file(sub_dir(&existing_dir(&app, &collection)?, DRAFTS, false)?.join(format!("{id}.json"))).map_err(|e| e.to_string())
+}
+
 #[tauri::command(async)]
 pub fn lib_set_evidence(app: AppHandle, collection: String, evidence: bool) -> Result<(), String> {
     let _g = lock();
@@ -163,6 +217,7 @@ pub fn lib_set_evidence(app: AppHandle, collection: String, evidence: bool) -> R
     /* the switch itself is always in the history, so turning Evidence off and back on leaves a trace */
     log(&dir, true, if evidence { "Evidence turned on" } else { "Evidence turned off" }, "", "", "")?;
     m.evidence = evidence;
+    m.ai &= !evidence;
     /* turning it on makes the pictures there originals, each recorded in the history with its SHA-256 as it is now;
        turning it off leaves originals protected */
     if evidence {
