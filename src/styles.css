@@ -86,7 +86,8 @@ body.overlay { background: #000; overflow: hidden; cursor: crosshair; user-selec
 .ov-menu { position: absolute; left: 0; top: calc(100% + 6px); padding: 4px; background: var(--panel); border-radius: 10px; box-shadow: var(--shadow); }
 .ov-menu.up { top: auto; bottom: calc(100% + 6px); }
 .ov-grid { display: grid; grid-template-columns: repeat(5, 40px); gap: 2px; }
-.ov-list { display: flex; flex-direction: column; min-width: 210px; }
+.ov-list { display: flex; flex-direction: column; min-width: 210px; overflow-y: auto; }
+.ov-list button { flex: none; }
 .ov-list button { width: auto; display: flex; gap: 10px; justify-content: flex-start; padding: 0 10px; font: 14px "Segoe UI", sans-serif; }
 .ov-tools button.on .sw { border-color: var(--ink); }
 /* what a QR code says, before it is opened */
@@ -122,6 +123,8 @@ html:has(body.pin) { background: transparent; }
 body.pin { background: transparent; overflow: hidden; }
 .pin-text { margin: 0; height: 100vh; overflow: auto; padding: 38px 14px 12px; background: var(--panel); border: 1px solid var(--line); white-space: pre-wrap; overflow-wrap: anywhere;
   font: 13px/1.45 Consolas, ui-monospace, monospace; user-select: text; }
+/* a small pin: only Copy and Close fit; Desk has the rest */
+@media (max-width: 175px) { .pin-bar [data-a="fade"], .pin-bar [data-a="through"], .pin-bar [data-a="group"] { display: none; } }
 /* a text's bar is always there: it is also what moves it */
 .pin-bar.stay { left: 1px; right: 1px; top: 1px; padding: 4px 6px; justify-content: flex-end; opacity: 1; background: var(--panel2); cursor: move; }
 .pin-bar button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }

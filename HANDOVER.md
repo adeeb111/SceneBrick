@@ -50,7 +50,7 @@ Adeeb asked for the whole roadmap (21 December). Its numbers are targets, not re
     Whoever used AI apps in 1.0.0 turns them on and ticks collections once more. Agents on other PCs: off, not offered.
   - **Ask** (`src/ask`): SceneBrick answers which, how many, errors that came back and what changed; MindBot the rest, from at most 40 likely
     pictures. It can't change anything, keeps no chat, runs only while its page is open. Memory keeps what the person tells it.
-  - Tested with the real program on Linux (`tests/mcp/run.py`, 35) and in a browser (`run.py ask`, 13). **Not on Windows: the yes card, the sealed
+  - Tested with the real program on Linux (`tests/mcp/run.py`, 36) and in a browser (`run.py ask`, 13). **Not on Windows: the yes card, the sealed
     switch, memory.** It adds about 10 MB to the installed app.
   - For MindBot's own repo: pictures in AppDoor's answers and the patched signature library (both done here, `vendor/README.md`); Enter doesn't send in `mindbot/ui` (done in `ask.ts`);
     "is port 1/1/2 up?" is sometimes read as a network port.
@@ -59,7 +59,11 @@ Adeeb asked for the whole roadmap (21 December). Its numbers are targets, not re
   spreadsheet), read a QR code, pin the text, live pin. **Pins** (`pins.rs`): see-through, clicks go through (Desk turns that off), move together, text,
   what was copied. **Live pins** (`live.rs`): Windows draws part of another window (a DWM thumbnail), nothing is captured; it can stop while that window
   is minimized. **Desk** (`desk.rs`, `src/desk`): Shift+Print Screen; newest pictures to drag out, and the pins; gone when closed.
-  Tested in a browser (`run.py daily`, 24); Desk, its key and a text pin seen in the real program on Linux. **Live pins have only been compiled.**
+  Tested in a browser (`run.py daily`, 30); Desk, its key and a text pin seen in the real program on Linux. **Live pins have only been compiled.**
+- **Checked by two reviewers, 21 December**; what they found is fixed, each with a test where one is possible. The rules it left: a black-out holds in every
+  area that shows the place (`hiddenIn`); nothing moves while text is read; AI apps search the cleaned text, never the original (`plain`), and get no
+  answer from a collection unticked meanwhile; Ask hides passwords in its own lists (`hideKeys`). Open: a live pin of an old program that Windows
+  scales up may show the wrong part (try one at 150%).
 
 ## Decided, don't ask again
 

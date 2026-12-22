@@ -42,9 +42,9 @@ mod win {
     use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect, GetMessageW, IsWindow, LoadCursorW, PostMessageW, PostQuitMessage,
-        RegisterClassExW, SetTimer, SetWindowPos, ShowWindow, TranslateMessage, CS_DBLCLKS, HTCAPTION, IDC_SIZEALL, MSG, SWP_NOACTIVATE, SWP_NOMOVE,
+        RegisterClassExW, SetLayeredWindowAttributes, SetTimer, SetWindowPos, ShowWindow, TranslateMessage, CS_DBLCLKS, HTCAPTION, IDC_SIZEALL, LWA_ALPHA, MSG, SWP_NOACTIVATE, SWP_NOMOVE,
         SWP_NOZORDER, SW_SHOWNOACTIVATE, WM_CLOSE, WM_DESTROY, WM_KEYDOWN, WM_MOUSEWHEEL, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_SIZE, WM_TIMER,
-        WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+        WNDCLASSEXW, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
     };
 
     /// The most at once: each one keeps Windows drawing.
@@ -124,7 +124,7 @@ mod win {
         let (w, h) = (part.right - part.left + 2 * EDGE, part.bottom - part.top + 2 * EDGE);
         let source = HWND(source as *mut c_void);
         let made = unsafe {
-            CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, w!("SceneBrickLive"), w!("SceneBrick live pin"), WS_POPUP, at.0 + 24, at.1 + 24, w, h, None, None, Some(inst), None)
+            CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED, w!("SceneBrickLive"), w!("SceneBrick live pin"), WS_POPUP, at.0 + 24, at.1 + 24, w, h, None, None, Some(inst), None)
         };
         let Ok(hwnd) = made else {
             let _ = tx.send(Err("The live pin could not be made.".into()));
@@ -143,6 +143,8 @@ mod win {
         all().push((id, hwnd.0 as isize, name));
         fit(hwnd);
         unsafe {
+            /* a layered window shows nothing until it is told how solid it is */
+            let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA);
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
             /* the window it shows can be closed at any time */
             SetTimer(Some(hwnd), 1, 2000, None);
@@ -169,7 +171,7 @@ mod win {
                 dwFlags: DWM_TNP_RECTDESTINATION | DWM_TNP_RECTSOURCE | DWM_TNP_OPACITY | DWM_TNP_VISIBLE | DWM_TNP_SOURCECLIENTAREAONLY,
                 rcDestination: RECT { left: EDGE, top: EDGE, right: c.right - EDGE, bottom: c.bottom - EDGE },
                 rcSource: v.part,
-                opacity: v.opacity,
+                opacity: 255,
                 fVisible: true.into(),
                 fSourceClientAreaOnly: true.into(),
             };
@@ -197,12 +199,16 @@ mod win {
                 let up = ((wp.0 >> 16) as u16 as i16) > 0;
                 /* the low word says which keys are held: 8 is Ctrl */
                 if wp.0 & 8 != 0 {
-                    VIEW.with(|v| {
-                        if let Some(v) = v.borrow_mut().as_mut() {
+                    /* the whole window fades, so what is under it shows, not its own teal */
+                    let to = VIEW.with(|v| {
+                        v.borrow_mut().as_mut().map(|v| {
                             v.opacity = if up { v.opacity.saturating_add(25) } else { v.opacity.saturating_sub(25).max(60) };
-                        }
+                            v.opacity
+                        })
                     });
-                    fit(hwnd);
+                    if let Some(a) = to {
+                        let _ = unsafe { SetLayeredWindowAttributes(hwnd, COLORREF(0), a, LWA_ALPHA) };
+                    }
                     return LRESULT(0);
                 }
                 let size = VIEW.with(|v| v.borrow().as_ref().map(|v| (v.part.right - v.part.left, v.part.bottom - v.part.top)));

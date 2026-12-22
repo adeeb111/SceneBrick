@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { createMindBot, replyText } from 'mindbot';
 import { around, docOf, own, pathOf, type Here } from '../src/ask/pictures';
 import { HOWTO } from '../src/ask/howto';
+import { hideKeys, keysIn } from '../src/core/incident';
 import type { Ref } from '../src/core/find';
 
 const DAY = 86400000, NOW = new Date(2026, 11, 21, 15).getTime();
@@ -35,6 +36,23 @@ describe('Ask: what SceneBrick answers itself', () => {
     expect(await ask('compare ss3 and ss4')).toMatch(/^Lab\/ss3.png > Lab\/ss4.png/);
     expect(await ask('compare ss3 and ss99')).toMatch(/no two pictures/);
   });
+  it('tells no password in its own lists', async () => {
+    const all = [pic('Lab', 1, 'Login failed for admin with password Tiger77x now', 'web', 2), pic('Lab', 2, 'Login failed for admin with password Tiger77x now', 'web', 1)];
+    const r = await ask('which errors came back?', all);
+    expect(r).toContain('[hidden]');
+    expect(r).not.toContain('Tiger77x');
+  });
+  it('takes no question about something else for a list', async () => {
+    for (const t of ['show me how to take a screenshot', 'can you show me how to pin a screenshot', 'get the text from a screenshot', 'list the IP addresses in my screenshots',
+      'what does the error message on ss3 say again?', 'how do I see whether an error happened before?']) expect(await ask(t), t).toBeNull();
+  });
+  it('counts and lists the newest as they are asked for', async () => {
+    expect(await ask('how many screenshots are in Lab?')).toMatch(/^4 pictures in Lab/);
+    expect(await ask('how many screenshots do I have in total?')).toBe('6 pictures in 2 collections.');
+    expect(await ask('how many pictures are from today')).toMatch(/^1 picture/);
+    expect(await ask('show me the last 3 screenshots')).toMatch(/^The newest 3 pictures/);
+    expect(await ask('show me the last screenshot')).toMatch(/^ss4,/);
+  });
   it('leaves everything else to MindBot', async () => {
     for (const t of ['what is the booking reference?', 'which host did the backup fail on?', 'how do I compare two screenshots?', 'how do I export pictures from a collection?', 'hi', 'what changed?']) expect(await ask(t), t).toBeNull();
   });
@@ -57,6 +75,14 @@ describe('Ask: MindBot over the pictures', () => {
     big.push(pic('Lab', 9, 'user admin password=hunter22'));
     expect(await say('what is the admin password?')).not.toContain('hunter22');
   }, 60000);
+});
+
+describe('what is a password', () => {
+  it('is hidden wherever it stands; addresses and names stay', () => {
+    expect(hideKeys('password: hunter22')).toBe('password: [hidden]');
+    expect(hideKeys('host store04 at 10.0.0.1, admin@example.org')).toBe('host store04 at 10.0.0.1, admin@example.org');
+    expect(hideKeys('then hunter22 was used', keysIn('password: hunter22'))).toBe('then [hidden] was used');
+  });
 });
 
 describe('offline', () => {

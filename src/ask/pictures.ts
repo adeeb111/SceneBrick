@@ -3,6 +3,7 @@
 // many, errors that came back, and what changed between two.
 import type { Doc, Reply } from 'mindbot';
 import { stem, terms } from 'mindbot/terms';
+import { hideKeys } from '../core/incident';
 import { NO_APP, matches, repeats, takenAt, type Ref } from '../core/find';
 
 export const pathOf = (r: Ref) => `${r.collection}/${r.item.file}`;
@@ -40,11 +41,11 @@ const newest = (l: Ref[]) => [...l].sort((a, b) => takenAt(b.item) - takenAt(a.i
 const THING = '(?:screen ?shots?|pictures?|captures?|images?|shots?|pics?)';
 const LIST = new RegExp(`^(?:please |can you |could you )?(?:show|find|list|get|give|search(?: for)?|look for)(?: me)?(?: all| any| my| the| every)*(?: (.{1,40}?))? ${THING}(?: (?:that |which )?(?:about|with|of|from|in|for|taken|mention(?:ing|s)?|say(?:ing|s)?|contain(?:ing|s)?|show(?:ing|s)?|have|has)? ?(.+))?$`, 'i');
 const WHICH = new RegExp(`^(?:which|what) ${THING} (?:mentions?|says?|contains?|shows?|has|have|are about|is about|are from|is from) (.+)$`, 'i');
-const COUNT = new RegExp(`^how many ${THING}\\b(?: (?:do i have|are there|have i(?: taken)?|did i take))?(?: ?(?:about|with|of|from|in|for|mention(?:ing)?|say(?:ing)?|show(?:ing)?)? ?(.+))?$`, 'i');
-const LAST = new RegExp(`^(?:what (?:did i|have i) (?:last |just )?(?:capture|captured|screenshot)(?: last)?|(?:show|open|find)(?: me)? (?:my |the )?(?:last|latest|newest) ${THING}|what(?:'s| is| was) (?:my |the )?(?:last|latest|newest) ${THING})$`, 'i');
+const COUNT = new RegExp(`^how many ${THING}\\b(?: (?:do i have|are there|have i(?: taken)?|did i take|are|is|were))?(?: ?(?:about|with|of|from|in|for|mention(?:ing)?|say(?:ing)?|show(?:ing)?)? ?(.+))?$`, 'i');
+const LAST = new RegExp(`^(?:what (?:did i|have i) (?:last |just )?(?:capture|captured|screenshot)(?: last)?|(?:show|open|find)(?: me)? (?:my |the )?(?:last|latest|newest) (?:screen ?shot|picture|capture|image|shot|pic)|what(?:'s| is| was) (?:my |the )?(?:last|latest|newest) (?:screen ?shot|picture|capture|image|shot|pic))$`, 'i');
 const AGAIN = /\b(?:errors?|problems?|messages?)\b.*\b(?:came? back|coming back|comes? back|again|repeat(?:ed|ing|s)?|more than once|(?:seen|happened) before|keeps? happening)\b/i;
 const TWO = /\b(?:compare|comparison|chang(?:e|ed|es)|differ(?:s|ent|ence|ences)?)\b/i;
-const NUMBER = /\bss\d+\b/gi;
+const NUMBER = /\bss\d+\b/gi, NUMBER_IN = /\bss\d+\b/i;
 
 /** "yesterday", "last 3 days", "this week" at the end of what is looked for; the rest of the words without it. */
 function daysOf(t: string): { days: number; rest: string } {
@@ -86,6 +87,8 @@ export interface Changed { lines: string[]; unsure: number; places: number }
 /** What SceneBrick answers itself; null: MindBot answers. */
 export async function own(all: Ref[], asked: string, h: Here): Promise<Reply | null> {
   const t = asked.trim().replace(/[?!.\s]+$/, '').replace(/\s+/g, ' ');
+  /* how something is done is a how-to, whatever words it is about */
+  if (/\bhow (?:to|do|does|can|could|should|would)\b/i.test(t)) return null;
   if (TWO.test(t) && (t.match(NUMBER) ?? []).length === 2) {
     const two = named(all, t, h.active);
     if (two.length !== 2) return say('There are no two pictures with those numbers in one collection.');
@@ -94,22 +97,30 @@ export async function own(all: Ref[], asked: string, h: Here): Promise<Reply | n
     const look = [unsure ? `${some(unsure, 'change')} not certain` : '', places ? `${some(places, 'other place')} look${places === 1 ? 's' : ''} different` : ''].filter(Boolean).join(', ');
     return { kind: 'answer', text: [lines.join('\n') || (look ? '' : 'Nothing changed that I can see.'), look && `${look}. To check, select both in Collect and choose Compare.`].filter(Boolean).join('\n'), cites: [cite(a), cite(b)], from: 'files', fixed: [], label: unsure ? 'suspected' : 'worked', worked: lines };
   }
-  if (AGAIN.test(t)) {
+  if (AGAIN.test(t) && !NUMBER_IN.test(t)) {
     const list = repeats(all).slice(0, 8);
     if (!list.length) return say(`No error is on more than one picture.${unread(all)}`);
-    return { kind: 'files', text: `${list.map(e => `${e.text}: ${e.seen.length} times${e.app ? ` in ${e.app}` : ''}, last on ${day(takenAt(e.seen[e.seen.length - 1].item))}`).join('\n')}${unread(all) && `\n${unread(all).trim()}`}`, files: list.map(e => cite(e.seen[e.seen.length - 1])) };
+    return { kind: 'files', text: `${list.map(e => `${hideKeys(e.text)}: ${e.seen.length} times${e.app ? ` in ${e.app}` : ''}, last on ${day(takenAt(e.seen[e.seen.length - 1].item))}`).join('\n')}${unread(all) && `\n${unread(all).trim()}`}`, files: list.map(e => cite(e.seen[e.seen.length - 1])) };
   }
   if (LAST.test(t)) {
     const r = newest(all)[0];
     return r ? { kind: 'files', text: `${r.item.label || r.item.file}, ${new Date(takenAt(r.item)).toLocaleString('en-CA', { dateStyle: 'medium', timeStyle: 'short' })}${program(r) ? `, ${program(r)}` : ''}.`, files: [cite(r)] } : say('There are no pictures yet.');
   }
-  const count = COUNT.exec(t);
+  const count = COUNT.exec(t.replace(/\s*\b(?:in total|altogether|so far|right now|now)$/i, ''));
   if (count) {
-    if (!count[1]) return say(`${some(all.length)} in ${some(new Set(all.map(r => r.collection)).size, 'collection')}.`);
-    const { hit, what } = looked(all, count[1], h.now);
+    const of = (count[1] ?? '').trim();
+    if (!of) return say(`${some(all.length)} in ${some(new Set(all.map(r => r.collection)).size, 'collection')}.`);
+    const { hit, what } = looked(all, of, h.now);
     return say(`${some(hit.length)} ${what}.${unread(all)}`);
   }
   const which = WHICH.exec(t), list = which ? null : LIST.exec(t);
+  /* "the text from a screenshot" is about what is on one: MindBot's */
+  if (list?.[1] && /\b(?:from|in|on|of|inside)(?: (?:the|a|an|my|this|that|these|those))?$/i.test(list[1])) return null;
+  const few = /^(?:last|latest|newest|recent|most recent)(?: (\d{1,3}))?$/i.exec(list?.[1] ?? '');
+  if (few && !list![2]) {
+    const l = newest(all).slice(0, few[1] ? Math.max(1, Number(few[1])) : 12);
+    return l.length ? { kind: 'files', text: `The newest ${l.length === 1 ? 'picture' : some(l.length)}.`, files: l.slice(0, 12).map(r => cite(r)), total: l.length } : say('There are no pictures yet.');
+  }
   if (which || list) {
     /* "show me backup screenshots", "show me screenshots about backup", or both ("console pictures from this week") */
     const said = which ? which[1] : [list![1], list![2]].filter(Boolean).join(' ');

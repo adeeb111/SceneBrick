@@ -26,6 +26,12 @@ describe('a table from a picture', () => {
   it('leaves an empty cell where a row has none', () => {
     expect(rowsOf(wordsToTsv([...port, w('1/1/3', 0, 90, 9), w('7', 450, 90, 10)]))[3]).toEqual(['1/1/3', '', '7']);
   });
+  it('keeps a column that is mostly empty', () => {
+    const head = [w('Port', 0, 0, 0), w('Admin', 200, 0, 0), w('Oper', 400, 0, 0), w('Error', 600, 0, 0)];
+    const row = (n: number, ...c: string[]) => c.flatMap((s, i) => (s ? [w(s, i * 200, n * 30, n)] : []));
+    expect(rowsOf(wordsToTsv([...head, ...row(1, '1/1/1', 'Up', 'Up'), ...row(2, '1/1/2', 'Up', 'Down', 'CRC'), ...row(3, '1/1/3', '', 'Up')])))
+      .toEqual([['Port', 'Admin', 'Oper', 'Error'], ['1/1/1', 'Up', 'Up', ''], ['1/1/2', 'Up', 'Down', 'CRC'], ['1/1/3', '', 'Up', '']]);
+  });
   it('marks what is not a plain number as text, so 1/1/2 is no date', () => {
     const h = tableHtml([['Port', 'In'], ['1/1/2', '1,204'], ['007', '<b>'], ['=1+1', '-3.5']]);
     expect(h).toContain("'\\@'\">1/1/2</td>");

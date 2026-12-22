@@ -7,7 +7,7 @@ import { listen } from '@tauri-apps/api/event';
 import { api, toast, errText, type FrameInfo } from '../api';
 import { icons } from '../ui/icons';
 import { COLORS, cut, drawMarks, pngOf, weight, type Mark, type Tool } from '../core/marks';
-import { join, type Area } from '../core/areas';
+import { hiddenIn, join, type Area } from '../core/areas';
 
 type Rect = { x: number; y: number; w: number; h: number };
 const COLOR_NAMES = ['Red', 'Orange', 'Green', 'Blue', 'Black'];
@@ -152,12 +152,13 @@ async function start(m: number, info: FrameInfo, raw: Awaited<ReturnType<typeof 
     g.imageSmoothingQuality = 'high';
     g.drawImage(shot, 0, 0, pw * k, ph * k);
     /* the areas picked before, lit and numbered; under the one being picked now, so its edge stays clear */
+    const every = areas();
     const lit = () => parts.forEach((p, i) => {
       const { x, y, w, h } = p.r;
       g.save();
       g.beginPath(); g.rect(x * k, y * k, w * k, h * k); g.clip();
       g.drawImage(shot, 0, 0, pw * k, ph * k);
-      g.scale(k, k); drawMarks(g, p.marks, weight(w, h), shot);
+      g.scale(k, k); drawMarks(g, hiddenIn(every, p), weight(w, h), shot);
       g.restore();
       g.strokeStyle = accent; g.lineWidth = 1.5; g.strokeRect(x * k + 0.5, y * k + 0.5, w * k - 1, h * k - 1);
       g.fillStyle = accent; g.fillRect(x * k, y * k, 20, 20);
@@ -172,7 +173,8 @@ async function start(m: number, info: FrameInfo, raw: Awaited<ReturnType<typeof 
       g.save();
       g.beginPath(); g.rect(s.x, s.y, s.w, s.h); g.clip();
       g.scale(k, k);
-      const all = drag?.mark ? [...marks, drag.mark] : marks;
+      const mine = [...marks, ...parts.flatMap(p => p.marks.filter(q => q.t === 'redact'))];
+      const all = drag?.mark ? [...mine, drag.mark] : mine;
       drawMarks(g, all, weight(r.w, r.h), shot);
       g.restore();
       g.strokeStyle = accent; g.lineWidth = 1.5; g.setLineDash(sel ? [] : [5, 4]);
@@ -291,7 +293,12 @@ async function start(m: number, info: FrameInfo, raw: Awaited<ReturnType<typeof 
     place();
     const m = tools.querySelector<HTMLElement>('.ov-menu');
     /* the menu opens below the row, or above it when the screen ends first */
-    if (m) m.classList.toggle('up', tools.getBoundingClientRect().bottom + m.offsetHeight + 8 > innerHeight);
+    if (m) {
+      const t = tools.getBoundingClientRect(), below = innerHeight - t.bottom - 14, over = t.top - 14, up = m.offsetHeight > below && over > below;
+      m.classList.toggle('up', up);
+      /* a small screen: the list scrolls rather than run off it */
+      m.style.maxHeight = `${Math.max(80, up ? over : below)}px`;
+    }
   }
 
   function place(): void {
@@ -349,10 +356,18 @@ async function start(m: number, info: FrameInfo, raw: Awaited<ReturnType<typeof 
   }
   /** Back to the area picked before; what is picked now is dropped. */
   function lastArea(): void {
+    if (reading || finishing) return;
+    /* a new drag had only replaced this one: that is what comes back */
+    if (replaced) { bringBack(); return; }
     const p = parts.pop();
     if (!p) return;
     marks.splice(0, marks.length, ...p.marks);
     sel = p.r; stage = 'edit'; hint.hidden = true; menu = null; replaced = null;
+    showTools(); draw();
+  }
+  function bringBack(): void {
+    if (!replaced) return;
+    sel = replaced.sel; marks.splice(0, marks.length, ...replaced.marks); replaced = null; stage = 'edit'; hint.hidden = true;
     showTools(); draw();
   }
   const areas = (): Area[] => [...parts, ...(sel ? [{ r: sel, marks }] : [])];
@@ -367,17 +382,17 @@ async function start(m: number, info: FrameInfo, raw: Awaited<ReturnType<typeof 
   let scrollWarned = false;
   async function act(a: string): Promise<void> {
     commitText();
+    if (reading && a !== 'cancel') { toast('Still reading the text. Try again in a moment.', true); return; }
     if (a === 'undo') {
       if (marks.length) marks.pop();
-      else if (replaced) { sel = replaced.sel; marks.push(...replaced.marks); replaced = null; stage = 'edit'; hint.hidden = true; showTools(); }
+      else if (replaced) bringBack();
       else lastArea();
       draw();
       return;
     }
     if (a === 'more-area') { nextArea(); return; }
     if (a === 'cancel') { await api.captureCancel(info.gen); return; }
-    if (['ocr', 'private', 'table', 'qr', 'pintext'].includes(a)) { if (sel && !reading) await readText(a); return; }
-    if (reading) { toast('Still reading the text. Save again in a moment.', true); return; }
+    if (['ocr', 'private', 'table', 'qr', 'pintext'].includes(a)) { if (sel) await readText(a); return; }
     /* a scrolling capture grabs the live screen: black-outs could not be kept, so the private text would be saved */
     if (a === 'scroll' && marks.some(x => x.t === 'redact')) { toast('Black-outs cannot be kept in a scrolling capture. Use Copy or Save instead.', true); return; }
     if (a === 'scroll' && marks.length && !scrollWarned) { scrollWarned = true; toast('Marks are not kept in a scrolling capture. Pick it again to go on.'); return; }
@@ -498,7 +513,9 @@ async function start(m: number, info: FrameInfo, raw: Awaited<ReturnType<typeof 
     if (e.button !== 0) return;
     commitText();
     const p = toPic(e);
-    if (e.shiftKey && stage === 'edit' && sel && !tool) nextArea();
+    /* nothing moves while text is read: what is found belongs to the areas as they are */
+    if (reading) return;
+    if (e.shiftKey && stage === 'edit' && sel && (!tool || !inSel(p))) nextArea();
     if (stage === 'pick') { drag = { from: p, moved: false }; return; }
     if (tool === 'ruler') { ruler = { x: p.x, y: p.y, x2: p.x, y2: p.y }; drag = { from: p, moved: false }; return; }
     const h = handleAt(e.clientX, e.clientY);
@@ -524,8 +541,10 @@ async function start(m: number, info: FrameInfo, raw: Awaited<ReturnType<typeof 
       if (far > 3) drag.moved = true;
       /* a new selection replaces the old one; with marks on it, only a clear drag does, and Ctrl+Z brings them back */
       if (drag.outside && stage === 'edit' && sel && far > (marks.length ? 12 : 3)) {
-        if (marks.length) { replaced = { sel, marks: marks.splice(0) }; toast('New region. Ctrl+Z brings the old one back.'); }
-        else replaced = null;
+        /* kept also with no marks when there are other areas, so Esc finds this one again */
+        const told = marks.length > 0;
+        replaced = told || parts.length ? { sel, marks: marks.splice(0) } : null;
+        if (told) toast('New region. Ctrl+Z brings the old one back.');
         stage = 'pick'; sel = null; tools.hidden = side.hidden = true; hint.hidden = true; menu = null; ruler = null;
       }
       if (ruler) { ruler.x2 = mouse.x; ruler.y2 = mouse.y; }
@@ -577,8 +596,11 @@ async function start(m: number, info: FrameInfo, raw: Awaited<ReturnType<typeof 
     if (d.outside && !d.moved) return;
     if (stage === 'pick') {
       hoverWin = winAt(mouse);
+      const w = hoverWin, l = parts[parts.length - 1]?.r;
       if (d.moved && info.mode !== 'window') choose(norm(d.from, mouse));
-      else if (hoverWin) choose(hoverWin);
+      /* a double-click on a window picks it once */
+      else if (w && l && w.x === l.x && w.y === l.y && w.w === l.w && w.h === l.h) lastArea();
+      else if (w) choose(w);
       else if (parts.length) draw();
       else if (info.mode !== 'window') choose({ x: 0, y: 0, w: pw, h: ph });
       return;
@@ -592,10 +614,14 @@ async function start(m: number, info: FrameInfo, raw: Awaited<ReturnType<typeof 
   addEventListener('keydown', e => {
     const key = e.key.toLowerCase();
     const onButton = (e.target as HTMLElement).closest('button');
+    const qr = document.querySelector('.ov-qr');
+    if (e.key === 'Escape' && qr) { qr.remove(); return; }
+    if (reading && e.key !== 'Escape') { e.preventDefault(); return; }
     if (e.key === 'Escape' && menu) { menu = null; showTools(); return; }
-    if (e.key === 'Escape' && stage === 'pick' && parts.length) { drag = null; lastArea(); return; }
+    if (e.key === 'Escape' && stage === 'pick' && (parts.length || replaced)) { drag = null; lastArea(); return; }
     if (e.key === 'Escape') { if (tool) { tool = null; ruler = null; showTools(); draw(); } else void api.captureCancel(info.gen); return; }
     if (stage === 'pick') {
+      if (e.ctrlKey && key === 'z' && (replaced || parts.length)) { e.preventDefault(); drag = null; lastArea(); return; }
       if (key === 'l' && info.last) { const [x, y, w, h] = info.last; choose({ x, y, w, h }); }
       if (key === 'c' && !e.ctrlKey) {
         const h = hex(mouse.x, mouse.y);

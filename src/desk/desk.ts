@@ -33,14 +33,16 @@ export async function desk(): Promise<void> {
     await paint();
   }
   async function paint(): Promise<void> {
-    const my = ++seq, q = find.value.trim();
+    const q = find.value.trim();
     const hit = q ? all.filter(r => matches(r.item, { q, app: '', days: 0 })) : all;
     shown = hit.slice(0, MOST);
-    const old = urls; urls = [];
-    grid.innerHTML = shown.length ? shown.map((r, i) => `<article data-i="${i}"><div class="dk-pic" title="Drag it into another app"><img alt="${esc(r.item.label)}" draggable="false"></div>
-        <div class="row"><span>${esc(r.item.label)} · ${ago(takenAt(r.item))}</span><span class="spacer"></span>${b('copy', icons.copy, 'Copy')}${b('pin', icons.pin, 'Pin on screen')}${b('edit', icons.edit, 'Edit')}</div></article>`).join('')
-      : `<p class="sub">${q ? `Nothing with “${esc(q)}”. Only text already read is searched.` : 'Your screenshots will be here.'}</p>`;
-    old.forEach(URL.revokeObjectURL);
+    const same = !fill(grid, shown.length ? shown.map((r, i) => `<article data-i="${i}" data-sha="${r.item.sha256.slice(0, 12)}"><div class="dk-pic" title="Drag it into another app"><img alt="${esc(r.item.label)}" draggable="false"></div>
+        <div class="row"><span>${esc(r.item.label)} · ${ago(takenAt(r.item))}</span><span class="spacer"></span>${b('copy', icons.copy, `Copy ${esc(r.item.label)}`)}${b('pin', icons.pin, `Pin ${esc(r.item.label)} on screen`)}${b('edit', icons.edit, `Edit ${esc(r.item.label)}`)}</div></article>`).join('')
+      : `<p class="sub">${q ? `Nothing with “${esc(q)}”. Only text already read is searched.` : 'Your screenshots will be here.'}</p>`);
+    /* the same pictures: theirs are there, or on their way */
+    if (same) return;
+    const my = ++seq;
+    urls.forEach(URL.revokeObjectURL); urls = [];
     await Promise.all(shown.map(async (r, i) => {
       const png = await api.read(r.collection, r.item.file, true).catch(() => null);
       if (!png || my !== seq) return;
@@ -48,11 +50,21 @@ export async function desk(): Promise<void> {
       grid.querySelector<HTMLImageElement>(`[data-i="${i}"] img`)!.src = u;
     }));
   }
+  const was = new WeakMap<HTMLElement, string>();
+  /** Fills a part again only when it changed, and leaves the keyboard on the button it was on. */
+  function fill(box: HTMLElement, html: string): boolean {
+    if (was.get(box) === html) return false;
+    const f = document.activeElement as HTMLElement | null, row = f && box.contains(f) ? f.closest<HTMLElement>('[data-i],[data-id]') : null;
+    const back = f && box.contains(f) && f.dataset.a ? `${row ? `[data-${row.dataset.i !== undefined ? 'i' : 'id'}="${row.dataset.i ?? row.dataset.id}"] ` : ''}[data-a="${f.dataset.a}"]` : '';
+    box.innerHTML = html; was.set(box, html);
+    if (back) box.querySelector<HTMLElement>(back)?.focus();
+    return true;
+  }
   let list: PinInfo[] = [];
   async function paintPins(): Promise<void> {
     list = await api.pinsList().catch(() => []);
-    pins.innerHTML = `<div class="row"><button class="btn" data-a="clip">${icons.pin} Pin what I copied</button></div>`
-      + list.map(p => `<div class="row" data-id="${p.id}"><span class="dk-kind">${KIND[p.kind]}</span><span class="dk-name">${esc(p.text || 'Picture')}</span>${p.kind === 'live' ? '' : `<button class="btn ghost" data-a="through" aria-pressed="${p.through}" title="Clicks go through it" aria-label="Clicks go through it">${icons.through}</button><button class="btn ghost" data-a="group" aria-pressed="${p.group}" title="Moves together with the others" aria-label="Moves together with the others">${icons.link}</button>`}${b('unpin', icons.close, 'Close this pin')}</div>`).join('');
+    fill(pins, `<div class="row"><button class="btn" data-a="clip">${icons.pin} Pin what I copied</button></div>`
+      + list.map(p => `<div class="row" data-id="${p.id}"><span class="dk-kind">${KIND[p.kind]}</span><span class="dk-name">${esc(p.text || 'Picture')}</span>${p.kind === 'live' ? '' : `<button class="btn ghost" data-a="through" aria-pressed="${p.through}" title="Clicks go through it" aria-label="Clicks go through it">${icons.through}</button><button class="btn ghost" data-a="group" aria-pressed="${p.group}" title="Moves together with the others" aria-label="Moves together with the others">${icons.link}</button>`}${b('unpin', icons.close, 'Close this pin')}</div>`).join(''));
   }
 
   document.querySelector('header')!.addEventListener('mousedown', e => { if (!(e.target as HTMLElement).closest('button')) void getCurrentWindow().startDragging(); });

@@ -47,6 +47,7 @@ fn add(app: &AppHandle, what: What, w: f64, h: f64) {
     let made = WebviewWindowBuilder::new(app, label(id), WebviewUrl::App(format!("index.html?view=pin&id={id}").into()))
         .title("SceneBrick pin")
         .decorations(false)
+        .minimizable(false)
         /* so a faded pin shows what is under it */
         .transparent(true)
         .always_on_top(true)
@@ -93,6 +94,10 @@ fn text_size(t: &str) -> (f64, f64) {
 /// pin where it was put, so they end there.
 pub fn moved(app: &AppHandle, name: &str, x: i32, y: i32) {
     let Some(id) = name.strip_prefix("pin-").and_then(|n| n.parse::<u32>().ok()) else { return };
+    /* where Windows puts a window it has minimized: nobody moved it there */
+    if x <= -32000 || y <= -32000 {
+        return;
+    }
     let go = follow(&mut all(), id, x, y);
     for (id, x, y) in go {
         if let Some(w) = app.get_webview_window(&label(id)) {

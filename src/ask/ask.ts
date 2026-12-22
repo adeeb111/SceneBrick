@@ -5,7 +5,7 @@ import { createMindBot, type Host } from 'mindbot';
 import { mountMindBotUI } from 'mindbot/ui';
 import { api, errText, toast } from '../api';
 import type { Ref } from '../core/find';
-import { changeText } from '../core/incident';
+import { changeText, hideKeys, HIDDEN, keysIn } from '../core/incident';
 import { both } from '../core/pair';
 import { settings } from '../studio/studio';
 import { icons } from '../ui/icons';
@@ -36,7 +36,10 @@ async function compareTwo(a: Ref, b: Ref): Promise<Changed> {
   const [ba, bb] = await Promise.all([api.read(a.collection, a.item.file), api.read(b.collection, b.item.file)]);
   const { res, finds } = await both(a.item, b.item, ba, bb, settings.ocr_lang || 'eng');
   const values = finds.filter(f => f.kind === 'value');
-  return { lines: values.filter(f => f.sure).map(changeText), unsure: values.filter(f => !f.sure).length + (res.doubt ? 1 : 0), places: finds.length - values.length + res.more };
+  /* a value is a password by its label, its column, or where else it stands in either picture */
+  const keys = [a, b].flatMap(r => keysIn(r.item.text ?? ''));
+  const safe = (f: { label: string; column: string }, v: string) => (v && [f.label, f.column].some(l => l && hideKeys(`${l.replace(/[:\s]+$/, '')}: ${v}`).includes(HIDDEN)) ? HIDDEN : hideKeys(v, keys));
+  return { lines: values.filter(f => f.sure).map(f => changeText({ ...f, label: hideKeys(f.label, keys), before: safe(f, f.before), after: safe(f, f.after) })), unsure: values.filter(f => !f.sure).length + (res.doubt ? 1 : 0), places: finds.length - values.length + res.more };
 }
 
 export async function ask(main: HTMLElement): Promise<void> {

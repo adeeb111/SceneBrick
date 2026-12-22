@@ -43,6 +43,19 @@ function known(q: Ask): string[] {
 /* a text is looked through once while the page is open: a big collection has thousands */
 const looked = new Map<string, string[]>();
 
+/** The pictures as an AI app may know them. Searches run on these, never on the original: whether a hidden text is found
+ *  would tell it, one letter at a time. */
+function plain(q: Ask, items: Item[]): Item[] {
+  const secret = [...own(q), ...known(q)], key = JSON.stringify([q.hide, secret]);
+  /* kept while the page is open, until something else has to be hidden */
+  if (key !== cleanedFor) { cleaned.clear(); cleanedFor = key; }
+  /* `look`: a text not among q.texts, whose private details are in `secret` already */
+  const c = (t: string, look = false) => { let r = cleaned.get(t); if (r === undefined) { r = scrub(t, secret, [], look && q.hide); cleaned.set(t, r); } return r; };
+  return items.map(i => ({ ...i, label: c(i.label, true), caption: c(i.caption), text: i.text == null ? i.text : c(i.text) }));
+}
+const cleaned = new Map<string, string>();
+let cleanedFor = '';
+
 const about = (f: Folder, i: Item, clean: (t: string) => string) => ({
   collection: f.name, file: i.file, label: clean(i.label), ...(i.caption ? { caption: clean(i.caption) } : {}),
   program: i.shot?.app ? `${i.shot.app}${i.shot.version ? ` ${i.shot.version}` : ''}` : null, taken: takenAt(i) ? zoned(takenAt(i)) : null, width: i.w, height: i.h, text_read: i.text != null,
@@ -50,13 +63,13 @@ const about = (f: Folder, i: Item, clean: (t: string) => string) => ({
 
 function list(q: Ask): Answer {
   const clean = cleaner(q), f = q.folders[0], query = str(q.args.query);
-  const hit = f.items.filter(i => matches(i, { q: query, app: '', days: 0 }, q.now)).reverse();
+  const hit = plain(q, f.items).filter(i => matches(i, { q: query, app: '', days: 0 }, q.now)).reverse();
   return { data: { collection: f.name, pictures: hit.slice(0, 100).map(i => about(f, i, clean)), more: Math.max(0, hit.length - 100), note: NOTE } };
 }
 
 async function find(q: Ask, read: Read): Promise<Answer> {
   const clean = cleaner(q), a = q.args;
-  const all: { f: Folder; i: Item }[] = q.folders.flatMap(f => f.items.map(i => ({ f, i })));
+  const all: { f: Folder; i: Item }[] = q.folders.flatMap(f => plain(q, f.items).map(i => ({ f, i })));
   const unread = all.filter(x => x.i.text == null).length;
   const wait = unread ? { not_read: unread, hint: 'These pictures are not searchable yet: the person can press Read all in Collect.' } : {};
   if (a.repeated === true) {
@@ -150,9 +163,11 @@ async function compared(q: Ask, read: Read): Promise<Answer> {
 function told(q: Ask): Answer {
   const id = str(q.args.id), one = q.folders.flatMap(f => incidents(f).map(i => ({ f, i }))).find(x => x.i.id === id);
   const clean = cleaner(q);
-  if (!id) return { data: { incidents: q.folders.flatMap(f => incidents(f).map(i => ({ collection: f.name, id: i.id, title: clean(i.title), state: i.closed ? 'solved' : 'open', pictures: i.shots.length, made: zoned(i.made), drafted_by_ai: i.ai }))).slice(0, 100), note: NOTE } };
+  if (!id) return { data: { incidents: q.folders.flatMap(f => incidents(f).map(i => ({ collection: f.name, id: i.id, title: clean(i.title), state: i.closed ? 'solved' : 'open', pictures: i.shots.filter(s => f.items.some(x => x.file === s.file)).length, made: zoned(i.made), drafted_by_ai: i.ai }))).slice(0, 100), note: NOTE } };
   if (!one) throw new Error('There is no incident with that id in a shared collection.');
   const { f, i } = one, at = (file: string) => f.items.find(x => x.file === file);
+  /* a picture an AI app may not see is not told of either */
+  const shots = i.shots.filter(s => at(s.file));
   /* a comparison counts only while its pictures are as they were compared */
   const fresh = i.comparisons.filter(c => at(c.a)?.sha256 === c.sa && at(c.b)?.sha256 === c.sb);
   /* what the person covered by hand is covered here too: its text is not told */
@@ -160,7 +175,7 @@ function told(q: Ask): Answer {
   const cut = (file: string, b: Box | null | undefined, t: string) => (b && masks(file).some(m => covered(b, m) > 0.1) ? HIDDEN : clean(t));
   const tell = (yes: boolean) => fresh.flatMap(c => c.finds.filter(x => x.kind === 'value' && (yes ? x.state === 'yes' : x.state === 'ask')).map(x => ({ from: c.a, to: c.b, change: changeText({ label: cut(c.a, x.la, x.label), column: clean(x.column), before: cut(c.a, x.a, x.before), after: cut(c.b, x.b, x.after) }) })));
   return { data: { collection: f.name, id: i.id, title: clean(i.title), state: i.closed ? 'solved' : 'open', drafted_by_ai: i.ai,
-    pictures: i.shots.map(s => { const x = at(s.file); return { file: s.file, shows: ROLES.find(r => r[0] === s.role)![1], taken: x ? zoned(takenAt(x)) : null, ...(s.note ? { note: clean(s.note) } : {}) }; }),
+    pictures: shots.map(s => { const x = at(s.file); return { file: s.file, shows: ROLES.find(r => r[0] === s.role)![1], taken: x ? zoned(takenAt(x)) : null, ...(s.note ? { note: clean(s.note) } : {}) }; }),
     confirmed_changes: tell(true), not_confirmed: tell(false),
     ...Object.fromEntries(FIELDS.filter(([k]) => k !== 'idea' && i[k].trim()).map(([k]) => [k, clean(i[k])])), ...(i.idea.trim() ? { guess_at_cause: clean(i.idea) } : {}),
     note: `Confirmed changes were checked by a person. The guess was not. ${NOTE}` } };
