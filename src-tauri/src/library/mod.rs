@@ -221,6 +221,12 @@ fn make_thumb(dir: &Path, file: &str) -> Result<(), String> {
     std::fs::rename(tmp, td.join(format!("{file}.jpg"))).map_err(|e| e.to_string())
 }
 
+/// Names SceneBrick keeps its own notes under, beside the pictures (`Incidents.scene`). A picture or drawing called that
+/// would write over them, or take them along to the Recycle bin.
+pub fn own_name(label: &str) -> bool {
+    ["incidents", "tutorial"].iter().any(|n| label.trim().eq_ignore_ascii_case(n))
+}
+
 /// Writes a file so that a crash or a full disk never leaves half of it: a temporary file, then a rename.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();

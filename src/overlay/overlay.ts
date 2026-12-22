@@ -4,7 +4,7 @@
 // colour under the mouse.
 import { accentColor } from '../ui/dom';
 import { listen } from '@tauri-apps/api/event';
-import { api, toast, errText } from '../api';
+import { api, toast, errText, type FrameInfo } from '../api';
 import { icons } from '../ui/icons';
 import { COLORS, drawMarks, flatten, weight, type Mark, type Tool } from '../core/marks';
 
@@ -18,7 +18,7 @@ export async function armed(m: number): Promise<void> {
   const go = () => {
     if (started) return;
     started = true;
-    overlay(m).catch(e => { toast(errText(e), true); void api.captureCancel(); });
+    void overlay(m);
   };
   await listen<number>('capture-go', e => { if (e.payload === m) go(); });
   if (await api.captureArmed(m)) go();
@@ -27,7 +27,13 @@ export async function armed(m: number): Promise<void> {
 async function overlay(m: number): Promise<void> {
   document.body.className = 'overlay';
   /* both at once: the key was pressed a moment ago and every millisecond shows */
-  const [info, raw] = await Promise.all([api.captureInfo(m), api.captureFrame(m)]);
+  const got = await Promise.all([api.captureInfo(m), api.captureFrame(m)]).catch(() => null);
+  /* over before this page had it (Esc on the freeze screen): it loads again and waits for the next one */
+  if (!got) { location.reload(); return; }
+  try { await start(m, ...got); } catch (e) { toast(errText(e), true); void api.captureCancel(got[0].gen); }
+}
+
+async function start(m: number, info: FrameInfo, raw: Awaited<ReturnType<typeof api.captureFrame>>): Promise<void> {
   const dv = new DataView(raw.buffer, raw.byteOffset, 8);
   const pw = dv.getUint32(0, true), ph = dv.getUint32(4, true);
   const pic = new OffscreenCanvas(pw, ph);
@@ -324,7 +330,7 @@ async function overlay(m: number): Promise<void> {
       draw();
       return;
     }
-    if (a === 'cancel') { await api.captureCancel(); return; }
+    if (a === 'cancel') { await api.captureCancel(info.gen); return; }
     if (a === 'ocr' || a === 'private') { if (sel && !reading) await readText(a); return; }
     if (reading) { toast('Still reading the text. Save again in a moment.', true); return; }
     /* a scrolling capture grabs the live screen: black-outs could not be kept, so the private text would be saved */
@@ -337,7 +343,7 @@ async function overlay(m: number): Promise<void> {
       const cur = info.cursor && info.cursor[0] >= sel.x && info.cursor[1] >= sel.y && info.cursor[0] < sel.x + sel.w && info.cursor[1] < sel.y + sel.h
         ? `${Math.round(info.cursor[0] - sel.x)},${Math.round(info.cursor[1] - sel.y)}` : '';
       await api.captureFinish(png, {
-        'x-action': a, 'x-monitor': String(m),
+        'x-action': a, 'x-gen': String(info.gen), 'x-monitor': String(m),
         'x-region': [sel.x, sel.y, sel.w, sel.h].map(Math.round).join(','), 'x-cursor': info.steps ? cur : '',
       });
     } catch (e) {
@@ -425,6 +431,8 @@ async function overlay(m: number): Promise<void> {
 
   addEventListener('mousemove', e => {
     mouse = toPic(e);
+    /* the button went up where this page could not see it (on the freeze screen, as this one took over): the drag ends */
+    if (drag && !(e.buttons & 1)) letGo();
     if (drag) {
       const far = Math.hypot(mouse.x - drag.from.x, mouse.y - drag.from.y) * k;
       if (far > 3) drag.moved = true;
@@ -476,7 +484,8 @@ async function overlay(m: number): Promise<void> {
   /* double-click inside the selection: copy and close (with no tool picked, so it never ends a drawing) */
   cv.addEventListener('dblclick', e => { if (stage === 'edit' && !tool && sel && inSel(toPic(e))) void act('copy'); });
 
-  addEventListener('mouseup', () => {
+  addEventListener('mouseup', () => letGo());
+  function letGo(): void {
     if (!drag) return;
     const d = drag; drag = null;
     if (d.outside && !d.moved) return;
@@ -489,7 +498,7 @@ async function overlay(m: number): Promise<void> {
     }
     if (d.mark && (d.moved || d.mark.t === 'pen')) marks.push(d.mark);
     draw();
-  });
+  }
 
   /* Keyboard: everything basic works without a mouse. Enter takes the window under the mouse (or the whole screen),
      arrows move the selection, Ctrl+arrows resize it (Shift: 10 pixels at a time), Tab walks the toolbar. */
@@ -497,7 +506,7 @@ async function overlay(m: number): Promise<void> {
     const key = e.key.toLowerCase();
     const onButton = (e.target as HTMLElement).closest('button');
     if (e.key === 'Escape' && menu) { menu = null; showTools(); return; }
-    if (e.key === 'Escape') { if (tool) { tool = null; ruler = null; showTools(); draw(); } else void api.captureCancel(); return; }
+    if (e.key === 'Escape') { if (tool) { tool = null; ruler = null; showTools(); draw(); } else void api.captureCancel(info.gen); return; }
     if (stage === 'pick') {
       if (key === 'l' && info.last) { const [x, y, w, h] = info.last; choose({ x, y, w, h }); }
       if (key === 'c' && !e.ctrlKey) {
@@ -535,14 +544,14 @@ async function overlay(m: number): Promise<void> {
   /* right-click cancels only before any mark; after that it just puts the tool down */
   addEventListener('contextmenu', e => {
     e.preventDefault();
-    if (!marks.length && !openText && !replaced) { void api.captureCancel(); return; }
+    if (!marks.length && !openText && !replaced) { void api.captureCancel(info.gen); return; }
     if (tool) { tool = null; ruler = null; showTools(); draw(); }
   });
 
   paint();
   if (info.mode === 'screen') { choose({ x: 0, y: 0, w: pw, h: ph }); paint(); }
   /* painted before the window is shown, so it never flashes blank */
-  const press = await api.captureReady(m);
+  const press = await api.captureReady(m, info.gen);
   /* a press made on the freeze screen carries on here: a drag started early still counts */
   if (press && stage === 'pick') {
     const ev = (type: string, x: number, y: number) =>

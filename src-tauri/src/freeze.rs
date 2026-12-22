@@ -19,9 +19,9 @@ pub struct Pane {
 }
 
 #[cfg(not(windows))]
-pub fn show(_app: &tauri::AppHandle, _panes: Vec<Pane>) {}
+pub fn show(_app: &tauri::AppHandle, _gen: u32, _panes: Vec<Pane>) {}
 #[cfg(not(windows))]
-pub fn close(_index: usize) {}
+pub fn close(_index: usize, _gen: u32) {}
 #[cfg(not(windows))]
 pub fn close_all() {}
 
@@ -35,7 +35,7 @@ mod win {
     use windows::core::{w, PCWSTR};
     use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
     use windows::Win32::Graphics::Gdi::{
-        BeginPaint, EndPaint, StretchDIBits, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, PAINTSTRUCT, SRCCOPY,
+        BeginPaint, EndPaint, StretchDIBits, UpdateWindow, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, PAINTSTRUCT, SRCCOPY,
     };
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, VK_ESCAPE};
@@ -50,7 +50,7 @@ mod win {
         w!("SceneBrickFreeze")
     }
 
-    /// Which capture the open windows belong to, the windows (monitor, handle as a number: a handle can't cross
+    /// Which capture the open windows belong to (its number in capture.rs, 0 none), the windows (monitor, handle as a number: a handle can't cross
     /// threads) and the monitors already told to close (an overlay can be ready before its window exists).
     struct Book {
         gen: u32,
@@ -71,24 +71,26 @@ mod win {
         }
     }
 
-    /// Shows the pictures, one window per monitor, on a thread of their own.
-    pub fn show(app: &AppHandle, panes: Vec<Pane>) {
+    /// Shows the pictures of capture `gen`, one window per monitor, on a thread of their own.
+    pub fn show(app: &AppHandle, gen: u32, panes: Vec<Pane>) {
         let _ = APP.set(app.clone());
-        let gen = {
+        {
             let mut b = BOOK.lock().unwrap();
-            b.gen = b.gen.wrapping_add(1);
+            b.gen = gen;
             b.done.clear();
             for (_, h) in b.open.drain(..) {
                 post_close(h);
             }
-            b.gen
-        };
+        }
         std::thread::spawn(move || run(gen, panes));
     }
 
-    /// Closes one monitor's window: its overlay is showing.
-    pub fn close(index: usize) {
+    /// Closes one monitor's window: its overlay is showing. Said a moment late, it must not close a newer capture's.
+    pub fn close(index: usize, gen: u32) {
         let mut b = BOOK.lock().unwrap();
+        if b.gen != gen {
+            return;
+        }
         b.done.push(index);
         b.open.retain(|&(i, h)| {
             if i == index {
@@ -101,7 +103,7 @@ mod win {
     /// Closes every window: the capture ended (or failed).
     pub fn close_all() {
         let mut b = BOOK.lock().unwrap();
-        b.gen = b.gen.wrapping_add(1);
+        b.gen = 0;
         for (_, h) in b.open.drain(..) {
             post_close(h);
         }
@@ -153,6 +155,8 @@ mod win {
             }
             unsafe {
                 let _ = ShowWindow(hwnd, SW_SHOW);
+                /* painted now, not after the other monitors' pictures are ready */
+                let _ = UpdateWindow(hwnd);
                 if first {
                     /* for Esc; the key press gave SceneBrick the right to come to the front */
                     let _ = SetForegroundWindow(hwnd);

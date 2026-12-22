@@ -77,6 +77,34 @@ describe('compare', () => {
     const r = compare(page(table('Up')), page(table('Down'), 600, 200), table('Up'), table('Down'), [], { x: 0, y: 0 }, false);
     expect(r.finds.every(f => f.kind === 'value' && !f.sure)).toBe(true);
   });
+  /* the cases a review found (21 December) */
+  it('a value only read differently is no change, even where a wider column moved it aside', () => {
+    const rx = (x: number, read: string) => [row(60, [['wan-1', 20], ['Up', 160], ['-3.10', x]]), row(60, [['wan-1', 20], ['Up', 160], [read, x]])];
+    const [a] = rx(300, ''), [b, bRead] = rx(309, '-310.');
+    expect(compare(page(a), page(b), a, bRead).finds.filter(f => f.kind === 'value')).toEqual([]);
+  });
+  it('lists lines a scroll brought in and took away', () => {
+    const log = (from: number) => Array.from({ length: 6 }, (_, i) => row(10 + i * 30, [[`${'abcdefghij'[from + i].repeat(4)} event`, 20]])).flat();
+    const v = run(log(0), log(2)).finds.filter(f => f.kind === 'value');
+    expect(v.filter(f => !f.after).map(f => f.before)).toEqual(['aaaa event', 'bbbb event']);
+    expect(v.filter(f => !f.before).map(f => f.after)).toEqual(['gggg event', 'hhhh event']);
+  });
+  it('is not lined up by sliding the change out of the picture', () => {
+    const one = row(10, [['Console ready', 20]]), more = [...one, ...[1, 2, 3, 4, 5].flatMap(n => row(10 + n * 30, [[`${'klmnop'[n].repeat(5)} started`, 20]]))];
+    const r = run(one, more);
+    expect(r.by).toEqual({ x: 0, y: 0 });
+    expect(r.finds.filter(f => f.kind === 'value' && !f.before)).toHaveLength(5);
+  });
+  it('a new column is new, not a change of the one beside it', () => {
+    const t = (cols: [string, number][][]) => cols.flatMap((c, i) => row(20 + i * 40, c));
+    const a = t([[['Port', 20], ['Admin', 120], ['Oper', 220]], [['1/1/1', 20], ['Up', 120], ['Up', 220]]]);
+    const b = t([[['Port', 20], ['Admin', 120], ['Mtu', 220], ['Oper', 320]], [['1/1/1', 20], ['Up', 120], ['1500', 220], ['Up', 320]]]);
+    expect(run(a, b).finds.filter(f => f.kind === 'value' && f.label === '1/1/1')).toMatchObject([{ column: 'Mtu', before: '', after: '1500' }]);
+  });
+  it('a label misread in one picture still finds its row', () => {
+    const b = table('Down').map(w => (w.s === '1/1/2' ? { ...w, s: 'VAV2]', c: 60 } : w));
+    expect(compare(page(table('Up')), page(table('Down')), table('Up'), b).finds.filter(f => f.kind === 'value')).toMatchObject([{ label: '1/1/2', before: 'Up', after: 'Down' }]);
+  });
   it('gathers changes that touch and keeps far ones apart', () => {
     const map = new Uint8Array(200 * 100); map[0] = map[10] = map[99 * 200 + 199] = 1;
     expect(areas(map, 200, 100)).toHaveLength(2);

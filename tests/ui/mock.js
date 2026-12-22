@@ -54,11 +54,11 @@
   /* The capture, as capture.rs runs it: a loaded overlay page is armed and waits, hidden. The key takes the picture and
      sends "capture-go" to a waiting page; a page that loads after the key is told to start when it arms. The page shows
      only at capture_ready, and the picture is gone once the capture ends. A test presses the key with __capture(). */
-  const cap = (window.__cap = { waiting: false, shown: false, painted: false });
+  const cap = (window.__cap = { gen: 0, waiting: false, shown: false, painted: false });
   let shot = null;
   window.__capture = (back = '#dfe6f5') => {
     if (shot) return;
-    shot = screen(back);
+    cap.gen++; shot = screen(back);
     if (cap.waiting) { cap.waiting = false; window.__emit('capture-go', 0); }
   };
   const capEnd = () => { shot = null; cap.shown = false; };
@@ -119,10 +119,10 @@
     start_siblings: a => { const dir = a.path.replace(/[^/]+$/, ''); return Object.keys(folder).filter(p => p.startsWith(dir)).sort((x, y) => x.localeCompare(y, undefined, { numeric: true })); },
     read_start_file: a => { const b = folder[a.path]; if (!b) throw 'Open that file with Windows first.'; return b.buffer.slice(0); }, take_notices: () => [], printscreen_state: () => ({ windows: !window.__psTaken, taken: !!window.__psTaken, waiting: !!window.__psTaken }), printscreen_take: () => { window.__psTaken = true; return { windows: false, taken: true, waiting: true }; }, printscreen_give_back: () => { window.__psTaken = false; return { windows: true, taken: false, waiting: false }; }, pick: a => { if (a.kind === 'output') { const d = window.__pickDir ?? ''; if (d) (window.__outDirs ??= []).push(d); return d ? [d] : []; } if (a.kind === 'pictures-folder') return Object.keys(folder).sort((x, y) => x.localeCompare(y, undefined, { numeric: true })); return (window.__pick ?? []).slice(0, a.multiple ? 99 : 1); }, open_in_pdfbrick: () => { throw "PDFBrick isn't installed on this PC."; },
     capture_armed: () => { cap.waiting = !shot; return !!shot; },
-    capture_info: () => during({ index: 0, x: 0, y: 0, w: frame.w, h: frame.h, scale: 1, primary: true, windows: [{ x: 200, y: 150, w: 900, h: 500, title: 'Text editor', app: 'editor' }], cursor: [400, 300], mode: 'region', steps: true, ocr_lang: 'eng', last: null, pressed: Date.now() - 90 }),
-    capture_frame: () => during(shot), capture_cancel: capEnd,
-    capture_ready: () => { cap.shown = true; const c = document.querySelector('.ov-canvas'); cap.painted = !!c && c.getContext('2d').getImageData(5, 5, 1, 1).data[3] === 255; },
-    capture_finish: (body, h) => { capEnd(); saved.push({ name: `capture-${h['x-action']}`, bytes: new Uint8Array(body), headers: h }); return 'ok'; },
+    capture_info: () => during({ gen: cap.gen, index: 0, x: 0, y: 0, w: frame.w, h: frame.h, scale: 1, primary: true, windows: [{ x: 200, y: 150, w: 900, h: 500, title: 'Text editor', app: 'editor' }], cursor: [400, 300], mode: 'region', steps: true, ocr_lang: 'eng', last: null, pressed: Date.now() - 90 }),
+    capture_frame: () => during(shot), capture_cancel: a => { if (a.gen == null || (shot && a.gen === cap.gen)) capEnd(); },
+    capture_ready: a => { if (!shot || a.gen !== cap.gen) return null; cap.shown = true; const c = document.querySelector('.ov-canvas'); cap.painted = !!c && c.getContext('2d').getImageData(5, 5, 1, 1).data[3] === 255; },
+    capture_finish: (body, h) => { if (!shot || Number(h['x-gen']) !== cap.gen) throw 'This capture is over.'; capEnd(); saved.push({ name: `capture-${h['x-action']}`, bytes: new Uint8Array(body), headers: h }); return 'ok'; },
     'plugin:event|listen': a => { ((window.__listeners ??= {})[a.event] ??= []).push(a.handler); return cbId++; }, 'plugin:event|unlisten': () => {},
     'plugin:dialog|open': () => window.__open ?? null,
     'plugin:window|set_title': a => { window.__title = a.value ?? a.title; }, 'plugin:window|is_fullscreen': () => !!window.__full, 'plugin:window|set_fullscreen': a => { window.__full = a.value; },

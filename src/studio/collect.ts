@@ -2,7 +2,7 @@
 // name you gave it) and date on the white strip. Click to select, double-click to open, drag to reorder.
 import { api, toast, errText, type Item, type LibInfo, type Meta } from '../api';
 import { icons } from '../ui/icons';
-import { accentColor, esc, when, size, dialog, ask, blobUrl, trackDialog, trapTab } from '../ui/dom';
+import { el, esc, when, size, dialog, ask, blobUrl, trackDialog, trapTab } from '../ui/dom';
 import { settings, saveSettings, go, toggleSteps } from './studio';
 import { onClose } from './workspace';
 import { exportDialog } from './exporter';
@@ -83,7 +83,7 @@ export async function collect(main: HTMLElement, arg: string): Promise<void> {
       <span class="sub" style="margin:0;font-size:12px">${size(coll?.bytes ?? 0)} of ${size(info.bytes)}</span>
     </div>
     <div class="surface ${settings.scatter ? 'scatter' : ''}">
-      ${meta.items.length ? `<div class="cards">${meta.items.map(card(meta)).join('')}</div>`
+      ${meta.items.length ? `<div class="cards">${meta.items.map(card(meta)).join('')}</div><p class="sub nohit" ${meta.items.some(matches) ? 'hidden' : ''}>No picture here matches.</p>`
         : `<div class="empty">${icons.collect}<p>No pictures yet. Press ${esc((settings.hotkey || 'PrintScreen').replace('PrintScreen', 'Print Screen'))} and choose Add to tray.</p></div>`}
     </div></div>`;
   wire(main, name, meta);
@@ -145,6 +145,7 @@ function wire(main: HTMLElement, name: string, meta: Meta): void {
   const applyFind = () => {
     const shown = new Set(meta.items.filter(matches).map(i => i.file));
     main.querySelectorAll<HTMLElement>('.card').forEach(c => { c.hidden = !shown.has(c.dataset.f!); });
+    main.querySelector<HTMLElement>('.nohit')?.toggleAttribute('hidden', shown.size > 0);
     let dropped = false;
     for (const f of [...selected]) if (!shown.has(f)) { selected.delete(f); dropped = true; }
     if (dropped) updateSel(main);
@@ -190,15 +191,17 @@ function wire(main: HTMLElement, name: string, meta: Meta): void {
           if (a === 'verify') return await verify(name);
           const two = meta.items.filter(i => selected.has(i.file));
           const { compareView } = await import('../incident/compare');
-          const c = await compareView(name, two);
-          if (c && stillShown(name)) await (await import('../incident/incident')).addToIncident(name, two, c);
-          return;
+          const { addToIncident } = await import('../incident/incident');
+          return await compareView(name, two, c => addToIncident(name, two, c));
         } finally { busy = false; }
       }
       if (a === 'incident') {
+        if (busy) return;
         const some = meta.items.filter(i => selected.has(i.file) && !i.missing);
         if (!some.length) return go('incident', name);
-        return await (await import('../incident/incident')).addToIncident(name, some);
+        busy = true;
+        try { await (await import('../incident/incident')).addToIncident(name, some); } finally { busy = false; }
+        return;
       }
       if (a === 'seen') {
         if (busy) return;
@@ -302,7 +305,9 @@ function wire(main: HTMLElement, name: string, meta: Meta): void {
     const me = e as MouseEvent;
     if (me.ctrlKey || me.metaKey) { if (selected.has(f)) selected.delete(f); else selected.add(f); }
     else if (me.shiftKey && selected.size) {
-      const files = meta.items.map(i => i.file);
+      /* from one card to the other as they are shown: a picture the search or a filter hides is never picked with them,
+         or Delete would take pictures nobody saw */
+      const files = meta.items.filter(matches).map(i => i.file);
       const last = files.indexOf([...selected].pop()!), at = files.indexOf(f);
       files.slice(Math.min(last, at), Math.max(last, at) + 1).forEach(x => selected.add(x));
     } else { const only = selected.size === 1 && selected.has(f); selected.clear(); if (!only) selected.add(f); }
@@ -563,22 +568,11 @@ async function viewer(name: string, meta: Meta, file: string, after: () => unkno
     }
     if (my !== seq || !v.isConnected) return;
     let shown = bytes;
-    /* the words searched for are outlined; read again only when the picture's text has them */
-    const q = query.trim().toLowerCase();
-    let hits: Word[] = [];
-    if (q && (it.text ?? '').toLowerCase().includes(q)) {
-      const { wordsIn } = await import('../incident/compare');
-      const parts = q.split(/\s+/);
-      hits = (await wordsIn(bytes, it.sha256).catch(() => [])).filter(w => parts.some(p => w.s.toLowerCase().includes(p)));
-      if (my !== seq || !v.isConnected) return;
-    }
-    if (it.cursor || hits.length) {
+    if (it.cursor) {
       const bmp = await createImageBitmap(new Blob([bytes as BlobPart]));
       const c = new OffscreenCanvas(bmp.width, bmp.height);
       const g = c.getContext('2d')!; g.drawImage(bmp, 0, 0);
-      if (it.cursor) drawCursorRing(g, it.cursor[0], it.cursor[1], weight(bmp.width, bmp.height));
-      g.strokeStyle = accentColor(); g.lineWidth = Math.max(2, bmp.width / 600);
-      for (const w of hits) g.strokeRect(w.x - 4, w.y - 4, w.w + 8, w.h + 8);
+      drawCursorRing(g, it.cursor[0], it.cursor[1], weight(bmp.width, bmp.height));
       bmp.close();
       shown = new Uint8Array(await (await c.convertToBlob()).arrayBuffer());
       if (my !== seq || !v.isConnected) return;
@@ -596,6 +590,16 @@ async function viewer(name: string, meta: Meta, file: string, after: () => unkno
     v.querySelector<HTMLElement>('[data-v="close"]')!.focus();
     const ta = v.querySelector('textarea')!;
     ta.addEventListener('change', () => void saveCaption(it, ta.value));
+    /* the picture is there at once; the words searched for are outlined when they have been read */
+    const q = query.trim().toLowerCase();
+    if (!q || !(it.text ?? '').toLowerCase().includes(q)) return;
+    const { wordsIn } = await import('../incident/compare');
+    const parts = q.split(/\s+/), hits = (await wordsIn(bytes, it.sha256).catch(() => [] as Word[])).filter(w => parts.some(p => w.s.toLowerCase().includes(p)));
+    const img = v.querySelector('img');
+    if (my !== seq || !v.isConnected || !img || !hits.length) return;
+    const box = el('<div class="hits"></div>');
+    img.replaceWith(box);
+    box.append(img, ...hits.map(w => { const m = document.createElement('i'); m.style.cssText = `left:${(w.x / it.w) * 100}%;top:${(w.y / it.h) * 100}%;width:${(w.w / it.w) * 100}%;height:${(w.h / it.h) * 100}%`; return m; }));
   };
   const saveCaption = (it: Item, text: string) => {
     if (text === it.caption) return Promise.resolve();

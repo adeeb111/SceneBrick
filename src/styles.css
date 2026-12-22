@@ -336,11 +336,14 @@ input[type=range],input[type=checkbox],input[type=radio]{accent-color:var(--acce
 .cx .sub{color:var(--mute);font-size:13px;margin:0}.cx .btn svg,.in .btn svg,.sh .btn svg{width:16px;height:16px}.cx .btn.on,.in .btn.on{background:var(--accentl);color:var(--accent);border-color:var(--accent)}
 .cx-stage{display:flex;gap:12px;padding:14px;min-width:0;min-height:0}.cx-stage figure{flex:1;min-width:0;min-height:0;margin:0;display:flex;flex-direction:column;gap:6px;justify-content:center}.cx-stage figcaption{color:var(--mute);font-size:13px;text-align:center}
 .cx-pic{width:100%;min-height:0;max-height:100%;flex:0 1 auto;display:block;user-select:none;touch-action:none}
+.cx-stage.tall{overflow:auto;align-items:flex-start}.cx-stage.tall figure{justify-content:flex-start;min-width:480px}.cx-stage.tall .cx-pic{max-height:none;flex:none}
+.hits{position:relative;line-height:0}.hits i{position:absolute;outline:2px solid var(--accent2);outline-offset:3px;border-radius:1px}
 .cx-r{fill:transparent;stroke:#e5484d;stroke-width:2;vector-effect:non-scaling-stroke;cursor:pointer}.cx-r.area{stroke-dasharray:5 4}.cx-r.on{stroke-width:3}
 .cx-m{fill:rgba(90,96,115,.55);stroke:var(--mute);stroke-width:1;vector-effect:non-scaling-stroke}
 .cx-list{overflow:auto;padding:12px;border-left:1px solid var(--line);background:var(--panel)}.cx-list h3,.sh aside h3{font-size:13px;font-weight:600;margin:4px 0 8px}.cx-list ul,.sh aside ul,.in-list,.in-ch ul{list-style:none;margin:0;padding:0}
 .cx-f{border:1px solid var(--line);border-radius:10px;padding:8px;margin-bottom:8px}.cx-f.on{border-color:var(--accent)}.cx-f.no{opacity:.5}.cx-f .row{gap:2px}
 .cx-go{all:unset;display:flex;flex-direction:column;gap:3px;width:100%;cursor:pointer;overflow-wrap:anywhere}.cx-go:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}.cx-go b,.cx-go strong{font-weight:600}.cx-ask{font-size:12px;color:var(--mute)}
+.in .tu-sub select{max-width:min(340px,100%)}
 .in-th{width:200px;height:125px;border-radius:8px;border:1px solid var(--line);background:var(--panel2) center/contain no-repeat;display:grid;place-items:center;color:var(--mute)}
 .in-ch{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-bottom:8px}.in-ch li{padding:2px 0}
 .in-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px;margin-top:20px}.in-fields label{display:flex;flex-direction:column;gap:4px;font-size:13px}.in-fields textarea{resize:vertical}.in-fields .guess textarea{border-style:dashed}

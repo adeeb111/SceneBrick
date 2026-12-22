@@ -2,7 +2,7 @@
 // rest wait for the person. Areas that always change (a clock) can be ignored, and what is ignored always shows.
 import { api, toast, errText, type Item } from '../api';
 import { icons } from '../ui/icons';
-import { esc, blobUrl, dialog, trackDialog, trapTab, when } from '../ui/dom';
+import { esc, blobUrl, dialog, keepFocus, trackDialog, trapTab, when } from '../ui/dom';
 import { settings } from '../studio/studio';
 import { compare, type Box, type Pixels, type Result, type Shift } from '../core/compare';
 import type { Change, Comparison } from '../core/incident';
@@ -41,28 +41,43 @@ export function svgPoint(svg: SVGSVGElement, e: MouseEvent): { x: number; y: num
 type Mode = 'side' | 'slider' | 'over' | 'diff';
 const MODES: [Mode, string][] = [['side', 'Side by side'], ['slider', 'Slider'], ['over', 'Overlay'], ['diff', 'Changes']];
 
-/** Opens Compare. Resolves with the comparison when the person adds it to an incident, or null. */
-export async function compareView(name: string, two: Item[]): Promise<Comparison | null> {
-  if (two.length !== 2) return null;
+/** Opens Compare. `add` stores the comparison and says whether it did: until then Compare stays open, so nothing checked
+ *  or corrected is lost to a cancelled question. `before`: an earlier comparison of the same pictures, to go on from. */
+export async function compareView(name: string, two: Item[], add: (c: Comparison) => Promise<boolean>, before?: Comparison): Promise<void> {
+  if (two.length !== 2) return;
+  /* the page left while the pictures load: Compare must not open over the next one */
+  let left = false;
+  const waiting = trackDialog(() => { left = true; });
+  try { await open(name, two, add, before, () => left, waiting); } finally { waiting(); }
+}
+
+async function open(name: string, two: Item[], add: (c: Comparison) => Promise<boolean>, before: Comparison | undefined, left: () => boolean, ready: () => void): Promise<void> {
   const [a, b] = [...two].sort((x, y) => takenAt(x) - takenAt(y));
   const [ba, bb] = [await api.read(name, a.file), await api.read(name, b.file)];
   const pa = await pixels(ba), own = await pixels(bb);
   /* the same shape at another size (another display scale) is brought to the first one's size */
   const shape = Math.abs(pa.w / pa.h - own.w / own.h) < 0.01, scaled = shape && pa.w !== own.w;
   const pb = scaled ? await pixels(bb, pa) : own;
+  if (left()) return;
   const kx = pb.w / own.w, ky = pb.h / own.h;
   const ua = blobUrl(ba), ub = blobUrl(bb);
-  let ud = '', mode: Mode = 'side', pick = '', ignoring = false, show = true, by: Shift | undefined, slide = 50;
+  let ud = '', mode: Mode = 'side', pick = '', ignoring = false, show = true, slide = 50, drawing = false;
   let wa: Word[] | null = null, wb: Word[] | null = null, reading = 'Reading the text…';
-  const masks: Box[] = [];
-  let res: Result = compare(pa, pb, null, null, masks, by, shape);
+  /* what was answered before counts only for the same two pictures */
+  const old = before && before.a === a.file && before.b === b.file && before.sa === a.sha256 && before.sb === b.sha256 ? before : null;
+  let by: Shift | undefined = old?.by ?? undefined;
+  const masks: Box[] = [...old?.masks ?? []];
+  let res!: Result;
   let finds: Change[] = [];
   /* an answer already given to a change stays with it when the comparison is made again */
-  const tag = (f: Change) => [f.kind, f.label, f.column, f.kind === 'area' ? `${f.a?.x},${f.a?.y}` : '', f.edited ? '' : f.before, f.edited ? '' : f.after].join('|');
+  const said = new Map((old?.finds ?? []).filter(f => f.key).map(f => [f.key, f]));
   const redo = () => {
-    const was = new Map(finds.map(f => [f.id + tag(f), f]));
+    for (const f of finds) said.set(f.key, f);
     res = compare(pa, pb, wa, wb, masks, by, shape);
-    finds = res.finds.map(f => { const n: Change = { ...f, state: f.sure ? 'yes' : 'ask' }; return was.get(f.id + tag(n)) ?? n; });
+    finds = res.finds.map(f => {
+      const w = said.get(f.key);
+      return w ? { ...f, state: w.state, edited: w.edited, ...(w.edited ? { label: w.label, before: w.before, after: w.after } : {}) } : { ...f, state: f.sure ? 'yes' : 'ask' };
+    });
     URL.revokeObjectURL(ud); ud = '';
   };
   redo();
@@ -70,6 +85,7 @@ export async function compareView(name: string, two: Item[]): Promise<Comparison
   const v = document.createElement('div');
   v.className = 'viewer';
   v.innerHTML = `<div class="cx" role="dialog" aria-modal="true" aria-label="Compare"><div class="row cx-head"></div><div class="cx-stage"></div><aside class="cx-list"></aside><div class="row cx-foot"></div></div>`;
+  ready();
   document.body.append(v);
   const at = (s: string) => v.querySelector<HTMLElement>(s)!;
 
@@ -86,7 +102,8 @@ export async function compareView(name: string, two: Item[]): Promise<Comparison
     const one = (inner: string) => `<svg class="cx-pic" viewBox="0 0 ${pa.w} ${pa.h}" data-s="a">${inner}</svg>`;
     const A = `<image href="${ua}" width="${pa.w}" height="${pa.h}"/>`, B = `<image href="${ub}" x="${-res.by.x}" y="${-res.by.y}" width="${pb.w}" height="${pb.h}" preserveAspectRatio="none"/>`;
     if (mode === 'diff' && !ud) ud = blobUrl(await diffPng());
-    if (!v.isConnected) return;
+    /* an area being drawn is not taken away under the mouse: the picture is redrawn when it is done */
+    if (!v.isConnected || drawing) return;
     const toA = `<g transform="translate(${-res.by.x} ${-res.by.y})">${marks('b')}</g>`;
     at('.cx-stage').innerHTML = mode === 'side'
       ? `<figure>${one(A + marks('a') + ig)}<figcaption>${esc(a.label)} · ${esc(when(takenAt(a)))}</figcaption></figure>
@@ -108,7 +125,7 @@ export async function compareView(name: string, two: Item[]): Promise<Comparison
     return new Uint8Array(await (await c.convertToBlob({ type: 'image/png' })).arrayBuffer());
   };
   const item = (f: Change) => {
-    const name = f.kind === 'area' ? 'Another area changed' : [f.label, f.column].filter(Boolean).join(' · ') || (f.before ? 'Line gone' : 'New line');
+    const name = f.kind === 'area' ? 'Another area changed' : [f.label, f.column].filter(Boolean).join(' · ') || (!f.after ? 'Line gone' : !f.before ? 'New line' : 'Text changed');
     return `<li class="cx-f ${f.state} ${f.id === pick ? 'on' : ''}" data-f="${f.id}"><button class="cx-go" data-go="${f.id}"><b>${esc(name)}</b>${f.kind === 'value' ? `<span class="cx-v"><s>${esc(f.before || '(nothing)')}</s> → <strong>${esc(f.after || '(nothing)')}</strong></span>` : ''}
       ${f.state === 'ask' && f.kind === 'value' ? '<span class="cx-ask">Not read clearly. Is this right?</span>' : ''}</button>
       <div class="row">${f.kind === 'value' ? `<button class="btn ghost ${f.state === 'yes' ? 'on' : ''}" data-yes="${f.id}" aria-pressed="${f.state === 'yes'}" aria-label="Right" title="Right">${icons.check}</button><button class="btn ghost" data-fix="${f.id}" aria-label="Correct the text" title="Correct the text">${icons.edit}</button>` : ''}
@@ -118,7 +135,7 @@ export async function compareView(name: string, two: Item[]): Promise<Comparison
     const ask = finds.filter(f => f.state === 'ask' && f.kind === 'value').length, vals = finds.filter(f => f.kind === 'value'), rest = finds.filter(f => f.kind === 'area');
     at('.cx-list').innerHTML = `${res.doubt ? `<div class="warn">${esc(res.doubt)}</div>` : ''}
       ${reading ? `<p class="sub cx-wait">${esc(reading)}</p>` : `<h3>Text ${ask ? `<span class="chip">${ask} to check</span>` : ''}</h3>${vals.length ? `<ul>${vals.map(item).join('')}</ul>` : '<p class="sub">No text changed.</p>'}`}
-      ${rest.length ? `<h3>Other areas</h3><ul>${rest.map(item).join('')}</ul>` : ''}`;
+      ${rest.length ? `<h3>Other areas</h3><ul>${rest.map(item).join('')}</ul>${res.more ? `<p class="sub">And ${res.more} smaller. See Changes.</p>` : ''}` : ''}`;
   };
   const foot = () => {
     const pct = 100 * res.ignored;
@@ -128,22 +145,28 @@ export async function compareView(name: string, two: Item[]): Promise<Comparison
       ${shape ? `<span class="row cx-by" role="group" aria-label="Line up"><span class="sub">Lined up ${res.by.x}, ${res.by.y}</span>${[['-1,0', '←', 'left'], ['1,0', '→', 'right'], ['0,-1', '↑', 'up'], ['0,1', '↓', 'down']].map(([d, s, l]) => `<button class="btn ghost" data-by="${d}" aria-label="Move the second picture ${l}">${s}</button>`).join('')}${by ? '<button class="btn ghost" data-v="auto">Automatic</button>' : ''}</span>` : ''}
       <span class="spacer"></span><button class="btn primary" data-v="add" ${reading ? 'disabled' : ''}>${icons.plus} Add to incident</button>`;
   };
-  const all = () => { head(); list(); foot(); return stage(); };
+  /* pictures much taller than the window are shown at a readable width and scrolled */
+  at('.cx-stage').classList.toggle('tall', pa.h / pa.w > 1.6);
+  const parts = () => keepFocus(v, () => { head(); list(); foot(); });
+  const all = () => { parts(); return stage(); };
+  const toPick = () => at('.cx-stage.tall .cx-r.on')?.scrollIntoView({ block: 'center' });
   await all();
   at('[data-v="close"]').focus();
 
   return new Promise(resolve => {
-    const close = (out: Comparison | null, stay = true) => {
+    /* being stored: the question for its name may be a moment away */
+    let adding = false;
+    const close = (stay = true) => {
       [ua, ub, ud].forEach(URL.revokeObjectURL); v.remove(); removeEventListener('keydown', keys, true); untrack();
       /* back to the Compare button, so the keyboard keeps its place */
       if (stay && back?.isConnected) back.focus();
-      resolve(out);
+      resolve();
     };
-    const untrack = trackDialog(() => close(null, false));
+    const untrack = trackDialog(() => close(false));
     const keys = (e: KeyboardEvent) => {
       /* a question on top (correcting a text) answers its own keys */
-      if (document.querySelector('.dlg-back')) return;
-      if (e.key === 'Escape') { e.preventDefault(); if (ignoring) { ignoring = false; foot(); } else close(null); } else trapTab(v, e);
+      if (document.querySelector('.dlg-back') || adding) return;
+      if (e.key === 'Escape') { e.preventDefault(); if (ignoring) { ignoring = false; keepFocus(v, foot); } else close(); } else trapTab(v, e);
     };
     addEventListener('keydown', keys, true);
     v.addEventListener('input', e => {
@@ -157,38 +180,42 @@ export async function compareView(name: string, two: Item[]): Promise<Comparison
       const svg = (e.target as Element).closest<SVGSVGElement>('svg.cx-pic[data-s="a"]');
       if (!ignoring || !svg || e.button) return;
       e.preventDefault();
+      drawing = true;
       const from = svgPoint(svg, e), r = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
       r.setAttribute('class', 'cx-m'); svg.append(r); svg.setPointerCapture(e.pointerId);
       let m: Box = { ...from, w: 0, h: 0 };
       const move = (ev: PointerEvent) => { const p = svgPoint(svg, ev); m = { x: Math.min(from.x, p.x), y: Math.min(from.y, p.y), w: Math.abs(p.x - from.x), h: Math.abs(p.y - from.y) }; for (const [k, n] of [['x', m.x], ['y', m.y], ['width', m.w], ['height', m.h]] as const) r.setAttribute(k, String(n)); };
-      const end = () => { svg.removeEventListener('pointermove', move); svg.removeEventListener('pointerup', end); svg.removeEventListener('pointercancel', end); r.remove(); if (m.w < 4 || m.h < 4) return; masks.push(m); ignoring = false; show = true; redo(); void all(); };
+      const end = () => { svg.removeEventListener('pointermove', move); svg.removeEventListener('pointerup', end); svg.removeEventListener('pointercancel', end); r.remove(); drawing = false; if (m.w < 4 || m.h < 4) return void stage(); masks.push(m); ignoring = false; show = true; redo(); void all(); };
       svg.addEventListener('pointermove', move); svg.addEventListener('pointerup', end); svg.addEventListener('pointercancel', end);
     });
     v.addEventListener('click', e => {
       const t = e.target as HTMLElement, d = <K extends string>(k: K) => t.closest<HTMLElement>(`[data-${k}]`)?.dataset[k];
       const act = d('v'), m = d('m') as Mode | undefined, mv = d('by');
       const id = d('go') ?? d('yes') ?? d('no') ?? d('fix') ?? (t.closest('.cx-stage') ? d('f') : undefined);
-      if (act === 'close') return close(null);
-      if (m) { mode = m; if (m !== 'side') slide = 50; head(); return void stage(); }
-      if (mv) { const [x, y] = mv.split(',').map(Number); by = { x: res.by.x - x, y: res.by.y - y }; redo(); void all().then(() => at(`[data-by="${mv}"]`).focus()); return; }
+      if (act === 'close') return close();
+      if (m) { mode = m; if (m !== 'side') slide = 50; keepFocus(v, head); return void stage(); }
+      if (mv) { const [x, y] = mv.split(',').map(Number); by = { x: res.by.x - x, y: res.by.y - y }; redo(); return void all(); }
       if (act === 'auto') { by = undefined; redo(); return void all(); }
-      if (act === 'ignore') { ignoring = !ignoring; if (ignoring && mode !== 'side') { mode = 'side'; head(); void stage(); } return foot(); }
-      if (act === 'show') { show = !show; foot(); return void stage(); }
+      if (act === 'ignore') { ignoring = !ignoring; if (ignoring && mode !== 'side') { mode = 'side'; head(); void stage(); } return keepFocus(v, foot); }
+      if (act === 'show') { show = !show; keepFocus(v, foot); return void stage(); }
       if (act === 'clear') { masks.length = 0; redo(); return void all(); }
       if (act === 'add') {
-        return close({ a: a.file, b: b.file, sa: a.sha256, sb: b.sha256, made: Date.now(), share: res.share, ignored: res.ignored, doubt: res.doubt,
+        if (adding) return;
+        adding = true;
+        void add({ a: a.file, b: b.file, sa: a.sha256, sb: b.sha256, made: Date.now(), share: res.share, ignored: res.ignored, doubt: res.doubt, masks: [...masks], by: by ?? null,
           /* kept in each picture's own pixels */
-          finds: finds.map(f => { const o = (x?: Box | null) => (x ? { x: x.x / kx, y: x.y / ky, w: x.w / kx, h: x.h / ky } : null); return { ...f, b: o(f.b), lb: o(f.lb) }; }) });
+          finds: finds.map(f => { const o = (x?: Box | null) => (x ? { x: x.x / kx, y: x.y / ky, w: x.w / kx, h: x.h / ky } : null); return { ...f, b: o(f.b), lb: o(f.lb) }; }) }).then(ok => { if (ok && v.isConnected) close(false); }, err => toast(errText(err), true)).finally(() => { adding = false; });
+        return;
       }
       const f = finds.find(x => x.id === id);
       if (!f) return;
       pick = f.id;
       if (d('yes')) f.state = f.state === 'yes' ? 'ask' : 'yes';
       if (d('no')) f.state = f.state === 'no' ? 'ask' : 'no';
-      const which = (['yes', 'no', 'fix', 'go'] as const).find(k => d(k));
-      list(); void stage();
-      if (which) at(`[data-${which}="${f.id}"]`)?.focus(); else at(`.cx-f[data-f="${f.id}"]`)?.scrollIntoView({ block: 'nearest' });
-      if (d('fix')) void fix(f).then(ok => { if (ok && v.isConnected) { list(); void stage(); } });
+      const inList = !!t.closest('.cx-list');
+      keepFocus(v, list); void stage().then(() => { if (inList) toPick(); });
+      if (!inList) at(`.cx-f[data-f="${f.id}"]`)?.scrollIntoView({ block: 'nearest' });
+      if (d('fix')) void fix(f).then(ok => { if (ok && v.isConnected) { keepFocus(v, list); void stage(); } });
     });
     void (async () => {
       try {
@@ -202,7 +229,7 @@ export async function compareView(name: string, two: Item[]): Promise<Comparison
       /* the change that matters most is shown at once */
       pick ||= (finds.find(f => f.kind === 'value') ?? finds[0])?.id ?? '';
       if (reading) toast(reading, true);
-      head(); list(); foot(); await stage();
+      parts(); await stage(); toPick();
     })();
   });
 }

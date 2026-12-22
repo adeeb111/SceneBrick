@@ -10,9 +10,10 @@ import { takenAt } from '../core/find';
 import { compareView } from './compare';
 
 const KEY = 'Incidents';
-export const incidentsOf = async (coll: string) => readIncidents(await api.sceneRead(coll, KEY));
-/* saves run one after another, so an older one can't land last */
+/* saves run one after another, so an older one can't land last; and a read waits for them, so it never brings back the
+   incidents as they were before the last words typed */
 let saving: Promise<unknown> = Promise.resolve();
+export const incidentsOf = async (coll: string) => { await saving.catch(() => undefined); return readIncidents(await api.sceneRead(coll, KEY)); };
 const store = (coll: string, list: Incident[]): Promise<void> => {
   const json = writeIncidents(list);
   const run = saving.catch(() => undefined).then(() => api.sceneWrite(coll, KEY, json));
@@ -23,25 +24,27 @@ const store = (coll: string, list: Incident[]): Promise<void> => {
 function put(inc: Incident, items: Item[], cmp?: Comparison | null): void {
   for (const it of [...items].sort((x, y) => takenAt(x) - takenAt(y))) {
     if (inc.shots.some(s => s.file === it.file)) continue;
-    const role: Role = !inc.shots.length ? (items.length > 1 ? 'before' : 'problem') : inc.shots.some(s => s.role === 'problem') ? 'after' : 'problem';
-    inc.shots.push({ file: it.file, sha: it.sha256, role, note: it.caption.trim(), masks: [], shown: [] });
+    /* what a picture shows is for the person to say: only two pictures compared come with a start */
+    const role: Role = cmp && !inc.shots.length ? 'before' : cmp && inc.shots.length === 1 ? 'problem' : 'other';
+    inc.shots.push({ file: it.file, sha: it.sha256, num: it.num, role, note: it.caption.trim(), masks: [], shown: [] });
   }
   if (cmp) inc.comparisons = [...inc.comparisons.filter(c => c.a !== cmp.a || c.b !== cmp.b), cmp];
 }
 
-/** Puts pictures (and a comparison of them) into a new incident or one that is still open, and shows it. */
-export async function addToIncident(coll: string, items: Item[], cmp?: Comparison | null): Promise<void> {
+/** Puts pictures (and a comparison of them) into a new incident or one that is still open, and shows it. False: the
+ *  person changed their mind, and nothing was stored. */
+export async function addToIncident(coll: string, items: Item[], cmp?: Comparison | null): Promise<boolean> {
   const list = await incidentsOf(coll), open = list.filter(i => !i.closed);
   let inc: Incident | undefined;
   if (open.length) {
     const r = await dialog('Add to incident', `<select name="i" style="width:100%" aria-label="Incident">${open.map(i => `<option value="${i.id}">${esc(i.title)}</option>`).join('')}<option value="">New incident…</option></select>`, [['', 'Cancel'], ['ok', 'Add', 'primary']]);
-    if (r?.value !== 'ok') return;
+    if (r?.value !== 'ok') return false;
     const id = r.root.querySelector('select')!.value;
     inc = open.find(i => i.id === id);
   }
   if (!inc) {
     const title = await ask('New incident', 'What went wrong, in a few words');
-    if (title === null) return;
+    if (title === null) return false;
     inc = newIncident(title);
     while (list.some(i => i.id === inc!.id)) inc.id += '0';
     list.unshift(inc);
@@ -49,6 +52,7 @@ export async function addToIncident(coll: string, items: Item[], cmp?: Compariso
   put(inc, items, cmp);
   await store(coll, list);
   await go('incident', `${coll}/${inc.id}`);
+  return true;
 }
 
 /** A package someone sent, checked against its own list. */
@@ -79,14 +83,17 @@ export async function incident(main: HTMLElement, arg: string): Promise<void> {
   const list = await incidentsOf(coll);
   const inc = list.find(i => i.id === id) ?? list[0];
   const item = (f: string) => meta.items.find(i => i.file === f && !i.missing);
-  /* a picture renamed in Collect has another file name: it is known by its fingerprint */
+  /* a picture renamed in Collect has another file name: it is known by its number, or by its fingerprint */
+  let moved = false;
   for (const s of inc?.shots ?? []) {
     if (meta.items.some(i => i.file === s.file)) continue;
-    const it = s.sha && meta.items.find(i => i.sha256 === s.sha);
+    const it = (s.num && meta.items.find(i => i.num === s.num)) || (s.sha && meta.items.find(i => i.sha256 === s.sha));
     if (!it) continue;
+    moved = true;
     for (const c of inc!.comparisons) { if (c.a === s.file) c.a = it.file; if (c.b === s.file) c.b = it.file; }
     s.file = it.file;
   }
+  if (moved) await store(coll, list).catch(() => undefined);
   const urls = new Map<string, string>();
   let timer: ReturnType<typeof setTimeout> | null = null, gone = false;
   const now = () => { if (timer) clearTimeout(timer); timer = null; return store(coll, list).catch(e => toast(errText(e), true)); };
@@ -142,11 +149,13 @@ export async function incident(main: HTMLElement, arg: string): Promise<void> {
   const redo = async (a: string, b: string) => {
     const x = item(a), y = item(b);
     if (!x || !y) return toast('One of the pictures is missing.', true);
-    const c = await compareView(coll, [x, y]);
-    if (!c || gone) return;
-    for (const s of inc.shots) { const it = item(s.file); if (it && (s.file === a || s.file === b)) s.sha = it.sha256; }
-    inc.comparisons = [...inc.comparisons.filter(o => !(o.a === c.a && o.b === c.b)), c];
-    render(); await now();
+    await compareView(coll, [x, y], async c => {
+      if (gone) return false;
+      for (const s of inc.shots) { const it = item(s.file); if (it && (s.file === a || s.file === b)) s.sha = it.sha256; }
+      inc.comparisons = [...inc.comparisons.filter(o => !(o.a === c.a && o.b === c.b)), c];
+      render(); await now();
+      return true;
+    }, inc.comparisons.find(o => (o.a === a && o.b === b) || (o.a === b && o.b === a)));
   };
   render();
 

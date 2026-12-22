@@ -21,6 +21,8 @@ export interface LibInfo { root: string; cloud: boolean; cloud_ok: boolean; acti
 export interface Recycled { id: string; collection: string; item: Item; deleted: number; evidence?: boolean }
 export interface WinRect { x: number; y: number; w: number; h: number; title: string; app: string }
 export interface FrameInfo {
+  /** Which capture this is; said back with ready, cancel and finish. */
+  gen: number;
   index: number; x: number; y: number; w: number; h: number; scale: number; primary: boolean; windows: WinRect[];
   cursor: [number, number] | null; mode: 'region' | 'window' | 'screen'; steps: boolean; ocr_lang: string; last: [number, number, number, number] | null;
   /** When the key was pressed and when the pictures were taken (ms since 1970), for the speed figures in Settings. */
@@ -75,9 +77,9 @@ export const api = {
   setRoot: (path: string) => invoke<void>('lib_set_root', { path }),
   captureInfo: (m: number) => invoke<FrameInfo>('capture_info', { m }),
   captureFrame: async (m: number) => bytes(await invoke('capture_frame', { m })),
-  captureReady: (m: number) => invoke<Press | null>('capture_ready', { m }),
+  captureReady: (m: number, gen: number) => invoke<Press | null>('capture_ready', { m, gen }),
   captureArmed: (m: number) => invoke<boolean>('capture_armed', { m }),
-  captureCancel: () => invoke<void>('capture_cancel'),
+  captureCancel: (gen?: number) => invoke<void>('capture_cancel', { gen: gen ?? null }),
   captureFinish: (png: Uint8Array, h: Record<string, string>) => invoke<string>('capture_finish', png, { headers: h }),
   captureStart: (mode: string, delay = 0) => invoke<void>('capture_start', { mode, delay }),
   pinImage: async (id: number) => bytes(await invoke('pin_image', { id })),

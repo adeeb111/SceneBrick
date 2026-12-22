@@ -3,6 +3,7 @@
 // pictures, a page to read offline and a list of fingerprints, with nothing in it that was hidden.
 import { strToU8, strFromU8, unzipSync } from 'fflate';
 import { covered, type Box, type Finding } from './compare';
+import { bare, common, forms, places } from './match';
 import { findPrivate } from './private';
 import { zipAsync } from './zip';
 import { zoned } from './time';
@@ -11,9 +12,9 @@ import type { Section } from './export';
 
 export type Role = 'before' | 'problem' | 'tried' | 'after' | 'other';
 export const ROLES: [Role, string][] = [['before', 'Before'], ['problem', 'Problem'], ['tried', 'Tried'], ['after', 'Recovered'], ['other', 'Other']];
-export interface Shot { file: string; sha: string; role: Role; note: string; /** areas hidden by hand */ masks: Box[]; /** private details found and left visible on purpose, as read */ shown: string[] }
+export interface Shot { file: string; sha: string; /** its capture number, which no other picture gets: the picture is known by it when renamed and edited */ num: number; role: Role; note: string; /** areas hidden by hand */ masks: Box[]; /** private details found and left visible on purpose, as read */ shown: string[] }
 export interface Change extends Finding { state: 'yes' | 'no' | 'ask'; /** corrected by hand */ edited?: boolean }
-export interface Comparison { a: string; b: string; /** fingerprints of the pictures compared */ sa: string; sb: string; made: number; share: number; ignored: number; doubt: string; finds: Change[] }
+export interface Comparison { a: string; b: string; /** fingerprints of the pictures compared */ sa: string; sb: string; made: number; share: number; ignored: number; doubt: string; finds: Change[]; /** ignored areas, and how it was lined up by hand (null: by itself), to open it again as it was */ masks: Box[]; by: { x: number; y: number } | null }
 export interface Incident {
   id: string; title: string; closed: boolean; made: number; shots: Shot[]; comparisons: Comparison[];
   expected: string; observed: string; steps: string; tried: string; outcome: string; open: string; idea: string; /** words to hide everywhere, one a line */ terms: string;
@@ -40,10 +41,10 @@ export function readIncidents(json: string | null): Incident[] {
     const text = Object.fromEntries(FIELDS.map(([k]) => [k, str(o[k])])) as Pick<Incident, 'expected' | 'observed' | 'steps' | 'tried' | 'outcome' | 'open' | 'idea'>;
     return {
       ...text, id: str(o.id), title: str(o.title), closed: o.closed === true, made: num(o.made), terms: str(o.terms),
-      shots: arr(o.shots).filter(s => str(s.file)).map(s => ({ file: str(s.file), sha: str(s.sha), role: ROLES.find(r => r[0] === s.role)?.[0] ?? 'other', note: str(s.note),
+      shots: arr(o.shots).filter(s => str(s.file)).map(s => ({ file: str(s.file), sha: str(s.sha), num: num(s.num), role: ROLES.find(r => r[0] === s.role)?.[0] ?? 'other', note: str(s.note),
         masks: arr(s.masks).map(box).filter((b): b is Box => !!b), shown: Array.isArray(s.shown) ? s.shown.map(str).filter(Boolean) : [] })),
-      comparisons: arr(o.comparisons).filter(c => str(c.a) && str(c.b)).map(c => ({ a: str(c.a), b: str(c.b), sa: str(c.sa), sb: str(c.sb), made: num(c.made), share: num(c.share), ignored: num(c.ignored), doubt: str(c.doubt),
-        finds: arr(c.finds).map((f, i) => ({ id: str(f.id) || `f${i}`, kind: f.kind === 'area' ? 'area' as const : 'value' as const, label: str(f.label), column: str(f.column), before: str(f.before), after: str(f.after),
+      comparisons: arr(o.comparisons).filter(c => str(c.a) && str(c.b)).map(c => ({ a: str(c.a), b: str(c.b), sa: str(c.sa), sb: str(c.sb), made: num(c.made), share: num(c.share), ignored: num(c.ignored), doubt: str(c.doubt), masks: arr(c.masks).map(box).filter((b): b is Box => !!b), by: c.by ? { x: Math.round(num(obj(c.by).x)), y: Math.round(num(obj(c.by).y)) } : null,
+        finds: arr(c.finds).map((f, i) => ({ id: str(f.id) || `f${i}`, key: str(f.key), kind: f.kind === 'area' ? 'area' as const : 'value' as const, label: str(f.label), column: str(f.column), before: str(f.before), after: str(f.after),
           a: box(f.a), b: box(f.b), la: box(f.la), lb: box(f.lb), sure: f.sure === true, state: f.state === 'yes' || f.state === 'no' ? f.state : 'ask' as const, edited: f.edited === true })) })),
     };
   });
@@ -52,63 +53,68 @@ export const writeIncidents = (list: Incident[]) => JSON.stringify({ kind: 'inci
 
 /* ------------------------------------------------------------------ hiding */
 export const HIDDEN = '[hidden]';
-const flat = (s: string) => s.toLowerCase().replace(/\s+/g, ' ').trim();
-const terms = (t: string) => t.split('\n').map(x => x.trim()).filter(x => x.length >= 2);
+export const ownTerms = (t: string) => t.split('\n').map(x => x.trim()).filter(x => bare(x).length >= 2);
 
-export interface Hide extends Box { text: string; /** found by looking for it, or drawn by hand */ by: 'found' | 'hand' }
+export interface Hide extends Box { text: string; /** found by looking for it, one of the person's own words, or drawn by hand */ by: 'found' | 'own' | 'hand' }
+const QR = 'QR code';
 /** What to hide in each picture: private details, the person's own words, and every other place the same text shows.
  *  `words` and `extra` (QR codes) are per picture. */
-export function toHide(words: Word[][], extra: Box[][], own: string): Hide[][] {
-  const mine = terms(own).map(flat);
+export function toHide(words: Word[][], extra: Box[][], own: string[]): Hide[][] {
   const out = words.map((ws, i): Hide[] => [
     ...findPrivate(ws).map(f => ({ x: f.x, y: f.y, w: f.w, h: f.h, text: f.text, by: 'found' as const })),
-    ...extra[i].map(b => ({ x: b.x, y: b.y, w: b.w, h: b.h, text: 'QR code', by: 'found' as const }))]);
-  const known = [...new Set([...out.flat().map(h => flat(h.text)).filter(t => t.length >= 4 && t !== 'qr code'), ...mine])];
+    ...extra[i].map(b => ({ x: b.x, y: b.y, w: b.w, h: b.h, text: QR, by: 'found' as const }))]);
+  const known = out.flat().filter(h => h.text !== QR).flatMap(h => forms(h.text));
   words.forEach((ws, i) => {
-    const lines = new Map<number, Word[]>();
-    for (const w of ws) lines.set(w.line, [...(lines.get(w.line) ?? []), w]);
-    for (const line of lines.values()) {
-      /* the words' places in the line's text, so a term of several words is found too */
-      let s = '';
-      const at = line.map(w => { const from = s.length; s += `${flat(w.s)} `; return [from, s.length - 1] as const; });
-      for (const k of known) for (let p = s.indexOf(k); p >= 0; p = s.indexOf(k, p + k.length)) {
-        const hit = line.filter((_, n) => at[n][0] < p + k.length && at[n][1] > p);
-        const x = Math.min(...hit.map(w => w.x)), y = Math.min(...hit.map(w => w.y)), x2 = Math.max(...hit.map(w => w.x + w.w)), y2 = Math.max(...hit.map(w => w.y + w.h));
+    /* the whole picture as one text, so a name that runs over a line end is found; and where each word lies in it */
+    let s = '';
+    const at = ws.map(w => { const from = s.length; s += `${w.s} `; return [from, s.length - 1] as const; });
+    for (const [list, by] of [[own, 'own'], [known, 'found']] as const) for (const [from, to] of places(s, list)) {
+      const hit = ws.filter((_, n) => at[n][0] < to && at[n][1] > from);
+      /* one box a line */
+      for (const line of new Set(hit.map(w => w.line))) {
+        const l = hit.filter(w => w.line === line);
+        const x = Math.min(...l.map(w => w.x)), y = Math.min(...l.map(w => w.y)), x2 = Math.max(...l.map(w => w.x + w.w)), y2 = Math.max(...l.map(w => w.y + w.h));
         const b = { x: x - 3, y: y - 3, w: x2 - x + 6, h: y2 - y + 6 };
-        if (!out[i].some(h => covered(b, h) > 0.8)) out[i].push({ ...b, text: hit.map(w => w.s).join(' '), by: 'found' });
+        /* the person's own words stay covered when a longer text they are part of is uncovered */
+        if (!out[i].some(h => covered(b, h) > 0.8 && (by !== 'own' || h.by === 'own'))) out[i].push({ ...b, text: hit.map(w => w.s).join(' '), by });
       }
     }
   });
   return out;
 }
 
-/** The texts that must not appear anywhere in what leaves. Text the person left visible in a picture is not secret;
- *  text under an area drawn by hand is, unless it also shows elsewhere. */
-export function secrets(words: Word[][], hides: Hide[][], shown: string[][], own: string): string[] {
-  const out = new Set(terms(own).map(flat));
-  const open = new Set(shown.flat().map(flat));
-  const under = new Set<string>(), seen = new Set<string>();
+/** Whether a found text was left visible in this picture on purpose. The person's own words never are. */
+export const isOpen = (h: Hide, shown: string[]) => h.by === 'found' && shown.includes(h.text.toLowerCase());
+export const openKey = (h: Hide) => h.text.toLowerCase();
+/** Everything covered in a picture: what was found and not uncovered, and what was drawn. */
+export const hidesOf = (found: Hide[], s: Pick<Shot, 'shown' | 'masks'>): Hide[] =>
+  [...found.filter(h => !isOpen(h, s.shown)), ...s.masks.map(m => ({ ...m, text: '', by: 'hand' as const }))];
+
+/** The texts that must not appear anywhere in what leaves, and those that may although they look private. A text may only
+ *  while it can still be read in some picture: uncovered and then covered by hand, it is secret again. */
+export function secrets(words: Word[][], found: Hide[][], shots: Pick<Shot, 'shown' | 'masks'>[], own: string[]): { secret: string[]; open: string[] } {
+  const open = new Set<string>(), out: string[] = [...own];
+  found.forEach((hs, i) => { const all = hidesOf(hs, shots[i]); for (const h of hs) if (isOpen(h, shots[i].shown) && !all.some(x => covered(h, x) > 0.3)) forms(h.text).forEach(f => open.add(bare(f))); });
+  found.forEach((hs, i) => { for (const h of hs) if (h.text !== QR && (!isOpen(h, shots[i].shown) || !open.has(bare(h.text)))) out.push(...forms(h.text)); });
+  const under: string[] = [], seen = new Set<string>();
   words.forEach((ws, i) => {
-    for (const h of hides[i]) {
-      if (h.by === 'hand' || h.text === 'QR code' || open.has(flat(h.text))) continue;
-      out.add(flat(h.text));
-      for (const p of h.text.split(/\s+/)) if (p.length >= 4 && /\d/.test(p)) out.add(flat(p));
-    }
-    for (const w of ws) (hides[i].some(h => covered(w, h) > 0.3) ? under : seen).add(flat(w.s));
+    const all = hidesOf(found[i], shots[i]);
+    for (const w of ws) { if (shots[i].masks.some(m => covered(w, m) > 0.3)) under.push(...forms(w.s)); else if (!all.some(h => covered(w, h) > 0.3)) seen.add(bare(w.s)); }
   });
-  for (const u of under) if (u.length >= 4 && !seen.has(u) && !open.has(u)) out.add(u);
-  return [...out].filter(s => s.length >= 2).sort((a, b) => b.length - a.length);
+  for (const u of under) if (!common(u) && !seen.has(bare(u))) out.push(u);
+  const mine = new Set(own.map(bare));
+  return { secret: [...new Set(out)].filter(s => bare(s).length >= 2 && (mine.has(bare(s)) || !open.has(bare(s)))), open: [...open] };
 }
 
 /** A person's own text with everything secret taken out, and any private detail in the text itself. */
-export function scrub(text: string, secret: string[], shown: string[] = []): string {
-  const open = new Set(shown.map(flat));
+export function scrub(text: string, secret: string[], open: string[] = []): string {
   const words: Word[] = text.split('\n').flatMap((l, line) => { let x = 0; return l.split(/\s+/).filter(Boolean).map(s => { const w = { s, x, y: line * 20, w: s.length * 8, h: 14, c: 99, line }; x += s.length * 8 + 8; return w; }); });
-  const all = [...new Set([...secret, ...findPrivate(words).map(f => f.text).filter(t => !open.has(flat(t)))])].filter(Boolean).sort((a, b) => b.length - a.length);
-  for (const s of all) text = text.replace(new RegExp(s.trim().split(/\s+/).map(p => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+'), 'gi'), HIDDEN);
-  return text;
+  const all = [...secret, ...findPrivate(words).flatMap(f => (forms(f.text).some(t => open.includes(bare(t))) ? [] : [f.text]))];
+  let out = '', at = 0;
+  for (const [from, to] of places(text, all)) { out += text.slice(at, from) + HIDDEN; at = to; }
+  return out + text.slice(at);
 }
-export const leaks = (text: string, secret: string[]) => secret.filter(s => s.length >= 4 && flat(text).includes(s));
+export const leaks = (texts: string[], secret: string[]) => texts.some(t => places(t.split(HIDDEN).join(' \u0000 '), secret).length > 0);
 
 /* ------------------------------------------------------------------ what leaves */
 export interface Out { png: Uint8Array; w: number; h: number; taken: number; role: Role; note: string; hidden: number }
@@ -116,8 +122,7 @@ export interface Said { from: number; to: number; label: string; column: string;
 export interface Report { title: string; closed: boolean; made: number; pictures: Out[]; changes: Said[]; fields: [string, string][]; guess: string }
 
 /** The report's texts, scrubbed. A changed value under a hidden area is not told; only changes the person confirmed are. */
-export function report(inc: Incident, taken: (file: string) => number, pics: { png: Uint8Array; w: number; h: number; hides: Box[] }[], secret: string[], now = Date.now()): Report {
-  const open = inc.shots.flatMap(s => s.shown);
+export function report(inc: Incident, taken: (file: string) => number, pics: { png: Uint8Array; w: number; h: number; hides: Box[] }[], secret: string[], open: string[] = [], now = Date.now()): Report {
   const t = (s: string) => scrub(s, secret, open).trim();
   const at = (f: string) => inc.shots.findIndex(s => s.file === f);
   const under = (i: number, b?: Box | null) => !!b && pics[i].hides.some(h => covered(b, h) > 0.1);
@@ -182,11 +187,8 @@ export async function buildPackage(r: Report, secret: string[], pdf?: () => Prom
   const files: Record<string, Uint8Array> = {};
   r.pictures.forEach((p, i) => { files[`pictures/${String(i + 1).padStart(2, '0')}.png`] = p.png; });
   for (const [n, b] of Object.entries(files)) { const odd = pngBlocks(b).filter(k => !PLAIN.has(k)); if (odd.length) throw new Error(`${n} still carries notes (${odd[0]}). Nothing was saved.`); }
-  const words = reportBody(r, () => '');
-  /* checked as text, before it is written as HTML and pictures: a secret must not hide behind an escape either */
-  const plain = JSON.stringify({ ...r, pictures: r.pictures.map(({ png: _, ...p }) => p) });
-  const bad = leaks(`${words}\n${plain}\n${[r.title, r.guess, ...r.fields.flat(), ...r.changes.map(changeText), ...r.pictures.map(p => p.note)].join('\n')}`, secret);
-  if (bad.length) throw new Error('Something hidden is still in the text. Nothing was saved.');
+  /* every text a person wrote or a picture gave, as it is before it becomes a page */
+  if (leaks([r.title, r.guess, ...r.fields.map(f => f[1]), ...r.changes.flatMap(c => [c.label, c.column, c.before, c.after]), ...r.pictures.map(p => p.note)], secret)) throw new Error('Something hidden is still in the text. Nothing was saved.');
   files['report.html'] = strToU8(`<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'"><title>${esc(r.title)}</title><style>body{margin:32px 20px;background:#fff}${REPORT_CSS}</style></head><body><main class="rp">${reportBody(r, i => `data:image/png;base64,${base64(r.pictures[i].png)}`)}
 <h2>Checking this package</h2><p class="m">manifest.json lists each file's SHA-256. In PowerShell: Get-FileHash report.html. A match shows the file is the one that was sent. It does not prove what the picture shows, or when.</p></main></body></html>`);
   /* made only now, from the words and pictures that have just passed */
@@ -207,8 +209,10 @@ export interface Check { ok: boolean; title: string; made: string; fingerprint: 
 export async function checkPackage(zip: Uint8Array): Promise<Check> {
   let got: Record<string, Uint8Array>, m: { kind?: unknown; title?: unknown; made?: unknown; files?: unknown };
   let total = 0;
+  /* every name as the zip lists it: a file there twice, or under an odd name, must not go unseen */
+  const names: string[] = [];
   try {
-    got = unzipSync(zip, { filter: f => { total += f.originalSize; if (total > 2 ** 30) throw new Error('too big'); return !f.name.endsWith('/'); } });
+    got = unzipSync(zip, { filter: f => { total += f.originalSize; if (total > 2 ** 30 || names.length > 5000) throw new Error('too big'); const folder = f.name.endsWith('/') && !f.originalSize && !f.size; if (!folder) names.push(f.name); return !folder; } });
     m = JSON.parse(strFromU8(got['manifest.json']));
   } catch { throw new Error('This is not a SceneBrick package, or it is damaged.'); }
   if (m?.kind !== 'incident' || !Array.isArray(m.files)) throw new Error('This is not a SceneBrick package, or it is damaged.');
@@ -220,6 +224,6 @@ export async function checkPackage(zip: Uint8Array): Promise<Check> {
     const b = Object.prototype.hasOwnProperty.call(got, name) ? got[name] : null;
     files.push({ name, state: !b ? 'missing' : (await hex(b)) === f?.sha256 ? 'match' : 'changed' });
   }
-  for (const name of Object.keys(got)) if (!listed.has(name)) files.push({ name, state: 'extra' });
+  names.forEach((name, i) => { if (!listed.has(name) || names.indexOf(name) !== i) files.push({ name, state: 'extra' }); });
   return { ok: files.length > 0 && files.every(f => f.state === 'match'), title: String(m.title ?? ''), made: String(m.made ?? ''), fingerprint: await hex(got['manifest.json']), files };
 }

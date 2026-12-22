@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
-import { buildPackage, checkPackage, leaks, newIncident, pngBlocks, readIncidents, report, scrub, secrets, toHide, writeIncidents, HIDDEN, type Hide, type Incident } from '../src/core/incident';
+import { buildPackage, checkPackage, leaks, hidesOf, newIncident, pngBlocks, readIncidents, report, scrub, secrets, toHide, writeIncidents, HIDDEN, type Hide, type Incident } from '../src/core/incident';
 import type { Word } from '../src/core/ocr';
 
 const line = (s: string, n: number): Word[] => { let x = 10; return s.split(' ').map(p => { const w = { s: p, x, y: n * 30, w: p.length * 10, h: 16, c: 90, line: n }; x += p.length * 10 + 8; return w; }); };
@@ -11,9 +11,9 @@ const pic = { png: png(), w: 400, h: 200, hides: [] as Hide[] };
 
 function made(): Incident {
   const i = { ...newIncident('Port down at Acme Bakery', 1), observed: 'Port 1/1/2 went down.\nLogin was password: hunter22 on 10.20.30.40', idea: 'A bad cable at acme bakery', terms: 'Acme Bakery' };
-  i.shots = ['a.png', 'b.png'].map(file => ({ file, sha: '', role: 'problem' as const, note: 'Seen on 10.20.30.40', masks: [], shown: [] }));
-  const f = { kind: 'value' as const, label: '1/1/2', column: 'Oper', before: 'Up', after: 'Down', a: { x: 300, y: 60, w: 20, h: 16 }, b: { x: 300, y: 60, w: 40, h: 16 }, sure: true };
-  i.comparisons = [{ a: 'a.png', b: 'b.png', sa: '', sb: '', made: 1, share: 0.01, ignored: 0, doubt: '', finds: [{ ...f, id: '1', state: 'yes' }, { ...f, id: '2', label: 'guess', state: 'ask' }, { ...f, id: '3', label: 'wrong', state: 'no' }] }];
+  i.shots = ['a.png', 'b.png'].map(file => ({ file, sha: '', num: 0, role: 'problem' as const, note: 'Seen on 10.20.30.40', masks: [], shown: [] }));
+  const f = { key: '', kind: 'value' as const, label: '1/1/2', column: 'Oper', before: 'Up', after: 'Down', a: { x: 300, y: 60, w: 20, h: 16 }, b: { x: 300, y: 60, w: 40, h: 16 }, sure: true };
+  i.comparisons = [{ a: 'a.png', b: 'b.png', sa: '', sb: '', made: 1, share: 0.01, ignored: 0, doubt: '', masks: [], by: null, finds: [{ ...f, id: '1', state: 'yes' }, { ...f, id: '2', label: 'guess', state: 'ask' }, { ...f, id: '3', label: 'wrong', state: 'no' }] }];
   return i;
 }
 
@@ -26,22 +26,51 @@ describe('incident', () => {
   });
   it('hides a private detail everywhere it shows, and the words asked for', () => {
     const words = [[...line('server 10.20.30.40 ok', 0), ...line('Welcome to Acme Bakery today', 1)], line('from host=10.20.30.40; closed', 0)];
-    const h = toHide(words, [[], []], 'acme bakery');
+    const h = toHide(words, [[], []], ['acme bakery']);
     expect(h[0].map(x => x.text)).toEqual(['10.20.30.40', 'Acme Bakery']);
     expect(h[1].length).toBeGreaterThan(0);
   });
-  it('treats text left visible on purpose as not secret, and text under a drawn area as secret', () => {
-    const words = [line('server 10.20.30.40 Zanzibar up', 0)];
-    const h = toHide(words, [[]], '');
-    expect(secrets(words, h, [[]], '')).toContain('10.20.30.40');
-    expect(secrets(words, [[]], [['10.20.30.40']], '')).not.toContain('10.20.30.40');
-    const z = words[0].find(w => w.s === 'Zanzibar')!;
-    expect(secrets(words, [[{ ...z, text: '', by: 'hand' }]], [[]], '')).toEqual(['zanzibar']);
+  /* the review as the page does it: what is found, less what was uncovered, plus what was drawn */
+  const review = (pics: string[][], own: string[] = [], shots: { shown?: string[]; masks?: string[] }[] = []) => {
+    const words = pics.map(p => p.flatMap((s, n) => line(s, n)));
+    const found = toHide(words, pics.map(() => []), own);
+    const box = (i: number, s: string) => { const w = words[i].find(x => x.s === s)!; return { x: w.x, y: w.y, w: w.w, h: w.h }; };
+    const state = pics.map((_, i) => ({ shown: (shots[i]?.shown ?? []).map(x => x.toLowerCase()), masks: (shots[i]?.masks ?? []).map(m => box(i, m)) }));
+    const left = words.map((ws, i) => ws.filter(w => !hidesOf(found[i], state[i]).some(h => w.x < h.x + h.w && h.x < w.x + w.w && w.y < h.y + h.h && h.y < w.y + w.h)).map(w => w.s).join(' '));
+    return { left, ...secrets(words, found, state, own) };
+  };
+  it('hides the password itself, however it was written beside its label', () => {
+    for (const first of ['user password=hunter22 login', '"password": "hunter22",', 'Password is hunter22.', 'password: hunter22']) {
+      const v = review([[first], ['then hunter22 was accepted']]);
+      expect(v.left.join(' ')).not.toContain('hunter22');
+      expect(scrub('used hunter22 today', v.secret, v.open)).toBe(`used ${HIDDEN} today`);
+    }
+  });
+  it('text uncovered on purpose may be told, but not once it is covered by hand', () => {
+    const a = review([['server 10.20.30.40 up']], [], [{ shown: ['10.20.30.40'] }]);
+    expect(scrub('at 10.20.30.40', a.secret, a.open)).toBe('at 10.20.30.40');
+    const b = review([['server 10.20.30.40 up']], [], [{ shown: ['10.20.30.40'], masks: ['10.20.30.40'] }]);
+    expect(scrub('at 10.20.30.40', b.secret, b.open)).toBe(`at ${HIDDEN}`);
+  });
+  it('finds a name over a line end and written in other ways', () => {
+    const v = review([['Welcome to Acme', 'Bakery today', 'www.AcmeBakery.com', 'ACME_BAKERY acme-bakery']], ['Acme Bakery']);
+    expect(v.left[0].toLowerCase()).not.toMatch(/acme|bakery/);
+    expect(scrub('Joe’s cafe\u0301 at acme:bakery', ["joe's café", 'Acme Bakery'])).toBe(`${HIDDEN} at ${HIDDEN}`);
+  });
+  it('keeps an own word covered when the email around it is uncovered', () => {
+    expect(review([['mail jo@acmebakery.com now']], ['acmebakery'], [{ shown: ['jo@acmebakery.com'] }]).left[0]).not.toContain('acme');
+  });
+  it('keeps a short name covered by hand out of the notes, but not a common word or a part of another', () => {
+    const v = review([['Bob is away']], [], [{ masks: ['Bob', 'is'] }]);
+    expect(scrub('Bob called, it is bobbin', v.secret, v.open)).toBe(`${HIDDEN} called, it is bobbin`);
+  });
+  it('does not build a number out of separate ones', () => {
+    expect(scrub('ports 10 20 30 40', ['10.20.30.40'])).toBe('ports 10 20 30 40');
   });
   it('takes secrets and private details out of notes', () => {
     expect(scrub('Ask Acme  Bakery', ['acme bakery'])).toBe(`Ask ${HIDDEN}`);
     expect(scrub('mail me at jo@example.com', [])).toBe(`mail me at ${HIDDEN}`);
-    expect(scrub('at 10.0.0.1 now', [], ['10.0.0.1'])).toBe('at 10.0.0.1 now');
+    expect(scrub('at 10.0.0.1 now', [], ['10001'])).toBe('at 10.0.0.1 now');
   });
   it('tells only confirmed changes, and not one under a hidden area', () => {
     const r = report(made(), () => 5, [pic, pic], []);
@@ -57,7 +86,7 @@ describe('incident', () => {
     const all = Object.values(files).map(b => strFromU8(b)).join('\n');
     for (const s of [...sec, 'a.png', 'b.png']) expect(all.toLowerCase()).not.toContain(s);
     expect(all).toContain('A guess, not something the pictures show');
-    expect(leaks(all, sec)).toEqual([]);
+    expect(leaks(['a [hidden] b'], ['hidden'])).toBe(false);
   });
   it('makes nothing when a secret is still in the text or a picture carries a note', async () => {
     const r = report(made(), () => 5, [pic, pic], []);
@@ -65,6 +94,20 @@ describe('incident', () => {
     const noted = png(block('tEXt', [65, 0, 66]));
     expect(pngBlocks(noted)).toContain('tEXt');
     await expect(buildPackage({ ...r, pictures: r.pictures.map(p => ({ ...p, png: noted })) }, [])).rejects.toThrow('carries notes');
+  });
+  it('a common word to hide does not stop the package', async () => {
+    const inc = { ...made(), title: 'Open case', observed: 'Picture title' }, sec = ['open', 'picture', 'title', '2026', 'width'];
+    await expect(buildPackage(report(inc, () => 5, [pic, pic], sec), sec)).resolves.toBeTruthy();
+  });
+  it('sees a file listed twice, one with an odd name and one in a folder entry', async () => {
+    const { zip } = await buildPackage(report(made(), () => 5, [pic, pic], []), []);
+    const real = unzipSync(zip), forged = zipSync({ 'xeport.html': strToU8('forged'), '__xroto__': strToU8('x'), 'evil/': strToU8('x'), ...real });
+    /* the same length, so the name can be changed in place */
+    const bytes = Buffer.from(forged);
+    for (const [a, b] of [['xeport.html', 'report.html'], ['__xroto__', '__proto__']]) for (let p = bytes.indexOf(a); p >= 0; p = bytes.indexOf(a)) bytes.write(b, p);
+    const c = await checkPackage(new Uint8Array(bytes));
+    expect(c.ok).toBe(false);
+    expect(c.files.filter(f => f.state === 'extra').map(f => f.name).sort()).toEqual(['__proto__', 'evil/', 'report.html']);
   });
   it('finds a changed, a missing and an added file', async () => {
     const { zip, fingerprint } = await buildPackage(report(made(), () => 5, [pic, pic], []), []);

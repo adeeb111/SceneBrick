@@ -36,17 +36,17 @@ export async function repeatsView(name: string, meta: Meta): Promise<string[] | 
     groups = alike(looks);
     say('Looking for errors…');
     const all: Ref[] = [];
-    let unread = 0;
+    let unread = 0, here = 0;
     for (const col of (await api.info()).collections) {
       const m = col.name === name ? meta : await api.items(col.name).catch(() => null);
-      for (const item of m?.items ?? []) { if (item.missing) continue; if (item.text == null) unread++; else all.push({ collection: col.name, item }); }
+      for (const item of m?.items ?? []) { if (item.missing) continue; if (item.text == null) { unread++; if (col.name === name) here++; } else all.push({ collection: col.name, item }); }
       told.set(col.name, await incidentsOf(col.name).catch(() => []));
     }
     if (!v.isConnected) return;
     errors = repeats(all);
     const bar = (part: number, whole: number) => `<div class="bar" style="width:90px"><i style="width:${whole ? (part / whole) * 100 : 0}%"></i></div>`;
     v.querySelector('.rv-body')!.innerHTML = `<h3>Errors that came back</h3>
-      ${unread ? `<div class="row">${bar(all.length, all.length + unread)}<span class="sub">${unread} picture${unread === 1 ? '' : 's'} not read yet. Use Read all in Collect.</span></div>` : ''}
+      ${unread ? `<div class="row">${bar(all.length, all.length + unread)}<span class="sub">${unread} picture${unread === 1 ? '' : 's'} not read yet${here < unread ? `, ${unread - here} in other collections` : ''}. Use Read all in Collect.</span></div>` : ''}
       ${errors.length ? `<ul>${errors.slice(0, 60).map(error).join('')}</ul><p class="sub">The same words don't prove the same cause.</p>` : '<p class="sub">None found.</p>'}
       <h3>Look alike</h3>${groups.length ? `<ul>${groups.map((s, i) => `<li class="in-ch"><div class="row"><b>${s.length} pictures</b><span class="sub">${esc(when(takenAt(s[0])))} to ${esc(when(takenAt(s[s.length - 1])))}</span><span class="spacer"></span><button class="btn" data-g="${i}">${icons.check} Select</button></div><div class="row rv-th">${s.slice(0, 8).map(it => `<figure data-th="${esc(it.file)}"><figcaption>${esc(it.label)}</figcaption></figure>`).join('')}</div></li>`).join('')}</ul>` : '<p class="sub">None found.</p>'}`;
     for (const el of v.querySelectorAll<HTMLElement>('[data-th]')) {
