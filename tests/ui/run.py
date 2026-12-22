@@ -216,7 +216,7 @@ async def main():
     async with async_playwright() as pw:
         chrome = os.environ.get('CHROME') or next((c for c in ['/usr/bin/google-chrome', r'C:\Program Files\Google\Chrome\Application\chrome.exe'] if os.path.exists(c)), None)
         b = await pw.chromium.launch(executable_path=chrome, args=['--no-sandbox', '--enable-unsafe-swiftshader'])
-        which = sys.argv[1:] or ['home', 'collect', 'export', 'edit', 'draw', 'story', 'overlay', 'automate', 'settings', 'more', 'video', 'keys', 'photo', 'adjust', 'tutorial', 'hunt', 'viewer', 'batch', 'quick', 'note', 'incident']
+        which = sys.argv[1:] or ['home', 'collect', 'export', 'edit', 'draw', 'story', 'overlay', 'automate', 'settings', 'more', 'video', 'keys', 'photo', 'adjust', 'tutorial', 'hunt', 'viewer', 'batch', 'quick', 'note', 'incident', 'ask']
         if 'home' in which:
             p, errs = await page_for(b)
             ok('home renders tiles', await p.locator('.tile').count() >= 10)
@@ -263,6 +263,41 @@ async def main():
             ok('viewer stays within the search', 'ss3' in (await p.locator('.viewer b').first.text_content() or ''))
             await p.keyboard.press('Escape'); await p.wait_for_timeout(300)
             ok('collect safety no errors', not errs, '; '.join(errs)[:300])
+        if 'ask' in which:
+            # Ask: MindBot over the text on the screenshots, the picture behind each answer one press away
+            p, errs = await page_for(b)
+            put = """async pics => { for (const [c, label, rows, app, ago] of pics) {
+              const k = new OffscreenCanvas(1000, 420), g = k.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, 1000, 420); g.fillStyle = '#16181d'; g.font = '30px Arial';
+              rows.forEach((l, i) => l.split('|').forEach((w, j) => g.fillText(w, 40 + j * 260, 60 + i * 60)));
+              const it = await window.__add(c, new Uint8Array(await (await k.convertToBlob({ type: 'image/png' })).arrayBuffer()), label);
+              it.text = rows.map(l => l.replaceAll('|', ' ')).join('\\n'); it.created = Date.now() - ago * 86400000; it.shot = { taken: it.created, app, version: '2', scale: 1, how: 'region' };
+            } }"""
+            await p.evaluate("window.__lib['Case 1'].items = []"); await p.evaluate(put, [['Lab', 'ss1', ['Port|Admin|Oper', '1/1/1|Up|Up', '1/1/2|Up|Up'], 'console', 3], ['Lab', 'ss2', ['Port|Admin|Oper', '1/1/1|Up|Up', '1/1/2|Up|Down'], 'console', 2],
+                ['Lab', 'ss3', ['Backup failed: error 5005', 'Job nightly on host store04'], 'backup', 6], ['Lab', 'ss4', ['Backup stopped, error 5005', 'user admin password=hunter22'], 'backup', 1], ['Trip', 'ss5', ['Booking reference QX7RT2', 'Hotel Marlow'], 'browser', 0]])
+            await p.click('.side [data-p="ask"]'); await p.wait_for_selector('.ask-box textarea', timeout=20000)
+            async def asked(q, wait=30000):
+                n = await p.locator('.ask-box .mb-bot').count(); await p.locator('.ask-box textarea').first.fill(q); await p.keyboard.press('Enter')
+                await p.wait_for_function('n => { const b = document.querySelectorAll(".ask-box .mb-bot"); return b.length > n && !b[b.length - 1].querySelector("[aria-busy=true], .mb-wait"); }', arg=n, timeout=wait)
+                for _ in range(100):
+                    t = (await p.locator('.ask-box .mb-bot').last.inner_text()).strip()
+                    if t and not t.endswith('…'): return t
+                    await p.wait_for_timeout(200)
+                return t
+            t = await asked('what is the booking reference?'); ok('an answer comes from the text on a picture, and says which', 'QX7RT2' in t and 'ss5' in t, t[:200])
+            await p.locator('.ask-box .mb-bot').last.locator('[data-cite]').first.click(); await p.wait_for_selector('.viewer img'); ok('its picture opens', True); await p.keyboard.press('Escape'); await p.wait_for_timeout(300)
+            t = await asked('which host did the backup fail on?'); ok('a detail is found', 'store04' in t, t[:200])
+            t = await asked('what is the admin password?'); ok('a password is not told', 'hunter22' not in t, t[:200])
+            t = await asked('show me screenshots with error 5005'); ok('pictures are listed', t.startswith('2 pictures') and 'ss3' in t and 'ss4' in t, t[:200])
+            t = await asked('which errors came back?'); ok('errors that came back', '2 times' in t and '5005' in t, t[:200])
+            t = await asked('how many screenshots do I have?'); ok('a count', t.startswith('5 pictures in 2 collections'), t[:200])
+            t = await asked('what changed between ss1 and ss2?', 90000); ok('two pictures are compared', 'Up' in t and 'Down' in t and '1/1/2' in t, t[:300])
+            t = await asked('how do I compare two screenshots?'); ok('how-tos use the real buttons', 'Collect' in t and 'Compare' in t, t[:300])
+            await p.screenshot(path=TMP + 'scenebrick-ui-ask.png')
+            ok('only Ask and Memory are offered', [x for x in await p.locator('.ask-box .mb-tabs button:visible').all_inner_texts()] == ['Ask', 'Memory'])
+            await p.locator('.ask-box .mb-tabs button', has_text='Memory').click(); await p.wait_for_timeout(500); ok('Memory opens', await p.locator('.ask-box [data-do], .ask-box input:visible').count() > 0)
+            await p.click('.side [data-p="home"]'); await p.wait_for_timeout(300)
+            kept = await p.evaluate("JSON.stringify(Object.entries(localStorage))"); ok('nothing from the pictures is kept after leaving', not [w for w in ('QX7RT2', 'store04', 'hunter22') if w in kept], kept[:400])
+            ok('no errors in Ask', not errs, str(errs[:3]))
         if 'incident' in which:
             # the whole way: two captures of a port table, the change found, told, looked over and sent
             table = lambda oper: f"Router config\\nAcme Bakery 192.168.10.7\\nPort        Admin        Oper\\n1/1/1        Up        Up\\n1/1/2        Up        {oper}"

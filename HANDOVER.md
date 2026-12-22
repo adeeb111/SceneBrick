@@ -43,11 +43,17 @@ Adeeb asked for the whole roadmap (21 December). Its numbers are targets, not re
   clipboard is filled before the picture is saved; nothing is copied before the freeze screen shows; two pictures are read at once; Compare lines
   up once. Left alone as fast enough: the capture page (43 ms at 4K), Collect (3,000 cards in 0.5 s).
 
-- **AI apps** (`--mcp`, from the review of 21 December): they see only collections ticked in Settings (none at first, Evidence never), with private
-  details taken out. Ten tools, answers in text: `find` (also errors that came back, look-alikes), `compare_pictures`, `read_incident`,
-  `draft_incident`. A draft waits for the person; an AI app can't confirm, close or share. Settings lists what they did. The work is done by a
-  hidden page with the app's own engines (`src-tauri/src/agent.rs`, `src/agent`). Tested with the real program on Linux (`tests/mcp/run.py`), **not on
-  Windows**. Whoever used AI apps in 1.0.0 has to tick their collections after 1.1.
+- **MindBot's SDK** (Adeeb, 21 December: wire it and build on it). Copies in `vendor/`, commit 9614ea6.
+  - **AI apps** go through **AppDoor** (`door.rs`): the sealed switch (No; look and draft; also add pictures, each with a yes), its card, limits
+    (30 calls a minute, 1 MB a message, so pictures sent in are at most about 650 KB) and record (kept until SceneBrick quits). SceneBrick has to be
+    running. Its own rules stay: only ticked collections, never Evidence, private details taken out by the hidden page (`agent.rs`, `src/agent`).
+    Whoever used AI apps in 1.0.0 turns them on and ticks collections once more. Agents on other PCs: off, not offered.
+  - **Ask** (`src/ask`): SceneBrick answers which, how many, errors that came back and what changed; MindBot the rest, from at most 40 likely
+    pictures. It can't change anything, keeps no chat, runs only while its page is open. Memory keeps what the person tells it.
+  - Tested with the real program on Linux (`tests/mcp/run.py`, 35) and in a browser (`run.py ask`, 13). **Not on Windows: the yes card, the sealed
+    switch, memory.** It adds about 10 MB to the installed app.
+  - For MindBot's own repo: pictures in AppDoor's answers (patched here, `vendor/README.md`); Enter doesn't send in `mindbot/ui` (done in `ask.ts`);
+    "is port 1/1/2 up?" is sometimes read as a network port.
 
 ## Decided, don't ask again
 
@@ -67,5 +73,6 @@ over MCP, signing and SceneBrick's own setup window.
 - With Windows' own Print Screen tool on, Windows can take the key. Ctrl+Shift+X then works too.
 - Windows clippy runs in a Linux session too: `rustup target add x86_64-pc-windows-msvc`, then `cargo clippy --target x86_64-pc-windows-msvc
   --all-targets -- -D warnings`. It checks, it can't run the app.
+- A new copy of `vendor/appdoor` without the picture patch loses pictures for AI apps.
 - `tests/names.test.ts` fails on a company or product name anywhere, texts included.
 - The release is signed with a code from Adeeb's phone, so GitHub can't finish it: `scripts/finish-release.ps1 v<version> -Publish` on his PC.

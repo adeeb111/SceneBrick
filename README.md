@@ -22,7 +22,8 @@
 | **Tutorial Studio** | A collection becomes numbered steps: titles from the click, private text hidden, zoom on the click. PDF, document (.docx), Markdown, web page, video. |
 | **Export** | Documents (.docx), PDF, slides (.pptx), Markdown, long strips, contact sheets, framed pictures. PDFs show Chinese, Japanese, Korean and other scripts with Windows' own fonts. Metadata always stripped. |
 | **Automate** | Recipes over a whole collection: black out private info, shrink, number, frame, export. |
-| **AI apps (MCP)** | Off until you turn it on. An AI app on your PC can look at, add and caption pictures and open diagrams in Draw (`scenebrick.exe --mcp`); Evidence stays hidden. Draw can use tool programs you add to make pictures and diagrams. |
+| **Ask** | Ask what is on your screenshots, which ones you have, what changed between two, or how to do something. Each answer shows its picture. On your PC, with no AI model.
+| **AI apps (MCP)** | Off until you turn it on. An AI app on your PC sees only the collections you tick: it can search, compare and draft incidents, and asks you before it adds a picture or a caption (`scenebrick.exe --mcp`). Evidence stays hidden. Draw can use tool programs you add to make pictures and diagrams.
 
 ![Capture](site/img/capture.webp)
 

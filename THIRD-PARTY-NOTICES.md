@@ -14,4 +14,5 @@ SceneBrick (Apache-2.0) ships these, each under its own licence:
 | gifenc | MIT |
 | Patrick Hand font | SIL Open Font License 1.1 (`public/fonts/OFL-PatrickHand.txt`) |
 | TopoDraw (drawing model, icons, network kit) | Adeeb Khan, via PDFBrick (Apache-2.0) |
+| MindBot (Ask) and AppDoor (AI apps), `vendor/` | Adeeb Khan, MIT and Apache-2.0; what MindBot itself carries: `vendor/mindbot/THIRD-PARTY-NOTICES.md` |
 | Tauri, tauri plugins, xcap, image, arboard, sha2, dirs, time, serde | MIT / Apache-2.0 |

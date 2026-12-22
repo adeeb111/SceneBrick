@@ -29,6 +29,7 @@
     c.files[file] = png;
     return it;
   };
+  window.__add = add;
   window.__seed = async () => {
     await add('Case 1', await pngOf(1280, 800, 220, 'Router config\ninterface 192.168.10.1/24\npassword: hunter22\nadmin@example.com'), '');
     await add('Case 1', await pngOf(1280, 800, 140, 'Port  Admin  Oper\n1/1/1  Up  Up\n1/1/2  Up  Down'), '');
