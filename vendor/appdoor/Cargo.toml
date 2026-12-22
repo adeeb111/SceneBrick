@@ -1,0 +1,41 @@
+[package]
+name = "appdoor"
+version = "0.2.0"
+edition = "2021"
+license = "MIT"
+description = "AppDoor's core for native apps: an app's own door for AI agents, closed until its user opens it"
+publish = false
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[features]
+# the core's own yes card on Windows (consent.rs); on by default.
+default = ["core-consent"]
+core-consent = []
+# tests only: on Windows without core-consent the app's callback is asked (never in a build for people: there, without the
+# core's card, every yes is a no). Tests run with --no-default-features --features app-consent.
+app-consent = []
+
+[dependencies]
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.10"
+getrandom = "0.3"
+# only to check a remote controller's signature (remote.rs)
+ed25519-dalek = { version = "2", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Memory", "Win32_System_Pipes", "Win32_System_ProcessStatus", "Win32_System_Threading"] }
+# windows-core: for #[implement] of the card's screen reader object (consent_win.rs)
+windows-core = "0.58"
+windows = { version = "0.58", features = ["implement", "Foundation", "Security_Credentials_UI", "Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_System_Com", "Win32_System_Registry", "Win32_System_Threading", "Win32_System_WinRT", "Win32_UI_Accessibility", "Win32_UI_HiDpi", "Win32_UI_Input", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+
+[[bin]]
+name = "appdoor-demo"
+path = "src/demo.rs"

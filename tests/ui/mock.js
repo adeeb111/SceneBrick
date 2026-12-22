@@ -83,7 +83,9 @@
     lib_set_active: a => { settings.active = a.name; },
     lib_set_ai: a => { lib[a.collection].ai = a.on; },
     lib_drafts: a => Object.entries(window.__drafts?.[a.collection] ?? {}), lib_draft_done: a => { delete window.__drafts[a.collection][a.id]; },
-    mcp_log: () => window.__aiLog ?? [],
+    ai_log: () => window.__aiLog ?? [],
+    ai_mode: () => window.__aiMode ?? 'off',
+    ai_set_mode: a => (window.__aiMode = a.mode),
     /* the page behind an AI app's questions: one from __ask at a time, the answer in __answers */
     agent_next: async () => { for (let i = 0; i < 100; i++) { const j = (window.__ask ?? []).shift(); if (j) { window.__job = j; return { id: j.id, kind: j.kind, ask: j.ask }; } await new Promise(r => setTimeout(r, 50)); } return null; },
     agent_picture: a => { const p = window.__job.pics[a.n]; if (a.id !== window.__job.id || !p) throw 'That picture is not part of the question.'; return lib[p[0]].files[p[1]].buffer.slice(0); },

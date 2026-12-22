@@ -24,6 +24,8 @@ dirs = "6"
 base64 = "0.22"
 # dragging pictures out to other apps (Outlook, Teams, a folder)
 drag = "2"
+# AI apps on this PC: the switch, the yes card, the limits and the record (MindBot's AppDoor, vendor/README.md)
+appdoor = { path = "../vendor/appdoor" }
 time = { version = "0.3", features = ["local-offset"] }
 
 [target.'cfg(windows)'.dependencies]

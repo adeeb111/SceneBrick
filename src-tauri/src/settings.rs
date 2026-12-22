@@ -46,8 +46,6 @@ pub struct Settings {
     pub prtsc_asked: bool,
     /// SceneBrick took Print Screen from Windows (so a reinstall that gave it back can ask again).
     pub prtsc_taken: bool,
-    /// AI apps on this PC may use SceneBrick (`scenebrick.exe --mcp`). Off until the person turns it on.
-    pub mcp_server: bool,
     /// Private details are covered in pictures and taken out of text before an AI app gets them.
     pub mcp_hide: bool,
     /// Words never shown to AI apps, one a line, whatever `mcp_hide` says.
@@ -82,7 +80,6 @@ impl Default for Settings {
             prtsc_asked: false,
             prtsc_taken: false,
             autostart: false,
-            mcp_server: false,
             mcp_hide: true,
             mcp_words: String::new(),
             mcp_client: false,
@@ -104,29 +101,6 @@ pub fn load(app: &AppHandle) -> Settings {
 
 fn load_from(f: &Path) -> Settings {
     std::fs::read(f).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
-}
-
-/// Adds a line to the list of what AI apps did. It is for the person only, and keeps itself short.
-pub fn log_use(app: &AppHandle, line: &str) {
-    use std::io::Write;
-    let Some(f) = file(app).map(|f| f.with_file_name("ai-use.log")) else { return };
-    if std::fs::metadata(&f).is_ok_and(|m| m.len() > 200_000) {
-        let keep = std::fs::read_to_string(&f).map(|t| t.lines().rev().take(300).collect::<Vec<_>>().into_iter().rev().map(|l| format!("{l}\n")).collect::<String>()).unwrap_or_default();
-        let _ = std::fs::write(&f, keep);
-    }
-    if let Some(d) = f.parent() {
-        let _ = std::fs::create_dir_all(d);
-    }
-    if let Ok(mut o) = std::fs::OpenOptions::new().create(true).append(true).open(&f) {
-        let _ = writeln!(o, "{line}");
-    }
-}
-
-/// The last things AI apps did, newest first.
-#[tauri::command(async)]
-pub fn mcp_log(app: AppHandle) -> Vec<serde_json::Value> {
-    let text = file(&app).and_then(|f| std::fs::read_to_string(f.with_file_name("ai-use.log")).ok()).unwrap_or_default();
-    text.lines().rev().take(50).filter_map(|l| serde_json::from_str(l).ok()).collect()
 }
 
 /// Loads the settings, changes them and saves them, under one lock. Returns what was saved.

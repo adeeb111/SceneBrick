@@ -17,6 +17,7 @@ mod launch;
 mod note;
 mod jumplist;
 mod mcp;
+mod door;
 mod agent;
 
 use tauri::{Emitter, Manager};
@@ -27,11 +28,11 @@ use tauri::{Emitter, Manager};
 pub const APP_ID: &str = "io.github.adeeb111.scenebrick";
 
 fn main() {
-    let ctx = tauri::generate_context!();
-    /* an AI app's SceneBrick: no window, no tray, no hotkey; it answers on its input and output and ends with them */
+    /* what an AI app starts: a relay to the running SceneBrick, no window; it ends with the AI app */
     if std::env::args().nth(1).as_deref() == Some("--mcp") {
-        return mcp::run(ctx);
+        std::process::exit(door::relay());
     }
+    let ctx = tauri::generate_context!();
     /* set before any window, so the taskbar button, the pinned icon and the jump list are one */
     #[cfg(windows)]
     unsafe {
@@ -50,6 +51,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .manage(capture::State::default())
         .manage(scroll::State::default())
+        .manage(agent::Engine::default())
         // "Open faster": closing Studio only hides it
         .on_window_event(|w, ev| match ev {
             tauri::WindowEvent::CloseRequested { api, .. } => {
@@ -91,6 +93,11 @@ fn main() {
                 clip::cleanup(&h2);
                 extra::cleanup_temp();
             });
+            // the door for AI apps: closed inside until Settings opens it; one waiting thread
+            let h3 = h.clone();
+            std::thread::spawn(move || {
+                let _ = door::open(&h3);
+            });
             // a double-clicked picture: Quick view only; a right-click entry: what it says; by hand: Studio; started with
             // Windows: the tray only
             let args: Vec<String> = std::env::args().skip(1).collect();
@@ -114,7 +121,12 @@ fn main() {
             library::lib_set_ai,
             library::lib_drafts,
             library::lib_draft_done,
-            settings::mcp_log,
+            door::ai_log,
+            door::ai_mode,
+            door::ai_set_mode,
+            agent::agent_next,
+            agent::agent_picture,
+            agent::agent_done,
             library::lib_rename,
             library::lib_caption,
             library::lib_reorder,
@@ -187,7 +199,7 @@ fn main() {
             studio::pick,
             studio::take_notices,
             launch::diagram_take,
-            mcp::mcp_command,
+            door::mcp_command,
             mcp::mcp_tools,
             mcp::mcp_call,
             mcp::mcp_set_servers,
