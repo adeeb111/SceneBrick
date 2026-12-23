@@ -8,9 +8,15 @@ import { align, compare, type Box, type Result, type Shift } from '../core/compa
 import type { Change, Comparison } from '../core/incident';
 import { takenAt } from '../core/find';
 import { pairUp, wordsOf } from '../core/pair';
-import type { Word } from '../core/ocr';
+import { wordsToText, worthCopying, type Word } from '../core/ocr';
 
 export const wordsIn = (png: Uint8Array): Promise<Word[]> => wordsOf(png, settings.ocr_lang || 'eng');
+
+/** What was read here is kept with the picture, so search finds it without reading it again. */
+export async function keepText(coll: string, it: Item, words: Word[]): Promise<void> {
+  if (it.text != null) return;
+  try { const text = wordsToText(worthCopying(words)); if ((await api.setTexts(coll, [{ file: it.file, sha: it.sha256, text }])).includes(it.file)) it.text = text; } catch { /* read again when it is asked for */ }
+}
 
 const rect = (b: Box | null | undefined, cls: string, i = '', pad = 0) => (b ? `<rect class="${cls}" ${i} x="${b.x - pad}" y="${b.y - pad}" width="${b.w + 2 * pad}" height="${b.h + 2 * pad}"/>` : '');
 /** Where the mouse is in a picture drawn as an SVG, in picture pixels. */
@@ -107,14 +113,14 @@ async function open(name: string, two: Item[], add: (c: Comparison) => Promise<b
   const item = (f: Change) => {
     const name = f.kind === 'area' ? f.label || 'Another area changed' : [f.label, f.column].filter(Boolean).join(' · ') || (!f.after ? 'Line gone' : !f.before ? 'New line' : 'Text changed');
     return `<li class="cx-f ${f.state} ${f.id === pick ? 'on' : ''}" data-f="${f.id}"><button class="cx-go" data-go="${f.id}"><b>${esc(name)}</b>${f.kind === 'value' ? `<span class="cx-v"><s>${esc(f.before || '(nothing)')}</s> → <strong>${esc(f.after || '(nothing)')}</strong></span>` : ''}
-      ${f.state === 'ask' && f.kind === 'value' ? '<span class="cx-ask">Not read clearly. Is this right?</span>' : ''}</button>
+      ${f.sure || f.kind !== 'value' ? '' : `<span class="cx-ask ${f.state}">${f.state === 'ask' ? 'Not certain. Is this right?' : f.state === 'yes' ? 'Right' : 'Not a change'}</span>`}</button>
       <div class="row">${f.kind === 'value' ? `<button class="btn ghost ${f.state === 'yes' ? 'on' : ''}" data-yes="${f.id}" aria-pressed="${f.state === 'yes'}" aria-label="Right" title="Right">${icons.check}</button><button class="btn ghost" data-fix="${f.id}" aria-label="Correct the text" title="Correct the text">${icons.edit}</button>` : ''}
       <button class="btn ghost ${f.state === 'no' ? 'on' : ''}" data-no="${f.id}" aria-pressed="${f.state === 'no'}" aria-label="Not a change" title="Not a change">${icons.close}</button></div></li>`;
   };
   const list = () => {
     const ask = finds.filter(f => f.state === 'ask' && f.kind === 'value').length, vals = finds.filter(f => f.kind === 'value'), rest = finds.filter(f => f.kind === 'area');
     at('.cx-list').innerHTML = `${res.doubt ? `<div class="warn">${esc(res.doubt)}</div>` : ''}
-      ${reading ? `<p class="sub cx-wait">${esc(reading)}</p>` : `<h3>Text ${ask ? `<span class="chip">${ask} to check</span>` : ''}</h3>${vals.length ? `<ul>${vals.map(item).join('')}</ul>` : '<p class="sub">No text changed.</p>'}`}
+      ${reading ? `<p class="sub cx-wait">${esc(reading)}</p>` : `<h3>Text ${ask ? `<span class="chip">${ask} to check</span> <button class="btn ghost" data-v="allyes">${icons.check} All right</button>` : ''}</h3>${vals.length ? `<ul>${vals.map(item).join('')}</ul>` : '<p class="sub">No text changed.</p>'}`}
       ${rest.length ? `<h3>Other areas</h3><ul>${rest.map(item).join('')}</ul>${res.more ? `<p class="sub">And ${res.more} smaller. See Changes.</p>` : ''}` : ''}`;
   };
   const foot = () => {
@@ -173,6 +179,7 @@ async function open(name: string, two: Item[], add: (c: Comparison) => Promise<b
       const act = d('v'), m = d('m') as Mode | undefined, mv = d('by');
       const id = d('go') ?? d('yes') ?? d('no') ?? d('fix') ?? (t.closest('.cx-stage') ? d('f') : undefined);
       if (act === 'close') return close();
+      if (act === 'allyes') { finds.forEach(f => { if (f.state === 'ask' && f.kind === 'value') f.state = 'yes'; }); return void all(); }
       if (m) { mode = m; if (m !== 'side') slide = 50; keepFocus(v, head); return void stage(); }
       if (mv) { const [x, y] = mv.split(',').map(Number); by = { x: res.by.x - x, y: res.by.y - y }; redo(); return void all(); }
       if (act === 'auto') { by = undefined; redo(); return void all(); }
@@ -200,6 +207,7 @@ async function open(name: string, two: Item[], add: (c: Comparison) => Promise<b
     void (async () => {
       try {
         const [w1, w2] = await Promise.all([wordsIn(ba), wordsIn(bb)]);
+        void keepText(name, a, w1).then(() => keepText(name, b, w2));
         wa = w1;
         wb = pair.words(w2);
         reading = '';

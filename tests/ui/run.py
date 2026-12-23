@@ -210,7 +210,7 @@ async def fresh(b):
     # capture: a mark made is moved by dragging it; a black-out stays where it is
     p, errs3 = await page_for(b, view='overlay&m=0')
     await p.mouse.move(200, 150); await p.mouse.down(); await p.mouse.move(900, 600, steps=5); await p.mouse.up(); await p.wait_for_timeout(200)
-    await p.keyboard.press('b'); await p.mouse.move(400, 300); await p.mouse.down(); await p.mouse.move(500, 380, steps=4); await p.mouse.up(); await p.keyboard.press('b')
+    await p.keyboard.press('b'); await p.mouse.move(400, 300); await p.mouse.down(); await p.mouse.move(500, 380, steps=4); await p.mouse.up(); await p.keyboard.press('Escape')
     shot = lambda: p.locator('canvas').first.screenshot()
     was = Image.open(io.BytesIO(await shot())).convert('RGB')
     await p.mouse.move(450, 340); await p.mouse.down(); await p.mouse.move(650, 440, steps=5); await p.mouse.up(); await p.mouse.move(210, 160); await p.wait_for_timeout(200)
@@ -235,7 +235,7 @@ async def fresh(b):
     await p.click('.tu-dlg [data-v="ok"]'); await p.wait_for_timeout(300); await p.select_option('.tu-export', 'md'); await p.wait_for_function('window.__saved.length', timeout=60000)
     z = zipfile.ZipFile(io.BytesIO(bytes(await p.evaluate('Array.from(window.__saved.at(-1).bytes)')))); pic = Image.open(io.BytesIO(z.read(sorted(x for x in z.namelist() if x.endswith('.png'))[0])))
     ok('a step shows only the part chosen', abs(pic.width - 640) < 8 and abs(pic.height - 400) < 8, pic.size)
-    await fresh_draw(b)
+    await fresh_draw(b); await fresh_four(b)
     # Edit: Enter ends a mark, Crop waits for the drag
     p, errs5 = await page_for(b, hash='#edit/Case%201/ss1.png'); await p.wait_for_timeout(900)
     c = await p.locator('.ed canvas').first.bounding_box(); X, Y = c['x'] + c['width'] / 2, c['y'] + c['height'] / 2
@@ -288,7 +288,7 @@ async def fresh_draw(b):
     await p.keyboard.press('Control+1'); a = await p.inner_text('[data-v="zoom"]'); await p.keyboard.press('Control+-'); c = await p.inner_text('[data-v="zoom"]'); await p.keyboard.press('Control+0')
     ok('fresh: zoom keys and figure', a == '100%' and c == '87%', a + c)
     await p.click('[data-a="save"]'); await p.wait_for_timeout(300); await p.keyboard.type('Net'); await p.keyboard.press('Enter'); await p.wait_for_timeout(1200)
-    await p.evaluate("location.hash = '#home'"); await p.wait_for_timeout(300); await p.evaluate("location.hash = '#draw/Case 1/Net'"); await p.wait_for_timeout(700)
+    await p.click('.side [data-p="home"]'); await p.wait_for_timeout(300); await p.click('.side [data-p="collect"]'); await p.wait_for_timeout(500); await p.locator('.card', has_text='Net').first.focus(); await p.keyboard.press('Shift+F10'); await p.click('.menu [data-m="edit"]'); await p.wait_for_selector('.dw-svg'); await p.wait_for_timeout(900)
     ok('fresh: a drawing opened again still has its lines and words', await count('DL:') == 1 and await p.locator('.dw-items [data-part]').count() == 3, str(await count('DL:')))
     await p.click('[data-x="paste"]'); await p.fill('.dlg textarea', 'Port\tState\n1/1/1\tUp'); await p.click('.dlg [data-v="ok"]'); await p.wait_for_timeout(200)
     c = await p.locator('.dw-items [data-item^="DT:"] text, .dw-items [data-item^="TB:"] text', has_text='Up').last.bounding_box()
@@ -296,6 +296,82 @@ async def fresh_draw(b):
     cells = await p.evaluate("[...document.querySelectorAll('.dw-items text')].map(t => t.textContent)")
     ok('fresh: a table is typed in, Tab past the end adds a row', 'Down' in cells and '1/1/2' in cells and 'Up' not in cells, str(cells))
     ok('fresh draw no errors', not errs, '; '.join(errs)[:300]); await p.context.close()
+
+
+async def fresh_four(b):
+    """Round 4: the keyboard alone, a story put together and played, frames and looks, pictures compared and shared."""
+    ADD = """async (draw) => { const c = document.createElement('canvas'); c.width = 900; c.height = 600; const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, 900, 600);
+      g.fillStyle = '#111'; g.font = '20px Arial'; new Function('g', draw)(g); const b = await new Promise(r => c.toBlob(r)); await window.__add('Case 1', new Uint8Array(await b.arrayBuffer()), ''); }"""
+    # Story: undo, the seconds, one bar for the whole story, what the export hides is hidden in Play
+    p, errs = await page_for(b, hash='#story'); await p.locator('[data-a="addpic"]').click(); await p.wait_for_selector('.dlg'); await p.click('.dlg [data-v="all"]'); await p.wait_for_timeout(600)
+    n = lambda: p.locator('.sy-item').count()
+    await p.locator('[data-p="seconds"]').focus()
+    for _ in range(2): await p.keyboard.press('ArrowRight')
+    ok('fresh: the seconds slider keeps the keyboard and shows a number', await p.evaluate("document.activeElement.dataset.p") == 'seconds' and await p.input_value('[data-p="secs"]') == '5')
+    await p.click('[data-s="del"]'); await p.wait_for_timeout(150); a = await n(); await p.keyboard.press('Control+z'); await p.wait_for_timeout(200); c = await n()
+    await p.keyboard.press('Control+y'); await p.wait_for_timeout(200)
+    ok('fresh: a deleted scene comes back with Ctrl+Z and goes with Ctrl+Y', (a, c, await n()) == (2, 3, 2)); await p.click('[data-a="undo"]')
+    await p.locator('.sy-item').first.click(); await p.click('[data-a="play"]'); await p.wait_for_function("Number(document.querySelector('.sy-scrub').value) > 40 && Number(document.querySelector('.sy-scrub').value) < 250 && document.querySelector('[data-a=play]').textContent.includes('Stop')", timeout=60000)
+    await p.wait_for_timeout(600)
+    dark = await p.evaluate("(() => { const c = document.querySelector('.sy-stage canvas'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] === 29 && d[i+1] === 31 && d[i+2] === 41) n++; return n; })()")
+    ok('fresh: Play covers what the export covers', dark > 300, dark)
+    await p.click('[data-a="play"]'); await p.wait_for_timeout(200)
+    await p.locator('.sy-scrub').evaluate("e => { e.value = 900; e.dispatchEvent(new Event('input', { bubbles: true })); }"); await p.wait_for_timeout(200)
+    ok('fresh: the bar runs over the whole story', 'on' in (await p.locator('.sy-item').last.get_attribute('class')))
+    ok('fresh story no errors', not errs, '; '.join(errs)[:300]); await p.context.close()
+    # Edit: marks keep their colour under a look and stand on the frame; the size shown is the size saved
+    p, errs = await page_for(b, hash='#edit/Case%201/ss1.png'); await p.wait_for_timeout(700)
+    await p.click('[data-a="looks"]'); await p.click('[data-look="mono"]'); await p.select_option('select[data-act="add"]', 'frame'); await p.wait_for_timeout(400)
+    v = await p.locator('.ed-cv').bounding_box(); info = await p.inner_text('[data-v="info"]')
+    await p.keyboard.press('b'); await p.mouse.move(v['x'] + 60, v['y'] + 40); await p.mouse.down(); await p.mouse.move(v['x'] + 400, v['y'] + 300, steps=4); await p.mouse.up(); await p.keyboard.press('Escape')
+    await p.click('[data-a="save"]'); await p.wait_for_timeout(500)
+    if await p.locator('.dlg .primary').count(): await p.click('.dlg .primary')
+    await p.wait_for_timeout(1200)
+    got = await p.evaluate("""async () => { const c = window.__lib['Case 1'], f = c.items.at(-1).file === 'ss3.png' ? 'ss1.png' : c.items.at(-1).file, b = await createImageBitmap(new Blob([c.files[f]])); const k = new OffscreenCanvas(b.width, b.height), g = k.getContext('2d'); g.drawImage(b, 0, 0);
+      const d = g.getImageData(0, 0, b.width, 70).data; let red = 0; for (let i = 0; i < d.length; i += 4) if (d[i] > 200 && d[i+1] < 100) red++; return [b.width, b.height, red]; }""")
+    ok('fresh: a mark on the frame is saved there in its own colour, at the size shown', info.replace(' ', '').startswith(f'{got[0]}×{got[1]}') and got[0] > 1280 and got[2] > 500, f'{info} {got}')
+    ok('fresh edit no errors', not errs, '; '.join(errs)[:300]); await p.context.close()
+    # Compare: an error window over a table. Batch from Collect. Moving a picture an incident uses
+    p, errs = await page_for(b, hash='#collect')
+    table = "for (let i = 0; i < 8; i++) { g.fillText('Order 1024' + i, 60, 80 + i * 50); g.fillText('2026-12-0' + (i + 1), 380, 80 + i * 50); g.fillText('Shipped', 700, 80 + i * 50); }"
+    await p.evaluate(ADD, table)
+    await p.evaluate(ADD, table + "g.shadowColor = 'rgba(0,0,0,.4)'; g.shadowBlur = 40; g.fillStyle = '#fff'; g.fillRect(250, 150, 400, 220); g.shadowBlur = 0; g.fillStyle = '#111'; g.fillText('Order could not be saved', 290, 220); g.fillText('Error code 5031', 290, 280);")
+    await p.click('.side [data-p="home"]'); await p.wait_for_timeout(300); await p.click('.side [data-p="collect"]'); await p.wait_for_timeout(700)
+    for i in (3, 4): await p.locator('.card').nth(i).click(modifiers=['Control'])
+    await p.click('[data-a="compare"]'); await p.wait_for_function("document.querySelector('.cx-list') && !document.querySelector('.cx-wait')", timeout=60000)
+    t = await p.locator('.cx-list').inner_text()
+    ok('fresh: a window over a table is new text, the table under it is not changed', 'Order could not be saved' in t and 'Error code 5031' in t and '2026-12' not in t and 'A window opened here' in t, t.replace('\n', ' ')[:400])
+    await p.click('[data-v="close"]'); ok('fresh: what Compare read is found by search', await p.evaluate("window.__lib['Case 1'].items.at(-1).text?.includes('5031') ?? false"))
+    await p.click('[data-a="batch"]'); await p.wait_for_selector('.bt'); ok('fresh: Batch takes the picked pictures', '2 pictures' in await p.locator('.bt-count').inner_text())
+    await p.click('[data-a="collect"]'); await p.wait_for_selector('.dlg'); await p.click('.dlg [data-v="all"]'); await p.wait_for_timeout(300); ok('fresh: and more from a collection, each once', '5 pictures' in await p.locator('.bt-count').inner_text())
+    await p.click('input[value="collection"]'); await p.click('[data-a="run"]'); await p.wait_for_function("document.querySelector('.bt-sum')?.textContent.includes('5 done')", timeout=30000)
+    await p.evaluate("(() => { const c = window.__lib['Case 1'], i = c.items[0]; c.scenes.Incidents = JSON.stringify({ kind: 'incidents', list: [{ id: 'a1', title: 'Port down', shots: [{ file: i.file, num: i.num, sha: i.sha256 }] }] }); })()")
+    await p.click('.side [data-p="collect"]'); await p.wait_for_timeout(600)
+    if await p.locator('[data-c="Case 1"]').count(): await p.locator('[data-c="Case 1"]').first.click(); await p.wait_for_timeout(500)
+    await p.locator('.card').first.click(modifiers=['Control']); await p.click('[data-a="move"]'); await p.wait_for_selector('.dlg')
+    ok('fresh: moving a picture an incident uses says so', 'Port down' in await p.locator('.dlg').inner_text(), (await p.locator('.dlg').inner_text())[:200]); await p.keyboard.press('Escape')
+    ok('fresh compare no errors', not errs, '; '.join(errs)[:300]); await p.context.close()
+    # an export: every picture is looked at before it leaves
+    p, errs = await page_for(b, hash='#collect', before="localStorage.setItem('export.look', '1')")
+    await p.click('[data-a="export"]'); await p.uncheck('.dlg [name="priv"]'); await p.click('.dlg [data-v="ok"]'); await p.wait_for_selector('.tu-big'); seen = []
+    for _ in range(3): await p.wait_for_timeout(250); seen.append(await p.inner_text('.tu-dlg [data-v="ok"]')); await p.click('.tu-dlg [data-v="ok"]')
+    await wait_saved(p); ok('fresh: an export goes past every picture first', seen == ['Next picture', 'Next picture', 'Export'] and len(await saved(p)) == 1, str(seen)); await p.context.close()
+    # review: a label whose value is covered does not take the next line for it; a user name in a path is private
+    p, errs = await page_for(b, hash='#collect')
+    await p.evaluate(ADD, "g.font = '18px Consolas, monospace'; ['PS C:\\\\Users\\\\maria> ./sync.ps1', 'Token: ghp_x8Kd93mZgLOaTn57RrVw21lQ', 'ERROR after 30 s', 'Giving up'].forEach((t, i) => g.fillText(t, 40, 60 + i * 26));")
+    await p.click('.side [data-p="home"]'); await p.wait_for_timeout(300); await p.click('.side [data-p="collect"]'); await p.wait_for_timeout(700)
+    await p.locator('.card').nth(3).click(modifiers=['Control']); await p.click('[data-a="incident"]'); await p.wait_for_timeout(500)
+    if await p.locator('.dlg').count(): await p.keyboard.type('Sync'); await p.keyboard.press('Enter')
+    await p.wait_for_selector('.in'); await p.fill('[data-k="at"]', '09:14'); await p.click('[data-a="share"]'); await p.wait_for_selector('[data-a="ok"]', timeout=60000)
+    t = await p.locator('.sh aside').inner_text(); await p.wait_for_timeout(400); await p.click('[data-a="ok"]'); await p.wait_for_function("document.querySelector('.sh-out') || document.querySelector('.toast.bad')", timeout=60000)
+    ok('fresh: the user name in a path is covered', 'maria' in t.lower() and 'users' not in t.lower(), t[:200])
+    ok('fresh: the last look does not cover the error', await p.locator('.sh-out').count() == 1 and 'Happened 09:14' in await p.locator('.sh-out').inner_text(), (await p.locator('.sh').inner_text())[:300])
+    ok('fresh review no errors', not errs, '; '.join(errs)[:300]); await p.context.close()
+    # the capture page: a key again keeps its tool, arrows stay in an open menu
+    p, errs = await page_for(b, view='overlay&m=0')
+    await p.mouse.move(200, 150); await p.mouse.down(); await p.mouse.move(900, 600, steps=5); await p.mouse.up(); await p.wait_for_timeout(200)
+    await p.keyboard.press('t'); await p.keyboard.press('t'); ok("fresh: a tool's key again keeps it", await p.get_attribute('[data-tool="text"]', 'aria-pressed') == 'true')
+    ok('fresh capture no errors', not errs, '; '.join(errs)[:300]); await p.context.close()
 
 
 async def hunt(b):
@@ -338,7 +414,7 @@ async def hunt(b):
     ok('collect: double-clicked Steps matches what is shown', str(st).lower() == shown, f'{st} {shown}')
     await p.evaluate("window.__delay = { lib_stitch: 1500 }")
     await p.locator('.card').first.focus(); await p.keyboard.press('Control+a'); await p.wait_for_timeout(200)
-    await p.click('[data-a="stitch"]'); await p.wait_for_timeout(200); await p.evaluate("location.hash = '#draw'"); await p.wait_for_timeout(2500)
+    await p.click('[data-a="stitch"]'); await p.wait_for_timeout(200); await p.click('.side [data-p="draw"]'); await p.wait_for_timeout(2500)
     ok('collect: a slow action does not pull you back', (await p.evaluate('location.hash')).startswith('#draw'))
     ok('collect hunt no errors', not errs, '; '.join(errs)[:300])
     await p.context.close()
@@ -653,7 +729,7 @@ async def main():
             await p.evaluate('''() => { const c = window.__lib['Case 1']; window.__add('Case 1', c.files['ss1.png'], 'Tale');
               c.scenes.Tale = JSON.stringify({ v: 1, kind: 'story', title: 'Tale', scenes: [{ kind: 'picture', ref: { collection: 'Case 1', file: 'ss1.png' } }] });
               c.scenes.Tutorial = JSON.stringify({ kind: 'tutorial', v: 1, title: 'My guide', skip: ['ss2.png'], tried: ['ss1.png'], zoom: false, hide: true }); }''')
-            await p.evaluate("location.hash = '#home'"); await p.wait_for_timeout(300); await p.evaluate("location.hash = '#collect'"); await p.wait_for_timeout(600)
+            await p.click('.side [data-p="home"]'); await p.wait_for_timeout(300); await p.click('.side [data-p="collect"]'); await p.wait_for_timeout(600)
             broke = "(() => { const i = window.__TAURI_INTERNALS__, o = window.__o ??= i.invoke; window.__bad = %s; i.invoke = (c, a, h) => c === 'lib_scene_read' && window.__bad && a.label === 'Tale' ? Promise.reject('locked') : o(c, a, h); })()"
             await p.evaluate(broke % 'true')
             await p.select_option('[data-more]', 'pack'); await p.locator('.dlg [data-v="ok"]').click(); await p.wait_for_timeout(1200)
@@ -667,7 +743,7 @@ async def main():
             ok('a project keeps its story, tutorial and clicks', got == {'own': True, 'there': True, 'title': 'My guide', 'skip': ['ss2.png'], 'zoom': False, 'cursor': [200, 150]}, str(got))
             # captions off, and Preview before PDFBrick
             p, errs = await page_for(b, hash='#collect'); await p.wait_for_timeout(500)
-            await p.evaluate("window.__lib['Case 1'].items[0].caption = 'Internal use only'"); await p.evaluate("location.hash = '#home'"); await p.wait_for_timeout(300); await p.evaluate("location.hash = '#collect'"); await p.wait_for_timeout(600)
+            await p.evaluate("window.__lib['Case 1'].items[0].caption = 'Internal use only'"); await p.click('.side [data-p="home"]'); await p.wait_for_timeout(300); await p.click('.side [data-p="collect"]'); await p.wait_for_timeout(600)
             for fmt in ['md', 'docx', 'pptx', 'manifest']:
                 n = await p.evaluate('window.__saved.length'); await p.locator('[data-a="export"]').click(); await p.select_option('select[name="fmt"]', fmt)
                 await p.uncheck('.dlg [name="cap"]')

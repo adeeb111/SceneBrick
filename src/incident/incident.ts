@@ -114,6 +114,7 @@ export async function incident(main: HTMLElement, arg: string): Promise<void> {
     return `<li class="tu-step" data-i="${i}"><span class="tu-n" aria-hidden="true">${n}</span>
       <div class="in-th" data-th="${esc(s.file)}">${it ? '' : 'Missing'}</div>
       <div class="tu-text"><div class="row"><select data-k="role" aria-label="What picture ${n} shows">${ROLES.map(([v, l]) => `<option value="${v}" ${v === s.role ? 'selected' : ''}>${l}</option>`).join('')}</select>
+        <input type="text" data-k="at" value="${esc(s.at ?? '')}" maxlength="60" placeholder="Happened at" title="When it happened, if not when the picture was taken" aria-label="When picture ${n} happened" style="width:130px">
         <span class="sub" style="margin:0">${it ? `${esc(it.label)} · ${esc(when(takenAt(it)))}` : esc(s.file.replace(/^\?/, ''))}</span>${it && s.sha && it.sha256 !== s.sha ? '<span class="chip">Edited since</span>' : ''}</div>
         <textarea data-k="note" rows="2" placeholder="What it shows" aria-label="Note for picture ${n}">${esc(s.note)}</textarea></div>
       <div class="tu-acts"><button class="btn ghost" data-a="up" aria-label="Move picture ${n} up" ${i ? '' : 'disabled'}>↑</button><button class="btn ghost" data-a="down" aria-label="Move picture ${n} down" ${i < inc.shots.length - 1 ? '' : 'disabled'}>↓</button>
@@ -166,6 +167,7 @@ export async function incident(main: HTMLElement, arg: string): Promise<void> {
     if (t.classList.contains('tu-title')) inc.title = t.value;
     else if (t.dataset.f) inc[t.dataset.f as (typeof FIELDS)[number][0]] = t.value;
     else if (t.dataset.k === 'note' && inc.shots[i]) inc.shots[i].note = t.value;
+    else if (t.dataset.k === 'at' && inc.shots[i]) inc.shots[i].at = t.value;
     else if (t.dataset.k === 'role' && inc.shots[i]) inc.shots[i].role = t.value as Role;
     else return;
     save();

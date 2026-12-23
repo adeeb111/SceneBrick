@@ -145,6 +145,13 @@ export function download(bytes: Uint8Array | Blob, name: string, type = 'applica
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }
 
+/** Read out by a screen reader, seen by nobody: what a drawing surface shows only as a picture. */
+export function announce(text: string): void {
+  let n = document.querySelector<HTMLElement>('.say-now');
+  if (!n) { n = document.createElement('span'); n.className = 'say-now seen-not'; n.setAttribute('role', 'status'); document.body.append(n); }
+  n.textContent = n.textContent === text ? `${text}\u00a0` : text;
+}
+
 /** The accent as a colour, for canvas drawing (guides, handles), which cannot use CSS variables. */
 export const accentColor = () => getComputedStyle(document.documentElement).getPropertyValue('--accent2').trim() || '#2bb3aa';
 

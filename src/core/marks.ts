@@ -189,6 +189,8 @@ export function drawMark(g: Ctx, m: Mark, lw: number, src?: CanvasImageSource, a
       g.globalAlpha = 1;
       g.fillStyle = '#1d1f29';
       g.fillRect(x, y, w, h);
+      /* a thin edge inside it, so it shows on a dark picture too */
+      if (Math.min(w, h) > 8) { const e = Math.max(1, Math.round(lw / 4)); g.strokeStyle = '#6a6f80'; g.lineWidth = e; g.strokeRect(x + e / 2, y + e / 2, w - e, h - e); }
       break;
     case 'magnify': {
       /* the dragged area, enlarged in a bubble beside it, with a line back to it */

@@ -409,7 +409,9 @@ export function drawFrame(out: Canvas2D, src: CanvasImageSource, w: number, h: n
   const r = f.radius * scale, path = new Path2D();
   path.roundRect(b.pad, b.pad, w, h + b.bar, r);
   if (f.shadow) {
-    g.save(); g.shadowColor = 'rgba(10,12,24,.28)'; g.shadowBlur = Math.max(12 * scale, b.pad * 0.5); g.shadowOffsetY = Math.max(4 * scale, b.pad * 0.12);
+    /* only the shadow, outside the picture: where the picture is clear, the frame's colour shows */
+    const round = new Path2D(); round.rect(0, 0, b.w, b.h); round.addPath(path);
+    g.save(); g.clip(round, 'evenodd'); g.shadowColor = 'rgba(10,12,24,.28)'; g.shadowBlur = Math.max(12 * scale, b.pad * 0.5); g.shadowOffsetY = Math.max(4 * scale, b.pad * 0.12);
     g.fillStyle = '#fff'; g.fill(path); g.restore();
   }
   g.save(); g.clip(path);

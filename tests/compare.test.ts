@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { align, areas, changedPixels, compare, faded, toRows, valueChanges, type Pixels } from '../src/core/compare';
+import { align, areas, changedPixels, compare, faded, popups, toRows, valueChanges, type Pixels } from '../src/core/compare';
 import type { Word } from '../src/core/ocr';
 
 /* text as the reader gives it, ten pixels a character, each row's words on their own reader line (as with columns) */
@@ -172,5 +172,27 @@ describe('compare', () => {
     /* the heading over it is found past other values */
     const t = (v: string) => [...row(10, [['State', 20], ['Note', 200]]), ...row(40, [['up', 20], ['first line', 200]]), ...row(70, [[v, 20], ['second line', 200]]), ...row(100, [['up', 20], ['third line', 200]])];
     expect(valueChanges(t('up'), t('down'))).toMatchObject([{ label: 'State', before: 'up', after: 'down' }]);
+  });
+});
+
+describe('a window opened over the picture', () => {
+  const W = 500, H = 300;
+  const paint = (boxes: [number, number, number, number, number][]): Pixels => {
+    const data = new Uint8ClampedArray(W * H * 4).fill(255);
+    for (const [x, y, w, h, v] of boxes) for (let j = y; j < y + h; j++) for (let i = x; i < x + w; i++) { const k = (j * W + i) * 4; data[k] = data[k + 1] = data[k + 2] = v; }
+    return { data, w: W, h: H };
+  };
+  const text: [number, number, number, number, number][] = [40, 90, 140, 190, 240].flatMap(y => [20, 200, 400].map((x): [number, number, number, number, number] => [x, y, 60, 12, 20]));
+  const found = (a: Pixels, b: Pixels) => popups(a, b, { x: 0, y: 0 }, areas(changedPixels(a, b, { x: 0, y: 0 }).map, W, H));
+  it('is found with its place, in the picture that has it', () => {
+    /* a frame of one pixel, its bottom edge right through a line of text */
+    const over = paint([...text, [120, 70, 220, 126, 180], [121, 71, 218, 124, 255], [150, 100, 90, 12, 20]]);
+    expect(found(paint(text), over)).toMatchObject([{ top: 'b' }]);
+    expect(found(over, paint(text))).toMatchObject([{ top: 'a' }]);
+    const { box } = found(paint(text), over)[0];
+    expect(Math.abs(box.x - 120) + Math.abs(box.y - 70)).toBeLessThan(5);
+  });
+  it('is not a table whose values changed', () => {
+    expect(found(paint(text), paint(text.map(([x, y, w, h, v]) => [x === 200 ? 210 : x, y, x === 200 ? 90 : w, h, v])))).toEqual([]);
   });
 });

@@ -8,15 +8,22 @@ import { covered, type Box } from '../core/compare';
 import { REPORT_CSS, buildPackage, hidesOf, isOpen, leaks, openKey, ownTerms, report, reportBody, reportPages, secrets, toHide, type Comparison, type Hide, type Incident, type Report } from '../core/incident';
 import { onClose } from '../studio/workspace';
 import { bare, common, places } from '../core/match';
-import { svgPoint, wordsIn } from './compare';
+import { keepText, svgPoint, wordsIn } from './compare';
 import { finger, wireFinger } from './incident';
 import { toPdf } from '../core/export';
-import { settings } from '../studio/studio';
+import { saveSettings, settings } from '../studio/studio';
 import { takenAt } from '../core/find';
 import { flatten } from '../core/pair';
 import { twoByTwo, type Word } from '../core/ocr';
 
 interface Pic { it: Item; png: Uint8Array; url: string; w: number; h: number; words: Word[]; qr: (Box & { text?: string })[]; /** found only in the last look */ late: Hide[]; ok: boolean }
+
+/** Whether every word of `h` was read in that place before. */
+function readBefore(h: Hide, words: Word[]): boolean {
+  const flat = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+  const there = flat(words.filter(w => covered(w, h) > 0.6).map(w => w.s).join('')), now = flat(h.text);
+  return !!now && there.includes(now);
+}
 
 /** Shows the review in `box`; resolves when the person closes it. `comparisons`: those still
  *  true of the pictures as they are. */
@@ -34,6 +41,7 @@ export async function shareView(box: HTMLElement, coll: string, inc: Incident, c
       const sha = [...new Uint8Array(await crypto.subtle.digest('SHA-256', png as BufferSource))].map(v => v.toString(16).padStart(2, '0')).join('');
       if (it.sha256 && sha !== it.sha256) throw new Error(`${it.label} was changed outside SceneBrick, so it can't be shared as it was taken.`);
       const words = await wordsIn(png);
+      void keepText(coll, it, words);
       const bmp = await createImageBitmap(new Blob([png as BlobPart]));
       try { const qr = await findQr(bmp), p = { it, png, url: blobUrl(png), w: bmp.width, h: bmp.height, words, qr, late: [], ok: false }; urls.push(p.url); return p; } finally { bmp.close(); }
     });
@@ -42,6 +50,7 @@ export async function shareView(box: HTMLElement, coll: string, inc: Incident, c
     let cur = 0, found: Hide[][] = [];
     /* this incident's words, and the ones from Settings */
     const own = () => ownTerms(`${inc.terms}\n${settings.mcp_words ?? ''}`);
+    const allTerms = () => [...new Set(`${settings.mcp_words ?? ''}\n${inc.terms}`.split('\n').map(t => t.trim()).filter(Boolean))].join('\n');
     const look = () => { found = toHide(pics.map(p => p.words), pics.map(p => p.qr), own()).map((h, i) => [...h, ...pics[i].late]); };
     look();
     const open = (i: number, h: Hide) => isOpen(h, inc.shots[i].shown);
@@ -68,7 +77,7 @@ export async function shareView(box: HTMLElement, coll: string, inc: Incident, c
           ${m ? `<div class="row"><span>${m} area${m === 1 ? '' : 's'} drawn</span><button class="btn ghost" data-a="unmask">${icons.undo} Undo last</button></div>` : ''}
           ${elsewhere()}
           <p class="sub">Drag on the picture to hide more.</p>
-          <label class="col"><span>Always hide these words</span><textarea rows="3" data-terms placeholder="Customer, site… one a line">${esc(inc.terms)}</textarea></label>`;
+          <label class="col"><span>Always hide these words</span><textarea rows="3" data-terms placeholder="Customer, site… one a line">${esc(allTerms())}</textarea><span class="sub">Also in exports, videos and Settings.</span></label>`;
       };
       const done = () => pics.filter(p => p.ok).length;
       const render = () => {
@@ -97,6 +106,9 @@ export async function shareView(box: HTMLElement, coll: string, inc: Incident, c
           const { png } = await flatten(p.png, all[i], marks[i]);
           /* read as a stranger would: anything still readable is brought back to the person */
           const again = toHide([await wordsIn(png)], [[]], sec)[0]
+            /* read the first time too, in its place and in full view of its label, and nothing private: a label whose value is
+               covered now ("Token:") must not take the next line for it */
+            .filter(h => h.by === 'own' || !readBefore(h, p.words))
             .filter(h => !open(i, h) && !found[i].some(k => open(i, k) && covered(h, k) > 0.3) && !all[i].some(k => covered(h, k) > 0.3));
           if (again.length) { p.late.push(...again); p.ok = false; }
           return { png, w: p.w, h: p.h, hides: all[i] };
@@ -146,6 +158,8 @@ export async function shareView(box: HTMLElement, coll: string, inc: Incident, c
         svg.addEventListener('pointermove', move); svg.addEventListener('pointerup', end); svg.addEventListener('pointercancel', end);
       });
       const flip = (t: string) => { const s = inc.shots[cur]; s.shown = s.shown.includes(t) ? s.shown.filter(x => x !== t) : [...s.shown, t]; };
+      /* one list for the whole app: an export hides the same words */
+      box.addEventListener('change', e => { const t = e.target as HTMLTextAreaElement; if (t.matches('[data-terms]')) void saveSettings({ mcp_words: t.value }).then(() => { look(); part(); }, err => toast(errText(err), true)); });
       box.addEventListener('change', e => { if ((e.target as HTMLElement).matches('[data-pdf]')) { pdf = (e.target as HTMLInputElement).checked; return; } const t = (e.target as HTMLInputElement).dataset.t; if (t === undefined) return; flip(t); undo(); render(); box.querySelector<HTMLElement>(`[data-t="${CSS.escape(t)}"]`)?.focus(); void save(); });
       box.addEventListener('input', e => {
         const t = e.target as HTMLTextAreaElement;
