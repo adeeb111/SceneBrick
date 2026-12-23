@@ -183,6 +183,7 @@ body.livefrom svg { width: 16px; height: 16px; }
 .lb button.word { padding: 0 10px; }
 .lb button:hover, .lb button[aria-expanded="true"] { background: var(--panel2); }
 .lb button[aria-pressed="true"] { background: var(--accentl); color: var(--accent); }
+.lb button:disabled { opacity: 0.35; cursor: default; background: transparent; }
 .lb svg { width: 20px; height: 20px; display: block; }
 .lb .sep { width: 1px; height: 24px; background: var(--line); margin: 0 4px; }
 .lb .grip { width: 24px; height: 36px; display: grid; place-items: center; cursor: move; color: var(--mute); }

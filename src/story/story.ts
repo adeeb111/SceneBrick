@@ -10,6 +10,7 @@ import { COLORS, COLOR_NAMES, drawMarks, weight, type Mark } from '../core/marks
 import { FULL, MAX_SCENES, newStory, sid, drawScene, toSrt, totalSeconds, sanitizeStory, type Scene, type Story, type View, type Ease, type Transition } from './model';
 import { makeVideo, makeGif, makeFrames, makeHtml, drawAt } from './video';
 import { toSheet } from '../core/export';
+import { boxesIn, clickIn, guideOf, type Guide } from '../core/guide';
 import { hasFiles, importDropped, droppedFiles } from '../studio/drop';
 
 type Mode = 'from' | 'to' | 'arrow' | 'box' | 'marker' | 'pen' | 'num';
@@ -113,7 +114,7 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
       <button class="btn" data-a="play">${icons.play} Play</button>
       <select data-a="export" data-menu aria-label="Export"><option value="">Export…</option><option value="mp4">Video (MP4)</option><option value="gif">GIF</option><option value="board">Storyboard picture</option><option value="html">Web page</option><option value="frames">Picture frames (zip)</option><option value="srt">Subtitles (.srt)</option></select>
       <button class="btn ${st.hide === false ? '' : 'on'}" data-a="hide" aria-pressed="${st.hide !== false}" title="Black out IPs, emails, card numbers, passwords and QR codes in what you export">${icons.lock} Hide private info</button>
-      <button class="btn" data-a="voice" title="Add a voiceover (MP3, WAV, M4A)">${icons.voice} ${st.voice ? 'Voice ✓' : 'Voice'}</button>
+      <button class="btn" data-a="voice" title="Add a voiceover (MP3, WAV, M4A)">${icons.voice} ${st.voice ? 'Voice ✓' : 'Voice file'}</button>
       <button class="btn primary" data-a="save">${icons.save} Save</button></div>
     <div class="sy-body">
       <div class="sy-list"><div class="sy-scenes"></div>
@@ -456,9 +457,10 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
     if (v === 'cancel') return;
     const files = v === 'all' ? items.map(i => i.file) : chosen;
     if (!files.length) return;
+    const guide = await guideOf(coll);
     for (const f of files.slice(0, room(files.length))) {
       const it = items.find(x => x.file === f)!;
-      st.scenes.push({ id: sid(), kind: 'picture', ref: { collection: coll, file: f }, title: '', caption: it.caption.split('\n')[0] ?? '', seconds: 4, ease: 'ease', from: { ...FULL }, to: { ...FULL }, marks: [], cursor: it.cursor ?? undefined });
+      st.scenes.push({ id: sid(), kind: 'picture', ref: { collection: coll, file: f }, title: '', caption: it.caption.split('\n')[0] ?? '', seconds: 4, ease: 'ease', from: { ...FULL }, to: { ...FULL }, marks: [], cursor: clickIn(guide, it) ?? undefined });
     }
     cur = Math.max(0, st.scenes.length - files.length);
     renderList(); void paint();
@@ -517,11 +519,14 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
    *  Only a few covered pictures are kept at once. */
   async function hidePrivate(now: Story, read: boolean) {
     const { privateFinder, coverThese, wordCleaner } = await import('../core/blackout');
-    const found = new Map<string, import('../core/blackout').Found[]>(), hid = new Set<string>(), done = new Map<string, Promise<ImageBitmap>>();
+    const found = new Map<string, import('../core/blackout').Found[]>();
+    let count = 0;
+    const hid = new Set<string>(), done = new Map<string, Promise<ImageBitmap>>();
     const sheet = (b: ImageBitmap) => { const c = new OffscreenCanvas(b.width, b.height); c.getContext('2d')!.drawImage(b, 0, 0); return c; };
     const each = new Map(now.scenes.filter(s => read && s.kind === 'picture' && s.ref).map(s => [keyOf(s), s]));
     if (each.size) {
       const find = await privateFinder(settings);
+      const guides = new Map<string, Guide>(), lists = new Map<string, Item[]>();
       let n = 0;
       for (const [k, s] of each) {
         toast(`Checking for private details ${++n} of ${each.size}…`);
@@ -529,6 +534,12 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
         if (!b) continue;
         const f = await find(sheet(b));
         f.forEach(x => x.text && hid.add(x.text));
+        /* a black-out drawn on this picture in Tutorial covers it here too */
+        const r = s.ref!;
+        if (r.collection && !guides.has(r.collection)) { guides.set(r.collection, await guideOf(r.collection)); lists.set(r.collection, (await api.items(r.collection).catch(() => null))?.items ?? []); }
+        const it = lists.get(r.collection)?.find(x => x.file === r.file);
+        if (it) f.push(...(boxesIn(guides.get(r.collection)!, it) ?? []).map(([x, y, w, h]) => ({ x, y, w, h })));
+        count += f.length;
         if (f.length) found.set(k, f);
       }
     }
@@ -537,6 +548,7 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
     for (const s of now.scenes) { s.title = clean(s.title); s.caption = clean(s.caption); for (const m of s.marks) if (m.text) m.text = clean(m.text); }
     const close = (p: Promise<ImageBitmap>) => void p.then(b => setTimeout(() => b.close(), 0), () => undefined);
     return {
+      count,
       pic: async (s: Scene | undefined): Promise<ImageBitmap | null> => {
         const k = keyOf(s), f = found.get(k);
         if (!f) return pic(s);
@@ -578,11 +590,12 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
       }
       /* the story as it is now: scenes changed or removed while it is made don't change it halfway */
       const now = structuredClone(st), safe = now.hide === false ? null : await hidePrivate(now, kind !== 'srt');
+      const told = safe?.count ? `. ${safe.count} private detail${safe.count === 1 ? '' : 's'} blacked out` : '';
       if (safe) covered = safe;
       const nowPic = (i: number) => (safe ? safe.pic(now.scenes[i]) : pic(now.scenes[i]));
-      if (kind === 'html') { const p = await api.saveFile(await makeHtml(now, nowPic), `${name}.html`); if (p) toast('Saved'); return; }
+      if (kind === 'html') { const p = await api.saveFile(await makeHtml(now, nowPic), `${name}.html`); if (p) toast(`Saved${told}`); return; }
 
-      if (kind === 'srt') { const p = await api.saveFile(new TextEncoder().encode(toSrt(now)), `${name}.srt`); if (p) toast('Saved'); return; }
+      if (kind === 'srt') { const p = await api.saveFile(new TextEncoder().encode(toSrt(now)), `${name}.srt`); if (p) toast(`Saved${told}`); return; }
       if (kind === 'board') {
         const shots = [];
         for (const [i, s] of now.scenes.entries()) {
@@ -591,7 +604,7 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
           const bytes = new Uint8Array(await (await c.convertToBlob({ type: 'image/png' })).arrayBuffer());
           shots.push({ label: `${i + 1}. ${s.kind === 'text' ? s.title : s.caption.split('\n')[0]}`, caption: '', created: 0, sha256: '', w: 1280, h: 720, cursor: null, bytes });
         }
-        const p = await api.saveFile(await toSheet(shots, 3, false, now.title), `${name} storyboard.png`); if (p) toast('Saved'); return;
+        const p = await api.saveFile(await toSheet(shots, 3, false, now.title), `${name} storyboard.png`); if (p) toast(`Saved${told}`); return;
       }
       let stop = false;
       /* a progress line of its own (.keep), so other messages do not remove it */
@@ -604,13 +617,13 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
         if (kind === 'frames') {
           const zip = await makeFrames(now, nowPic, 10, prog, () => stop);
           bar.remove();
-          const p = await api.saveFile(zip, `${name} frames.zip`); if (p) toast('Saved');
+          const p = await api.saveFile(zip, `${name} frames.zip`); if (p) toast(`Saved${told}`);
           return;
         }
         const out = kind === 'gif' ? await makeGif(now, nowPic, prog, () => stop) : await makeVideo(now, nowPic, prog, () => stop);
         bar.remove();
         const p = await api.saveFile(out.bytes, `${name}.${out.ext}`);
-        if (p) toast(`Saved ${p.split(/[\\/]/).pop()}`);
+        if (p) toast(`Saved ${p.split(/[\\/]/).pop()}${told}`);
       } finally { bar.remove(); }
     } catch (e) { const m = errText(e); toast(m === 'cancelled' ? 'Stopped' : m, m !== 'cancelled'); }
     finally { covered?.free(); exporting = false; settle(); }
@@ -660,7 +673,7 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
     if (a === 'addpic') await pickPictures();
     if (a === 'addtext' && room(1)) { const t = await ask('Text card', 'Title'); if (t !== null) { st.scenes.splice(cur + (st.scenes.length ? 1 : 0), 0, { id: sid(), kind: 'text', title: t, caption: '', seconds: 3, ease: 'ease', from: { ...FULL }, to: { ...FULL }, marks: [] }); cur = Math.min(st.scenes.length - 1, cur + (st.scenes.length > 1 ? 1 : 0)); renderList(); void paint(); } }
     if (a === 'voice') {
-      if (st.voice) { const k = await dialog('Voiceover', `<p style="margin:0">${esc(st.voice.name)}</p>`, [['', 'Keep'], ['rm', 'Remove', 'danger']]); if (k?.value === 'rm') { st.voice = undefined; b.innerHTML = `${icons.voice} Voice`; renderTimeline(); } return; }
+      if (st.voice) { const k = await dialog('Voiceover', `<p style="margin:0">${esc(st.voice.name)}</p>`, [['', 'Keep'], ['rm', 'Remove', 'danger']]); if (k?.value === 'rm') { st.voice = undefined; b.innerHTML = `${icons.voice} Voice file`; renderTimeline(); } return; }
       const [f] = await api.pick('audio');
       if (!f) return;
       try {

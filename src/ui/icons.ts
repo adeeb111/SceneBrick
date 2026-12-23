@@ -24,6 +24,7 @@ export const icons = {
   steps: p('<path d="M9 6h11M9 12h11M9 18h11"/><path d="M4 6h1M4 12h1M4 18h1"/>'),
   folder: p('<path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"/>'),
   trash: p('<path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 002 2h6a2 2 0 002-2l1-12M9 7V4h6v3"/>'),
+  crop: p('<path d="M7 3v14h14M3 7h14v14"/>'),
   bin: p('<path d="M5 8l1 12a1.500 1.5 0 001.5 1h9a1.500 1.5 0 001.5-1l1-12M3.5 8h17M8 4.500L10 3h4l2 1.500"/><path d="M9.5 14.500l2.500-2.500 2.500 2.500M12 12v5"/>'),
   restore: p('<path d="M3 12a9 9 0 109-9 9 9 0 00-7 3.4L3 8"/><path d="M3 3v5h5"/>'),
   record: p('<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="12" cy="12" r="3.2" fill="currentColor" stroke="none"/>'),

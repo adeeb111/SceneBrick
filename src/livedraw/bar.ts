@@ -41,7 +41,7 @@ export async function livebar(): Promise<void> {
         ${TOOLS.map(([t, i, n]) => b(`tool:${t}`, i, n, v.draw && v.tool === t)).join('')}
         ${b('panel:color', `<i class="sw" style="background:${v.color}"></i>`, 'Colour, and how long ink stays', undefined, ` aria-expanded="${panel === 'color'}"`)}<span class="sep"></span>
         ${b('undo', icons.undo, 'Undo (Ctrl+Z)')}${b('clear', icons.trash, 'Clear all drawings')}<span class="sep"></span>
-        ${b('spot', icons.spot, v.draw ? 'Spotlight: scroll to resize it' : 'Spotlight', v.spot)}${b('freeze', icons.freeze, v.frozen ? 'Back to the live screen' : 'Freeze the screen', v.frozen > 0)}${v.frozen ? b('lens', icons.magnify, 'Magnifier: scroll to zoom', v.lens) : ''}
+        ${b('spot', icons.spot, v.draw ? 'Spotlight: scroll to resize it' : 'Spotlight', v.spot)}${b('freeze', icons.freeze, v.frozen ? 'Back to the live screen' : 'Freeze the screen', v.frozen > 0)}${b('lens', icons.magnify, v.frozen ? 'Magnifier: scroll to zoom' : 'Magnifier: freeze the screen first', v.lens, v.frozen ? '' : ' disabled')}
         ${b('panel:timer', icons.timer, 'Countdown', undefined, ` aria-expanded="${panel === 'timer'}"`)}${b('capture', icons.capture, 'Save this screen with the drawings')}<span class="sep"></span>
         ${b('hide', icons.autohide, 'Shrink when not used', hide)}${b('shrink', icons.shrink, 'Shrink')}${b('close', icons.close, 'Close Live Draw')}</div>
         ${panel ? panels[panel](v) : ''}${said ? `<div class="lb-row said" role="status">${esc(said)}</div>` : ''}`;

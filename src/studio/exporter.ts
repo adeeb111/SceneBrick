@@ -5,6 +5,7 @@ import { icons } from '../ui/icons';
 import { prettyFrame, toPptx, manifest, FRAME_BGS } from '../core/extras';
 import { zipAsync } from '../core/zip';
 import { coverThese, privateFinder, wordCleaner } from '../core/blackout';
+import { boxesIn, clickIn, guideOf } from '../core/guide';
 import { lookOver, type Leaving } from './lookover';
 import { cleanName, fileBase } from '../core/names';
 import { ASKED, exportProgress, headingOf, TEMPLATES, toDocx, toPdf, toMarkdownZip, toPage, toStrip, toSheet, type Options, type Section, type Shot, type Template } from '../core/export';
@@ -30,15 +31,17 @@ export async function exportDialog(collection: string, items: Item[]): Promise<v
 
 async function exportAsked(collection: string, items: Item[]): Promise<void> {
   const evidence = (await api.items(collection).catch(() => null))?.evidence || items.some(i => i.protected);
+  const guide = await guideOf(collection), unused = items.filter(i => guide.skip.includes(i.file)).length;
   const asked = dialog(`Export ${items.length} picture${items.length === 1 ? '' : 's'}`, `
     <div class="fields">
     <label class="col">Format <select name="fmt">${FORMATS.map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join('')}</select></label>
     <label class="col" data-for="docx pdf md html pptx">Template <select name="tpl">${TEMPLATES.map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join('')}</select></label>
-    <div class="col" data-asked data-for="docx pdf md html"></div>
-    <label class="col" data-for="docx pdf md html pptx sheet vstrip hstrip pretty">Title <input type="text" name="title" value="${esc(collection)}"></label>
+    <div class="col" style="gap:10px" data-asked data-for="docx pdf md html"></div>
+    <label class="col" data-for="docx pdf md html pptx sheet vstrip hstrip pretty">Title <input type="text" name="title" value="${esc(guide.title)}"></label>
     <label class="row" data-for="docx pdf md html pptx"><input type="checkbox" name="num" checked> Number the steps</label>
     <label class="row" data-for="docx pdf md html pptx manifest"><input type="checkbox" name="cap" checked> Captions</label>
-    <label class="row" data-for="docx pdf md html pptx sheet vstrip hstrip"><input type="checkbox" name="ring" ${items.some(i => i.cursor) ? 'checked' : 'disabled'}> Ring where the mouse was</label>
+    <label class="row" data-for="docx pdf md html pptx sheet vstrip hstrip"><input type="checkbox" name="ring" ${items.some(i => clickIn(guide, i)) ? 'checked' : 'disabled'}> Ring where the mouse was</label>
+    ${unused && unused < items.length ? `<label class="row"><input type="checkbox" name="used" checked> Leave out ${unused} switched off in Tutorial</label>` : ''}
     <label class="row" data-for="docx pdf md html pptx sheet vstrip hstrip pretty manifest" title="Reads each picture first, so it is slower. The originals are not changed."><input type="checkbox" name="priv" checked> ${icons.redact} Black out private info: IPs, emails, card numbers, passwords, keys</label>
     <label class="row" data-for="docx pdf md html pptx sheet vstrip hstrip pretty"><input type="checkbox" name="look" ${lookFirst() ? 'checked' : ''}> Look over the pictures first</label>
     <label class="row" data-for="docx pdf md" title="A last page with each original's SHA-256, the check and the history"><input type="checkbox" name="report" ${evidence ? 'checked' : ''}> ${icons.lock} Evidence report</label>
@@ -81,31 +84,35 @@ async function exportAsked(collection: string, items: Item[]): Promise<void> {
   let last = 0;
   exportProgress((d, t) => { const now = Date.now(); if (t > 3 && now - last > 700) { last = now; toast(`Exporting ${d} of ${t}…`); } });
   try {
-    const shots: Shot[] = [];
+    const shots: Shot[] = [], files: string[] = [];
     const small = q<HTMLSelectElement>('q').value === 'small' && (fmt === 'pdf' || fmt === 'docx');
     /* captions off: they are not even handed on, so no format can write one */
     let size = 0;
     for (const it of items) {
+      if (q<HTMLInputElement>('used')?.checked && guide.skip.includes(it.file)) continue;
       const bytes = await api.read(collection, it.file);
       size += bytes.length;
       /* all of them are held until the file is made */
       if (size > 1000 * 1024 * 1024) return toast('These pictures are too big for one export (about 1 GB). Select fewer and export in parts.', true);
-      shots.push({ ...it, caption: o.captions ? it.caption : '', bytes });
+      files.push(it.file);
+      shots.push({ ...it, cursor: clickIn(guide, it), caption: o.captions ? it.caption : '', bytes });
     }
     /* private details are blacked out in what leaves, never in the originals */
     let hidden = 0, pics = 0, clean = (t: string) => t;
     const hide = q<HTMLInputElement>('priv').checked, look = q<HTMLInputElement>('look').checked && fmt !== 'manifest';
     if (hide || look) {
       /* nothing leaves unchecked: if the pictures cannot be read, the export stops and says why */
-      const out: Leaving[] = shots.map(s => ({ label: s.label, bytes: s.bytes, boxes: [] }));
+      const out: Leaving[] = shots.map(s => ({ label: s.label, bytes: s.bytes, boxes: [], ring: o.rings ? s.cursor : null }));
       const canvas = async (bytes: Uint8Array) => { const b = await createImageBitmap(new Blob([bytes as BlobPart])), c = new OffscreenCanvas(b.width, b.height); c.getContext('2d')!.drawImage(b, 0, 0); b.close(); return c; };
       const texts = new Set<string>();
       if (hide) try {
         const [finder, { twoByTwo }] = await Promise.all([privateFinder(settings), import('../core/ocr')]);
         await twoByTwo(out, async (p, i) => {
           toast(`Checking for private details ${i + 1} of ${out.length}…`);
-          p.boxes = await finder(await canvas(p.bytes));
-          p.boxes.forEach(b => b.text && texts.add(b.text));
+          const seen = await finder(await canvas(p.bytes)), it = items.find(x => x.file === files[i])!;
+          seen.forEach(b => b.text && texts.add(b.text));
+          /* what the person set for this picture in Tutorial counts here too */
+          p.boxes = boxesIn(guide, it)?.map(([x, y, w, h]) => ({ x, y, w, h })) ?? seen;
         });
         /* what is covered in the pictures, or private itself, does not stand beside them either */
         clean = await wordCleaner(texts, settings);
@@ -113,6 +120,8 @@ async function exportAsked(collection: string, items: Item[]): Promise<void> {
         o.title = clean(o.title);
         for (const k of Object.keys(o.said ?? {})) o.said![k] = clean(o.said![k]);
       } catch { return toast("Couldn't read the pictures to black out private details. Untick it to export anyway.", true); }
+      /* "Checking 5 of 5" is over */
+      document.querySelectorAll('.toast').forEach(t => t.remove());
       if (look && !await lookOver(out, 'Export')) return;
       /* the manifest holds no pictures, only what is said about them */
       if (fmt !== 'manifest') for (const [i, p] of out.entries()) {

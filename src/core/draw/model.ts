@@ -109,7 +109,8 @@ const cleanLive = (v: unknown): LiveRef | undefined => {
 const common = <T extends object>(x: T): T => {
   const o = { ...x } as Record<string, unknown>;
   if (o.layer !== undefined && o.layer !== 'drawing' && o.layer !== 'notes') delete o.layer;
-  for (const k of ['lock', 'b', 'i', 'mono', 'straight', 'radio']) if (o[k] !== undefined && typeof o[k] !== 'boolean') delete o[k];
+  /* on a link, `b` is the box at its other end, not bold */
+  for (const k of ['lock', 'i', 'mono', 'straight', 'radio', ...('a' in o ? [] : ['b'])]) if (o[k] !== undefined && typeof o[k] !== 'boolean') delete o[k];
   if (o.live !== undefined) { const l = cleanLive(o.live); if (l) o.live = l; else delete o.live; }
   return o as T;
 };

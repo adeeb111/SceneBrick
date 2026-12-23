@@ -227,7 +227,7 @@ export async function toPdf(shots: Shot[], o: Options, fonts?: FontLoader): Prom
     if (performance.now() - turn > 50) { await new Promise(r => setTimeout(r)); turn = performance.now(); }
     const { png, w: pw, h: ph } = await cleanPng(s.bytes, s.cursor, o.rings);
     const img = await pdf.embedPng(png);
-    const k = Math.min(1, (W - 2 * M) / pw, (H - 2 * M - 60) / ph, 0.75);
+    const k = Math.min(1, (W - 2 * M) / pw, (H - 2 * M - 60) / ph, 0.75, /* two wide pictures to a page */ pw > ph * 1.2 ? 262 / ph : 1);
     const iw = pw * k, ih = ph * k;
     /* the heading and the picture stay on one page: the heading's real height is measured first */
     const head = xmlText(ol.heading(i, s)), headH = kit.wrap(head, 13, true, W - 2 * M).length * lineH(13);
