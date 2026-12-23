@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-recovery-take"
+description = "Enables the recovery_take command without any pre-configured scope."
+commands.allow = ["recovery_take"]
+
+[[permission]]
+identifier = "deny-recovery-take"
+description = "Denies the recovery_take command without any pre-configured scope."
+commands.deny = ["recovery_take"]
