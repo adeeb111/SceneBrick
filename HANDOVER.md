@@ -2,7 +2,7 @@
 
 Last rewritten 23 December 2026. The only handover and the only list of what is next. Rewrite it at the end of your session.
 ## In one minute
-- Branch `dev-1.0`; the fixes of 23 December are on `dev-1.0-lm3sh1`, not yet on `dev-1.0`. Live release: **1.0.0** (6 December 2026), signed, on `main` and the website.
+- Branch `dev-1.0`. Live release: **1.0.0** (6 December 2026), signed, on `main` and the website.
 - **Everything goes in 1.1** (Adeeb, 21 December), the daily-use tools below included. First in it: instant capture.
 - Tried on Windows with a test copy (22 December): tray, capture, tools, table, Esc, Collect, Settings. The version files still say 1.0.0.
 
