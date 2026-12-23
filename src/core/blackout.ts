@@ -26,7 +26,7 @@ export async function coverThese(c: OffscreenCanvas, found: Found[]): Promise<{ 
 /** Takes what was covered in the pictures, and anything private itself, out of a title, a note or a name. Made once
  *  every picture has been read: a password found in the last one may stand in the first one's caption. */
 export async function wordCleaner(texts: Iterable<string>, s: Own): Promise<(t: string) => string> {
-  const [{ scrub, ownTerms }, { forms }] = await Promise.all([import('./incident'), import('./match')]);
+  const [{ scrub, ownTerms, privateTyped }, { forms }] = await Promise.all([import('./incident'), import('./match')]);
   const all = [...new Set([...texts, ...ownTerms(s.mcp_words ?? '')].flatMap(forms))];
-  return t => scrub(t, all);
+  return t => scrub(t, [...all, ...privateTyped(t)], [], false);
 }

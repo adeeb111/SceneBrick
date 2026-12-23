@@ -78,7 +78,10 @@ export function registerStory(api: StorySide): void { if (session?.story) sessio
 /** Unsaved work on any side asks before leaving; leaving ends the session. */
 function guard(): void {
   guardLeave(() => !!session && (session.edit.api.dirty() || !!session.draw?.api.dirty() || !!session.story?.api.dirty()),
-    () => { session?.edit.api.left(); endSession(); }, saveAll);
+    () => { session?.edit.api.left(); endSession(); }, saveAll, () => {
+      const story = !!session?.story?.api.dirty(), pic = !!session && (session.edit.api.dirty() || !!session.draw?.api.dirty());
+      return story && pic ? 'The picture and its story are' : story ? 'The story is' : 'They are';
+    });
 }
 
 export async function switchTo(kind: Kind): Promise<void> {

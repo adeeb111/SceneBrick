@@ -7,13 +7,13 @@ const scene = (caption: string, kind: Scene['kind'] = 'picture', title = ''): Sc
   ({ id: 'a', kind, title, caption, seconds: 4, ease: 'ease', from: { ...FULL }, to: { ...FULL }, marks: [] });
 
 describe('story', () => {
-  it('wraps a long picture caption to two lines ending in …', () => {
+  it('wraps a long picture caption to five smaller lines, then ends in …', () => {
     const { g, calls } = fakeContext();
     const W = 1280, H = 720;
-    drawScene(g as never, scene('Open the panel and choose the network you want to change before you save it '.repeat(6).trim()), W, H, 'dark', 1, { width: 1600, height: 900 } as ImageBitmap);
+    drawScene(g as never, scene('Open the panel and choose the network you want to change before you save it '.repeat(16).trim()), W, H, 'dark', 1, { width: 1600, height: 900 } as ImageBitmap);
     const text = calls.filter(c => c.op === 'fillText').map(c => c.args as [string, number, number, number]);
-    expect(text.length).toBe(2);
-    expect(text[1][0].endsWith('…')).toBe(true);
+    expect(text.length).toBe(5);
+    expect(text[4][0].endsWith('…')).toBe(true);
     /* never squeezed: each line fits as measured at its own size */
     const size = Number(/(\d+(\.\d+)?)px/.exec(String(g.font))![1]);
     for (const [s] of text) expect(s.length * size * 0.5).toBeLessThanOrEqual(W * 0.92);

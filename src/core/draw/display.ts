@@ -41,7 +41,7 @@ export function linkRoute(p: DPage, l: DLink, ix?: Map<string, DBox>): Route | n
     // routed round boxes, and round tables, pictures and text frames on the page too
     const rect = (x: number, y: number, w: number, h: number) => ({ left: x, right: x + w, top: y, bottom: y + h });
     const obstacles = [...p.boxes.filter(b => b.id !== A.id && b.id !== B.id).map(bbOf),
-      ...p.tables.map(t => rect(t.x, t.y, t.cols.reduce((a, c) => a + c, 0), ROW_H(t) * t.rows.length)),
+      ...p.tables.map(t => rect(t.x, t.y, t.cols.reduce((a, c) => a + c, 0), tableH(t))),
       ...p.pics.map(i => rect(i.x, i.y, i.w, i.h)), ...(p.frames ?? []).map(f => rect(f.x, f.y, f.w, f.h))];
     return elbowRoute(A, B, l, obstacles);
   }
@@ -230,25 +230,32 @@ export function toPrims(p: DPage, opts: { notes?: boolean; drawing?: boolean } =
   return out;
 }
 
-export const ROW_H = (t: DTable) => Math.round((t.fs || 10) * 2.1);
+/** A cell's text in lines of its column's width. */
+const cellLines = (t: DTable, r: number, c: number) => wrap(t.rows[r][c] ?? '', Math.max(1, Math.floor((t.cols[c] - 8) / ((t.fs || 10) * 0.55))));
+/** How high a row is: its longest cell, wrapped. */
+export const rowH = (t: DTable, r: number) => Math.round((t.fs || 10) * (0.8 + 1.3 * Math.max(1, ...t.cols.map((_, c) => cellLines(t, r, c).length))));
+export const tableH = (t: DTable) => t.rows.reduce((a, _, r) => a + rowH(t, r), 0);
 
 /** Cell box of a table in page points. */
 export function cellRect(t: DTable, r: number, c: number) {
   const x = t.x + t.cols.slice(0, c).reduce((a, b) => a + b, 0);
-  return { x, y: t.y + r * ROW_H(t), w: t.cols[c], h: ROW_H(t) };
+  let y = t.y;
+  for (let k = 0; k < r; k++) y += rowH(t, k);
+  return { x, y, w: t.cols[c], h: rowH(t, r) };
 }
 
 function tablePrims(t: DTable): Prim[] {
-  const out: Prim[] = [], rh = ROW_H(t), W = t.cols.reduce((a, b) => a + b, 0), H = rh * t.rows.length, fs = t.fs || 10;
+  const out: Prim[] = [], highs = t.rows.map((_, r) => rowH(t, r)), tops = highs.map((_, r) => t.y + highs.slice(0, r).reduce((a, b) => a + b, 0)), W = t.cols.reduce((a, b) => a + b, 0), H = highs.reduce((a, b) => a + b, 0), fs = t.fs || 10;
   out.push({ t: 'rect', id: t.id, x: t.x, y: t.y, w: W, h: H, r: 0, stroke: '#9AA3AF', fill: '#FFFFFF', sw: 0.75 });
-  if (t.header && t.rows.length) out.push({ t: 'rect', id: t.id, x: t.x, y: t.y, w: W, h: rh, r: 0, stroke: '#9AA3AF', fill: '#EEF1F5', sw: 0.75 });
-  for (let r = 1; r < t.rows.length; r++) out.push({ t: 'poly', id: t.id, pts: [{ x: t.x, y: t.y + r * rh }, { x: t.x + W, y: t.y + r * rh }], stroke: '#C5CCD6', sw: 0.5 });
+  if (t.header && t.rows.length) out.push({ t: 'rect', id: t.id, x: t.x, y: t.y, w: W, h: highs[0], r: 0, stroke: '#9AA3AF', fill: '#EEF1F5', sw: 0.75 });
+  for (let r = 1; r < t.rows.length; r++) out.push({ t: 'poly', id: t.id, pts: [{ x: t.x, y: tops[r] }, { x: t.x + W, y: tops[r] }], stroke: '#C5CCD6', sw: 0.5 });
   let x = t.x;
   for (let c = 0; c < t.cols.length - 1; c++) { x += t.cols[c]; out.push({ t: 'poly', id: t.id, pts: [{ x, y: t.y }, { x, y: t.y + H }], stroke: '#C5CCD6', sw: 0.5 }); }
+  const lefts = t.cols.map((_, c) => t.x + t.cols.slice(0, c).reduce((a, b) => a + b, 0));
   t.rows.forEach((row, r) => row.forEach((cell, c) => {
     if (!cell) return;
-    const box = cellRect(t, r, c), max = Math.max(1, Math.floor((box.w - 8) / (fs * 0.55)));
-    out.push({ t: 'text', id: t.id, x: box.x + 4, y: box.y + rh / 2 + fs * 0.35, s: cell.length > max ? cell.slice(0, max - 1) + '…' : cell, size: fs, color: INK, bold: t.header && r === 0, anchor: 'start' });
+    const lines = cellLines(t, r, c), y0 = tops[r] + highs[r] / 2 + fs * 0.35 - (lines.length - 1) * fs * 0.65;
+    lines.forEach((s, i) => out.push({ t: 'text', id: t.id, x: lefts[c] + 4, y: y0 + i * fs * 1.3, s, size: fs, color: INK, bold: t.header && r === 0, anchor: 'start' }));
   }));
   return out;
 }

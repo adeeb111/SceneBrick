@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
-import { buildPackage, checkPackage, leaks, hidesOf, openKey, newIncident, pngBlocks, readIncidents, report, scrub, secrets, toHide, writeIncidents, HIDDEN, type Hide, type Incident, itemOf, settle } from '../src/core/incident';
+import { privateTyped, buildPackage, checkPackage, leaks, hidesOf, openKey, newIncident, pngBlocks, readIncidents, report, scrub, secrets, toHide, writeIncidents, HIDDEN, type Hide, type Incident, itemOf, settle } from '../src/core/incident';
 import type { Word } from '../src/core/ocr';
 
 const line = (s: string, n: number): Word[] => { let x = 10; return s.split(' ').map(p => { const w = { s: p, x, y: n * 30, w: p.length * 10, h: 16, c: 90, line: n }; x += p.length * 10 + 8; return w; }); };
@@ -71,6 +71,15 @@ describe('incident', () => {
     expect(scrub('Ask Acme  Bakery', ['acme bakery'])).toBe(`Ask ${HIDDEN}`);
     expect(scrub('mail me at jo@example.com', [])).toBe(`mail me at ${HIDDEN}`);
     expect(scrub('at 10.0.0.1 now', [], ['10001'])).toBe('at 10.0.0.1 now');
+  });
+  it('hides values in what the person typed, never their instructions', () => {
+    for (const s of ['Check every digit of the card number twice, because the program does not check it for you. Then click Save.', 'Password: ask your manager for it.', 'Card number is 16 digits long, on the front.', 'Open File > New'])
+      expect(privateTyped(s)).toEqual([]);
+    expect(privateTyped('Password: hunter22')).toEqual(['hunter22']);
+    expect(privateTyped('Sign in, the password is Tr0ub4dor and wait for the menu')).toEqual(['Tr0ub4dor']);
+    expect(privateTyped('Password: correct horse battery')).toEqual(['correct horse battery']);
+    expect(privateTyped('Server 10.20.30.40, mail jo@example.com')).toHaveLength(2);
+    expect(privateTyped('Card 4111 1111 1111 1111 is only a test')).toEqual(['4111 1111 1111 1111']);
   });
   it('tells only confirmed changes, and not one under a hidden area', () => {
     const r = report(made(), () => 5, [pic, pic], []);

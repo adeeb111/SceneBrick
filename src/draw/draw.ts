@@ -5,11 +5,12 @@
 import type { Base } from '../studio/workspace';
 import { api, toast, errText } from '../api';
 import { icons } from '../ui/icons';
-import { announce, keepFocus, esc, ask, dialog } from '../ui/dom';
+import { announce, keepFocus, quietFocus, esc, ask, dialog } from '../ui/dom';
+import { COLORS } from '../core/marks';
 import { settings, guardLeave } from '../studio/studio';
 import { isLive, isShown, registerDraw, saveFromDraw, modeSwitch, wireModeSwitch, onClose } from '../studio/workspace';
 import { movePage, emptyPage, PAGE_MAX_ITEMS, normalizePage, sanitizePage, uid, bbOf, parseTsv, type DPage, type DBox, type Shape, type DLink } from '../core/draw/model';
-import { toPrims, toSvg, boxIndex, cellRect, ROW_H, type Prim } from '../core/draw/display';
+import { toPrims, toSvg, boxIndex, cellRect, rowH, type Prim } from '../core/draw/display';
 import { GLYPH } from '../core/draw/glyphs';
 import { deviceGroups, packsFor, deviceName } from '../core/draw/device-sets';
 import { LINK_TYPES, LINK_GROUPS } from '../core/draw/linktypes';
@@ -27,7 +28,8 @@ const SHAPES: [Shape, string][] = [['box', 'Box'], ['circle', 'Circle'], ['diamo
 const NET_SHAPES = new Set<Shape>(['router', 'switch', 'server', 'cloud']);
 /** The most a paste may hold: more is refused, not drawn until the page freezes. */
 const PASTE_MAX_LINES = 20000, PASTE_MAX_CHARS = 2_000_000;
-const COLS = ['#1F5FD6', '#16181D', '#D93B2B', '#1D9E75', '#BA7517', '#7F77DD', '#888780'], COL_NAMES = ['Blue', 'Black', 'Red', 'Green', 'Amber', 'Violet', 'Grey'];
+/* the colours every page has, and two more */
+const COLS = [COLORS[3], COLORS[4], COLORS[0], COLORS[2], COLORS[1], '#7f77dd', '#888780'], COL_NAMES = ['Blue', 'Black', 'Red', 'Green', 'Orange', 'Violet', 'Grey'];
 const glyphSvg = (id: string) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="${GLYPH[id] ?? ''}"/></svg>`;
 
 /** Draw opened from Edit on one picture: the picture is the locked background, and Save saves them together. */
@@ -114,8 +116,8 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
         <span class="dw-sep"></span>
         <div class="dw-cols">${COLS.map((c, i) => `<button data-c="${c}" class="${i ? '' : 'on'}" title="${COL_NAMES[i]}" aria-label="${COL_NAMES[i]}" aria-pressed="${!i}"><span class="dw-sw" style="background:${c}"></span></button>`).join('')}</div>
       </div>
-      <div class="dw-stage"><svg class="dw-svg" xmlns="http://www.w3.org/2000/svg" tabindex="0" role="application" aria-label="Drawing. Tab picks the next item, Enter adds or edits, arrows move, F6 goes to its controls."><defs><pattern id="dwgrid" width="20" height="20" patternUnits="userSpaceOnUse"><path d="M20 0H0V20" fill="none" stroke="#e3e6ee" stroke-width="0.8"/></pattern></defs>
-        <rect class="dw-bg" x="-100000" y="-100000" width="200000" height="200000" fill="url(#dwgrid)"/><g class="dw-items"></g><g class="dw-live"></g><g class="dw-ui"></g></svg><div class="dw-props row" role="group" aria-label="What is selected"></div><span class="seen-not" role="status" data-v="now"></span></div>
+      <div class="dw-mid"><div class="dw-props row" role="group" aria-label="What is selected"></div><div class="dw-stage"><svg class="dw-svg" xmlns="http://www.w3.org/2000/svg" tabindex="0" role="application" aria-label="Drawing. Tab picks the next item, Enter adds or edits, arrows move, F6 goes to its controls."><defs><pattern id="dwgrid" width="20" height="20" patternUnits="userSpaceOnUse"><path d="M20 0H0V20" fill="none" stroke="#e3e6ee" stroke-width="0.8"/></pattern></defs>
+        <rect class="dw-bg" x="-100000" y="-100000" width="200000" height="200000" fill="url(#dwgrid)"/><g class="dw-items"></g><g class="dw-live"></g><g class="dw-ui"></g></svg><span class="seen-not" role="status" data-v="now"></span></div></div>
       <aside class="dw-pop" hidden></aside>
     </div></div>`;
   const svg = main.querySelector<SVGSVGElement>('.dw-svg')!;
@@ -540,16 +542,23 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
   /* ---------- text ---------- */
   /** Typing right on the drawing, over the place the words will have. Enter takes it (Shift+Enter: a new line), and so
    *  does a click anywhere else, which still does what it does; Esc too. */
-  function typeAt(r: { x: number; y: number; w: number; h: number }, value: string, o: { label: string; lines?: boolean; center?: boolean; mono?: boolean; onTab?: (back: boolean) => void }): Promise<string | null> {
+  function typeAt(r: { x: number; y: number; w: number; h: number }, value: string, o: { label: string; first?: string; /** the words as they will be drawn */ size?: number; bold?: boolean; lines?: boolean; center?: boolean; mono?: boolean; onTab?: (back: boolean) => void }): Promise<string | null> {
     return new Promise(done => {
       const a = toScreen({ x: r.x, y: r.y }), z = toScreen({ x: r.x + r.w, y: r.y + r.h }), s = svg.getBoundingClientRect();
       const t = document.createElement('textarea');
-      t.className = 'dw-type'; t.value = value; t.rows = 1; t.setAttribute('aria-label', o.label); t.placeholder = o.label;
+      t.className = 'dw-type'; t.value = o.first ?? value; t.rows = 1; t.setAttribute('aria-label', o.label); t.placeholder = o.label;
       const w = Math.max(110, z.x - a.x), h = Math.max(28, z.y - a.y);
       t.style.cssText = `left:${Math.max(4, Math.min(s.width - w - 4, (a.x + z.x) / 2 - s.left - w / 2))}px;top:${Math.max(4, Math.min(s.height - h - 4, (a.y + z.y) / 2 - s.top - h / 2))}px;width:${w}px;height:${h}px;${o.center ? 'text-align:center;' : ''}${o.mono ? 'font-family:Consolas,monospace;' : ''}`;
-      const grow = () => { t.style.height = `${h}px`; t.style.height = `${Math.max(h, t.scrollHeight + 2)}px`; };
+      const px = o.size ? Math.max(10, (o.size * (z.x - a.x)) / r.w) : 13;
+      t.style.fontSize = `${px}px`; if (o.bold) t.style.fontWeight = '600';
+      /* a label is typed in the middle of its box, where it will stand */
+      const grow = () => {
+        t.style.paddingTop = '2px'; t.style.height = '0px';
+        const need = t.scrollHeight + 4;
+        t.style.height = `${Math.max(h, need)}px`; t.style.paddingTop = `${o.center ? 2 + Math.max(0, (h - need) / 2) : 4}px`;
+      };
       let ended = false;
-      const end = (v: string | null) => { if (ended) return; ended = true; const had = document.activeElement === t; t.remove(); if (had) svg.focus({ preventScroll: true }); done(v); };
+      const end = (v: string | null) => { if (ended) return; ended = true; const had = document.activeElement === t; t.remove(); if (had) quietFocus(svg); done(v); };
       t.addEventListener('input', grow);
       t.addEventListener('blur', () => end(t.value));
       t.addEventListener('keydown', e => {
@@ -561,7 +570,7 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
         if (e.ctrlKey && e.key.toLowerCase() === 's') { e.preventDefault(); end(t.value); svg.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true })); }
       });
       stage.append(t);
-      t.focus(); t.select(); grow();
+      t.focus(); if (o.first === undefined) t.select(); grow();
     });
   }
   /** One cell of a table; Tab goes to the next, past the last one a new row begins. */
@@ -577,12 +586,13 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
     if (next[0] >= t.rows.length) { snap(); t.rows.push(t.cols.map(() => '')); render(); }
     void editCell(id, next[0], next[1]);
   }
-  async function editText(id: string, at?: { x: number; y: number }): Promise<void> {
+  async function editText(id: string, at?: { x: number; y: number }, first?: string): Promise<void> {
     const tb = page.tables.find(x => x.id === id);
     if (tb) {
-      let c = 0;
+      let c = 0, r = 0;
+      if (at) for (let y = tb.y + rowH(tb, 0); r < tb.rows.length - 1 && at.y > y; y += rowH(tb, r)) r++;
       if (at) for (let x = tb.x + tb.cols[0]; c < tb.cols.length - 1 && at.x > x; x += tb.cols[c]) c++;
-      return editCell(id, at ? Math.max(0, Math.min(tb.rows.length - 1, Math.floor((at.y - tb.y) / ROW_H(tb)))) : 0, c);
+      return editCell(id, r, c);
     }
     const b = page.boxes.find(x => x.id === id), t = page.texts.find(x => x.id === id) ?? page.notes.find(x => x.id === id), l = page.links.find(x => x.id === id);
     const cur = b?.text ?? t?.text ?? (l ? l.label ?? '' : null);
@@ -598,9 +608,9 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
       if (of('m') === (l.label || undefined) && of('a') === (l.la || undefined) && of('b') === (l.lb || undefined)) return;
       snap(); l.label = of('m'); l.la = of('a'); l.lb = of('b'); render(); return;
     }
-    const v = b ? await typeAt(b.icon ? { x: b.x - 60, y: b.y + b.h / 2 + 2, w: 120, h: 20 } : { x: b.x - b.w / 2, y: b.y - b.h / 2, w: b.w, h: b.h }, cur, { label: 'Label', lines: true, center: true })
+    const v = b ? await typeAt(b.icon ? { x: b.x - 60, y: b.y + b.h / 2 + 2, w: 120, h: 20 } : { x: b.x - b.w / 2, y: b.y - b.h / 2, w: b.w, h: b.h }, cur, { label: 'Label', first, size: b.icon ? undefined : Number(b.fs) || 11, bold: b.b ?? true, lines: true, center: true })
       : mono ? await ask('Text', 'Text', cur, { multi: true, empty: true, mono })
-        : await typeAt({ x: t!.x, y: t!.y - ('size' in t! ? Number(t!.size) || 12 : 0), w: 170, h: 30 }, cur, { label: 'Text', lines: true });
+        : await typeAt({ x: t!.x, y: t!.y - ('size' in t! ? Number(t!.size) || 12 : 0), w: 170, h: 30 }, cur, { label: 'Text', first, size: 'size' in t! ? Number(t!.size) || 12 : undefined, bold: 'b' in t! && !!t!.b, lines: true });
     if (v === null || v === cur) return;
     snap();
     if (b) b.text = v;
@@ -615,7 +625,7 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
     sel.clear(); sel.add(id); render();
   }
   async function addText(p: { x: number; y: number }): Promise<void> {
-    const v = await typeAt({ x: p.x, y: p.y - 14, w: 170, h: 30 }, '', { label: 'Text', lines: true });
+    const v = await typeAt({ x: p.x, y: p.y - 14, w: 170, h: 30 }, '', { label: 'Text', size: 14, lines: true });
     if (!v?.trim()) return;
     snap(); const id = uid('DT:'); page.texts.push({ id, text: v, x: sn(p.x), y: sn(p.y), size: 14, color });
     sel.clear(); sel.add(id); render();
@@ -634,9 +644,9 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
       h += `<select data-p="arrow">${[['', 'No arrow'], ['to', 'Arrow →'], ['from', 'Arrow ←'], ['both', 'Both']].map(([v, n]) => `<option value="${v}" ${(links[0].arrow ?? '') === v ? 'selected' : ''}>${n}</option>`).join('')}</select>`;
       h += `<select data-p="curve"><option value="">Straight</option><option value="elbow" ${links[0].curve === 'elbow' ? 'selected' : ''}>Elbow</option></select>`;
     }
-    if (boxes.length > 1) h += `<button class="btn ghost" data-p="al">Align left</button><button class="btn ghost" data-p="at">Align top</button><button class="btn ghost" data-p="ac">Centre</button><button class="btn ghost" data-p="dh">Space across</button><button class="btn ghost" data-p="dv">Space down</button>`;
-    if (boxes.length) h += `<button class="btn ghost" data-p="rotl" title="Turn left" aria-label="Turn left">⟲</button><button class="btn ghost" data-p="rotr" title="Turn right" aria-label="Turn right">⟳</button>`;
-    if (boxes.length) h += `<button class="btn ghost" data-p="front">Front</button><button class="btn ghost" data-p="back">Back</button><button class="btn ghost" data-p="layer" title="Move to the notes layer, or back">${boxes[0].layer === 'notes' ? 'To drawing' : 'To notes'}</button>`;
+    if (boxes.length > 1) h += `<button class="btn ghost" data-p="al" title="Align left" aria-label="Align left">${icons.alignleft}</button><button class="btn ghost" data-p="at" title="Align top" aria-label="Align top">${icons.aligntop}</button><button class="btn ghost" data-p="ac" title="Centre" aria-label="Centre">${icons.aligncentre}</button><button class="btn ghost" data-p="dh" title="Space across" aria-label="Space across">${icons.spaceacross}</button><button class="btn ghost" data-p="dv" title="Space down" aria-label="Space down">${icons.spacedown}</button>`;
+    if (boxes.length) h += `<button class="btn ghost" data-p="rotl" title="Turn left" aria-label="Turn left"><span style="display:flex;transform:scaleX(-1)">${icons.turn}</span></button><button class="btn ghost" data-p="rotr" title="Turn right" aria-label="Turn right">${icons.turn}</button>`;
+    if (boxes.length) h += `<button class="btn ghost" data-p="front" title="To the front" aria-label="To the front">${icons.front}</button><button class="btn ghost" data-p="back" title="To the back" aria-label="To the back">${icons.back}</button><button class="btn ghost" data-p="layer" title="Move to the notes layer, or back">${boxes[0].layer === 'notes' ? 'To drawing' : 'To notes'}</button>`;
     const of = everything().filter(x => sel.has(x.id));
     if (of.length > 1 && !(of[0].g && of.every(x => x.g === of[0].g))) h += `<button class="btn ghost" data-p="group" title="Pick and move these as one (Ctrl+G)">Group</button>`;
     if (of.some(x => x.g)) h += `<button class="btn ghost" data-p="ungroup" title="Ctrl+Shift+G">Ungroup</button>`;
@@ -645,6 +655,7 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
     /* the picture underneath (from Edit) can be read too, though it cannot be picked: offered when nothing is selected */
     if (pics.length === 1 || (!sel.size && page.pics.some(x => x.id === BASE))) h += `<button class="btn ghost" data-p="editable" title="Read the screenshot and suggest editable boxes">Make editable</button>`;
     if (sel.size) h += `<button class="btn ghost" data-p="del" title="Delete" aria-label="Delete">${icons.trash}</button>`;
+    h ||= '<span>Click a shape to change it here</span>';
     /* rewritten only when it changes: a drag redraws every frame, and an open list would close under the mouse */
     if (h !== propsHtml) { keepFocus(props, () => { props.innerHTML = h; }); propsHtml = h; }
   }
@@ -835,7 +846,9 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
       const { rows, cut } = parseTsv(text);
       snap();
       const id = uid('TB:');
-      page.tables.push({ id, x: c.x - rows[0].length * 50, y: c.y - rows.length * 10, cols: rows[0].map(() => 100), rows, header: true, fs: 10 });
+      /* columns as wide as what is in them, within reason; longer text wraps */
+      const cols = rows[0].map((_, k) => Math.round(Math.min(220, Math.max(60, 14 + 5.8 * Math.max(...rows.map(r => (r[k] ?? '').length))))));
+      page.tables.push({ id, x: c.x - cols.reduce((a, b) => a + b, 0) / 2, y: c.y - rows.length * 10, cols, rows, header: true, fs: 10 });
       sel.clear(); sel.add(id); render();
       if (cut) toast(cut);
       return;
@@ -1124,6 +1137,8 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
       moveItem(sel, k === 'arrowleft' ? -d : k === 'arrowright' ? d : 0, k === 'arrowup' ? -d : k === 'arrowdown' ? d : 0);
       render(); return;
     }
+    /* with one shape picked, typing writes in it; Esc first, and the letters pick tools again */
+    if (tool === 'select' && sel.size === 1 && e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey && !(e.target as HTMLElement).closest('button') && page.boxes.some(b => sel.has(b.id))) { e.preventDefault(); void editText([...sel][0], undefined, e.key); return; }
     const map: Record<string, Tool> = { v: 'select', r: 'box', t: 'text', c: 'link', d: 'device', p: 'pen', h: 'hl', e: 'erase', n: 'note' };
     if (!e.ctrlKey && map[k]) setTool(map[k]);
   };

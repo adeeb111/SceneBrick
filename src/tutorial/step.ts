@@ -22,6 +22,15 @@ export async function stepDialog(title: string, bmp: ImageBitmap, look: StepLook
   root.classList.add('tu-dlg');
   const cv = root.querySelector<HTMLCanvasElement>('.tu-big')!, say = root.querySelector<HTMLElement>('.tu-say')!, g = cv.getContext('2d')!;
   let reading = !!find, open = true;
+  /* Ctrl+Z here takes back the last box, click or part */
+  const was: [Box[], typeof click, typeof part][] = [];
+  const note = () => { was.push([boxes.slice(), click, part]); };
+  root.addEventListener('keydown', e => {
+    if (!e.ctrlKey || e.key.toLowerCase() !== 'z') return;
+    e.preventDefault(); e.stopPropagation();
+    const w = was.pop();
+    if (w) { [boxes, click, part] = w; paint(); }
+  });
   const paint = () => {
     g.drawImage(bmp, 0, 0);
     const lw = weight(bmp.width, bmp.height);
@@ -40,7 +49,7 @@ export async function stepDialog(title: string, bmp: ImageBitmap, look: StepLook
   cv.addEventListener('pointerdown', e => {
     if (e.button) return;
     const p = at(e), r = 14 * bmp.width / cv.getBoundingClientRect().width;
-    if (tool === 'click') { click = click && Math.hypot(click[0] - p[0], click[1] - p[1]) < r ? null : [Math.round(p[0]), Math.round(p[1])]; return paint(); }
+    if (tool === 'click') { note(); click = click && Math.hypot(click[0] - p[0], click[1] - p[1]) < r ? null : [Math.round(p[0]), Math.round(p[1])]; return paint(); }
     cv.setPointerCapture(e.pointerId); from = p;
   });
   cv.addEventListener('pointermove', e => {
@@ -51,6 +60,8 @@ export async function stepDialog(title: string, bmp: ImageBitmap, look: StepLook
   });
   /* without a mouse: Enter adds one in the middle, the arrows move it, Ctrl+arrows size it, Delete takes it away */
   cv.addEventListener('keydown', e => {
+    if (e.ctrlKey && e.key.toLowerCase() === 'z') return;
+    if (e.key === 'Enter' || e.key === 'Delete' || e.key.startsWith('Arrow')) note();
     const s = (e.shiftKey ? 40 : 8), dx = e.key === 'ArrowLeft' ? -s : e.key === 'ArrowRight' ? s : 0, dy = e.key === 'ArrowUp' ? -s : e.key === 'ArrowDown' ? s : 0;
     const box = boxes.at(-1), W = bmp.width, H = bmp.height, keep = (v: number, top: number) => Math.max(0, Math.min(top, v));
     const whole: Box = [Math.round(W * 0.2), Math.round(H * 0.2), Math.round(W * 0.6), Math.round(H * 0.6)];
@@ -68,6 +79,7 @@ export async function stepDialog(title: string, bmp: ImageBitmap, look: StepLook
   });
   const up = () => {
     if (!from) return;
+    note();
     if (tool === 'part') { part = drag && drag[2] > 30 && drag[3] > 30 ? drag : null; from = null; drag = null; return paint(); }
     if (drag && drag[2] > 5 && drag[3] > 5) boxes.push(drag);
     else { const p = from, i = boxes.findLastIndex(b => p[0] >= b[0] && p[0] <= b[0] + b[2] && p[1] >= b[1] && p[1] <= b[1] + b[3]); if (i >= 0) boxes.splice(i, 1); }
@@ -77,7 +89,7 @@ export async function stepDialog(title: string, bmp: ImageBitmap, look: StepLook
   paint();
   cv.focus();
   /* what it finds is added to a box drawn while it was looking */
-  void find?.().then(b => { if (open) { boxes = [...b, ...boxes]; reading = false; paint(); } }, () => { if (open) { reading = false; paint(); say.textContent = "Couldn't read this picture. Drag to black out."; } });
+  void find?.().then(b => { if (open) { boxes = [...b, ...boxes]; for (const w of was) w[0] = [...b, ...w[0]]; reading = false; paint(); } }, () => { if (open) { reading = false; paint(); say.textContent = "Couldn't read this picture. Drag to black out."; } });
   const done = find ? root.querySelector<HTMLButtonElement>('.primary') : null;
   if (done) { done.disabled = true; const t = setInterval(() => { if (!reading || !open) { done.disabled = false; clearInterval(t); } }, 100); }
   const v = await asked;

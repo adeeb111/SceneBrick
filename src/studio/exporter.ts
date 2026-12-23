@@ -5,7 +5,7 @@ import { icons } from '../ui/icons';
 import { prettyFrame, toPptx, manifest, FRAME_BGS } from '../core/extras';
 import { zipAsync } from '../core/zip';
 import { coverThese, privateFinder, wordCleaner } from '../core/blackout';
-import { boxesIn, clickIn, guideOf } from '../core/guide';
+import { boxesIn, clickIn, guideOf, staleOk } from '../core/guide';
 import { lookOver, type Leaving } from './lookover';
 import { cleanName, fileBase } from '../core/names';
 import { ASKED, exportProgress, headingOf, TEMPLATES, toDocx, toPdf, toMarkdownZip, toPage, toStrip, toSheet, type Options, type Section, type Shot, type Template } from '../core/export';
@@ -100,6 +100,7 @@ async function exportAsked(collection: string, items: Item[]): Promise<void> {
     /* private details are blacked out in what leaves, never in the originals */
     let hidden = 0, pics = 0, clean = (t: string) => t;
     const hide = q<HTMLInputElement>('priv').checked, look = q<HTMLInputElement>('look').checked && fmt !== 'manifest';
+    if (hide && !await staleOk(guide, items.filter(i => files.includes(i.file)))) return;
     if (hide || look) {
       /* nothing leaves unchecked: if the pictures cannot be read, the export stops and says why */
       const out: Leaving[] = shots.map(s => ({ label: s.label, bytes: s.bytes, boxes: [], ring: o.rings ? s.cursor : null }));

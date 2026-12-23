@@ -48,7 +48,10 @@ export async function automate(main: HTMLElement): Promise<void> {
         const nr = await editRecipe(r ?? { id: `r${Date.now().toString(36)}`, name: 'My recipe', redact: true, width: 0, badge: false, frame: '', output: 'docx' });
         if (nr) { await saveSettings({ recipes: r ? list.map(x => (x.id === r.id ? nr : x)) : [...list, nr] }); go('automate'); }
       }
-      if (a === 'del' && r) { await saveSettings({ recipes: list.filter(x => x.id !== r.id) }); go('automate'); }
+      if (a === 'del' && r) {
+        await saveSettings({ recipes: list.filter(x => x.id !== r.id) }); go('automate');
+        toast(`${r.name} deleted`, false, { label: 'Undo', run: () => { void saveSettings({ recipes: [...recipes().slice(0, list.indexOf(r)), r, ...recipes().slice(list.indexOf(r))] }).then(() => { if (main.querySelector('.page .coll')) go('automate'); }, err => toast(errText(err), true)); } });
+      }
     } catch (err) { toast(errText(err), true); }
   });
 }
@@ -94,11 +97,11 @@ async function process(bytes: Uint8Array, r: Recipe, n: number, hid: Set<string>
   return out;
 }
 
-let running = false;
+let running = false, stop = false;
 export async function runRecipe(r: Recipe, collection: string): Promise<void> {
   /* a second click while it runs would make every file twice */
   if (running) return toast('A recipe is already running.');
-  running = true;
+  running = true; stop = false;
   try { await job(() => run(r, collection)); } finally { running = false; }
 }
 
@@ -114,7 +117,8 @@ async function run(r: Recipe, collection: string): Promise<void> {
   let target = '';
   const made: { file: string; label: string; caption: string; it: Item }[] = [], used = new Set<string>();
   for (const [i, it] of items.entries()) {
-    toast(`${r.name}: ${i + 1} of ${items.length}…`);
+    if (stop) break;
+    toast(`${r.name}: ${i + 1} of ${items.length}…`, false, { label: 'Stop', run: () => { stop = true; toast('Stopping…'); } });
     try {
       const bytes = await process(await api.read(collection, it.file), r, done + 1, hid);
       if (r.output === 'collection') {
@@ -128,6 +132,8 @@ async function run(r: Recipe, collection: string): Promise<void> {
       done++;
     } catch (err) { skipped++; firstErr ??= err; }
   }
+  /* stopped: a collection keeps what is done, a half-finished file is not written */
+  if (stop && (!done || r.output !== 'collection')) return toast('Stopped');
   if (!done) throw firstErr ?? new Error('No picture could be read.');
   /* names and captions once every picture was read: what is private in the last one may stand beside the first */
   const clean = r.redact ? await wordCleaner(hid, settings) : (t: string) => t;
@@ -144,7 +150,7 @@ async function run(r: Recipe, collection: string): Promise<void> {
   const skip = (skipped ? `. ${skipped} skipped` : '') + (left ? `. ${left} changed meanwhile: look at ${left === 1 ? 'its' : 'their'} name and caption` : ''), title = clean(collection);
   const base = fileBase(`${title} ${r.name}`, 'Recipe');
   if (r.output === 'collection') {
-    toast(`Done: ${done} in ${target}${skip}`, !!skip);
+    toast(`${stop ? 'Stopped' : 'Done'}: ${done} in ${target}${skip}`, !!skip);
     /* the person may have moved to another page while it ran */
     if (location.hash.slice(1).split('/')[0] !== 'automate') return;
     return go('collect', target);

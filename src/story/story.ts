@@ -6,11 +6,11 @@ import { icons } from '../ui/icons';
 import { announce, esc, ask, dialog, accentColor, keepFocus } from '../ui/dom';
 import { guardLeave, job, settings } from '../studio/studio';
 import { isLive, isShown, registerStory, pictureForStory, modeSwitch, wireModeSwitch, onClose } from '../studio/workspace';
-import { COLORS, COLOR_NAMES, drawMarks, shifted, weight, type Mark } from '../core/marks';
+import { COLORS, COLOR_NAMES, lineHigh, MARKER, drawMarks, shifted, weight, type Mark } from '../core/marks';
 import { FULL, MAX_SCENES, newStory, sid, drawScene, toSrt, totalSeconds, sanitizeStory, type Scene, type Story, type View, type Ease, type Transition } from './model';
 import { makeVideo, makeGif, makeFrames, makeHtml, drawAt } from './video';
 import { toSheet } from '../core/export';
-import { boxesIn, clickIn, guideOf, type Guide } from '../core/guide';
+import { boxesIn, clickIn, guideOf, staleOk, type Guide } from '../core/guide';
 import { pickFromCollect } from '../studio/picker';
 import { hasFiles, importDropped, droppedFiles } from '../studio/drop';
 
@@ -63,6 +63,7 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
     if (n > left) toast(`A story holds ${MAX_SCENES} scenes at most.`, true);
     return Math.min(n, left);
   };
+  let markFrom = 0;
   let cur = 0, mode: Mode = 'from', color = COLORS[0], onion = false;
   /* full pictures are kept only for the scenes around the one shown (a small cache, most recent last); the promise is
      kept, so the stage and Play asking at once decode a picture only once */
@@ -122,9 +123,9 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
       <div class="sy-list"><div class="sy-scenes"></div>
         <div class="row" style="padding:8px;gap:4px"><button class="btn" data-a="addpic">${icons.plus} Pictures</button><button class="btn" data-a="addtext">${icons.text} Text</button></div></div>
       <div class="sy-mid">
-        <div class="sy-modes row">${([['from', 'Start view'], ['to', 'End view'], ['arrow', 'Arrow'], ['box', 'Box'], ['marker', 'Highlight'], ['pen', 'Path'], ['num', 'Step']] as [Mode, string][])
-          .map(([m, l]) => `<button class="chip" data-m="${m}" aria-pressed="${m === 'from'}">${l}</button>`).join('')}
-          <span class="spacer"></span>${COLORS.slice(0, 4).map((c, i) => `<button class="chip ${i ? '' : 'on'}" data-c="${c}" aria-pressed="${!i}" title="${COLOR_NAMES[i]}" aria-label="${COLOR_NAMES[i]}" style="padding:4px 8px"><span class="sy-sw" style="display:inline-block;width:12px;height:12px;border-radius:50%;background:${c}"></span></button>`).join('')}
+        <div class="sy-modes row">${([['from', 'Start view'], ['to', 'End view'], ['arrow', 'Arrow', icons.arrow], ['box', 'Box', icons.box], ['marker', 'Highlight', icons.marker], ['pen', 'Path', icons.pen], ['num', 'Step', icons.num]] as [Mode, string, string?][])
+          .map(([m, l, ic]) => `<button class="chip" data-m="${m}" aria-pressed="${m === 'from'}"${ic ? ` title="${l}" aria-label="${l}"` : ''}>${ic ?? l}</button>`).join('')}
+          <span class="spacer"></span>${COLORS.map((c, i) => `<button class="chip ${i ? '' : 'on'}" data-c="${c}" aria-pressed="${!i}" title="${COLOR_NAMES[i]}" aria-label="${COLOR_NAMES[i]}" style="padding:4px 8px"><span class="sy-sw" style="display:inline-block;width:12px;height:12px;border-radius:50%;background:${c}"></span></button>`).join('')}
           <button class="chip" data-a="undomark" title="Remove the last mark" aria-label="Remove the last mark">${icons.undo}</button><label class="row" title="Show the scene before, faintly"><input type="checkbox" data-a="onion"> Show previous scene</label></div>
         <div class="sy-stage"><canvas class="sy-cv" tabindex="0" role="application" aria-label="Scene. Enter adds the chosen mark, arrows move it or the view, Ctrl+arrows size it, Delete removes the last mark."></canvas></div>
         <input type="range" class="sy-scrub" min="0" max="1000" value="0" title="Drag to look through the story" aria-label="Look through the story">
@@ -213,7 +214,8 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
     const p = toPic(e);
     if (mode === 'from' || mode === 'to') { dragView = { a: p }; return; }
     if (mode === 'num') { s.marks.push({ t: 'num', color, x: p[0], y: p[1], x2: p[0], y2: p[1], n: s.marks.filter(m => m.t === 'num').length + 1 }); void paint(); return; }
-    live = { t: mode, color: mode === 'marker' ? '#ffe14d' : color, x: p[0], y: p[1], x2: p[0], y2: p[1], pts: mode === 'pen' ? [p] : undefined };
+    markFrom = p[1];
+    live = { t: mode, color: mode === 'marker' ? MARKER : color, x: p[0], y: p[1], x2: p[0], y2: p[1], pts: mode === 'pen' ? [p] : undefined };
   });
   cv.addEventListener('pointermove', async e => {
     const s = st.scenes[cur]; const img = await pic(s);
@@ -227,7 +229,7 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
       const x = Math.max(0, Math.min(1 - w, Math.min(dragView.a[0], p[0]) / img.width)), y = Math.max(0, Math.min(1 - h, Math.min(dragView.a[1], p[1]) / img.height));
       tempView = { x, y, w, h }; void paint(); return;
     }
-    if (live) { live.x2 = p[0]; live.y2 = p[1]; if (live.pts) live.pts.push(p); void paint(); }
+    if (live) { live.x2 = p[0]; live.y2 = p[1]; lineHigh(live, live.t === 'marker' ? markFrom : live.y, weight(img.width, img.height)); if (live.pts) live.pts.push(p); void paint(); }
   });
   const end = (e: PointerEvent) => {
     const s = st.scenes[cur];
@@ -254,7 +256,7 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
       s[mode as 'from' | 'to'] = { w, h, x: Math.max(0, Math.min(1 - w, v.x + (e.ctrlKey ? 0 : dx * step))), y: Math.max(0, Math.min(1 - h, v.y + (e.ctrlKey ? 0 : dy * step))) };
     } else if (e.key === 'Enter' && view) s[mode as 'from' | 'to'] = { ...FULL };
     else if (e.key === 'Enter') {
-      const w = W / 10, h = H / 10, flat = mode === 'num', m: Mark = { t: mode as Mark['t'], color: mode === 'marker' ? '#ffe14d' : color, x: flat ? W / 2 : W / 2 - w, y: flat ? H / 2 : H / 2 - h, x2: flat ? W / 2 : W / 2 + w, y2: flat ? H / 2 : H / 2 + h };
+      const w = W / 10, h = H / 10, flat = mode === 'num', m: Mark = { t: mode as Mark['t'], color: mode === 'marker' ? MARKER : color, x: flat ? W / 2 : W / 2 - w, y: flat ? H / 2 : H / 2 - h, x2: flat ? W / 2 : W / 2 + w, y2: flat ? H / 2 : H / 2 + h };
       if (flat) m.n = s.marks.filter(q => q.t === 'num').length + 1;
       if (mode === 'pen') m.pts = [[m.x, H / 2], [m.x2, H / 2]];
       s.marks.push(m);
@@ -401,7 +403,12 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
     if (t.dataset.p === 'cursor') { if (t.checked) s.cursor = savedCursor.get(s.id) ?? s.cursor ?? null; else { if (s.cursor) savedCursor.set(s.id, s.cursor); s.cursor = null; } }
     void paint();
   });
-  props.addEventListener('change', () => renderList());
+  props.addEventListener('change', e => {
+    const t = e.target as HTMLInputElement, s = st.scenes[cur];
+    /* past the limits: the nearest one, not what was typed on the way */
+    if (t.dataset.p === 'secs' && s) { s.seconds = Math.round(Math.min(60, Math.max(0.5, Number(t.value) || s.seconds)) * 10) / 10; t.value = String(s.seconds); (t.previousElementSibling as HTMLInputElement).value = t.value; void paint(); }
+    renderList();
+  });
   props.addEventListener('click', e => {
     const a = (e.target as HTMLElement).closest<HTMLElement>('[data-s]')?.dataset.s, s = st.scenes[cur];
     if (!a || !s) return;
@@ -554,7 +561,7 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
   /** Reads every picture first, takes what is private out of this copy's words, and gives the pictures with it covered.
    *  Only a few covered pictures are kept at once. */
   let hiddenOf = '', hiddenBoxes: Map<string, import('../core/blackout').Found[]> | undefined;
-  async function hidePrivate(now: Story, read: boolean, known?: typeof hiddenBoxes, stop: () => boolean = () => false) {
+  async function hidePrivate(now: Story, read: boolean, known?: typeof hiddenBoxes, stop: () => boolean = () => false, asking = false) {
     const { privateFinder, coverThese, wordCleaner } = await import('../core/blackout');
     const found = known ?? new Map<string, import('../core/blackout').Found[]>();
     let count = 0;
@@ -576,6 +583,7 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
         const r = s.ref!;
         if (r.collection && !guides.has(r.collection)) { guides.set(r.collection, await guideOf(r.collection)); lists.set(r.collection, (await api.items(r.collection).catch(() => null))?.items ?? []); }
         const it = lists.get(r.collection)?.find(x => x.file === r.file);
+        if (it && asking && !await staleOk(guides.get(r.collection)!, [it])) throw new Error('cancelled');
         if (it) f.push(...(boxesIn(guides.get(r.collection)!, it) ?? []).map(([x, y, w, h]) => ({ x, y, w, h })));
         count += f.length;
         if (f.length) found.set(k, f);
@@ -627,7 +635,7 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
         }
       }
       /* the story as it is now: scenes changed or removed while it is made don't change it halfway */
-      const now = structuredClone(st), safe = now.hide === false ? null : await hidePrivate(now, kind !== 'srt');
+      const now = structuredClone(st), safe = now.hide === false ? null : await hidePrivate(now, kind !== 'srt', undefined, undefined, true);
       const told = safe?.count ? `. ${safe.count} private detail${safe.count === 1 ? '' : 's'} blacked out` : '';
       if (safe) covered = safe;
       const nowPic = (i: number) => (safe ? safe.pic(now.scenes[i]) : pic(now.scenes[i]));
@@ -680,10 +688,13 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
       /* '@live' is never written into a saved story */
       const lost = dropLive(st);
       if (lost) { cur = Math.min(cur, Math.max(0, st.scenes.length - 1)); renderList(); void paint(); }
+      /* nothing in it, and never saved: an empty file is no story */
+      if (!where && !st.scenes.length) return void toast('Add a scene first.');
       let to = where;
       if (!to) {
         /* a first save takes a name not used yet in the collection: "Story", then "Story 2" … */
-        to = { collection: (await api.info()).active, label: st.title };
+        /* beside its picture, when it was made from one */
+        to = { collection: (onPic && st.scenes.find(x => x.ref)?.ref?.collection) || (await api.info()).active, label: st.title };
       }
       const json = JSON.stringify(st);
       /* the story is written first: if its poster cannot be made, the work is still kept */
@@ -758,6 +769,7 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
   addEventListener('visibilitychange', onHide, { signal: life.signal });
   addEventListener('keydown', e => {
     const k = e.key.toLowerCase();
+    if (e.ctrlKey && k === 's' && isShown(cv) && !document.querySelector('.dlg-back')) { e.preventDefault(); main.querySelector<HTMLElement>('.sy-top [data-a="save"]')?.click(); return; }
     if (!e.ctrlKey || (k !== 'z' && k !== 'y') || !isShown(cv) || document.querySelector('.dlg-back') || (e.target as HTMLElement).matches?.('textarea,input[type=text],input[type=number]')) return;
     e.preventDefault();
     if (k === 'y' || e.shiftKey) takeBack(redone, undone); else takeBack(undone, redone);

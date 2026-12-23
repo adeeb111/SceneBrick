@@ -2,7 +2,7 @@
 // always exactly as big as what it shows. It can shrink to one button, by hand or by itself when it is not used.
 import { listen } from '@tauri-apps/api/event';
 import { api, errText, type LiveView } from '../api';
-import { COLORS } from '../core/marks';
+import { COLORS, COLOR_NAMES as NAMES } from '../core/marks';
 import { icons } from '../ui/icons';
 import { esc, keepFocus } from '../ui/dom';
 
@@ -10,7 +10,6 @@ const TOOLS: [string, string, string][] = [
   ['pen', icons.pen, 'Pen'], ['marker', icons.marker, 'Highlighter'], ['arrow', icons.arrow, 'Arrow'], ['box', icons.box, 'Box'], ['ellipse', icons.ellipse, 'Ellipse'],
   ['text', icons.text, 'Text'], ['num', icons.num, 'Numbered steps'], ['laser', icons.laser, 'Laser: a trail that fades'], ['eraser', icons.eraser, 'Eraser: takes one drawing away'],
 ];
-const NAMES = ['Red', 'Amber', 'Green', 'Blue', 'Black', 'White'];
 const INK: [number, string][] = [[0, 'Keep'], [2, '2 s'], [5, '5 s'], [10, '10 s']];
 const MINUTES = [1, 5, 10, 15, 30, 60];
 /** Not used for this long (ms), it shrinks when that is on; and how long a message stays. */
@@ -42,7 +41,7 @@ export async function livebar(): Promise<void> {
         ${b('panel:color', `<i class="sw" style="background:${v.color}"></i>`, 'Colour, and how long ink stays', undefined, ` aria-expanded="${panel === 'color'}"`)}<span class="sep"></span>
         ${b('undo', icons.undo, 'Undo (Ctrl+Z)')}${b('clear', icons.trash, 'Clear all drawings')}<span class="sep"></span>
         ${b('spot', icons.spot, v.draw ? 'Spotlight: scroll to resize it' : 'Spotlight', v.spot)}${b('freeze', icons.freeze, v.frozen ? 'Back to the live screen' : 'Freeze the screen', v.frozen > 0)}${b('lens', icons.magnify, v.frozen ? 'Magnifier: scroll to zoom' : 'Magnifier: freeze the screen first', v.lens, v.frozen ? '' : ' disabled')}
-        ${b('panel:timer', icons.timer, 'Countdown', undefined, ` aria-expanded="${panel === 'timer'}"`)}${b('capture', icons.capture, 'Save this screen with the drawings')}<span class="sep"></span>
+        ${b('panel:timer', icons.timer, 'Countdown', undefined, ` aria-expanded="${panel === 'timer'}"`)}${b('capture', icons.save, 'Save this screen with the drawings')}<span class="sep"></span>
         ${b('hide', icons.autohide, 'Shrink when not used', hide)}${b('shrink', icons.shrink, 'Shrink')}${b('close', icons.close, 'Close Live Draw')}</div>
         ${panel ? panels[panel](v) : ''}${said ? `<div class="lb-row said" role="status">${esc(said)}</div>` : ''}`;
     });
