@@ -406,6 +406,8 @@ async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuff
   let reading = false;
   let scrollWarned = false;
   async function act(a: string): Promise<void> {
+    /* on its way out: the picture and what is said about it must stay the same */
+    if (finishing && a !== 'cancel') return;
     commitText();
     /* a key pressed with the mouse still down: what is being drawn (a black-out) counts, as it shows on screen */
     if (stage === 'edit') letGo();
@@ -549,7 +551,7 @@ async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuff
     commitText();
     const p = toPic(e);
     /* nothing moves while text is read: what is found belongs to the areas as they are */
-    if (reading) return;
+    if (reading || finishing) return;
     if (e.shiftKey && stage === 'edit' && sel && (!tool || !inSel(p))) nextArea();
     if (stage === 'pick') { drag = { from: p, moved: false }; return; }
     if (tool === 'ruler') { ruler = { x: p.x, y: p.y, x2: p.x, y2: p.y }; drag = { from: p, moved: false }; return; }
@@ -571,40 +573,8 @@ async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuff
     mouse = toPic(e);
     /* the button went up where this page could not see it (on the freeze screen, as this one took over): the drag ends */
     if (drag && !(e.buttons & 1)) letGo();
-    if (drag) {
-      const far = Math.hypot(mouse.x - drag.from.x, mouse.y - drag.from.y) * k;
-      if (far > 3) drag.moved = true;
-      /* a new selection replaces the old one; with marks on it, only a clear drag does, and Ctrl+Z brings them back */
-      if (drag.outside && stage === 'edit' && sel && far > (marks.length ? 12 : 3)) {
-        /* kept also with no marks when there are other areas, so Esc finds this one again */
-        const told = marks.length > 0;
-        replaced = told || parts.length ? { sel, marks: marks.splice(0) } : null;
-        if (told) toast('New region. Ctrl+Z brings the old one back.');
-        stage = 'pick'; sel = null; tools.hidden = side.hidden = true; hint.hidden = true; menu = null; ruler = null;
-      }
-      if (ruler) { ruler.x2 = mouse.x; ruler.y2 = mouse.y; }
-      else if (drag.mark) {
-        drag.mark.x2 = mouse.x; drag.mark.y2 = mouse.y;
-        const lp = drag.mark.pts?.at(-1);
-        if (drag.mark.pts && (!lp || Math.abs(lp[0] - mouse.x) + Math.abs(lp[1] - mouse.y) >= 1)) drag.mark.pts.push([mouse.x, mouse.y]);
-      } else if (drag.h && drag.start && sel) {
-        const dx = mouse.x - drag.from.x, dy = mouse.y - drag.from.y, s = drag.start;
-        let { x, y, w, h } = s;
-        if (drag.h === 'move') {
-          /* moving keeps the size, and the marks go with the selection */
-          const was = sel;
-          sel = clip({ x: Math.max(0, Math.min(pw - w, s.x + dx)), y: Math.max(0, Math.min(ph - h, s.y + dy)), w, h });
-          shiftMarks(sel.x - was.x, sel.y - was.y);
-        } else {
-          if (drag.h.includes('w')) { x = s.x + dx; w = s.w - dx; }
-          if (drag.h.includes('e')) w = s.w + dx;
-          if (drag.h.includes('n')) { y = s.y + dy; h = s.h - dy; }
-          if (drag.h.includes('s')) h = s.h + dy;
-          sel = clip(norm({ x, y }, { x: x + w, y: y + h }));
-        }
-        place();
-      }
-    } else if (stage === 'pick') {
+    if (drag) follow();
+    else if (stage === 'pick') {
       /* a window lights up once the mouse rests on it, so starting a drag never flashes a window first */
       clearTimeout(rest);
       const now = winAt(mouse), was = hoverWin;
@@ -620,11 +590,51 @@ async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuff
     }
     draw();
   });
+  /** The drag, up to where the mouse is now. */
+  function follow(): void {
+    if (!drag) return;
+    const far = Math.hypot(mouse.x - drag.from.x, mouse.y - drag.from.y) * k;
+    if (far > 3) drag.moved = true;
+    /* a new selection replaces the old one; with marks on it, only a clear drag does, and Ctrl+Z brings them back */
+    if (drag.outside && stage === 'edit' && sel && far > (marks.length ? 12 : 3)) {
+      /* kept also with no marks when there are other areas, so Esc finds this one again */
+      const told = marks.length > 0;
+      replaced = told || parts.length ? { sel, marks: marks.splice(0) } : null;
+      if (told) toast('New region. Ctrl+Z brings the old one back.');
+      stage = 'pick'; sel = null; tools.hidden = side.hidden = true; hint.hidden = true; menu = null; ruler = null;
+    }
+    if (ruler) { ruler.x2 = mouse.x; ruler.y2 = mouse.y; }
+    else if (drag.mark) {
+      drag.mark.x2 = mouse.x; drag.mark.y2 = mouse.y;
+      const lp = drag.mark.pts?.at(-1);
+      if (drag.mark.pts && (!lp || Math.abs(lp[0] - mouse.x) + Math.abs(lp[1] - mouse.y) >= 1)) drag.mark.pts.push([mouse.x, mouse.y]);
+    } else if (drag.h && drag.start && sel) {
+      const dx = mouse.x - drag.from.x, dy = mouse.y - drag.from.y, s = drag.start;
+      let { x, y, w, h } = s;
+      if (drag.h === 'move') {
+        /* moving keeps the size, and the marks go with the selection */
+        const was = sel;
+        sel = clip({ x: Math.max(0, Math.min(pw - w, s.x + dx)), y: Math.max(0, Math.min(ph - h, s.y + dy)), w, h });
+        shiftMarks(sel.x - was.x, sel.y - was.y);
+      } else {
+        if (drag.h.includes('w')) { x = s.x + dx; w = s.w - dx; }
+        if (drag.h.includes('e')) w = s.w + dx;
+        if (drag.h.includes('n')) { y = s.y + dy; h = s.h - dy; }
+        if (drag.h.includes('s')) h = s.h + dy;
+        sel = clip(norm({ x, y }, { x: x + w, y: y + h }));
+      }
+      place();
+    }
+  }
 
   /* double-click inside the selection: copy and close (with no tool picked, so it never ends a drawing) */
   cv.addEventListener('dblclick', e => { if (stage === 'edit' && !tool && sel && inSel(toPic(e))) void act('copy'); });
 
-  addEventListener('mouseup', () => letGo());
+  /* the button can come up further on than the last move said (a quick drag): that last piece counts too */
+  addEventListener('mouseup', e => {
+    if (drag) { const p = toPic(e); if (p.x !== mouse.x || p.y !== mouse.y) { mouse = p; follow(); } }
+    letGo();
+  });
   function letGo(): void {
     if (!drag) return;
     const d = drag; drag = null;
@@ -651,7 +661,7 @@ async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuff
     const onButton = (e.target as HTMLElement).closest('button');
     const qr = document.querySelector('.ov-qr');
     if (e.key === 'Escape' && qr) { qr.remove(); return; }
-    if (reading && e.key !== 'Escape') { e.preventDefault(); return; }
+    if ((reading || finishing) && e.key !== 'Escape') { e.preventDefault(); return; }
     if (e.key === 'Escape' && menu) { menu = null; showTools(); return; }
     if (e.key === 'Escape' && stage === 'pick' && (parts.length || replaced)) { drag = null; lastArea(); return; }
     if (e.key === 'Escape') { if (tool) { tool = null; ruler = null; showTools(); draw(); } else void api.captureCancel(info.gen); return; }

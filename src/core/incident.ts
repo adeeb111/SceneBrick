@@ -83,14 +83,16 @@ export const writeIncidents = (list: Incident[]) => JSON.stringify({ kind: 'inci
 export const HIDDEN = '[hidden]';
 export const ownTerms = (t: string) => t.split('\n').map(x => x.trim()).filter(x => bare(x).length >= 2);
 
-export interface Hide extends Box { text: string; /** found by looking for it, one of the person's own words, or drawn by hand */ by: 'found' | 'own' | 'hand' }
+export interface Hide extends Box { text: string; /** found by looking for it, one of the person's own words, or drawn by hand */ by: 'found' | 'own' | 'hand'; /** a QR code: which one it is, and what it says (for the person looking it over only) */ key?: string; says?: string }
 const QR = 'QR code';
+/** Which QR code: known by all of what it says, never by its place, and not written down as it says it. */
+const qrKey = (t: string) => { let a = 0xdeadbeef, b = 0x41c6ce57; for (const c of t) { const n = c.codePointAt(0)!; a = Math.imul(a ^ n, 2654435761); b = Math.imul(b ^ n, 1597334677); } return `qr code ${(a >>> 0).toString(36)}${(b >>> 0).toString(36)}`; };
 /** What to hide in each picture: private details, the person's own words, and every other place the same text shows.
  *  `words` and `extra` (QR codes) are per picture. `also`: private texts known from elsewhere. */
-export function toHide(words: Word[][], extra: Box[][], own: string[], also: string[] = []): Hide[][] {
+export function toHide(words: Word[][], extra: (Box & { text?: string })[][], own: string[], also: string[] = []): Hide[][] {
   const out = words.map((ws, i): Hide[] => [
     ...findPrivate(ws).map(f => ({ x: f.x, y: f.y, w: f.w, h: f.h, text: f.text, by: 'found' as const })),
-    ...extra[i].map(b => ({ x: b.x, y: b.y, w: b.w, h: b.h, text: QR, by: 'found' as const }))]);
+    ...extra[i].map(b => ({ x: b.x, y: b.y, w: b.w, h: b.h, text: QR, by: 'found' as const, key: qrKey(b.text ?? `${b.x},${b.y}`), says: b.text }))]);
   const known = [...also, ...out.flat().filter(h => h.text !== QR).flatMap(h => forms(h.text))];
   words.forEach((ws, i) => {
     /* the whole picture as one text, so a name that runs over a line end is found; and where each word lies in it */
@@ -112,8 +114,8 @@ export function toHide(words: Word[][], extra: Box[][], own: string[], also: str
 }
 
 /** Whether a found text was left visible in this picture on purpose. The person's own words never are. */
-export const isOpen = (h: Hide, shown: string[]) => h.by === 'found' && shown.includes(h.text.toLowerCase());
-export const openKey = (h: Hide) => h.text.toLowerCase();
+export const isOpen = (h: Hide, shown: string[]) => h.by === 'found' && shown.includes(openKey(h));
+export const openKey = (h: Hide) => h.key ?? h.text.toLowerCase();
 /** Everything covered in a picture: what was found and not uncovered, and what was drawn. */
 export const hidesOf = (found: Hide[], s: Pick<Shot, 'shown' | 'masks'>): Hide[] =>
   [...found.filter(h => !isOpen(h, s.shown)), ...s.masks.map(m => ({ ...m, text: '', by: 'hand' as const }))];

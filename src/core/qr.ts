@@ -22,7 +22,7 @@ export async function findQr(src: ImageBitmap | OffscreenCanvas | HTMLCanvasElem
     const xs = [q.location.topLeftCorner.x, q.location.topRightCorner.x, q.location.bottomLeftCorner.x, q.location.bottomRightCorner.x];
     const ys = [q.location.topLeftCorner.y, q.location.topRightCorner.y, q.location.bottomLeftCorner.y, q.location.bottomRightCorner.y];
     const x = Math.min(...xs), y = Math.min(...ys), w = Math.max(...xs) - x, h = Math.max(...ys) - y, pad = Math.max(w, h) * 0.12;
-    out.push({ kind: 'token', text: `QR code: ${q.data.slice(0, 60)}`, words: [], x: x - pad, y: y - pad, w: w + 2 * pad, h: h + 2 * pad });
+    out.push({ kind: 'token', text: `QR code: ${q.data}`, words: [], x: x - pad, y: y - pad, w: w + 2 * pad, h: h + 2 * pad });
     g.fillStyle = '#fff'; g.fillRect(x - pad, y - pad, w + 2 * pad, h + 2 * pad);
   }
   return out;

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
-import { buildPackage, checkPackage, leaks, hidesOf, newIncident, pngBlocks, readIncidents, report, scrub, secrets, toHide, writeIncidents, HIDDEN, type Hide, type Incident, itemOf, settle } from '../src/core/incident';
+import { buildPackage, checkPackage, leaks, hidesOf, openKey, newIncident, pngBlocks, readIncidents, report, scrub, secrets, toHide, writeIncidents, HIDDEN, type Hide, type Incident, itemOf, settle } from '../src/core/incident';
 import type { Word } from '../src/core/ocr';
 
 const line = (s: string, n: number): Word[] => { let x = 10; return s.split(' ').map(p => { const w = { s: p, x, y: n * 30, w: p.length * 10, h: 16, c: 90, line: n }; x += p.length * 10 + 8; return w; }); };
@@ -146,5 +146,19 @@ describe('which picture an incident means', () => {
   it('stays the same picture after an edit', () => {
     expect(itemOf([it_('ss1.png', 1, 'edited')], shot('ss1.png', 1, 'A'))?.num).toBe(1);
     expect(itemOf([it_('photo.png', 0, 'edited')], shot('photo.png', 0, 'A'))?.file).toBe('photo.png');
+  });
+});
+
+describe('QR codes', () => {
+  it('uncovers one and leaves the others covered', () => {
+    const qr = [{ x: 0, y: 0, w: 50, h: 50, text: 'QR code: https://example.org' }, { x: 200, y: 0, w: 50, h: 50, text: 'QR code: WIFI:S:home;P:secret;;' }];
+    const [found] = toHide([[]], [qr], []);
+    const left = hidesOf(found, { shown: [openKey(found[0])], masks: [] });
+    expect(left.map(h => h.x)).toEqual([200]);
+    expect(openKey(found[1])).not.toContain('secret');
+    /* one left open in an older incident meant every code: covered again until it is looked over */
+    expect(hidesOf(found, { shown: ['qr code'], masks: [] })).toHaveLength(2);
+    /* the same code somewhere else in the picture is still the same one */
+    expect(openKey(toHide([[]], [[{ ...qr[0], x: 90 }]], [])[0][0])).toBe(openKey(found[0]));
   });
 });

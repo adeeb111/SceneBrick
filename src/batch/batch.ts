@@ -2,7 +2,7 @@
 // JPEG or WebP into a folder or a new collection. One picture at a time, so a run of thousands holds one picture in
 // memory; it can be stopped between pictures. Originals are only read. Results never write over a file and carry
 // pixels only. Step lists can be kept as presets.
-import { privateFinder, wordCleaner } from '../core/blackout';
+import { privateFinder, wordCleaner, type Finder } from '../core/blackout';
 import { api, toast, errText } from '../api';
 import { icons } from '../ui/icons';
 import { esc, size, ask } from '../ui/dom';
@@ -136,20 +136,37 @@ export async function batch(main: HTMLElement): Promise<void> {
     try {
       if (out.to === 'collection') target = await api.newCollection(`Batch ${new Date().toLocaleDateString()}`, false);
       const find = steps.some(s => s.kind === 'private') ? await privateFinder(settings.ocr_lang || 'eng') : undefined;
+      const open = async (s: Source) => { const bytes = s.path ? await api.readStartFile(s.path) : new Uint8Array(await s.file!.arrayBuffer()); return { bytes, bmp: await createImageBitmap(new Blob([bytes as BlobPart]), { imageOrientation: 'from-image' }) }; };
+      const step = (i: number, what: string) => {
+        /* looked up each time: a redraw during the run makes new ones */
+        const prog = main.querySelector<HTMLElement>('.bt-prog'), bar = main.querySelector<HTMLElement>('.bt-bar > i');
+        if (prog) prog.textContent = `${what}${i + 1} of ${list.length}`;
+        bar?.setAttribute('style', `width:${Math.round((i / list.length) * 100)}%`);
+      };
+      /* every picture is read before the first name is made: what is private in the last one can stand in the first one's name */
+      const known = new Map<Source, Awaited<ReturnType<Finder>>>();
+      if (find && out.name.includes('{name}')) for (const [i, s] of list.entries()) {
+        if (stop) break;
+        step(i, 'Reading ');
+        try {
+          const { bmp } = await open(s), c = new OffscreenCanvas(bmp.width, bmp.height);
+          c.getContext('2d', { willReadFrequently: true })!.drawImage(bmp, 0, 0); bmp.close();
+          const got = await find(c); c.width = c.height = 0;
+          known.set(s, got); got.forEach(f => f.text && said.add(f.text));
+        } catch { /* said when its turn comes below */ }
+        if (i % 4 === 3) await new Promise(r => setTimeout(r, 0));
+      }
+      const clean = find ? await wordCleaner(said) : undefined;
       for (const [i, s] of list.entries()) {
         if (stop) break;
         done = i;
-        /* looked up each time: a redraw during the run makes new ones */
-        const prog = main.querySelector<HTMLElement>('.bt-prog'), bar = main.querySelector<HTMLElement>('.bt-bar > i');
-        if (prog) prog.textContent = `${i + 1} of ${list.length}`;
-        bar?.setAttribute('style', `width:${Math.round((i / list.length) * 100)}%`);
+        step(i, '');
         try {
-          const bytes = s.path ? await api.readStartFile(s.path) : new Uint8Array(await s.file!.arrayBuffer());
-          const bmp = await createImageBitmap(new Blob([bytes as BlobPart]), { imageOrientation: 'from-image' });
-          const c = await applySteps(bmp, steps, find && (async cv => { const got = await find(cv); hidden += got.length; got.forEach(f => f.text && said.add(f.text)); return got; }));
+          const { bytes, bmp } = await open(s);
+          const c = await applySteps(bmp, steps, find && (async cv => { const got = known.get(s) ?? await find(cv); hidden += got.length; return got; }));
           bmp.close();
           /* a collection holds PNGs: made one straight away, not a JPEG first */
-          const ext = out.to === 'collection' ? 'png' : extFor(out.format, s.name), own = find ? `${(await wordCleaner(said))(s.name.replace(/\.[^.]+$/, ''))}.${ext}` : s.name, name = outName(out.name, own, i + 1, list.length, ext);
+          const ext = out.to === 'collection' ? 'png' : extFor(out.format, s.name), own = clean ? `${clean(s.name.replace(/\.[^.]+$/, ''))}.${ext}` : s.name, name = outName(out.name, own, i + 1, list.length, ext);
           const enc = await encode(c, ext, out.quality);
           const to = out.to === 'folder' ? await api.batchWrite(out.dir, name, enc) : (await api.saveNamed(target, freeLabel(collectionLabel(name.replace(/\.\w+$/, '')), used), enc)).label;
           results.push({ name: s.name, to, before: bytes.length, after: enc.length });
