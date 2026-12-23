@@ -1,39 +1,40 @@
 # Handover: what is true now
-Last rewritten 22 December 2026 (after the test build). The only handover and the only list of what is next. Rewrite it at the end of your session.
+Last rewritten 23 December 2026. The only handover and the only list of what is next. Rewrite it at the end of your session.
 ## In one minute
-- Branch `dev-1.0`. Live release: **1.0.0** (6 December 2026), signed, on `main` and the website.
-- **Everything goes in 1.1** (Adeeb, 21 December), the daily-use tools below included. First in it: instant capture.
-- The version files still say 1.0.0.
+- Live release: **1.0.0** (6 December 2026), signed, on `main` and the website. The version files still say 1.0.0.
+- **Everything goes in 1.1** (Adeeb, 23 December): the daily-use tools, **Live Draw** and the new tools for AI apps too. 1.1 waits for the test below.
 
-## Test build on Adeeb's PC (22 December, 839498c)
-- Unsigned copy: `tauri build --no-bundle --config` with identifier `...scenebrick.test`, its `settings.json` written first with `root` in its own
-  LOCALAPPDATA folder. One monitor, 1920x1080 at 125%. Another screenshot program holds (Shift+)Print Screen there: tests used Ctrl+Shift+X.
-- Key to capture screen (key press to window visible): 2 s after the last 50-95 ms (about 78); 60 s after 77-90 ms. Before: about 200 ms.
-- Memory (process tree): idle 291 MB RAM, 23 MB graphics; after 45 saved captures 363 MB RAM, **72 MB graphics** (before: 521 MB).
-- Works: Ctrl+C with the mouse still, Quit right after a capture, closing Studio while typing a caption, live pin, Desk, Studio above the taskbar.
-- Failed there, fixed since in the cloud, **not seen on Windows yet**: a fixed side menu repeated in a scrolling capture (now kept once; its columns
-  are left plain below it); 630x540 instead of 700x600 (the mouse came up further on than its last move said).
-- Seen once there and not reproduced: the first code block of that page twice. Look at it again in the next test build.
+## Test on Adeeb's PC: one build, 24 December
+Unsigned copy: `tauri build --no-bundle --config` with identifier `...scenebrick.test`, its `settings.json` written first with `root` in its own
+LOCALAPPDATA folder; delete both its folders after. Another screenshot program holds (Shift+)Print Screen there: use Ctrl+Shift+X.
+Fixed in the cloud, **none of it seen on Windows yet**; try each (the steps: `docs/WINDOWS-CHECKS.md`):
+| What | Expect |
+| --- | --- |
+| Recording | the Stop bar is at the top of Studio, free of Windows' sharing bar; the MP4 has its length and skips around; Save opens in the screenshots folder |
+| Pins | open where they were captured (others: by the mouse); with click-through on, two buttons stay in the corner and the X works |
+| Compare, active against inactive window | the title bar is one card, "Only fainter or darker"; no "up: up → down" |
+| Memory | open Studio, use it, close it, wait 30 s: near a fresh start (346 MB there, was 485). The browser underneath is started anew (`fresh_soon`) |
+| Print Screen again right after Esc, 20 times | no small faint copy of the screen (the overlay's fading out is turned off; a likely cause, not proven) |
+| Desk into Paint | **by hand**: the simulated mouse may have been the reason; nothing was changed |
+| Scrolling capture (doc.rust-lang.org, Vec) | the side menu once; is the first code block still there twice? Quick drags on the capture screen: the size asked for |
+| Live Draw, AI apps' new tools | everything: neither has ever run on Windows. Clicks through, keyboard stays, Teams, two monitors, the yes card |
+| Not checked before either | Compare and Incident on real screenshots (small fonts, dark mode, long tables), 150%, after sleep, Desk into Teams or Outlook, a table into Excel, setup, `scripts/test-build.ps1` (signed) |
+
+Speed and memory measured there on 22 December: key to capture screen 50-95 ms (was 200); 45 captures 363 MB RAM, 72 MB graphics (was 521).
+Can't be changed: Windows' own window picker names the page ("tauri.localhost") and shows its sharing bar.
 
 ## Next
 | # | What | State |
 | --- | --- | --- |
-| 1 | One more test build on his PC, only when he says: scrolling capture on the same page (doc.rust-lang.org, Vec), quick drags | **ask him first** |
-| 1b | Not checked yet: recording (Studio, Screen video), dragging at 150%, two monitors, after sleep, see-through and click-through pins, Desk into Teams or Outlook, a table into Excel, setup. `scripts/test-build.ps1` (signed) has still never run | **Adeeb** |
+| 1 | The test above, then 1.1 | **PC session** |
 | 2 | The rest of P0: 30 warm and 5 first captures, 200 capture and cancel rounds with memory before and after, mixed scaling, a monitor unplugged, locked screen, upgrade and going back | after 1 |
-| 3 | Try Compare and Incident on real screenshots (small fonts, dark mode, long tables). Built and tested on drawn pictures only | with 1 |
-| 4 | Left out of P1 and P2 on purpose: reading text by itself after each capture (it costs CPU; Read all does it), redaction profiles, the display scale of a scrolling capture | ask him |
-| 5 | Then: capture by AI apps and the PC monitor link (after 1), P4 guides that share a step, P3 rules, P6 short replay last | after |
+| 3 | Left out on purpose: reading text by itself after each capture, redaction profiles, the display scale of a scrolling capture; in Live Draw: showing keys and clicks (needs a keyboard hook), a live magnifier (it works on a frozen screen), drawings that follow a window | ask him |
+| 4 | Then: the PC monitor link, P4 guides that share a step, P3 rules, P6 short replay last | after |
 
 ## New on dev-1.0, not released
-- **Compare**: names the row, column and both values, marks them in both pictures; asks where the text was not read clearly; slider, overlay,
-  changes, ignore an area, line up by hand.
-- **Incident** (Collect): pictures in order, confirmed changes, notes; a guess at the cause is kept apart.
-- **Review and share**: every picture looked over, then a zip with an offline report, a PDF, pictures and fingerprints. Text hidden in a picture is
-  hidden in the notes too. "Check a package" finds changed, missing and added files.
-- **Details** (Info in the viewer): when it was taken, program and version, scale, incidents. Only captures from now on have them.
-- **Collect** narrows by program and date; the viewer outlines the words searched for. **Seen before**: look-alikes, and errors that came back
-  with what helped last time. Project files carry incidents and details. Private text is matched in one place (`src/core/match.ts`).
+- **Compare**, **Incident**, **Review and share** (a zip with an offline report, a PDF, pictures and fingerprints; "Check a package" finds changes),
+  **Details** in the viewer, narrowing by program and date, **Seen before**. Project files carry incidents and details. Private text is matched in one
+  place (`src/core/match.ts`); text hidden in a picture is hidden in the notes too.
 - **MindBot's SDK** (Adeeb, 21 December: wire it and build on it). Copies in `vendor/`, commit 9614ea6.
   - **AI apps** go through **AppDoor** (`door.rs`): the sealed switch (No; look and draft; also add pictures, each with a yes), its card, limits
     (30 calls a minute, 1 MB a message, so pictures sent in are at most about 650 KB) and record (kept until SceneBrick quits). SceneBrick has to be
@@ -45,11 +46,8 @@ Last rewritten 22 December 2026 (after the test build). The only handover and th
     switch, memory.** It adds about 10 MB to the installed app.
   - For MindBot's own repo: pictures in AppDoor's answers and the patched signature library (both done here, `vendor/README.md`); Enter doesn't send in `mindbot/ui` (done in `ask.ts`);
     "is port 1/1/2 up?" is sometimes read as a network port.
-- **Daily use** (21 December): right after a capture, more than one area (Shift+drag, joined as one picture), copy as a table (1/1/2 stays text in a
-  spreadsheet), read a QR code, pin the text, live pin. **Pins** (`pins.rs`): see-through, clicks go through (Desk turns that off), move together, text,
-  what was copied. **Live pins** (`live.rs`): Windows draws part of another window (a DWM thumbnail), nothing is captured; it can stop while that window
-  is minimized. **Desk** (`desk.rs`, `src/desk`): Shift+Print Screen; newest pictures to drag out, and the pins; gone when closed.
-  Tested in a browser (`run.py daily`, 30); Desk, its key and a text pin seen in the real program on Linux. Live pin and Desk seen working on Windows.
+- **Daily use**: after a capture, several areas, copy as a table, read a QR code, pin the text, live pin. **Pins** (`pins.rs`), **live pins** (`live.rs`:
+  Windows draws part of another window, nothing is captured), **Desk** (`desk.rs`, `src/desk`, Shift+Print Screen). Live pin and Desk seen on Windows.
 - **Rules to keep**: a black-out holds in every area that shows the place (`hiddenIn`); nothing moves while text is read; AI apps search the
   cleaned text, never the original (`plain`), and get no answer from a collection unticked meanwhile; Ask hides passwords in its own lists.
 
@@ -63,9 +61,10 @@ Last rewritten 22 December 2026 (after the test build). The only handover and th
 - Round 2 (23 December, six senior reviews): some 28 findings, all but the ones under Open fixed. Rules: Batch blacks out **first**, whatever the order
   of the steps; Studio waits for what is being typed before it closes (`written`) and asks while an export runs (`job`); a picture edited after a part
   was covered by hand is hidden from AI apps until it is looked over in Review and share; clean-up takes only captures nobody touched.
-- Scrolling capture: rows that are there once in both grabs say how far the page went (`went`); columns that stay put are found and kept once (`stays`).
-- Batch reads every picture before it makes the first name; each QR code is uncovered by itself (known by what it says, kept as a code).
-- Passed in the cloud: Rust tests, Windows lint, unit tests, every page. On Windows still untried: a capture page that crashes (`watch_page`), setup.
+- Scrolling capture: rows that are there once in both grabs say how far the page went (`went`); columns that stay put are kept once (`stays`).
+- **Live Draw** (`livedraw.rs`, `src/livedraw`): Ctrl+Shift+D (his choice, changeable) draws over the live desktop; the key again gives the mouse back.
+  Nothing runs while it is closed. The screen is only taken for Freeze and Capture. AI apps' marks look different, carry their name, go by themselves.
+- A recording is made an ordinary MP4 where it lies (`mp4.rs`); a WebM (only where WebView2 can't do MP4) still has no length.
 - On the capture screen a black-out stays on what it hides when the selection moves; drawings go along (Adeeb).
 - Open: a finished capture is encoded and decoded twice (about 85 ms at 4K, after the screen is free again); AppDoor keeps up to 180 MB of pictures AI apps sent (MindBot's repo);
   a password labelled in one picture and alone in the next is covered there only in Incident and for AI apps.
@@ -74,14 +73,13 @@ Last rewritten 22 December 2026 (after the test build). The only handover and th
 
 ## Decided, don't ask again
 - No clipboard history, no meeting tools, receipts, reminders or translation (21 December). Later, not now: saved searches in Collect, screenshots on a
-  board in Draw, promo graphics. By default only Print Screen keys are taken, so no other app loses a shortcut.
+  board in Draw, promo graphics. By default only Print Screen keys are taken, and Ctrl+Shift+D for Live Draw (23 December).
 - 1.1 is about speed: the capture screen stays loaded, and memory may be a little higher for it.
 - SceneBrick is for capture to documentation: evidence, privacy, steps and story, diagrams. It doesn't chase photo editors.
 - Offline, no admin rights, no telemetry. Video without sound. One accent, teal. No company or product names.
 - The installer carries WebView2, so setup never goes online (about 330 MB).
 
-## Finished, don't check again
-0.2, the tester rounds of 2 December, the security check of 5 December, Quick view, Batch, AI apps over MCP, signing, setup window.
+**Finished, don't check again:** 0.2, the tester rounds of 2 December, the security check of 5 December, Quick view, Batch, AI apps over MCP, signing, setup window.
 
 ## Traps that cost time before
 - With Windows' own Print Screen tool on, or another screenshot program running, the key goes there. Ctrl+Shift+X then works too.
