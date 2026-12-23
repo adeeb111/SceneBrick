@@ -15,7 +15,7 @@ Fixed in the cloud, **none of it seen on Windows yet**; try each (the steps: `do
 | Memory | open Studio, use it, close it, wait 30 s: near a fresh start (346 MB there, was 485). The browser underneath is started anew (`fresh_soon`) |
 | Print Screen again right after Esc, 20 times | no small faint copy of the screen (the overlay's fading out is turned off; a likely cause, not proven) |
 | Desk into Paint | **by hand**: the simulated mouse may have been the reason; nothing was changed |
-| Scrolling capture (doc.rust-lang.org, Vec; a long table whose row lights up under the mouse) | the side menu once, no text missing; is the first code block still there twice? Quick drags on the capture screen: the size asked for |
+| Scrolling capture (doc.rust-lang.org, Vec; a long table whose row lights up under the mouse) | the side menu once (small ones too, since 23 December), no text missing; is the first code block still there twice? Quick drags on the capture screen: the size asked for |
 | Live Draw | everything: it never ran on Windows. In mouse mode typing goes to the program in front at once; two monitors: Undo takes one drawing; Print Screen, then Save as while drawing; Esc works elsewhere after |
 | AI apps' new tools | a yes for each picture, and the card is not in it; an area beside "password:" comes back covered; a drawing goes the moment a card opens, and never lies under the toolbar |
 | Unsaved work | edit a picture, end SceneBrick in Task Manager, start it: the work is offered and **opens** (until 23 December it never did) |
@@ -69,7 +69,7 @@ Can't be changed: Windows' own window picker names the page ("tauri.localhost") 
   Nothing runs while it is closed. The screen is only taken for Freeze and Capture. AI apps' marks look different, carry their name, go by themselves.
 - Clean-up looks through every collection's stories and drafts first (`unused`). A command also belongs in `build.rs` and a `capabilities` file: a test
   checks it. A list that acts at once has `data-menu`; a delete button is `data-a="del"` or `data-c="delete"` (main.ts stops its double-click).
-- Open: small side menus (2-3 items) repeat in a scrolling capture; a finished capture is encoded and decoded twice (about 85 ms at 4K, after the screen is free again); AppDoor keeps up to 180 MB of pictures AI apps sent (MindBot's repo);
+- Open: a side menu repeats in a scrolling capture when a whole screen is paged and none of its words are in the part both show; a finished capture is encoded and decoded twice (about 85 ms at 4K, after the screen is free again); AppDoor keeps up to 180 MB of pictures AI apps sent (MindBot's repo);
   a password labelled in one picture and alone in the next is covered there only in Incident and for AI apps; a renamed picture is missing in the stories that show it; a WebM recording has no length.
 
 ## Decided, don't ask again
