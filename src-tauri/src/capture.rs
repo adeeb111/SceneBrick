@@ -171,6 +171,7 @@ fn run(app: &AppHandle, mode: &str, pressed: u64) {
         s.press = None;
         s.gen
     };
+    crate::livedraw::during_capture(app, true);
     ease(app, false);
     /* from the first moment, so whatever goes wrong below, the key works again */
     watch(app, gen);
@@ -442,7 +443,7 @@ fn place(app: &AppHandle, geo: &[Place]) {
             .build()
             .map(|w| {
                 still(&w);
-                watch_page(&w, *index);
+                watch_page(&w, *index, page_failed);
             });
     }
     put(app, &missing);
@@ -451,7 +452,7 @@ fn place(app: &AppHandle, geo: &[Place]) {
 /// Windows fades and shrinks a window as it goes. The next capture, taken a moment later, would hold that: a small faint
 /// copy of the screen.
 #[cfg(windows)]
-fn still(w: &tauri::WebviewWindow) {
+pub(crate) fn still(w: &tauri::WebviewWindow) {
     use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_TRANSITIONS_FORCEDISABLED};
     let on = windows::core::BOOL::from(true);
     if let Ok(h) = w.hwnd() {
@@ -459,11 +460,12 @@ fn still(w: &tauri::WebviewWindow) {
     }
 }
 #[cfg(not(windows))]
-fn still(_w: &tauri::WebviewWindow) {}
+pub(crate) fn still(_w: &tauri::WebviewWindow) {}
 
-/// A capture page whose browser dies or hangs can't end its capture: nothing would answer Esc or the key.
+/// A capture page whose browser dies or hangs can't end its capture: nothing would answer Esc or the key. `failed` is
+/// told, with `m` and whether it only hangs. Live Draw's windows are watched the same way.
 #[cfg(windows)]
-fn watch_page(w: &tauri::WebviewWindow, m: usize) {
+pub(crate) fn watch_page(w: &tauri::WebviewWindow, m: usize, failed: fn(&AppHandle, usize, bool)) {
     use webview2_com::{Microsoft::Web::WebView2::Win32::*, ProcessFailedEventHandler};
     let app = w.app_handle().clone();
     let _ = w.with_webview(move |v| unsafe {
@@ -477,7 +479,7 @@ fn watch_page(w: &tauri::WebviewWindow, m: usize) {
             if hung || kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED || kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED {
                 let a = app.clone();
                 /* not from inside its own event */
-                std::thread::spawn(move || page_failed(&a, m, hung));
+                std::thread::spawn(move || failed(&a, m, hung));
             }
             Ok(())
         }));
@@ -486,7 +488,7 @@ fn watch_page(w: &tauri::WebviewWindow, m: usize) {
     });
 }
 #[cfg(not(windows))]
-fn watch_page(_w: &tauri::WebviewWindow, _m: usize) {}
+pub(crate) fn watch_page(_w: &tauri::WebviewWindow, _m: usize, _failed: fn(&AppHandle, usize, bool)) {}
 
 #[cfg_attr(not(windows), allow(dead_code))]
 fn page_failed(app: &AppHandle, m: usize, hung: bool) {
@@ -591,22 +593,22 @@ pub fn window_gone(app: &AppHandle, label: &str) {
 }
 
 /// One monitor's picture, taken on the grab thread.
-struct Shot {
-    index: usize,
+pub(crate) struct Shot {
+    pub(crate) index: usize,
     x: i32,
     y: i32,
     w: u32,
     h: u32,
-    scale: f32,
+    pub(crate) scale: f32,
     primary: bool,
     /// The picture's own size, which can differ from the monitor's.
-    iw: u32,
-    ih: u32,
-    img: image::RgbaImage,
+    pub(crate) iw: u32,
+    pub(crate) ih: u32,
+    pub(crate) img: image::RgbaImage,
 }
 
 /// Every monitor's picture, at the moment of the key.
-fn grab_monitors() -> Result<Vec<Shot>, String> {
+pub(crate) fn grab_monitors() -> Result<Vec<Shot>, String> {
     let monitors = xcap::Monitor::all().map_err(|e| e.to_string())?;
     let mut why = None;
     let shots: Vec<Shot> = monitors
@@ -622,6 +624,11 @@ fn grab_monitors() -> Result<Vec<Shot>, String> {
         Some(e) if shots.is_empty() => Err(e),
         _ => Ok(shots),
     }
+}
+
+/// Windows laid over the whole screen by SceneBrick itself: never what the person means to pick.
+fn own_window(title: &str) -> bool {
+    ["SceneBrick capture", crate::livedraw::PAGE_TITLE, crate::livedraw::BAR_TITLE].contains(&title)
 }
 
 /// Windows that can be picked, front to back (screen pixels, the window as drawn, title bar included). Only calls that
@@ -674,7 +681,7 @@ fn window_list() -> Vec<WinRect> {
             let n = InternalGetWindowText(h, &mut buf).max(0) as usize;
             let title = String::from_utf16_lossy(&buf[..n]);
             let ex = GetWindowLongPtrW(h, GWL_EXSTYLE) as u32;
-            if (ex & WS_EX_TOOLWINDOW.0 != 0 && title.is_empty()) || title == "SceneBrick capture" {
+            if (ex & WS_EX_TOOLWINDOW.0 != 0 && title.is_empty()) || own_window(&title) {
                 continue;
             }
             let mut pid = 0u32;
@@ -771,7 +778,7 @@ fn window_list() -> Vec<WinRect> {
             let title = w.title().unwrap_or_default();
             let app = w.app_name().unwrap_or_default();
             let (x, y, ww, hh) = (w.x().ok()?, w.y().ok()?, w.width().ok()?, w.height().ok()?);
-            if ww < 40 || hh < 30 || title == "SceneBrick capture" {
+            if ww < 40 || hh < 30 || own_window(&title) {
                 return None;
             }
             Some(WinRect { x, y, w: ww, h: hh, title, app, pid: 0, hwnd: 0 })
@@ -864,7 +871,13 @@ fn close_overlays(app: &AppHandle) {
             let _ = w.reload();
         }
     }
+    crate::livedraw::during_capture(app, false);
     rest_soon(app);
+}
+
+/// Whether a capture is going on.
+pub(crate) fn is_busy(app: &AppHandle) -> bool {
+    app.state::<State>().lock().unwrap().busy
 }
 
 /// Esc on the freeze screen, Alt+F4 on an overlay.
