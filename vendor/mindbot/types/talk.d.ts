@@ -1,0 +1,60 @@
+import { asks, teaches, problem, onlyGreeting } from './turn';
+export { asks, teaches, problem, onlyGreeting };
+export interface Talk {
+    text: string;
+    key: string;
+}
+/** True when the words are about files or doing something to them (not numbers or paths alone). */
+export declare function fileWords(text: string): boolean;
+/** A message about the files, a tool or a number is not small talk: "my table keeps breaking" is about the table. */
+export declare function techy(text: string): boolean;
+export declare const SAY: Record<string, string[]>;
+/** What Ask calls you: the name you gave it ("call me Adeeb"), or nothing. */
+export declare const addr: () => string;
+/** A line, with {addr} and {v} filled and a "{addr}" that is empty tidied away ("Hi, ." is "Hi."). */
+export declare function fill(line: string, v?: string): string;
+/** One of a moment's lines: your own words for it first ("when a file is done say Sorted"), else Ask's, never the same
+ *  line twice in a row. */
+export declare function pick(key: string, v?: string, rnd?: () => number): string;
+/** The moment Ask last spoke a line for ("say it like ... instead" rewrites that one). */
+export declare const lastKey: () => string | undefined;
+/** "March 3", "3 Mar", "3rd of March", "3/10" (in this PC's order of day and month, unless only one order makes a day)
+ *  as "03-03", or null when it is not a real day. */
+export declare function mdOf(s: string): string | null;
+export declare const sayDate: (md: string) => string;
+export declare const sos: (r: string) => string;
+export declare const LINE: Record<string, string>;
+export declare const crisisLine: (r: string) => string;
+/** A message in a crisis gets this, and only this: a person to reach now, by where you are. Never stored. */
+export declare function crisis(text: string, locale?: string): string | null;
+/** Someone saying they want to hurt another person: Ask does not help, says where help is, and keeps nothing. */
+export declare function violence(text: string, locale?: string): string | null;
+/** The safety steps, read before any step keeps, learns or reads a story from a message (danger.ts safety): only a
+ *  message with one of their words, or a crisis or harm read here, loads them. */
+export declare const safety: (text: string, locale?: string) => Promise<{
+    text: string;
+    why: string;
+} | null>;
+/** Leaving a partner, parents, a job, everything: a big decision Ask does not weigh in on. It says so kindly, points
+ *  to people who can help, and keeps nothing. "Leave everything" also gets the crisis line. */
+export declare function walkout(text: string, locale?: string): string | null;
+/** Small talk: a line to say back, or null when the message is about the files (it goes on to be answered). What
+ *  happens in your life (a birthday, an exam, a trip) is kept, so Ask can wish you on the day or ask how it went, once. */
+export declare function reply(text: string, now?: Date): Talk | null;
+/** What Ask costs and which languages it speaks: a fixed line, or null. */
+export declare function product(text: string): Talk | null;
+/** "hi, what is the rent?": a short greeting back, and the rest of the message to answer. */
+export declare function greeting(text: string): {
+    line: string;
+    rest: string;
+} | null;
+/** A question asked in frustration gets one kind line before the answer, at most once in 30 minutes. */
+export declare function frustrated(text: string, now?: number): string | null;
+/** Ask's first words of the day: a date you gave it, your birthday, how the exam went (asked once), or the time of day.
+ *  The same all day: picked once, kept for the day. */
+export declare function opener(now?: Date): string | null;
+/** A date you gave Ask ("on Oct 22 wish me happy anniversary", "remind me Dec 26 I'm off to NYC"), for today. */
+export declare function todayWords(now?: Date): string | null;
+/** The words for a moment in the app ("a file is done", "nothing is found"): yours if you gave some, else null so the
+ *  app shows its own. Facts come in through {v} and never change. */
+export declare function moment(key: string, v?: string): string | null;

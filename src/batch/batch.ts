@@ -2,7 +2,9 @@
 // JPEG or WebP into a folder or a new collection. One picture at a time, so a run of thousands holds one picture in
 // memory; it can be stopped between pictures. Originals are only read. Results never write over a file and carry
 // pixels only. Step lists can be kept as presets.
-import { api, toast, errText } from '../api';
+import { lookToo, privateFinder, wordCleaner, type Finder } from '../core/blackout';
+import { api, toast, errText, type Item } from '../api';
+import { pickFromCollect } from '../studio/picker';
 import { icons } from '../ui/icons';
 import { esc, size, ask } from '../ui/dom';
 import { settings, saveSettings, guardLeave } from '../studio/studio';
@@ -11,9 +13,9 @@ import { allLooks, type Adj } from '../core/look/engine';
 
 /* an edit without its id (ids are made new each time a look is used), to compare two looks' edits */
 const strip = (a: Adj) => ({ ...a, id: '' });
-import { applySteps, encode, extFor, freeLabel, outName, newStep, sanitizePresets, STEP_NAMES, type Output, type Preset, type Step, type Ratio, type Corner } from '../core/batch';
+import { applySteps, collectionLabel, encode, extFor, freeLabel, outName, newStep, sanitizePresets, STEP_NAMES, type Output, type Preset, type Step, type Ratio, type Corner } from '../core/batch';
 
-type Source = { name: string; path?: string; file?: File };
+type Source = { name: string; path?: string; file?: File; /** a picture in a collection */ at?: { collection: string; file: string } };
 type Result = { name: string; to: string; before: number; after: number; err?: string };
 
 /* kept while Studio is open, so leaving the page and coming back keeps the list and the steps */
@@ -22,6 +24,13 @@ const state: { inputs: Source[]; steps: Step[]; out: Output } = {
   out: { to: 'folder', dir: '', format: 'jpeg', quality: 0.85, name: '{name}' },
 };
 const MAX = 5000;
+const keyOf = (s: Source) => (s.at ? `@${s.at.collection}/${s.at.file}` : s.path ?? `${s.name}:${s.file?.size}`);
+const inCollect = (coll: string, items: Item[]): Source[] => items.map(i => ({ name: `${i.label}.png`, at: { collection: coll, file: i.file } }));
+/** Pictures of a collection, put on the list before the page opens (Collect's Batch button). */
+export function toBatch(coll: string, items: Item[]): void {
+  const seen = new Set(state.inputs.map(keyOf));
+  state.inputs.push(...inCollect(coll, items).filter(s => !seen.has(keyOf(s))).slice(0, MAX - state.inputs.length));
+}
 
 export async function batch(main: HTMLElement): Promise<void> {
   let presets = sanitizePresets(settings.batch);
@@ -47,29 +56,29 @@ export async function batch(main: HTMLElement): Promise<void> {
         : s.kind === 'rotate' ? sel('turn', [['0', 'No turn'], ['90', 'Right'], ['180', 'Upside down'], ['270', 'Left']], String(s.turn)) + sel('flip', [['', 'No flip'], ['h', 'Mirror'], ['v', 'Flip over']], s.flip)
           : s.kind === 'look' ? lookSel(s) + '<span class="sub" style="margin:0">Made in Edit. Auto is set for each picture; a frame makes it larger.</span>'
           : s.kind === 'watermark' ? `<input type="text" data-k="text" value="${esc(s.text)}" maxlength="80" aria-label="Watermark text" style="width:180px">${sel('pos', [['br', 'Bottom right'], ['bl', 'Bottom left'], ['tr', 'Top right'], ['tl', 'Top left'], ['c', 'Middle']], s.pos)}<label>Strength <input type="range" min="0.1" max="1" step="0.05" data-k="opacity" value="${s.opacity}"></label>`
-            : '<span class="sub" style="margin:0">IPs, emails, tokens and keys: read with OCR. Slower.</span>';
+            : '<span class="sub" style="margin:0">IPs, emails, tokens and keys: read with OCR, slower. Always done first, wherever it stands here.</span>';
     return `<div class="bt-step" data-i="${i}"><b>${STEP_NAMES[s.kind]}</b><div class="row">${body}</div>
       <div class="row bt-move"><button class="btn ghost" data-a="up" title="Earlier" aria-label="Earlier" ${i ? '' : 'disabled'}>↑</button><button class="btn ghost" data-a="down" title="Later" aria-label="Later" ${i < state.steps.length - 1 ? '' : 'disabled'}>↓</button><button class="btn ghost" data-a="del" title="Remove" aria-label="Remove">${icons.trash}</button></div></div>`;
   };
 
   const preview = () => {
     const first = state.inputs[0]?.name ?? 'photo.png';
-    return outName(state.out.name, first, 1, Math.max(1, state.inputs.length), extFor(state.out.format, first));
+    return outName(state.out.name, first, 1, Math.max(1, state.inputs.length), state.out.to === 'collection' ? 'png' : extFor(state.out.format, first));
   };
 
   function draw(): void {
     const o = state.out, n = state.inputs.length;
-    main.innerHTML = `<div class="page bt"><h1>Batch</h1><p class="sub">Many pictures, the same steps. Originals never change.</p>
+    main.innerHTML = `<div class="page bt"><h1>Batch</h1><p class="sub">Change many picture files at once. Originals never change.</p>
       <div class="bt-grid">
         <section class="tile bt-in" style="cursor:default" aria-label="Pictures">
           <b>${icons.import} Pictures</b>
-          <div class="row"><button class="btn" data-a="files">${icons.plus} Add pictures</button><button class="btn" data-a="folder">${icons.folder} Add a folder</button>
+          <div class="row"><button class="btn" data-a="collect">${icons.collect} From Collect</button><button class="btn" data-a="files">${icons.plus} Add pictures</button><button class="btn" data-a="folder">${icons.folder} Add a folder</button>
           ${n ? `<button class="btn ghost" data-a="clear">${icons.close} Clear</button>` : ''}</div>
           <p class="bt-count">${n ? `<b>${n}</b> picture${n === 1 ? '' : 's'}` : 'None yet. Drop pictures anywhere here.'}</p>
           ${n ? `<ul class="bt-names">${state.inputs.slice(0, 6).map(s => `<li>${esc(s.name)}</li>`).join('')}${n > 6 ? `<li class="sub">and ${n - 6} more</li>` : ''}</ul>` : ''}
         </section>
         <section class="tile bt-steps" style="cursor:default" aria-label="Steps">
-          <b>${icons.automate} Steps</b>
+          <b>${icons.steps} Steps</b>
           ${state.steps.map(stepHtml).join('') || '<p class="sub" style="margin:0">No steps: pictures are only converted.</p>'}
           <select data-a="add" aria-label="Add a step"><option value="">+ Add a step</option>${(Object.keys(STEP_NAMES) as Step['kind'][]).map(k => `<option value="${k}">${STEP_NAMES[k]}</option>`).join('')}</select>
         </section>
@@ -77,8 +86,8 @@ export async function batch(main: HTMLElement): Promise<void> {
           <b>${icons.save} Results</b>
           <div class="row"><label><input type="radio" name="to" value="folder" ${o.to === 'folder' ? 'checked' : ''}> A folder</label><label><input type="radio" name="to" value="collection" ${o.to === 'collection' ? 'checked' : ''}> A new collection</label></div>
           ${o.to === 'folder' ? `<div class="row"><button class="btn" data-a="dir">${icons.folder} ${o.dir ? 'Change' : 'Pick a folder'}</button><span class="bt-dir" title="${esc(o.dir)}">${esc(o.dir || 'None picked')}</span></div>` : ''}
-          <div class="row"><label>As <select data-o="format"><option value="same" ${o.format === 'same' ? 'selected' : ''}>Same kind</option><option value="jpeg" ${o.format === 'jpeg' ? 'selected' : ''}>JPEG</option><option value="webp" ${o.format === 'webp' ? 'selected' : ''}>WebP</option><option value="png" ${o.format === 'png' ? 'selected' : ''}>PNG</option></select></label>
-          ${o.format === 'png' ? '' : `<label>Quality <input type="range" min="0.4" max="1" step="0.05" data-o="quality" value="${o.quality}"><span>${Math.round(o.quality * 100)}</span></label>`}</div>
+          ${o.to === 'collection' ? '<p class="sub" style="margin:0">Kept as PNG.</p>' : `<div class="row"><label>As <select data-o="format"><option value="same" ${o.format === 'same' ? 'selected' : ''}>Same kind</option><option value="jpeg" ${o.format === 'jpeg' ? 'selected' : ''}>JPEG</option><option value="webp" ${o.format === 'webp' ? 'selected' : ''}>WebP</option><option value="png" ${o.format === 'png' ? 'selected' : ''}>PNG</option></select></label>
+          ${o.format === 'png' ? '' : `<label>Quality <input type="range" min="0.4" max="1" step="0.05" data-o="quality" value="${o.quality}"><span>${Math.round(o.quality * 100)}</span></label>`}</div>`}
           <label class="row">Names <input type="text" data-o="name" value="${esc(o.name)}" style="flex:1" aria-label="Name pattern"></label>
           <p class="sub" style="margin:0">{name} {n} {date} · <span class="bt-preview">${esc(preview())}</span></p>
           <p class="sub" style="margin:0">${icons.lock} Notes inside pictures (place, date, camera) are left out.</p>
@@ -111,8 +120,8 @@ export async function batch(main: HTMLElement): Promise<void> {
   }
 
   const add = (list: Source[]) => {
-    const seen = new Set(state.inputs.map(s => s.path ?? `${s.name}:${s.file?.size}`));
-    for (const s of list) if (state.inputs.length < MAX && !seen.has(s.path ?? `${s.name}:${s.file?.size}`)) state.inputs.push(s);
+    const seen = new Set(state.inputs.map(keyOf));
+    for (const s of list) if (state.inputs.length < MAX && !seen.has(keyOf(s))) state.inputs.push(s);
     if (list.length && state.inputs.length >= MAX) toast(`${MAX} pictures at most in one run.`, true);
     draw();
   };
@@ -120,7 +129,7 @@ export async function batch(main: HTMLElement): Promise<void> {
 
   async function run(): Promise<void> {
     if (running) return;
-    if (!state.inputs.length) return toast('Add pictures first.', true);
+    if (!state.inputs.length) return toast('Add pictures first.');
     if (state.out.to === 'folder' && !state.out.dir) return toast('Pick a folder for the results.', true);
     if (state.steps.some(s => s.kind === 'look' && !s.list.length)) return toast('Choose a look for the Look step.', true);
     running = true; stop = false; results.length = 0; started = Date.now();
@@ -128,49 +137,65 @@ export async function batch(main: HTMLElement): Promise<void> {
     let target = '';
     const used = new Set<string>();
     done = 0; total = list.length;
+    /* what was covered so far: it does not stand in a result's name either */
+    const said = new Set<string>();
+    let hidden = 0, finder: Finder | undefined;
     draw();
     try {
       if (out.to === 'collection') target = await api.newCollection(`Batch ${new Date().toLocaleDateString()}`, false);
-      const find = steps.some(s => s.kind === 'private') ? await finder() : undefined;
+      const find = steps.some(s => s.kind === 'private') ? await privateFinder(settings) : undefined;
+      finder = find;
+      const open = async (s: Source) => { const bytes = s.at ? await api.read(s.at.collection, s.at.file) : s.path ? await api.readStartFile(s.path) : new Uint8Array(await s.file!.arrayBuffer()); return { bytes, bmp: await createImageBitmap(new Blob([bytes as BlobPart]), { imageOrientation: 'from-image' }) }; };
+      const step = (i: number, what: string) => {
+        /* looked up each time: a redraw during the run makes new ones */
+        const prog = main.querySelector<HTMLElement>('.bt-prog'), bar = main.querySelector<HTMLElement>('.bt-bar > i');
+        if (prog) prog.textContent = `${what}${i + 1} of ${list.length}`;
+        bar?.setAttribute('style', `width:${Math.round((i / list.length) * 100)}%`);
+      };
+      /* every picture is read before the first name is made: what is private in the last one can stand in the first one's name */
+      const known = new Map<Source, Awaited<ReturnType<Finder>>>();
+      if (find && out.name.includes('{name}')) for (const [i, s] of list.entries()) {
+        if (stop) break;
+        step(i, 'Reading ');
+        try {
+          const { bmp } = await open(s), c = new OffscreenCanvas(bmp.width, bmp.height);
+          c.getContext('2d', { willReadFrequently: true })!.drawImage(bmp, 0, 0); bmp.close();
+          const got = await find(c); c.width = c.height = 0;
+          known.set(s, got); got.forEach(f => f.text && said.add(f.text));
+        } catch { /* said when its turn comes below */ }
+        if (i % 4 === 3) await new Promise(r => setTimeout(r, 0));
+      }
+      const clean = find ? await wordCleaner(said, settings) : undefined;
       for (const [i, s] of list.entries()) {
         if (stop) break;
         done = i;
-        /* looked up each time: a redraw during the run makes new ones */
-        const prog = main.querySelector<HTMLElement>('.bt-prog'), bar = main.querySelector<HTMLElement>('.bt-bar > i');
-        if (prog) prog.textContent = `${i + 1} of ${list.length}`;
-        bar?.setAttribute('style', `width:${Math.round((i / list.length) * 100)}%`);
+        step(i, '');
         try {
-          const bytes = s.path ? await api.readStartFile(s.path) : new Uint8Array(await s.file!.arrayBuffer());
-          const bmp = await createImageBitmap(new Blob([bytes as BlobPart]), { imageOrientation: 'from-image' });
-          const c = await applySteps(bmp, steps, find);
+          const { bytes, bmp } = await open(s);
+          const c = await applySteps(bmp, steps, find && (async cv => { const got = known.get(s) ?? await find(cv); hidden += got.length; return got; }));
           bmp.close();
-          const ext = extFor(out.format, s.name), name = outName(out.name, s.name, i + 1, list.length, ext);
+          /* a collection holds PNGs: made one straight away, not a JPEG first */
+          const ext = out.to === 'collection' ? 'png' : extFor(out.format, s.name), own = clean ? `${clean(s.name.replace(/\.[^.]+$/, ''))}.${ext}` : s.name, name = outName(out.name, own, i + 1, list.length, ext);
           const enc = await encode(c, ext, out.quality);
-          const to = out.to === 'folder' ? await api.batchWrite(out.dir, name, enc) : (await api.saveNamed(target, freeLabel(name.replace(/\.\w+$/, ''), used), enc)).label;
+          const to = out.to === 'folder' ? await api.batchWrite(out.dir, name, enc) : (await api.saveNamed(target, freeLabel(collectionLabel(name.replace(/\.\w+$/, '')), used), enc)).label;
           results.push({ name: s.name, to, before: bytes.length, after: enc.length });
         } catch (e) { results.push({ name: s.name, to: '', before: 0, after: 0, err: errText(e) }); }
         /* let the page draw and the Stop button be pressed between pictures */
         if (i % 4 === 3) { showResults(); await new Promise(r => setTimeout(r, 0)); }
       }
-    } catch (e) { toast(errText(e), true); }
+    } catch (e) { running = false; toast(errText(e), true); return draw(); }
     running = false;
     const bad = results.filter(r => r.err).length, ok = results.length - bad;
-    toast(stop ? `Stopped: ${ok} done` : bad ? `${ok} done, ${bad} failed` : `${ok} done${out.to === 'collection' ? ` in ${target}` : ''}`, bad > 0);
+    const asked = steps.some(s => s.kind === 'private');
+    toast(`${stop ? `Stopped: ${ok} done` : bad ? `${ok} done, ${bad} failed` : `${ok} done${out.to === 'collection' ? ` in ${target}` : ''}`}${asked ? `, ${hidden} private detail${hidden === 1 ? '' : 's'} blacked out. ${lookToo(finder)}` : ''}`, bad > 0);
     draw();
-  }
-
-  /* the private-info finder, loaded only when a run asks for it */
-  async function finder() {
-    const { readWords } = await import('../core/ocr');
-    const { findPrivate } = await import('../core/private');
-    const { findQr } = await import('../core/qr');
-    return async (c: OffscreenCanvas) => [...findPrivate(await readWords(c, settings.ocr_lang || 'eng', 0)), ...await findQr(c)];
   }
 
   main.addEventListener('click', async e => {
     const a = (e.target as HTMLElement).closest<HTMLElement>('button[data-a]')?.dataset.a;
     if (!a) return;
     const i = Number((e.target as HTMLElement).closest<HTMLElement>('.bt-step')?.dataset.i ?? -1);
+    if (a === 'collect') { const got = await pickFromCollect(); if (got) add(inCollect(got.coll, got.items)); return; }
     if (a === 'files') return add(fromPaths(await api.pick('picture', true)));
     if (a === 'folder') { const p = await api.pick('pictures-folder'); if (p.length) add(fromPaths(p)); else toast('No pictures in that folder.'); return; }
     if (a === 'clear') { state.inputs = []; results.length = 0; return draw(); }
@@ -191,9 +216,13 @@ export async function batch(main: HTMLElement): Promise<void> {
     if (a === 'forget') {
       const id = chosen;
       if (!id) return toast('Choose a preset first.');
+      const had = presets;
       presets = presets.filter(p => p.id !== id);
       chosen = '';
-      try { await saveSettings({ batch: presets }); } catch (err) { toast(errText(err), true); }
+      try {
+        await saveSettings({ batch: presets });
+        toast('Preset deleted', false, { label: 'Undo', run: () => { presets = had; chosen = id; void saveSettings({ batch: presets }).catch(err => toast(errText(err), true)); if (main.querySelector('.bt')) draw(); } });
+      } catch (err) { toast(errText(err), true); }
     }
     draw();
   });

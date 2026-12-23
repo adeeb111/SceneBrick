@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-lib-set-texts"
+description = "Enables the lib_set_texts command without any pre-configured scope."
+commands.allow = ["lib_set_texts"]
+
+[[permission]]
+identifier = "deny-lib-set-texts"
+description = "Denies the lib_set_texts command without any pre-configured scope."
+commands.deny = ["lib_set_texts"]

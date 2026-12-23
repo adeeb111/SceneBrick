@@ -4,6 +4,9 @@ import { wordsToText, type Word } from '../src/core/ocr';
 
 const w = (s: string, x: number, line = 0): Word => ({ s, x, y: line * 20, w: s.length * 8, h: 14, c: 90, line });
 
+/** A line of words, spaced as on a page. */
+const line = (t: string) => { let x = 0; return t.split(' ').map(q => { const n = w(q, x); x += q.length * 8 + 8; return n; }); };
+
 describe('private things', () => {
   it('knows single words', () => {
     expect(classify('192.168.1.10')).toBe('ip');
@@ -25,11 +28,32 @@ describe('private things', () => {
     expect(f.map(x => x.kind)).toEqual(['secret', 'phone']);
     expect(f[0].text).toBe('hunter22');
   });
+  it('finds secrets in commands, scripts and connection strings', () => {
+    const texts = (s: string) => { let x = 0; return findPrivate(s.split(' ').map(t => { const n = w(t, x); x += t.length * 8 + 8; return n; })).map(f => f.text); };
+    expect(texts('login --password hunter')).toEqual(['hunter']);
+    expect(texts('-Token abc123')).toEqual(['abc123']);
+    expect(texts('$env:DB_PASSWORD="Winter25"')).toHaveLength(1);
+    expect(texts('Server=db1;User=sa;Password=hunter22;Encrypt=yes')).toHaveLength(1);
+    expect(texts('{"user":"bob","token":"abc123"}')).toHaveLength(1);
+    expect(texts('postgres://bob:hunter22@db1/app')).toHaveLength(1);
+    expect(texts('https://example.com/help - see page')).toEqual([]);
+    expect(texts('Server=db1;Encrypt=yes')).toEqual([]);
+  });
+  it('takes the whole column under a Password heading, and no other column', () => {
+    const row = (cells: string[], line: number) => cells.map((c, i) => w(c, i * 160, line));
+    const t = [...row(['User', 'Password', 'Role'], 0), ...row(['bob', 'hunter', 'admin'], 1), ...row(['eve', 'letmein', 'guest'], 2), ...row(['Total', '', ''], 9).slice(0, 1)];
+    expect(findPrivate(t).map(f => f.text)).toEqual(['hunter', 'letmein']);
+    /* in a sentence it heads nothing */
+    expect(findPrivate([w('The', 0), w('password', 32), w('page', 104), w('Open', 0, 1), w('settings', 40, 1)])).toEqual([]);
+  });
   it('finds secrets the way they are written', () => {
     const one = (s: string) => findPrivate([w(s, 0)]).map(x => x.kind);
     expect(one('password=Winter2025')).toEqual(['secret']);
     expect(one('psk=Summer2024!')).toEqual(['secret']);
     expect(one('key:abc123')).toEqual(['secret']);
+    /* the names Windows gives screenshots and videos */
+    for (const t of ['Screenshot 2026-12-23 140533', '2026-12-23-140533', 'video 2026-12-23-14-05']) expect(findPrivate(line(t)), t).toEqual([]);
+    expect(findPrivate(line('2026-12-23 613 555 1234')).map(f => f.text)).toEqual(['613 555 1234']);
     expect(one('613-555-1234')).toEqual(['phone']);
     expect(one('+16135551234')).toEqual(['phone']);
     expect(one('<john@x.com>')).toEqual(['email']);
@@ -105,6 +129,24 @@ describe('private things', () => {
     expect(findPrivate([w('Password', 0, 0), w('hunter22', 0, 4)])).toEqual([]);
     expect(findPrivate([w('Password', 0, 0), w('hunter22', 300, 1)])).toEqual([]);
   });
+  it('pairs a label with the value under it past a menu beside the form, however badly the value was read', () => {
+    const at = (s: string, x: number, y: number, l: number, c = 90): Word => ({ s, x, y, w: s.length * 7, h: 11, c, line: l });
+    const f = findPrivate([at('Card', 258, 225, 8), at('number', 294, 225, 8), at('Settings', 23, 244, 9), at('411M', 270, 257, 10, 7), at('1mm', 326, 257, 10, 7)]);
+    expect(f.map(x => x.text)).toEqual(['411M 1mm']);
+  });
+  it('hides all of a card number before a comma, and labelled personal details', () => {
+    const got = (t: string) => findPrivate(line(t)).map(f => f.text);
+    expect(got('Refund to card 4539 1488 0343 6467, jane@bank.example')).toEqual(['4539 1488 0343 6467', 'jane@bank.example']);
+    expect(got('Customer SSN 219-45-6783')).toEqual(['219-45-6783']);
+    expect(got('Date of birth: 1984-02-11')).toEqual(['1984-02-11']);
+    expect(got('Sort code: 20-00-00')).toEqual(['20-00-00']);
+    expect(got('Expiry date: 11/28')).toEqual(['11/28']);
+    expect(got('Customer name: Margaret Holloway')).toEqual(['Margaret Holloway']);
+    expect(got('Billing address: 12 Mill Lane')).toEqual(['12 Mill Lane']);
+    expect(findPrivate([w('Full', 0), w('name', 40), w('Margaret', 0, 1), w('Holloway', 72, 1)]).map(f => f.text)).toEqual(['Margaret Holloway']);
+    /* sentences, file names and plain dates stay */
+    for (const t of ['File name: report.txt', 'The customer name is shown here', 'Release date: 2026-12-24', 'Type your name to go on', 'Order 219-45']) expect(got(t), t).toEqual([]);
+  });
   it('finds an IBAN, in groups or as one word', () => {
     const line = (s: string) => { let x = 0; return s.split(' ').map(t => { const r = w(t, x); x += t.length * 8 + 8; return r; }); };
     const f = findPrivate(line('IBAN DE89 3704 0044 0532 0130 00'));
@@ -113,6 +155,20 @@ describe('private things', () => {
     expect(classify('GB82WEST12345698765432')).toBe('iban');
     /* the check digits must agree */
     expect(findPrivate(line('DE88 3704 0044 0532 0130 00')).map(x => x.kind)).not.toContain('iban');
+  });
+  it('hides a server and its address, also misread, and leaves error codes alone', () => {
+    const line = (t: string, l = 0) => { let x = 0; return t.split(' ').map(q => { const r = w(q, x, l); x += q.length * 8 + 8; return r; }); };
+    const got = (t: string) => findPrivate(line(t)).map(f => f.text);
+    expect(got('The server db-prod-02 (10.4.17.22) did not answer.')).toEqual(['db-prod-02', '(10.4.17.22)']);
+    expect(got('The server db-prod-02 (10.47.22) did not answer.')).toEqual(['db-prod-02', '(10.47.22)']);
+    expect(got('ping 10.417.22')).toEqual(['10.417.22']);
+    expect(got('Error code: ORD-5031')).toEqual([]);
+    expect(got('Update 3.0.12 of 2026.12.23 is ready, see covid-19 and utf-8')).toEqual([]);
+    expect(got('SN: ABC-12345')).toEqual(['ABC-12345']);
+    expect(findPrivate([...line('Card number'), ...line('4111 1111 1111 1111', 1)]).length).toBe(1);
+    /* thin digits the reader could not make out */
+    expect(findPrivate([...line('Card number'), ...line('AMM Im', 1).map(x => ({ ...x, c: 5 }))]).length).toBe(1);
+    expect(got('Order number is missing')).toEqual([]);
   });
   it('keeps columns when turning words back into text', () => {
     const t = wordsToText([w('Port', 0), w('Up', 200), w('1/1/1', 0, 1), w('Yes', 200, 1)]);

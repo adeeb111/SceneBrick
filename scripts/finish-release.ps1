@@ -45,6 +45,8 @@ if ($NoBuild) {
     if (-not (Test-Path $inner) -or (Get-Item $inner).LastWriteTime -lt $made) { throw "no build of $Tag is here: run without -NoBuild" }
     Write-Host "  using the build already here"
 } else {
+# exactly what the tag's lock file says, not what an earlier branch left here
+& npm ci; if ($LASTEXITCODE -ne 0) { throw "npm ci failed: nothing was uploaded" }
 $cfg = Join-Path $env:TEMP "scenebrick-sign-$PID.json"
 $signArgs = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $root "scripts\sign.ps1"), "%1")
 [IO.File]::WriteAllText($cfg, (@{ bundle = @{ windows = @{ signCommand = @{ cmd = "powershell"; args = $signArgs } } } } | ConvertTo-Json -Depth 6))
@@ -62,7 +64,8 @@ if ($z) {
         if (-not (Signed (Join-Path $un "scenebrick.exe"))) { throw "scenebrick.exe inside the installer is not signed: nothing was uploaded" }
         Write-Host "  scenebrick.exe inside the installer: signed"
     } finally { Remove-Item -Recurse -Force $un -ErrorAction SilentlyContinue }
-} else { Write-Host "  7-Zip isn't here, so the app inside the installer wasn't checked: check the installed one" }
+} elseif ($Publish) { throw "7-Zip isn't here, so the app inside the installer can't be checked: install it, or run this without -Publish. Nothing was uploaded" }
+else { Write-Host "  7-Zip isn't here, so the app inside the installer wasn't checked: check the installed one" }
 
 Write-Host "3/7 Packing and signing our setup ..."
 & npm run setup:pack; if ($LASTEXITCODE -ne 0) { throw "packing failed: nothing was uploaded" }

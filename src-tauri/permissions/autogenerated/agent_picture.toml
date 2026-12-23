@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-agent-picture"
+description = "Enables the agent_picture command without any pre-configured scope."
+commands.allow = ["agent_picture"]
+
+[[permission]]
+identifier = "deny-agent-picture"
+description = "Denies the agent_picture command without any pre-configured scope."
+commands.deny = ["agent_picture"]

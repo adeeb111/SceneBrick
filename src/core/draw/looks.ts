@@ -87,9 +87,13 @@ export async function drawLook(page: DPage, W: number, H: number, look: Look, sc
     line([{ x: b.x - s * Math.cos(ang - 0.45), y: b.y - s * Math.sin(ang - 0.45) }, b, { x: b.x - s * Math.cos(ang + 0.45), y: b.y - s * Math.sin(ang + 0.45) }], colour, w);
   };
   const soft = (orig: string | null | undefined, a: number) => { const o = orig ? hex(orig) : null; return o && !(o[0] > 245 && o[1] > 245 && o[2] > 245) ? css(o, a) : null; };
+  /* what is filled in the drawing hides what is under it: paper first, then the look's own light tint */
+  const solid = (fill: string | null | undefined, path: () => void) => { if (!fill || fill === 'none') return; c.beginPath(); path(); c.fillStyle = css(look.paper); c.fill(); };
+  const pens = new Set(page.ink.map(k => k.id));
   const drawPrim = (p: Prim): void => {
     if (p.t === 'rect') {
       if (p.stroke === 'none' && !p.fill) return;
+      solid(p.fill, () => c.roundRect(p.x, p.y, p.w, p.h, Math.max(0, Math.min(p.r, p.w / 2, p.h / 2))));
       const f = look.colour === 'fill' ? soft(p.fill && p.fill !== '#FFFFFF' ? p.fill : p.stroke, 0.18) : look.colour === 'keep' ? soft(p.fill, 0.35) : null;
       if (f) { c.fillStyle = f; c.fillRect(p.x + 1.5, p.y + 1.5, p.w - 3, p.h - 3); }
       if (p.sw > 0 && p.stroke !== 'none') {
@@ -99,6 +103,7 @@ export async function drawLook(page: DPage, W: number, H: number, look: Look, sc
         line(pts, ink(p.stroke), p.sw);
       }
     } else if (p.t === 'ellipse') {
+      solid(p.fill, () => c.ellipse(p.cx, p.cy, p.rx, p.ry, 0, 0, Math.PI * 2));
       const f = look.colour === 'fill' ? soft(p.fill && p.fill !== '#FFFFFF' ? p.fill : p.stroke, 0.18) : look.colour === 'keep' ? soft(p.fill, 0.35) : null;
       if (f) { c.fillStyle = f; c.beginPath(); c.ellipse(p.cx, p.cy, p.rx, p.ry, 0, 0, Math.PI * 2); c.fill(); }
       const pts = Array.from({ length: 41 }, (_, k) => ({ x: p.cx + Math.cos((k / 40) * Math.PI * 2 + 0.3) * p.rx, y: p.cy + Math.sin((k / 40) * Math.PI * 2 + 0.3) * p.ry }));
@@ -110,7 +115,13 @@ export async function drawLook(page: DPage, W: number, H: number, look: Look, sc
       const col = ink(p.stroke);
       // a filled outline (a diamond) is coloured the way boxes are in this look
       const pf = p.fill ? (look.colour === 'fill' ? soft(p.fill !== '#FFFFFF' ? p.fill : p.stroke, 0.18) : look.colour === 'keep' ? soft(p.fill, 0.35) : null) : null;
+      solid(p.fill, () => { p.pts.forEach((q, i) => (i ? c.lineTo(q.x, q.y) : c.moveTo(q.x, q.y))); c.closePath(); });
       if (pf) { c.beginPath(); p.pts.forEach((q, i) => (i ? c.lineTo(q.x, q.y) : c.moveTo(q.x, q.y))); c.closePath(); c.fillStyle = pf; c.fill(); }
+      /* a thick pen or marker line keeps its full width and hides what is under it, as on screen */
+      if (p.sw > 4 && pens.has(p.id)) {
+        c.beginPath(); p.pts.forEach((q, i) => (i ? c.lineTo(q.x, q.y) : c.moveTo(q.x, q.y)));
+        c.strokeStyle = col; c.lineWidth = p.sw; c.lineCap = 'round'; c.lineJoin = 'round'; c.stroke();
+      }
       line(p.pts, col, Math.min(p.sw, 4), p.dash);
       if (p.arrowEnd && p.pts.length > 1) head(p.pts[p.pts.length - 2], p.pts[p.pts.length - 1], col, Math.min(p.sw, 3));
       if (p.arrowStart && p.pts.length > 1) head(p.pts[1], p.pts[0], col, Math.min(p.sw, 3));
@@ -129,7 +140,8 @@ export async function drawLook(page: DPage, W: number, H: number, look: Look, sc
     } else if (p.t === 'text' || p.t === 'run') {
       const size = p.size * 1.12, s = look.caps ? p.s.toUpperCase() : p.s;
       c.font = `${size}px ${HAND}`; c.fillStyle = ink(p.color); c.textBaseline = 'alphabetic';
-      c.textAlign = p.t === 'text' && p.anchor === 'middle' ? 'center' : 'left';
+      c.textAlign = p.t === 'text' && p.anchor === 'middle' ? 'center' : p.t === 'text' && p.anchor === 'end' ? 'right' : 'left';
+      if (p.t === 'text' && p.halo) { c.strokeStyle = css(look.paper); c.lineWidth = 3; c.lineJoin = 'round'; c.strokeText(s, p.x, p.y); }
       c.fillText(s, p.x + rnd() * 0.6, p.y + rnd() * 0.6);
     } else if (p.t === 'image') {
       // pictures stay pictures, a little faded into the paper
@@ -140,6 +152,7 @@ export async function drawLook(page: DPage, W: number, H: number, look: Look, sc
       // rich text: its words, line by line, in the hand
       const t = document.createElement('div'); t.innerHTML = p.html;
       // wrapped to the frame's width (never squeezed), as many lines as its height holds, with its fill and border
+      solid(p.fill, () => c.rect(p.x, p.y, p.w, p.h));
       if (p.fill) { c.fillStyle = soft(p.fill, 0.5) ?? css(look.paper); c.fillRect(p.x, p.y, p.w, p.h); }
       if (p.border) line([{ x: p.x, y: p.y }, { x: p.x + p.w, y: p.y }, { x: p.x + p.w, y: p.y + p.h }, { x: p.x, y: p.y + p.h }, { x: p.x, y: p.y }], ink(p.border), 0.8);
       c.font = `${13}px ${HAND}`; c.fillStyle = css(look.lead); c.textAlign = 'left';

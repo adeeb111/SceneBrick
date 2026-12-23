@@ -1,0 +1,16 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "livedraw",
+  "description": "Live Draw over a monitor: its drawings, the still under them, and what an AI app points at.",
+  "windows": [
+    "livedraw-*"
+  ],
+  "permissions": [
+    "core:default",
+    "allow-livedraw-ready",
+    "allow-livedraw-still",
+    "allow-livedraw-set",
+    "allow-livedraw-did",
+    "allow-livedraw-act"
+  ]
+}

@@ -1,11 +1,11 @@
 // A `// note` after code on the same line is a trap: code added to the end of that line later becomes part of the
-// note, still compiles, and silently does nothing. This finds every one with the TypeScript parser (so strings,
+// note, still compiles, and silently does nothing. This finds every one with a real parser (so strings,
 // templates and regular expressions holding // are never mistaken for comments).
 //   node scripts/trailing-comments.mjs            list them and fail if there are any (CI)
 //   node scripts/trailing-comments.mjs --fix      turn each into /* note */, which has a definite end
 //   node scripts/trailing-comments.mjs --suspect  list notes whose text looks like code that was swallowed
-// Uses the TypeScript parser from devDependencies.
-import ts from 'typescript';
+// Uses the parser that comes with Vite.
+import { parseSync } from 'vite';
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 
@@ -15,15 +15,9 @@ const files = execFileSync('git', ['ls-files', '--cached', '--others', '--exclud
 
 /** Every `//` comment that has code before it on its line, as [start, end] offsets. */
 function trailing(name, text) {
-  const sf = ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true, name.endsWith('.ts') ? ts.ScriptKind.TS : ts.ScriptKind.JS);
-  const out = new Map();
-  const visit = node => {
-    for (const r of ts.getTrailingCommentRanges(text, node.end) ?? []) if (r.kind === ts.SyntaxKind.SingleLineCommentTrivia) out.set(r.pos, r.end);
-    node.getChildren(sf).forEach(visit);
-  };
-  visit(sf);
-  // a trailing range also starts right after a token at the start of a line in rare cases: keep only real "code before"
-  return [...out].filter(([pos]) => { const lineStart = text.lastIndexOf('\n', pos - 1) + 1; return text.slice(lineStart, pos).trim() !== ''; }).sort((a, b) => b[0] - a[0]);
+  const { comments, errors } = parseSync(name, text);
+  if (errors.length) throw new Error(`${name}: ${errors[0].message}`);
+  return comments.filter(c => c.type === 'Line' && text.slice(text.lastIndexOf('\n', c.start - 1) + 1, c.start).trim()).map(c => [c.start, c.end]).reverse();
 }
 
 const CODEY = /;\s*[A-Za-z_$][\w$.]*\s*[(=.[]|\)\s*;|\)\s*\{|^\s*(const|let|var|await|return|if|for|while)\b[^:]*[=(;]|=>\s*[{(\w]|\b\w+\([^)]*\)\s*;/;

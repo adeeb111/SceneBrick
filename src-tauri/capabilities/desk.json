@@ -1,0 +1,26 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "desk",
+  "description": "Desk: the newest pictures (read, copy, pin, drag out) and the pins. It changes no picture.",
+  "windows": [
+    "desk"
+  ],
+  "permissions": [
+    "core:default",
+    "core:window:allow-start-dragging",
+    "allow-get-settings",
+    "allow-lib-info",
+    "allow-lib-items",
+    "allow-lib-read",
+    "allow-drag-items",
+    "allow-copy-bytes",
+    "allow-pin-bytes",
+    "allow-pin-clipboard",
+    "allow-pin-close",
+    "allow-pin-set",
+    "allow-pins-list",
+    "allow-desk-close",
+    "allow-open-studio",
+    "allow-capture-start"
+  ]
+}

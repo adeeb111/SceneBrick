@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-lib-draft-done"
+description = "Enables the lib_draft_done command without any pre-configured scope."
+commands.allow = ["lib_draft_done"]
+
+[[permission]]
+identifier = "deny-lib-draft-done"
+description = "Denies the lib_draft_done command without any pre-configured scope."
+commands.deny = ["lib_draft_done"]

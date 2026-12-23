@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-pin-text"
+description = "Enables the pin_text command without any pre-configured scope."
+commands.allow = ["pin_text"]
+
+[[permission]]
+identifier = "deny-pin-text"
+description = "Denies the pin_text command without any pre-configured scope."
+commands.deny = ["pin_text"]

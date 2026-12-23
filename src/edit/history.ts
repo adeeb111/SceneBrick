@@ -8,7 +8,9 @@ export type Look = { visible?: boolean; opacity?: number; blend?: GlobalComposit
 type LayerStep<L> = { kind: 'layer'; layer: L; data: ImageData; mask: ImageData | null; marks: unknown[] };
 /** `geo`: Draw's shapes (as a picture, and as shapes) before a crop, turn or resize, which moves them too. */
 type DocStep<L> = { kind: 'doc'; layers: { layer: L; c: HTMLCanvasElement; mask: HTMLCanvasElement | null; marks: unknown[]; look: Look }[]; w: number; h: number; active: L; brush: Map<string, HTMLCanvasElement>; geo?: Geo };
-export type Geo = { overlay: HTMLCanvasElement | null; shapes: string | null; box: { x: number; y: number; w: number; h: number } };
+export type Geo = { overlay: HTMLCanvasElement | null; shapes: string | null; box: { x: number; y: number; w: number; h: number };
+  /** the change itself (new from old), so what was drawn after it can be turned back when it is undone */
+  m?: DOMMatrix };
 /** The edit list (Adjust panel) as it was, with copies of its Brush masks. */
 type ListStep = { kind: 'list'; list: string; masks: Map<string, HTMLCanvasElement> };
 /** The list of layers (add, delete, reorder, copy, cut-out, mask on or off): the layers themselves are kept, not copies

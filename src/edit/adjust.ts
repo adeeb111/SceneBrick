@@ -48,13 +48,12 @@ function frameControls(f: NonNullable<Extract<Adj, { kind: 'frame' }>['frame']>,
 /** The whole Adjust tab. `sel` is the chosen edit's id. */
 export function adjustHtml(list: Adj[], sel: string | null): string {
   const a = list.find(x => x.id === sel) ?? null;
-  const rows = list.map((x, i) => `<div class="ad-item ${x.id === sel ? 'on' : ''} ${x.on ? '' : 'off'}" data-id="${x.id}">
+  const rows = list.map(x => `<div class="ad-item ${x.id === sel ? 'on' : ''} ${x.on ? '' : 'off'}" data-id="${x.id}">
       <span class="ad-grip" data-act="grip" title="Drag to move" aria-hidden="true">${AI.grip}</span>
       <button class="ad-pick" data-act="pick" aria-pressed="${x.id === sel}" title="Alt+Up or Down moves it, Delete removes it">${AI[x.kind]}<span>${esc(adjName(x))}</span></button>
       ${x.kind === 'auto' ? `<span class="ad-amt" aria-hidden="true"><i style="width:${x.amount}%"></i></span>` : ''}
       <button class="ad-ic" data-act="eye" aria-label="${x.on ? 'Hide' : 'Show'} ${esc(adjName(x))}" aria-pressed="${!x.on}">${x.on ? AI.eye : AI.eyeOff}</button>
-      <button class="ad-ic" data-act="del" aria-label="Remove ${esc(adjName(x))}">${icons.close.replace('<svg', '<svg width="14" height="14"')}</button>
-      <span class="ad-n" aria-hidden="true">${i + 1}</span></div>`).join('');
+      <button class="ad-ic" data-act="del" aria-label="Remove ${esc(adjName(x))}">${icons.close.replace('<svg', '<svg width="14" height="14"')}</button></div>`).join('');
   let body = '';
   if (a?.kind === 'auto') {
     body = `<label class="ad-sl"><span>Strength<b data-val="amount">${Math.round(a.amount)}%</b></span><input type="range" min="0" max="100" step="1" value="${a.amount}" data-k="amount" aria-label="Strength"></label>
@@ -71,9 +70,9 @@ export function adjustHtml(list: Adj[], sel: string | null): string {
   else if (a?.kind === 'vignette') body = one('amount', 'Amount', a.amount, -100, 100) + one('size', 'Size', a.size, 0, 100, '%') + one('soft', 'Softness', a.soft, 0, 100, '%');
   else if (a?.kind === 'grain') body = one('amount', 'Amount', a.amount, 0, 100, '%') + one('size', 'Size', a.size, 0, 100, '%');
   else if (a?.kind === 'lut') body = one('amount', 'Strength', a.amount, 0, 100, '%') + `<p class="ad-tip">${AI.lut} ${a.lut.size}×${a.lut.size}×${a.lut.size}</p>`;
-  return `<div class="ad-head"><b>Edits</b><span class="ad-count">${list.length}</span><span class="spacer"></span>
-      <select data-act="add" aria-label="Add an edit"><option value="">Add…</option><option value="tune">Tune</option><option value="curves">Curves</option><option value="brush">Brush (one area)</option><option value="details">Details</option><option value="frame">Frame</option><optgroup label="More"><option value="lut">LUT file (.cube)…</option><option value="vignette">Vignette</option><option value="grain">Grain</option></optgroup></select></div>
-    <div class="ad-list">${rows || `<p class="ad-tip">${AI.auto} Press Auto, pick a look, or add an edit.</p>`}</div>
+  return `<div class="ad-head"><b>Adjustments</b>${list.length ? `<span class="ad-count">${list.length}</span>` : ''}<span class="spacer"></span>
+      <select data-act="add" aria-label="Add an adjustment"><option value="">Add…</option><option value="tune">Tune</option><option value="curves">Curves</option><option value="brush">Brush (one area)</option><option value="details">Details</option><option value="frame">Frame</option><optgroup label="More"><option value="lut">LUT file (.cube)…</option><option value="vignette">Vignette</option><option value="grain">Grain</option></optgroup></select></div>
+    <div class="ad-list">${rows || `<p class="ad-tip">${AI.auto} Press Auto, pick a look, or add an adjustment.</p>`}</div>
     ${a ? `<div class="ad-body"><div class="ad-title"><b>${esc(adjName(a))}</b><span class="spacer"></span><button class="btn ghost" data-act="reset">Reset</button></div>${body}</div>` : ''}
     <div class="ad-hist" aria-hidden="true"></div>`;
 }

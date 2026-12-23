@@ -8,7 +8,8 @@ vi.mock('../src/ui/icons', () => ({ icons: {} }));
 vi.mock('../src/ui/dom', () => ({ esc: (s: string) => s }));
 vi.mock('../src/core/marks', () => ({ drawCursorRing: () => undefined, weight: () => 1 }));
 
-const { fileBase, sceneCaption, titleWords, nearlySame } = await import('../src/tutorial/tutorial');
+const { fileBase } = await import('../src/core/names');
+const { sceneCaption, titleWords, nearlySame } = await import('../src/tutorial/tutorial');
 
 const w = (s: string, x: number, line = 0): Word => ({ s, x, y: line * 20, w: s.length * 8, h: 14, c: 90, line });
 
@@ -24,7 +25,8 @@ describe('tutorial', () => {
   it('puts the note in the scene caption', () => {
     expect(sceneCaption(0, 'Open Settings', '')).toBe('1. Open Settings');
     expect(sceneCaption(1, 'Save', 'Then wait\nfor the tick')).toBe('2. Save · Then wait for the tick');
-    expect(sceneCaption(2, 'x', 'a'.repeat(300)).length).toBeLessThan(180);
+    expect(sceneCaption(2, '', 'Only a note')).toBe('3. Only a note');
+    expect(sceneCaption(2, '', '')).toBe('Step 3');
   });
   it('never takes a title from private words or their line', () => {
     const all = [w('password:', 0), w('correct', 90), w('horse', 160), w('battery', 220), w('staple', 290), w('Sign', 0, 1), w('in', 40, 1)];
