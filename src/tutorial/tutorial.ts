@@ -63,13 +63,13 @@ export async function tutorial(main: HTMLElement, arg: string): Promise<void> {
       <div class="row tu-sub"><span>${n} of ${items.length} steps</span><div class="bar" style="width:120px"><i style="width:${items.length ? (n / items.length) * 100 : 0}%"></i></div>
         <span class="spacer"></span>
         <button class="btn" data-a="titles" title="Read the words under each click and suggest a title">${icons.ocr} Suggest titles</button>
-        <button class="btn" data-a="dupes" title="Find steps where nothing changed">${icons.grid} Find repeats</button>
+        <button class="btn" data-a="dupes" title="Find steps where nothing changed">${icons.same} Find repeats</button>
         <button class="btn ${t.hide ? 'on' : ''}" data-a="hide" aria-pressed="${t.hide}" title="Black out IPs, emails, card numbers, passwords and QR codes in the exported copies. Click a picture to check them.">${icons.lock} Hide private info</button>
         <button class="btn ${t.zoom ? 'on' : ''}" data-a="zoom" aria-pressed="${t.zoom}" title="A zoomed bubble of where each click was">${icons.region} Zoom on clicks</button></div>
       ${items.length ? `<ol class="tu-steps">${items.map((it, i) => {
         const [title, note] = split(it.caption);
         const skip = t.skip.includes(it.file), num = use.indexOf(it) + 1;
-        const of = skip ? 'a step not used' : `step ${num}`;
+        const of = skip ? `picture ${i + 1}, not used` : `step ${num}`;
         const prev = same.get(it.file), prevN = prev ? use.findIndex(x => x.file === prev) + 1 : 0;
         return `<li class="tu-step ${skip ? 'skip' : ''}" data-f="${esc(it.file)}">
           <span class="tu-n" aria-hidden="true">${skip ? '–' : num}</span>
@@ -77,13 +77,13 @@ export async function tutorial(main: HTMLElement, arg: string): Promise<void> {
           <div class="tu-text">
             <input type="text" data-k="title" value="${esc(title)}" placeholder="Step title, e.g. Open Settings" aria-label="Title of ${of}">
             <textarea data-k="note" rows="2" placeholder="What to do or notice (optional)" aria-label="Note for ${of}">${esc(note)}</textarea>
-            ${!skip && prevN ? `<button class="btn ghost tu-warn" data-a="unuse" title="Leave this step out">${icons.grid} Same as step ${prevN}: skip it?</button>` : ''}
+            ${!skip && prevN ? `<button class="btn ghost tu-warn" data-a="unuse" title="Leave this step out">${icons.same} Same as step ${prevN}: skip it?</button>` : ''}
             ${clickOf(it) ? '' : '<span class="tu-hint">No click here. Open the picture to show one.</span>'}
           </div>
           <div class="tu-acts">
-            <button class="btn ghost" data-a="up" aria-label="Move step up" title="Move up" ${i ? '' : 'disabled'}>↑</button>
-            <button class="btn ghost" data-a="down" aria-label="Move step down" title="Move down" ${i < items.length - 1 ? '' : 'disabled'}>↓</button>
-            <label class="row" title="Leave this step out"><input type="checkbox" data-a="skip" aria-label="Use ${skip ? 'this step' : `step ${num}`}" ${skip ? '' : 'checked'}> Use</label>
+            <button class="btn ghost" data-a="up" aria-label="Move ${of} up" title="Move up" ${i ? '' : 'disabled'}>↑</button>
+            <button class="btn ghost" data-a="down" aria-label="Move ${of} down" title="Move down" ${i < items.length - 1 ? '' : 'disabled'}>↓</button>
+            <label class="row" title="Leave this step out"><input type="checkbox" data-a="skip" aria-label="Use ${skip ? `picture ${i + 1}` : `step ${num}`}" ${skip ? '' : 'checked'}> Use</label>
           </div></li>`;
       }).join('')}</ol>`
         : `<div class="empty">${icons.steps}<p>No pictures yet. Turn on Steps in Collect, then take a screenshot of each step.</p></div>`}
@@ -190,7 +190,9 @@ export async function tutorial(main: HTMLElement, arg: string): Promise<void> {
       await api.reorder(coll, items.map(x => x.file)).catch(err => toast(errText(err), true));
       moving = false;
       render();
-      main.querySelector<HTMLElement>(`.tu-step[data-f="${CSS.escape(items[j].file)}"] [data-a="${a}"]:not(:disabled)`)?.focus();
+      /* at the top (or the bottom) that button is off: the other one takes the focus */
+      const now = `.tu-step[data-f="${CSS.escape(items[j].file)}"] `;
+      (main.querySelector<HTMLElement>(`${now}[data-a="${a}"]:not(:disabled)`) ?? main.querySelector<HTMLElement>(`${now}[data-a="${a === 'up' ? 'down' : 'up'}"]`))?.focus();
     }
     if (a === 'hide' || a === 'zoom') { t[a] = !t[a]; void saveT(); render(); main.querySelector<HTMLElement>(`[data-a="${a}"]`)?.focus(); }
     if (a === 'unuse' && li) {
@@ -233,8 +235,10 @@ export async function tutorial(main: HTMLElement, arg: string): Promise<void> {
         const [cx, cy] = it.cursor!;
         /* the word under the click, else the nearest one close by; then the rest of its line. A click on a private
            word, or on a line with one, gets no title: the person writes it. */
-        const nearest = (ws: typeof all) => ws.map(w => ({ w, d: Math.hypot(Math.max(w.x - cx, 0, cx - (w.x + w.w)), Math.max(w.y - cy, 0, cy - (w.y + w.h))) })).filter(x => x.d < 60).sort((a, b) => a.d - b.d)[0];
+        const nearest = (ws: typeof all) => ws.map(w => ({ w, d: Math.hypot(Math.max(w.x - cx, 0, cx - (w.x + w.w)), Math.max(w.y - cy, 0, cy - (w.y + w.h))) })).filter(x => x.d < 24).sort((a, b) => a.d - b.d)[0];
         const near = nearest(all.filter(w => w.c >= 35 || hidden.has(w)));
+        /* the mouse only rested there when the key was pressed: a ring on an empty spot would show a click nobody made */
+        if (!near && t.click![it.file] === undefined) t.click![it.file] = null;
         if (!near || !words.includes(near.w)) continue;
         const line = words.filter(w => w.line === near.w.line && Math.abs(w.x - near.w.x) < 260).sort((a, b) => a.x - b.x).map(w => w.s).join(' ').replace(/\s+/g, ' ').trim().slice(0, 60);
         if (!line) continue;
@@ -256,7 +260,7 @@ export async function tutorial(main: HTMLElement, arg: string): Promise<void> {
     }
     void saveT();
     if (!main.isConnected) return;
-    toast(got ? `${got} title${got === 1 ? '' : 's'} suggested. Change any you like.` : 'No words found under the clicks.');
+    toast(got ? `${got} title${got === 1 ? '' : 's'} suggested. Change any you like.` : 'No words found where the mouse was. Type a title for each step.');
     render();
   }
 
@@ -332,7 +336,7 @@ export async function tutorial(main: HTMLElement, arg: string): Promise<void> {
       const own = boxesOf(it), had = clickOf(it);
       const find = !own && t.hide ? async (): Promise<Box[]> => {
         const c = new OffscreenCanvas(pic.width, pic.height); c.getContext('2d')!.drawImage(pic, 0, 0);
-        return (await (await privateFinder(settings.ocr_lang || 'eng'))(c)).map(f => [f.x, f.y, f.w, f.h].map(Math.round) as Box);
+        return (await (await privateFinder(settings))(c)).map(f => [f.x, f.y, f.w, f.h].map(Math.round) as Box);
       } : null;
       const r = await stepDialog(split(it.caption)[0] || it.label, pic, { boxes: own ?? [], click: had }, find);
       if (!r || left) return;
@@ -355,7 +359,7 @@ export async function tutorial(main: HTMLElement, arg: string): Promise<void> {
     const bar = document.createElement('div'); bar.className = 'toast keep'; bar.setAttribute('role', 'status');
     document.body.append(bar);
     try {
-      const shots: Shot[] = [], hid = new Set<string>(), find = t.hide ? await privateFinder(settings.ocr_lang || 'eng') : null;
+      const shots: Shot[] = [], hid = new Set<string>(), find = t.hide ? await privateFinder(settings) : null;
       for (const [i, it] of steps.entries()) {
         bar.textContent = `Preparing step ${i + 1} of ${steps.length}…`;
         const bytes = await stepPicture(it, find, hid);
@@ -363,7 +367,7 @@ export async function tutorial(main: HTMLElement, arg: string): Promise<void> {
         shots.push({ label: it.label, caption: it.caption, created: it.created, sha256: it.sha256, w: it.w, h: it.h, cursor: null, bytes });
       }
       /* what is covered in a picture does not stand beside it, or beside another step, either */
-      const clean = find ? await wordCleaner(hid) : (s: string) => s;
+      const clean = find ? await wordCleaner(hid, settings) : (s: string) => s;
       for (const s of shots) { s.caption = clean(s.caption); s.label = clean(s.label); }
       const title = clean(t.title), base = fileBase(title);
       const o = { title, template: 'howto' as const, captions: true, rings: false, numbered: true };

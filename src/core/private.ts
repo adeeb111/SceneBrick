@@ -10,6 +10,8 @@ const IPV4 = /^\(?\d{1,3}(\.\d{1,3}){3}(\/\d{1,2})?(:\d+)?[),.;]?$/;
 const IPV6 = /^\[?([0-9a-f]{0,4}:){2,7}[0-9a-f]{0,4}\]?(\/\d{1,3})?[,.;]?$/i;
 const MAC = /^([0-9a-f]{2}[:-]){5}[0-9a-f]{2}[,.;]?$/i;
 const EMAIL = /^[\w.+-]+@[\w-]+(\.[\w-]+)+[,.;]?$/;
+/* a United States social security number, written with its dashes */
+const SSN = /^(?!000|666|9)\d{3}-(?!00)\d{2}-(?!0000)\d{4}$/;
 const PHONE = /^\+?\(?\d[\d\s().-]{8,}\d$/;
 /* 2026-12-23, with or without a time after it: Windows names screenshots like that, and it is no phone number */
 const DATED = /^(19|20)\d\d[-./](0?[1-9]|1[0-2])[-./](0?[1-9]|[12]\d|3[01])(?!\d)/;
@@ -20,13 +22,20 @@ const URL_KEY = /[?&#][^=&#]*(token|key|sig|signature|secret|auth|session|pass|c
 const STRONG = new Set(['password', 'passwd', 'pwd', 'passcode', 'secret', 'token', 'apikey', 'community', 'psk', 'passphrase', 'clientsecret',
   'accesskey', 'accesstoken', 'authtoken', 'secretkey', 'privatekey', 'otp', 'authorization']);
 /* labels whose value must hold a digit: "CVV: 123", "PIN code: 4821", "session=ab12…" */
-const DIGIT = new Set(['cvv', 'cvc', 'cvv2', 'cvc2', 'pincode', 'session', 'sessionid', 'otpcode', 'authcode', 'mfacode']);
+const DIGIT = new Set(['cvv', 'cvc', 'cvv2', 'cvc2', 'pincode', 'session', 'sessionid', 'otpcode', 'authcode', 'mfacode',
+  'ssn', 'nin', 'dob', 'birthdate', 'birthday', 'sortcode', 'expiry']);
 /* "Verification code", "one-time code": the word before "code" that makes it a secret */
-const CODE_KIND = new Set(['verification', 'security', 'time', 'auth', 'confirmation', 'pin', 'access', 'otp', 'sms', 'login', 'backup', 'recovery', 'mfa']);
+const CODE_KIND = new Set(['verification', 'security', 'time', 'auth', 'confirmation', 'pin', 'access', 'otp', 'sms', 'login', 'backup', 'recovery', 'mfa', 'sort', 'post', 'postal', 'zip']);
+/* "Date of birth", "Expiry date": when "birth" and "date" name something about a person or a card */
+const DATE_OF = new Set(['birth', 'expiry', 'expiration']);
+/* "Customer name", "Billing address": a person's name or address. The word before keeps "File name" and "IP address" out */
+const PERSON = new Set(['full', 'first', 'last', 'middle', 'maiden', 'family', 'given', 'customer', 'client', 'patient', 'contact', 'cardholder', 'holder', 'employee', 'member', 'beneficiary', 'payee', 'guest', 'student', 'tenant', 'your']);
+const PLACE = new Set(['billing', 'home', 'street', 'postal', 'mailing', 'shipping', 'delivery', 'residential', 'customer', 'client', 'patient']);
+const FIELD = new Set(['surname', 'forename', 'cardholder']);
 /* "Basic dXNlcjpwYXNz", "Bearer eyJ…": a value that looks like a credential */
 const SCHEME = new Set(['bearer', 'basic']);
 const WEAK = new Set(['key', 'pass', 'pin', 'pw']);
-type LabelKind = 'strong' | 'weak' | 'digit' | 'scheme';
+type LabelKind = 'strong' | 'weak' | 'digit' | 'scheme' | 'field';
 /* "MYSQL_ROOT_PASSWORD", "newPassword", "X-Api-Key", "Password1": the parts of a label, lower case, numbers dropped */
 const parts = (s: string) => s.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
   .split(/[\s_.-]+/).map(p => p.toLowerCase().replace(/\d+$/, '')).filter(Boolean);
@@ -44,14 +53,15 @@ function labelKind(bare: string, prev = ''): LabelKind | null {
   if (SCHEME.has(last) && p.length === 1) return 'scheme';
   const before = p.length > 1 ? p[p.length - 2] : parts(unwrap(prev)).pop() ?? '';
   if (last === 'code' && CODE_KIND.has(before)) return 'digit';
-  if (NUMBER.test(last) && NUMBER_OF.has(before)) return 'digit';
+  if ((NUMBER.test(last) && NUMBER_OF.has(before)) || (last === 'date' && DATE_OF.has(before)) || (last === 'birth' && before === 'of')) return 'digit';
+  if (FIELD.has(last) || (last === 'name' && PERSON.has(before)) || (last === 'address' && PLACE.has(before))) return 'field';
   /* "admin_pass", "user-pin"; a key only after a word that makes it one ("license_key", not "primaryKey") */
   if (p.length > 1 && (last === 'pass' || last === 'pin' || last === 'pw')) return 'weak';
   if (p.length > 1 && last === 'key' && KEY_KIND.test(before)) return 'strong';
   return null;
 }
 /* "Card number", "Account no", "Social security number": the word before "number" that makes what follows private */
-const NUMBER_OF = new Set(['card', 'account', 'acct', 'security', 'insurance', 'passport', 'licence', 'license', 'routing', 'iban', 'tax']);
+const NUMBER_OF = new Set(['card', 'account', 'acct', 'security', 'insurance', 'passport', 'licence', 'license', 'routing', 'iban', 'tax', 'ssn', 'social', 'customer', 'patient', 'member']);
 const NUMBER = /^(number|no|nr|num|#)$/i;
 /* what stands before a name in a command or a script: "--password", "-Token", "$env:DB_PASSWORD" */
 const LEAD = /^[{("'`]*(?:\$env:|\$\{?|--?(?=[A-Za-z]))/i;
@@ -95,6 +105,7 @@ export function classify(raw: string): Kind | null {
   if ((IPV4.test(s.replace(/,/g, '.')) && validIpv4(s.replace(/,/g, '.'))) || almostIpv4(s)) return 'ip';
   if (IPV6.test(s) && (s.match(/:/g)?.length ?? 0) >= 2 && /[0-9a-f]{2,}/i.test(s) && !/^\d+:\d+(:\d+)?$/.test(s)) return 'ip';
   if (LOGIN_URL.test(s) || (/^https?:\/\//i.test(s) && URL_KEY.test(s))) return 'url';
+  if (SSN.test(s)) return 'secret';
   const digits = s.replace(/[\s()-]/g, '');
   if (/^\d{13,19}$/.test(digits) && luhn(digits)) return 'card';
   if (iban(s)) return 'iban';
@@ -173,12 +184,12 @@ function valueAfter(words: Word[], i: number): { words: Word[]; linked: boolean 
  *  under the label, within two line heights. */
 function valueBelow(words: Word[], i: number): Word[] {
   const lab = words[i];
-  const below = words.filter(n => n.line !== lab.line && n.y > lab.y + lab.h / 2 && n.y - (lab.y + lab.h) <= 2 * lab.h);
-  if (!below.length) return [];
-  const line = below.reduce((a, b) => (b.y < a.y ? b : a)).line;
-  const row = below.filter(n => n.line === line).sort((a, b) => a.x - b.x);
+  const below = words.filter(n => n.line !== lab.line && n.y > lab.y + lab.h / 2 && n.y - (lab.y + lab.h) <= 2.5 * lab.h);
+  /* the nearest word under the label itself: a menu beside the form has lines of its own, often a little higher */
+  const under = below.filter(n => n.x < lab.x + lab.w && n.x + n.w > lab.x).sort((a, b) => a.y - b.y)[0];
+  if (!under) return [];
+  const row = below.filter(n => n.line === under.line).sort((a, b) => a.x - b.x);
   let k = row.findIndex(n => n.x < lab.x + lab.w && n.x + n.w > lab.x);
-  if (k < 0) return [];
   /* "Card number" over "4111 1111 …": the value starts under the label's first word */
   while (k && row[k].x - (row[k - 1].x + row[k - 1].w) <= 2 * Math.max(row[k].h, row[k - 1].h)) k--;
   const out = [row[k]];
@@ -248,6 +259,8 @@ export function findPrivate(words: Word[]): Finding[] {
     if (used.has(w)) continue;
     const lab = labelled(w.s);
     const bare = bareOf(w.s);
+    /* "Expiry date: 11/28": the label is its last word */
+    if (/^expiry$/i.test(bare) && /^date/i.test(words[i + 1]?.s ?? '')) continue;
     const prevWord = words[i - 1];
     const kind = labelKind(bare, prevWord && prevWord.line === w.line ? prevWord.s : '');
     const after = valueAfter(words, i);
@@ -256,6 +269,14 @@ export function findPrivate(words: Word[]): Finding[] {
     if (lab && lab.value.length >= 3) { secret([w, ...value]); continue; }
     /* "Password" alone on its line, its value on the line under it */
     if (!after.words.length && kind && kind !== 'weak') value = valueBelow(words, i).filter(x => !used.has(x));
+    /* a name or an address: only what stands in its own field (after a ":", under the label, or a clear gap away), never
+       the rest of a sentence */
+    if (kind === 'field') {
+      const next = after.words[0], own = /[:=]$/.test(w.s) || !next || next.x - (w.x + w.w) > 1.2 * w.h;
+      const col = own ? columnBelow(words, i).map(ws => ws.filter(x => !used.has(x))).filter(ws => ws.length) : [];
+      if (col.length) { col.forEach(secret); continue; }
+      if (own && value.length && !nextLabel(value[0].s) && labelKind(bareOf(value[0].s)) === null && !MESSAGE.test(unwrap(value[0].s))) { secret(value); continue; }
+    }
     const long = value.map(x => unwrap(x.s)).join(' ').length >= 3;
     /* "password: correct horse battery staple", "PSK hunter22", "Password is hunter22": every word after the label on
        its line. Key, pass and pin count only with a ":", "=" or "is" and a value with a digit or sign ("the key point",
@@ -298,7 +319,8 @@ export function findPrivate(words: Word[]): Finding[] {
     for (let n = 4; n >= 2; n--) {
       const ws = words.slice(i, i + n);
       if (ws.length < n || ws.some(x => x.line !== w.line || used.has(x) || DATED.test(unwrap(x.s)))) continue;
-      const joined = ws.map(x => x.s).join(' ');
+      /* "… 0343 6467, jane@bank.example": the comma after the last group is no part of the number */
+      const joined = ws.map(x => x.s).join(' ').replace(/[,.;:)\]]+$/, '');
       const digits = joined.replace(/[\s()-]/g, '');
       const kind: Kind | null = /^\d{13,19}$/.test(digits) && luhn(digits) ? 'card' : PHONE.test(joined) && digits.replace(/^\+/, '').length >= 10 && digits.replace(/^\+/, '').length <= 15 ? 'phone' : null;
       if (kind) { out.push({ kind, text: joined, words: ws, ...box(ws) }); ws.forEach(x => used.add(x)); break; }

@@ -5,7 +5,7 @@
 import type { Base } from '../studio/workspace';
 import { api, toast, errText } from '../api';
 import { icons } from '../ui/icons';
-import { esc, ask, dialog } from '../ui/dom';
+import { keepFocus, esc, ask, dialog } from '../ui/dom';
 import { settings, guardLeave } from '../studio/studio';
 import { isLive, isShown, registerDraw, saveFromDraw, modeSwitch, wireModeSwitch, onClose } from '../studio/workspace';
 import { movePage, emptyPage, normalizePage, sanitizePage, uid, bbOf, parseTsv, type DPage, type DBox, type Shape, type DLink } from '../core/draw/model';
@@ -23,11 +23,11 @@ import { fieldsOf, valuesOf, partBlob, type Field, type McpTool } from '../core/
 
 type Tool = 'select' | 'box' | 'text' | 'link' | 'pen' | 'hl' | 'device' | 'erase' | 'note';
 const SHAPES: [Shape, string][] = [['box', 'Box'], ['circle', 'Circle'], ['diamond', 'Decision'], ['slant', 'Input / output'], ['cloud', 'Cloud'], ['router', 'Router'], ['switch', 'Switch'], ['server', 'Server'], ['stamp', 'Stamp']];
-/* router, switch and server outlines are for network drawings only */
-const NET_SHAPES = new Set<Shape>(['router', 'switch', 'server']);
+/* these are device icons now: offered as a shape only on a box that already is one */
+const NET_SHAPES = new Set<Shape>(['router', 'switch', 'server', 'cloud']);
 /** The most a paste may hold: more is refused, not drawn until the page freezes. */
 const PASTE_MAX_LINES = 20000, PASTE_MAX_CHARS = 2_000_000;
-const COLS = ['#1F5FD6', '#16181D', '#D93B2B', '#1D9E75', '#BA7517', '#7F77DD', '#888780'];
+const COLS = ['#1F5FD6', '#16181D', '#D93B2B', '#1D9E75', '#BA7517', '#7F77DD', '#888780'], COL_NAMES = ['Blue', 'Black', 'Red', 'Green', 'Amber', 'Violet', 'Grey'];
 const glyphSvg = (id: string) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="${GLYPH[id] ?? ''}"/></svg>`;
 
 /** Draw opened from Edit on one picture: the picture is the locked background, and Save saves them together. */
@@ -83,7 +83,7 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
   let handed = changes;
   /* the network kit and the link types (Packet, Mobile, TDM) are for network work only; everyone else gets plain lines.
      Read each time: the job is chosen at first run, maybe while this page is already open. */
-  const shapes = (cur?: Shape) => SHAPES.filter(([s]) => network() || !NET_SHAPES.has(s) || s === cur);
+  const shapes = (cur?: Shape) => SHAPES.filter(([s]) => !NET_SHAPES.has(s) || s === cur);
 
   main.innerHTML = `<div class="dw">
     <div class="dw-top row" style="flex-wrap:nowrap;height:52px;box-sizing:border-box;overflow-x:auto;overflow-y:hidden">
@@ -109,10 +109,10 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
         <button data-x="paste" title="Paste CLI, a table or Mermaid" aria-label="Paste CLI, a table or Mermaid">${icons.paste}</button>
         ${settings.mcp_client ? `<button data-x="ai" title="AI tools" aria-label="AI tools">${icons.spark}</button>` : ''}
         <span class="dw-sep"></span>
-        ${COLS.map(c => `<button data-c="${c}" title="Colour" aria-label="Colour ${c}"><span class="dw-sw" style="background:${c}"></span></button>`).join('')}
+        ${COLS.map((c, i) => `<button data-c="${c}" class="${i ? '' : 'on'}" title="${COL_NAMES[i]}" aria-label="${COL_NAMES[i]}" aria-pressed="${!i}"><span class="dw-sw" style="background:${c}"></span></button>`).join('')}
       </div>
-      <div class="dw-stage"><svg class="dw-svg" xmlns="http://www.w3.org/2000/svg" tabindex="0" role="application" aria-label="Drawing. Tab picks the next item, Enter adds or edits, arrows move."><defs><pattern id="dwgrid" width="20" height="20" patternUnits="userSpaceOnUse"><path d="M20 0H0V20" fill="none" stroke="#e3e6ee" stroke-width="0.8"/></pattern></defs>
-        <rect class="dw-bg" x="-100000" y="-100000" width="200000" height="200000" fill="url(#dwgrid)"/><g class="dw-items"></g><g class="dw-live"></g><g class="dw-ui"></g></svg><div class="dw-props row"></div></div>
+      <div class="dw-stage"><svg class="dw-svg" xmlns="http://www.w3.org/2000/svg" tabindex="0" role="application" aria-label="Drawing. Tab picks the next item, Enter adds or edits, arrows move, F6 goes to its controls."><defs><pattern id="dwgrid" width="20" height="20" patternUnits="userSpaceOnUse"><path d="M20 0H0V20" fill="none" stroke="#e3e6ee" stroke-width="0.8"/></pattern></defs>
+        <rect class="dw-bg" x="-100000" y="-100000" width="200000" height="200000" fill="url(#dwgrid)"/><g class="dw-items"></g><g class="dw-live"></g><g class="dw-ui"></g></svg><div class="dw-props row" role="group" aria-label="What is selected"></div><span class="seen-not" role="status" data-v="now"></span></div>
       <aside class="dw-pop" hidden></aside>
     </div></div>`;
   const svg = main.querySelector<SVGSVGElement>('.dw-svg')!;
@@ -339,7 +339,7 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
       snap();
       const icon = tool === 'device' ? device : undefined;
       const b: DBox = icon
-        ? { id: uid('DB:'), text: deviceName(icon, packsFor(settings.job)), shape: 'box', icon, x: sn(p.x), y: sn(p.y), w: 40, h: 40, color }
+        ? { id: uid('DB:'), text: deviceName(icon, packsFor(settings.job)), shape: 'box', icon, x: sn(p.x), y: sn(p.y), w: 48, h: 48, fs: 13, color }
         : { id: uid('DB:'), text: '', shape, x: sn(p.x), y: sn(p.y), w: shape === 'circle' ? 80 : 130, h: shape === 'circle' ? 80 : 56, color };
       page.boxes.push(b);
       sel.clear(); sel.add(b.id);
@@ -348,7 +348,7 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
       return;
     }
     if (tool === 'text') { void addText(p); return; }
-    if (tool === 'note') { void (async () => { const v = await ask('Sticky note', 'Note', '', { multi: true }); if (!v) return; snap(); const id = uid('DN:'); page.notes.push({ id, text: v, x: sn(p.x), y: sn(p.y) }); sel.clear(); sel.add(id); render(); })(); return; }
+    if (tool === 'note') { void (async () => { const v = await ask('Sticky note', 'Note', '', { multi: true, name: true }); if (!v) return; snap(); const id = uid('DN:'); page.notes.push({ id, text: v, x: sn(p.x), y: sn(p.y) }); sel.clear(); sel.add(id); render(); })(); return; }
     if (tool === 'link') { const a = boxAt(p); if (a) drag = { kind: 'link', from: p, last: p, a }; return; }
     if (tool === 'pen' || tool === 'hl') { drag = { kind: 'ink', from: p, last: p, pts: [[p.x, p.y, tool === 'hl' ? 14 : 2.2]] }; }
   });
@@ -395,6 +395,19 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
       liveG.innerHTML = `<line x1="${drag.a!.x}" y1="${drag.a!.y}" x2="${p.x}" y2="${p.y}" style="stroke:var(--accent2)" stroke-width="2" stroke-dasharray="5 4"/>`;
     }
   });
+  /* by keyboard: the shape a line starts from */
+  let linkFrom = '';
+  function connect(a: string, b: string): void {
+    snap();
+    const l: DLink = { id: uid('DL:'), a, b, arrow: lastArrow, ...(linkType ? { lt: linkType } : { color }) };
+    page.links.push(l); sel.clear(); sel.add(l.id); render();
+  }
+  /** Tells a screen reader what Tab picked. */
+  function say(id: string, at: number, of: number): void {
+    const b = page.boxes.find(x => x.id === id), t = page.texts.find(x => x.id === id) ?? page.notes.find(x => x.id === id), l = page.links.find(x => x.id === id);
+    const name = (x?: string) => page.boxes.find(q => q.id === x)?.text || 'a shape';
+    main.querySelector('[data-v="now"]')!.textContent = `${b ? b.text || 'Shape' : t ? t.text : l ? `Line from ${name(l.a)} to ${name(l.b)}` : 'Picture, table or pen line'}, ${at + 1} of ${of}`;
+  }
   const end = (e: PointerEvent) => {
     const d = drag; drag = null; liveG.innerHTML = '';
     if (!d) return;
@@ -425,9 +438,7 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
     if (d.kind === 'link') {
       const b = boxAt(p);
       if (b && b.id !== d.a!.id) {
-        snap();
-        const l: DLink = { id: uid('DL:'), a: d.a!.id, b: b.id, arrow: lastArrow, ...(linkType ? { lt: linkType } : { color }) };
-        page.links.push(l); sel.clear(); sel.add(l.id); render();
+        connect(d.a!.id, b.id);
       }
     }
   };
@@ -449,7 +460,7 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
     if (cur === null) return;
     /* boxes, text and notes keep several lines; a line's label is one line. Empty clears it; only Cancel cancels */
     const mono = !!t && 'mono' in t && !!t.mono;
-    const v = await ask(b ? 'Label' : l ? 'Line label' : 'Text', 'Text', cur, { multi: !l, empty: true, mono });
+    const v = await ask(b ? 'Label' : l ? 'Line label' : 'Text', 'Text', cur, { multi: !l, empty: true, mono, name: !mono });
     if (v === null || v === cur) return;
     snap();
     if (b) b.text = v;
@@ -459,7 +470,7 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
     render();
   }
   async function addText(p: { x: number; y: number }): Promise<void> {
-    const v = await ask('Text', 'Text', '', { multi: true });
+    const v = await ask('Text', 'Text', '', { multi: true, name: true });
     if (!v) return;
     snap(); const id = uid('DT:'); page.texts.push({ id, text: v, x: sn(p.x), y: sn(p.y), size: 14, color });
     sel.clear(); sel.add(id); render();
@@ -471,7 +482,7 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
     const boxes = page.boxes.filter(b => sel.has(b.id)), links = page.links.filter(l => sel.has(l.id));
     let h = '';
     if (boxes.length && !boxes.some(b => b.icon)) h += `<select data-p="shape" aria-label="Shape">${shapes(boxes[0].shape).map(([s, n]) => `<option value="${s}" ${boxes[0].shape === s ? 'selected' : ''}>${n}</option>`).join('')}</select>`;
-    if (boxes.length || links.length) h += `<label class="row" title="Fill" style="flex:none;flex-wrap:nowrap"><input type="checkbox" data-p="fill" ${boxes[0]?.fill ? 'checked' : ''}> Fill</label>`;
+    if (boxes.length) h += `<label class="row" title="Fill" style="flex:none;flex-wrap:nowrap"><input type="checkbox" data-p="fill" ${boxes[0]?.fill ? 'checked' : ''}> Fill</label>`;
     if (links.length) {
       /* link types are network work: others see them only on a line that already has one */
       if (network() || links.some(l => l.lt)) h += `<select data-p="lt"><option value="">Plain line</option>${LINK_GROUPS.map(g => `<optgroup label="${g}">${LINK_TYPES.filter(t => t.group === g).map(t => `<option value="${t.id}" ${links[0].lt === t.id ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</optgroup>`).join('')}</select>`;
@@ -486,7 +497,7 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
     if (pics.length === 1 || (!sel.size && page.pics.some(x => x.id === BASE))) h += `<button class="btn ghost" data-p="editable" title="Read the screenshot and suggest editable boxes">Make editable</button>`;
     if (sel.size) h += `<button class="btn ghost" data-p="del" title="Delete" aria-label="Delete">${icons.trash}</button>`;
     /* rewritten only when it changes: a drag redraws every frame, and an open list would close under the mouse */
-    if (h !== propsHtml) { props.innerHTML = h; propsHtml = h; }
+    if (h !== propsHtml) { keepFocus(props, () => { props.innerHTML = h; }); propsHtml = h; }
   }
   props.addEventListener('change', e => {
     const t = e.target as HTMLInputElement | HTMLSelectElement;
@@ -527,6 +538,7 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
   /* ---------- tools and pop-overs ---------- */
   function setTool(t: Tool): void {
     followJob();
+    linkFrom = '';
     tool = t;
     /* the device tool starts on the first icon of the job, so a click never places a plain box */
     if (t === 'device' && !device) device = deviceGroups(packsFor(settings.job))[0]?.[1][0]?.[0] ?? '';
@@ -541,16 +553,23 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
     if (kind === 'links') pop.innerHTML = `<h3>Line type</h3><button class="chip ${linkType ? '' : 'on'}" data-lt="">Plain</button>${LINK_GROUPS.map(g => `<h3>${g}</h3><div class="dw-grid">${LINK_TYPES.filter(t => t.group === g).map(t => `<button class="chip ${linkType === t.id ? 'on' : ''}" data-lt="${t.id}"><i style="display:inline-block;width:14px;height:3px;background:${t.color};vertical-align:middle;margin-right:5px"></i>${esc(t.name)}</button>`).join('')}</div>`).join('')}<p class="sub">Drag from one shape to another.</p>`;
     if (kind === 'devices') {
       const groups = deviceGroups(packsFor(settings.job));
-      pop.innerHTML = groups.map(([g, list]) => `<h3>${esc(g)}</h3><div class="dw-icons">${list.map(([id, n]) => `<button class="${device === id ? 'on' : ''}" data-dev="${id}" title="${esc(n)}">${glyphSvg(id)}<span>${esc(n)}</span></button>`).join('')}</div>`).join('');
+      pop.innerHTML = `<input type="search" data-find aria-label="Find an icon" placeholder="Find an icon">` + groups.map(([g, list]) => `<h3>${esc(g)}</h3><div class="dw-icons">${list.map(([id, n]) => `<button class="${device === id ? 'on' : ''}" data-dev="${id}" title="${esc(n)}">${glyphSvg(id)}<span>${esc(n)}</span></button>`).join('')}</div>`).join('');
     }
     if (kind === 'kit') pop.innerHTML = `<h3>Network kit</h3>${['Packet', 'Mobile', 'TDM'].map(g => `<h3>${g}</h3><div class="dw-grid">${NET_KIT.filter(k => k.group === g).map(k => `<button class="chip" data-kit="${k.id}" title="${esc(k.hint)}">${esc(k.name)}</button>`).join('')}</div>`).join('')}`;
   }
+  pop.addEventListener('input', e => {
+    const t = e.target as HTMLInputElement;
+    if (t.dataset.find === undefined) return;
+    const q = t.value.trim().toLowerCase();
+    pop.querySelectorAll<HTMLElement>('[data-dev]').forEach(b => { b.hidden = !b.title.toLowerCase().includes(q); });
+    pop.querySelectorAll<HTMLElement>('.dw-icons').forEach(g => { (g.previousElementSibling as HTMLElement).hidden = !g.querySelector('[data-dev]:not([hidden])'); });
+  });
   pop.addEventListener('click', e => {
     const b = (e.target as HTMLElement).closest<HTMLElement>('button');
     if (!b) return;
     if (b.dataset.shape) { shape = b.dataset.shape as Shape; showPop('shapes'); }
     if (b.dataset.lt !== undefined) { linkType = b.dataset.lt; showPop('links'); }
-    if (b.dataset.dev) { device = b.dataset.dev; showPop('devices'); toast('Click the drawing to place it'); }
+    if (b.dataset.dev) { device = b.dataset.dev; pop.querySelectorAll<HTMLElement>('[data-dev]').forEach(x => x.classList.toggle('on', x === b)); toast('Click the drawing to place it'); }
     if (b.dataset.kit) { const k = NET_KIT.find(x => x.id === b.dataset.kit)!; const c = freeSpot(vb.h * 0.6); addClip(kitClip(k, c.x, c.y, vb.w * 0.8, vb.h * 0.6)); pop.hidden = true; }
   });
   main.querySelector('.dw-tools')!.addEventListener('click', async e => {
@@ -559,6 +578,7 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
     if (b.dataset.t) setTool(b.dataset.t as Tool);
     if (b.dataset.c) {
       color = b.dataset.c;
+      main.querySelectorAll<HTMLElement>('.dw-tools [data-c]').forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', String(x === b)); });
       if (sel.size) { snap(); page.boxes.forEach(x => sel.has(x.id) && (x.color = color)); page.texts.forEach(x => sel.has(x.id) && (x.color = color)); page.links.forEach(x => sel.has(x.id) && (x.color = color, x.lt = undefined)); page.ink.forEach(x => sel.has(x.id) && (x.col = color)); render(); }
     }
     if (b.dataset.x === 'kit') showPop('kit');
@@ -895,6 +915,7 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
       if (leave) main.querySelector<HTMLElement>('.dw-tools button.on, .dw-tools button')?.focus();
       return;
     }
+    if (k === 'f6') { e.preventDefault(); (props.contains(document.activeElement) ? svg : props.querySelector<HTMLElement>('select,input,button') ?? svg).focus(); return; }
     if (k === ' ') { if ((e.target as HTMLElement).closest('button')) return; e.preventDefault(); spaceDown = true; svg.style.cursor = 'grab'; return; }
     /* keyboard drawing, while the drawing has the focus: Tab walks the items, Enter adds at the centre or edits */
     if (e.target === svg && k === 'tab') {
@@ -903,15 +924,24 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
       const at = sel.size === 1 ? ids.indexOf([...sel][0]) : -1;
       const to = at === -1 ? (e.shiftKey ? ids.length - 1 : 0) : at + (e.shiftKey ? -1 : 1);
       /* past the last item (or before the first) Tab goes on out of the drawing, as it does anywhere else */
-      if (to < 0 || to >= ids.length) { if (sel.size) { sel.clear(); render(); } return; }
+      /* what is picked stays picked, so the colours and the controls beside the drawing still apply to it */
+      if (to < 0 || to >= ids.length) return;
       e.preventDefault();
       sel.clear(); sel.add(ids[to]);
-      render(); return;
+      render(); say(ids[to], to, ids.length); return;
     }
     if (e.target === svg && k === 'enter') {
       e.preventDefault();
       if (sel.size === 1 && tool === 'select') return void editText([...sel][0]);
-      const c = centre();
+      if (tool === 'link') {
+        const id = [...sel][0], box = sel.size === 1 && page.boxes.find(b => b.id === id);
+        if (!box) return toast('Pick a shape with Tab first');
+        if (!linkFrom || linkFrom === id) { linkFrom = id; return toast(`From ${box.text || 'this shape'}. Tab to the other shape, then Enter`); }
+        connect(linkFrom, id); linkFrom = ''; return;
+      }
+      /* beside what is already there, never on top of it */
+      const c = centre(), from = c.x;
+      for (let i = 1; i < 400 && page.boxes.some(b => Math.abs(b.x - c.x) < 150 && Math.abs(b.y - c.y) < 90); i++) { c.x = from + (i % 5) * 170; c.y = centre().y + Math.floor(i / 5) * 110; }
       if (tool === 'box' || tool === 'device' || tool === 'note') {
         svg.dispatchEvent(new PointerEvent('pointerdown', { clientX: toScreen(c).x, clientY: toScreen(c).y, bubbles: true, pointerId: 1, isPrimary: true }));
         drag = null;

@@ -6,11 +6,10 @@ import { accentColor } from '../ui/dom';
 import { listen } from '@tauri-apps/api/event';
 import { api, toast, errText, type FrameInfo } from '../api';
 import { icons } from '../ui/icons';
-import { COLORS, cut, drawMarks, fitText, pngNow, pngOf, readyPng, weight, type Mark, type Tool } from '../core/marks';
+import { COLORS, COLOR_NAMES, shifted, markBox, cut, drawMarks, fitText, pngNow, pngOf, readyPng, weight, type Mark, type Tool } from '../core/marks';
 import { hiddenIn, join, type Area } from '../core/areas';
 
 type Rect = { x: number; y: number; w: number; h: number };
-const COLOR_NAMES = ['Red', 'Orange', 'Green', 'Blue', 'Black'];
 type Handle = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw' | 'move';
 
 interface Host { addEventListener?(type: 'sharedbufferreceived', f: (e: { getBuffer(): ArrayBuffer; additionalData: FrameInfo }) => void): void; releaseBuffer(b: ArrayBuffer): void }
@@ -82,7 +81,7 @@ async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuff
   let hoverWin: Rect | null = null;
   /* the magnifier starts where the mouse is (or stays hidden until it moves) */
   let mouse = info.cursor ? { x: info.cursor[0], y: info.cursor[1] } : { x: -1, y: -1 };
-  let drag: { from: { x: number; y: number }; h?: Handle; start?: Rect; mark?: Mark; moved: boolean; outside?: boolean } | null = null;
+  let drag: { from: { x: number; y: number }; h?: Handle; start?: Rect; mark?: Mark; moved: boolean; outside?: boolean; carry?: Mark; was?: Mark } | null = null;
   /* the region and marks a new drag replaced, so Ctrl+Z can bring them back */
   let replaced: { sel: Rect; marks: Mark[] } | null = null;
   let rest: ReturnType<typeof setTimeout> | undefined;
@@ -149,7 +148,7 @@ async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuff
     hint.hidden = seen >= 3 && !info.steps && info.mode !== 'window';
     hint.textContent = info.mode === 'window' ? 'Click a window · Esc cancels'
       : parts.length ? 'Drag the next area · Esc: enough'
-      : seen >= 3 ? 'Steps are on' : `Drag a region or click a window · Enter: ${hoverWin ? 'this window' : 'whole screen'}${info.last ? ' · L: last region' : ''} · Esc cancels`;
+      : seen >= 3 ? 'Steps are on' : `Drag a region or click a window · Tab: next window · Enter: ${hoverWin ? 'this window' : 'whole screen'}${info.last ? ' · L: last region' : ''} · Esc cancels`;
   };
   setHint();
 
@@ -288,7 +287,7 @@ async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuff
     ['redact', icons.redact, 'Black out, for good (X)'], ['magnify', icons.magnify, 'Magnify (Z)'],
   ];
   const MORE: [string, string, string][] = [
-    ['more-area', icons.plus, 'Add an area (Shift+drag)'], ['table', icons.grid, 'Copy as a table'], ['qr', icons.qr, 'Read a QR code'], ['pintext', icons.text, 'Pin the text'], ['live', icons.live, 'Live pin: keeps up'],
+    ['more-area', icons.plus, 'Add an area (Shift+drag)'], ['table', icons.table, 'Copy as a table'], ['qr', icons.qr, 'Read a QR code'], ['pintext', icons.text, 'Pin the text'], ['live', icons.live, 'Live pin: keeps up'],
     ['private', icons.lock, 'Find private info'], ['ruler', icons.ruler, 'Measure (M)'],
     ['scroll', icons.scrolldown, 'Scrolling capture'], ['saveas', icons.doc, 'Save as file… (Ctrl+S)'],
   ];
@@ -475,14 +474,12 @@ async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuff
         await navigator.clipboard.writeText(text);
         return toast(`${text.split(/\s+/).length} words copied${toCheck(words)}`);
       }
-      /* for private info every word counts: random passwords and keys are what OCR is least sure of */
-      const { findPrivate } = await import('../core/private');
-      const { findQr } = await import('../core/qr');
+      const find = await (await import('../core/blackout')).privateFinder({ ocr_lang: info.ocr_lang, mcp_words: info.words });
       let n = 0;
       /* each area on its own, so every black-out lands on the area it was found in */
       for (const { r, marks: to } of [...parts, { r: r0, marks: m0 }]) {
         const c = cut(pic, r, []);
-        const found = [...findPrivate(await readWords(c, info.ocr_lang || 'eng', 0)), ...await findQr(c)];
+        const found = await find(c as OffscreenCanvas);
         c.width = c.height = 0;
         for (const f of found) {
           const m: Mark = { t: 'redact', color: '#1d1f29', x: r.x + f.x, y: r.y + f.y, x2: r.x + f.x + f.w, y2: r.y + f.y + f.h };
@@ -490,9 +487,9 @@ async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuff
         }
         n += found.length;
       }
-      if (!n) return toast('Nothing private found. Check by eye too.');
+      if (!n) return toast('Nothing private found. Look for names and addresses yourself.');
       draw();
-      toast(`${n} blacked out. Ctrl+Z takes one back.`);
+      toast(`${n} blacked out. Look for names and addresses yourself. Ctrl+Z takes one back.`);
     } catch (e) { toast(errText(e), true); }
     finally { reading = false; }
   }
@@ -527,6 +524,8 @@ async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuff
     if (r) { inp.style.fontSize = `${size * k}px`; inp.style.maxWidth = `${Math.max(size * 8, r.x + r.w - p.x) * k}px`; }
     document.body.append(inp);
     setTimeout(() => inp.focus(), 0);
+    /* near the bottom the box moves up as it grows, to where the text will stand */
+    if (r) inp.addEventListener('input', () => { inp.style.top = `${Math.max(r.y * k, Math.min(p.y * k, (r.y + r.h) * k - inp.offsetHeight))}px`; });
     let ended = false;
     const done = (keep: boolean) => {
       /* Enter and the blur that follows must not add the text twice */
@@ -548,6 +547,20 @@ async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuff
     inp.addEventListener('mousedown', e => e.stopPropagation());
   }
 
+  /** The mark at a point, the last drawn first. A black-out stays put: moving it would uncover what it hides. */
+  function markAt(p: { x: number; y: number }, only?: Mark['t']): Mark | null {
+    if (!sel) return null;
+    const lw = weight(sel.w, sel.h), near = lw * 3;
+    return marks.findLast(m => {
+      if (m.t === 'redact' || (only && m.t !== only)) return false;
+      const b = markBox(m, lw);
+      if (p.x < b.x - near || p.y < b.y - near || p.x > b.x + b.w + near || p.y > b.y + b.h + near) return false;
+      if (m.t !== 'arrow') return true;
+      const dx = m.x2 - m.x, dy = m.y2 - m.y, u = Math.max(0, Math.min(1, ((p.x - m.x) * dx + (p.y - m.y) * dy) / (dx * dx + dy * dy || 1)));
+      return Math.hypot(p.x - m.x - u * dx, p.y - m.y - u * dy) < near;
+    }) ?? null;
+  }
+
   cv.addEventListener('mousedown', e => {
     if (e.button !== 0) return;
     commitText();
@@ -562,10 +575,13 @@ async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuff
     if (h && h !== 'move' && sel) { drag = { from: p, h, start: { ...sel }, moved: false }; return; }
     if (tool && sel && inSel(p)) {
       if (tool === 'num') { marks.push({ t: 'num', color, x: p.x, y: p.y, x2: p.x, y2: p.y, n: areas().flatMap(q => q.marks).filter(x => x.t === 'num').length + 1 }); draw(); return; }
-      if (tool === 'text') { textAt(p); return; }
+      if (tool === 'text') { const old = markAt(p, 'text'); if (old) drag = { from: p, moved: false, carry: old, was: { ...old } }; else textAt(p); return; }
       drag = { from: p, moved: false, mark: { t: tool, color: tool === 'marker' && color === COLORS[0] ? '#ffe14d' : color, x: p.x, y: p.y, x2: p.x, y2: p.y, pts: tool === 'pen' ? [[p.x, p.y]] : undefined } };
       return;
     }
+    /* with no tool on, a mark under the mouse moves; elsewhere the whole area does */
+    const on = !tool && sel && inSel(p) ? markAt(p) : null;
+    if (on) { drag = { from: p, moved: false, carry: on, was: { ...on } }; return; }
     if (h && sel && !tool) { drag = { from: p, h, start: { ...sel }, moved: false }; return; }
     /* outside the selection: a drag starts a new one; a stray click changes nothing (marks and black-outs stay) */
     drag = { from: p, moved: false, outside: true };
@@ -606,7 +622,8 @@ async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuff
       if (told) toast('New region. Ctrl+Z brings the old one back.');
       stage = 'pick'; sel = null; tools.hidden = side.hidden = true; hint.hidden = true; menu = null; ruler = null;
     }
-    if (ruler) { ruler.x2 = mouse.x; ruler.y2 = mouse.y; }
+    if (drag.carry && drag.was) { if (drag.moved) Object.assign(drag.carry, shifted(drag.was, mouse.x - drag.from.x, mouse.y - drag.from.y)); }
+    else if (ruler) { ruler.x2 = mouse.x; ruler.y2 = mouse.y; }
     else if (drag.mark) {
       drag.mark.x2 = mouse.x; drag.mark.y2 = mouse.y;
       const lp = drag.mark.pts?.at(-1);
@@ -659,6 +676,9 @@ async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuff
 
   /* Keyboard: everything basic works without a mouse. Enter takes the window under the mouse (or the whole screen),
      arrows move the selection, Ctrl+arrows resize it (Shift: 10 pixels at a time), Tab walks the toolbar. */
+  let byKey: Mark | null = null, told = 0;
+  /* Tab in the first step goes through the open windows; Enter takes the one shown */
+  let winNo = -1;
   addEventListener('keydown', e => {
     const key = e.key.toLowerCase();
     const onButton = (e.target as HTMLElement).closest('button');
@@ -671,6 +691,12 @@ async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuff
     if (e.key === 'Escape') { if (tool && marks.length) { tool = null; ruler = null; showTools(); draw(); } else void api.captureCancel(info.gen); return; }
     if (stage === 'pick') {
       if (e.ctrlKey && key === 'z' && (replaced || parts.length)) { e.preventDefault(); drag = null; lastArea(); return; }
+      if (e.key === 'Tab' && info.windows.length) {
+        e.preventDefault();
+        const n = info.windows.length;
+        winNo = winNo < 0 ? (e.shiftKey ? n - 1 : 0) : (winNo + (e.shiftKey ? n - 1 : 1)) % n;
+        hoverWin = info.windows[winNo]; setHint(); draw(); return;
+      }
       if (key === 'l' && info.last) { const [x, y, w, h] = info.last; choose({ x, y, w, h }); }
       if (key === 'c' && !e.ctrlKey) {
         const h = hex(mouse.x, mouse.y);
@@ -684,6 +710,24 @@ async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuff
     }
     /* Enter or Space on a focused toolbar button presses that button, not "Add to tray" */
     if (onButton && (e.key === 'Enter' || e.key === ' ')) return;
+    /* Space puts the tool's mark in the middle; the arrows then move it, and Ctrl+arrows size it */
+    if (e.key === ' ' && sel && tool && tool !== 'ruler') {
+      e.preventDefault();
+      const c = { x: sel.x + sel.w / 2, y: sel.y + sel.h / 2 }, w = sel.w / 8, h = sel.h / 8;
+      if (tool === 'text') return textAt(c);
+      const flat = tool === 'num';
+      byKey = { t: tool, color: tool === 'marker' && color === COLORS[0] ? '#ffe14d' : color, x: flat ? c.x : c.x - w, y: flat ? c.y : c.y - h, x2: flat ? c.x : c.x + w, y2: flat ? c.y : c.y + h,
+        ...(flat ? { n: areas().flatMap(q => q.marks).filter(x => x.t === 'num').length + 1 } : {}), ...(tool === 'pen' ? { pts: [[c.x - w, c.y], [c.x + w, c.y]] as [number, number][] } : {}) };
+      marks.push(byKey); draw();
+      if (told < 1) { told++; toast('Arrows move it, Ctrl+arrows size it'); }
+      return;
+    }
+    if (tool && byKey && marks.includes(byKey) && key.startsWith('arrow')) {
+      e.preventDefault();
+      const d = e.shiftKey ? 10 : 2, dx = key === 'arrowleft' ? -d : key === 'arrowright' ? d : 0, dy = key === 'arrowup' ? -d : key === 'arrowdown' ? d : 0;
+      Object.assign(byKey, e.ctrlKey && !byKey.pts ? { x2: byKey.x2 + dx, y2: byKey.y2 + dy } : shifted(byKey, dx, dy));
+      draw(); return;
+    }
     if (sel && key.startsWith('arrow')) {
       e.preventDefault();
       const d = e.shiftKey ? 10 : 1;

@@ -22,6 +22,8 @@ export interface PhotoHost {
   /** Called after a change. */
   changed(): void;
   brushSize(): number;
+  /** The panel was drawn again: another edit may be picked. */
+  panel?(): void;
   /** Fit the view again (the frame changed what is shown). */
   refit(): void;
 }
@@ -279,6 +281,7 @@ export function photo(host: PhotoHost, panel: HTMLElement, strip: HTMLElement) {
 
   /* ---------- the panel ---------- */
   function renderPanel(): void {
+    queueMicrotask(() => host.panel?.());
     panel.innerHTML = adjustHtml(list, sel);
     drawHistogram(panel, bins);
     const a = selected();
@@ -428,6 +431,8 @@ export function photo(host: PhotoHost, panel: HTMLElement, strip: HTMLElement) {
     invalidate(): void { dirty = true; },
     toggleSplit(): boolean { split = split > 0 ? 0 : 0.5; host.repaint(); return split > 0; },
     hold(on: boolean): void { if (holdBefore !== on) { holdBefore = on; host.repaint(); } },
+    /** An Adjust brush is being painted: its size counts. */
+    brushOn: (): boolean => selected()?.kind === 'brush',
     deselectBrush(): void { if (selected()?.kind === 'brush') { sel = null; renderPanel(); host.repaint(); } },
     /** The picture at full size with every edit, for Save and Copy. */
     output(full: HTMLCanvasElement): HTMLCanvasElement | OffscreenCanvas {

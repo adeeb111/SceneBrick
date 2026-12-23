@@ -15,6 +15,8 @@ export const I = {
   clone: svgIcon('<circle cx="9" cy="9" r="5"/><circle cx="15" cy="15" r="5"/>'),
   heal: svgIcon('<rect x="3" y="9" width="18" height="6" rx="3" transform="rotate(-45 12 12)"/><path d="M11 12h2M12 11v2"/>'),
   crop: svgIcon('<path d="M6 2v16h16M2 6h16v16"/>'),
+  persp: svgIcon('<path d="M7 5l11 2 2 12L4 18z"/><circle cx="7" cy="5" r="1.5"/><circle cx="18" cy="7" r="1.5"/><circle cx="20" cy="19" r="1.5"/><circle cx="4" cy="18" r="1.5"/>'),
+  looks: svgIcon('<circle cx="9" cy="9" r="5"/><circle cx="15" cy="9" r="5"/><circle cx="12" cy="15" r="5"/>'),
   redo: svgIcon('<path d="M15 14l5-5-5-5"/><path d="M20 9H9a5 5 0 000 10h3"/>'),
   mask: svgIcon('<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="12" cy="12" r="4"/>'),
   layers: svgIcon('<path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/>'),

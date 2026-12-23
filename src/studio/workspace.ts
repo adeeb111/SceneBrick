@@ -177,7 +177,7 @@ export function savedBoth(): void { session?.draw?.api.markSaved(); }
 /** The mode switch (Edit | Draw | Story) shown in each side's top bar. */
 export function modeSwitch(on: Kind): string {
   const ic = (d: string) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
-  const b = (k: Kind, label: string, icon: string) => `<button data-mode="${k}" aria-pressed="${k === on}">${ic(icon)} ${label}</button>`;
+  const b = (k: Kind, label: string, icon: string) => `<button data-mode="${k}" aria-pressed="${k === on}" title="${label}">${ic(icon)} <span>${label}</span></button>`;
   return `<div class="seg" role="group" aria-label="Mode">${b('edit', 'Edit', '<path d="M4 20l1-5L16 4l4 4L9 19z"/>')}${b('draw', 'Draw', '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><path d="M10 6.5h4a2 2 0 012 2V14"/>')}${b('story', 'Story', '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9l5 3-5 3z"/>')}</div>`;
 }
 /** Wires a mode switch: a click on another mode switches to it. */

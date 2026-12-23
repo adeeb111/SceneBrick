@@ -129,6 +129,24 @@ describe('private things', () => {
     expect(findPrivate([w('Password', 0, 0), w('hunter22', 0, 4)])).toEqual([]);
     expect(findPrivate([w('Password', 0, 0), w('hunter22', 300, 1)])).toEqual([]);
   });
+  it('pairs a label with the value under it past a menu beside the form, however badly the value was read', () => {
+    const at = (s: string, x: number, y: number, l: number, c = 90): Word => ({ s, x, y, w: s.length * 7, h: 11, c, line: l });
+    const f = findPrivate([at('Card', 258, 225, 8), at('number', 294, 225, 8), at('Settings', 23, 244, 9), at('411M', 270, 257, 10, 7), at('1mm', 326, 257, 10, 7)]);
+    expect(f.map(x => x.text)).toEqual(['411M 1mm']);
+  });
+  it('hides all of a card number before a comma, and labelled personal details', () => {
+    const got = (t: string) => findPrivate(line(t)).map(f => f.text);
+    expect(got('Refund to card 4539 1488 0343 6467, jane@bank.example')).toEqual(['4539 1488 0343 6467', 'jane@bank.example']);
+    expect(got('Customer SSN 219-45-6783')).toEqual(['219-45-6783']);
+    expect(got('Date of birth: 1984-02-11')).toEqual(['1984-02-11']);
+    expect(got('Sort code: 20-00-00')).toEqual(['20-00-00']);
+    expect(got('Expiry date: 11/28')).toEqual(['11/28']);
+    expect(got('Customer name: Margaret Holloway')).toEqual(['Margaret Holloway']);
+    expect(got('Billing address: 12 Mill Lane')).toEqual(['12 Mill Lane']);
+    expect(findPrivate([w('Full', 0), w('name', 40), w('Margaret', 0, 1), w('Holloway', 72, 1)]).map(f => f.text)).toEqual(['Margaret Holloway']);
+    /* sentences, file names and plain dates stay */
+    for (const t of ['File name: report.txt', 'The customer name is shown here', 'Release date: 2026-12-24', 'Type your name to go on', 'Order 219-45']) expect(got(t), t).toEqual([]);
+  });
   it('finds an IBAN, in groups or as one word', () => {
     const line = (s: string) => { let x = 0; return s.split(' ').map(t => { const r = w(t, x); x += t.length * 8 + 8; return r; }); };
     const f = findPrivate(line('IBAN DE89 3704 0044 0532 0130 00'));

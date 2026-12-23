@@ -32,7 +32,7 @@ const EVERYDAY: Group[] = [
   ['Flow', [['arrow', 'Arrow'], ['arrow2', 'Two-way arrow'], ['loop', 'Loop / return'], ['split', 'Split'], ['merge', 'Merge'], ['contra', 'Opposite directions'], ['stop', 'Stop / blocked']]],
 ];
 const NETWORK: Group[] = [
-  ['Network and transport', [['switch', 'Switch'], ['firewall', 'Firewall'], ['rack', 'Rack / DC'], ['loadbal', 'Load balancer'], ['olt', 'OLT'], ['ont', 'ONT'], ['splitter', 'PON splitter'], ['patch', 'Patch panel'], ['dwdm', 'DWDM / mux'], ['sfp', 'SFP / optic'], ['cpe', 'CPE / home router']]],
+  ['Network and transport', [['router', 'Router'], ['switch', 'Switch'], ['firewall', 'Firewall'], ['rack', 'Rack / DC'], ['loadbal', 'Load balancer'], ['olt', 'OLT'], ['ont', 'ONT'], ['splitter', 'PON splitter'], ['patch', 'Patch panel'], ['dwdm', 'DWDM / mux'], ['sfp', 'SFP / optic'], ['cpe', 'CPE / home router']]],
   ['TDM and utility', [['pbx', 'PBX'], ['chanbank', 'Channel bank'], ['rtu', 'RTU / IED'], ['relay', 'Protection relay'], ['adm', 'SDH / SONET ADM'], ['dacs', 'DACS / cross-connect']]],
   ['Radio and timing', [['tower', 'Tower / eNB / gNB'], ['receiver', 'Receiver'], ['gnss', 'GNSS / satellite dish'], ['gnssant', 'GNSS antenna'], ['ptpclock', 'PTP clock / GM'], ['sat', 'Satellite'], ['iot', 'Sensor / IoT']]],
   ['Sites, power and cabinets', [['cabinet', 'Cabinet'], ['roadside', 'Roadside cabinet'], ['pole', 'Pole'], ['power', 'Substation / power'], ['turbine', 'Wind turbine'], ['ups', 'UPS / battery']]],

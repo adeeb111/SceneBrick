@@ -11,6 +11,8 @@ export interface Mark {
   b?: boolean; i?: boolean;
   /** Text only: the font family (one of FONTS); left out, the app's own. */
   f?: string;
+  /** How big: 1 (left out) is the usual size for the picture; line, head, number and letters all follow it. */
+  k?: number;
 }
 
 /** Fonts that come with Windows, so text looks the same on any PC and nothing is downloaded. */
@@ -22,6 +24,7 @@ export const FONTS: [string, string][] = [
 /** A font family safe to put in a CSS font string: only a known one, else the default. */
 export const fontOf = (f?: string) => (f && FONTS.some(([v]) => v === f) ? `"${f}", ` : '');
 export const COLORS = ['#e5484d', '#f2a33a', '#30a46c', '#3e63dd', '#1d1f29', '#ffffff'];
+export const COLOR_NAMES = ['Red', 'Orange', 'Green', 'Blue', 'Black', 'White'];
 
 /** Line width for a picture of this size, so marks look the same on a small crop and a 4K screen. */
 export function weight(w: number, h: number): number {
@@ -73,6 +76,43 @@ export function lensAt(x: number, y: number, w: number, h: number, gap: number, 
   return { cx: keep(cx, area.x + rx + edge, R - rx - edge), cy: keep(cy, area.y + ry + edge, B - ry - edge), rx, ry, zoom, round };
 }
 
+/** A mark moved. */
+export const shifted = (m: Mark, dx: number, dy: number): Mark => ({ ...m, x: m.x + dx, y: m.y + dy, x2: m.x2 + dx, y2: m.y2 + dy, pts: m.pts?.map(([a, b]) => [a + dx, b + dy] as [number, number]) });
+
+/** The box a mark fills, for the frame around a picked one. */
+export function markBox(m: Mark, lw: number): { x: number; y: number; w: number; h: number } {
+  const u = lw * (m.k ?? 1);
+  if (m.t === 'num') return { x: m.x - u * 5.5, y: m.y - u * 5.5, w: u * 11, h: u * 11 };
+  if (m.t === 'text') {
+    ruler ??= new OffscreenCanvas(1, 1).getContext('2d')!;
+    ruler.font = textFont(m, u * 8);
+    const lines = (m.text ?? '').split('\n');
+    return { x: m.x, y: m.y, w: Math.max(...lines.map(l => ruler!.measureText(l).width)), h: lines.length * u * 10 };
+  }
+  const xs = [m.x, m.x2, ...(m.pts ?? []).map(p => p[0])], ys = [m.y, m.y2, ...(m.pts ?? []).map(p => p[1])], x = Math.min(...xs), y = Math.min(...ys);
+  return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y };
+}
+
+/** Where a picked mark can be pulled: both ends of an arrow or line, the corners of a box, one corner of text or a number. */
+export function markHandles(m: Mark, lw: number): [number, number][] {
+  if (m.t === 'arrow') return [[m.x, m.y], [m.x2, m.y2]];
+  if (m.t === 'pen') return m.pts?.length === 2 ? m.pts : [];
+  const b = markBox(m, lw);
+  if (m.t === 'text' || m.t === 'num') return [[b.x + b.w, b.y + b.h]];
+  return [[m.x, m.y], [m.x2, m.y], [m.x2, m.y2], [m.x, m.y2]];
+}
+
+/** The mark with one of its handles pulled to a point. */
+export function pullMark(m: Mark, n: number, x: number, y: number, lw: number): Mark {
+  if (m.t === 'arrow') return n ? { ...m, x2: x, y2: y } : { ...m, x, y };
+  if (m.t === 'pen') { const pts = m.pts!.map((p, i) => (i === n ? [x, y] : p) as [number, number]); return { ...m, pts, x: pts[0][0], y: pts[0][1], x2: pts[1][0], y2: pts[1][1] }; }
+  if (m.t === 'text' || m.t === 'num') {
+    const b = markBox(m, lw), k = (m.k ?? 1) * (m.t === 'num' ? Math.hypot(x - m.x, y - m.y) / (Math.SQRT2 * b.w / 2) : Math.max((x - m.x) / b.w, (y - m.y) / b.h));
+    return { ...m, k: Math.max(0.3, Math.min(8, k)) };
+  }
+  return n === 0 ? { ...m, x, y } : n === 1 ? { ...m, x2: x, y } : n === 2 ? { ...m, x2: x, y2: y } : { ...m, x, y2: y };
+}
+
 /** Draws the marks. Black-outs go first and again last, and a magnifier reads from a copy that already has them, so a
  *  secret can't show through an arrow, a highlight or an enlargement, and the screen shows what the file will. */
 export function drawMarks(g: Ctx, marks: Mark[], lw: number, src?: CanvasImageSource, area?: { x: number; y: number; w: number; h: number }): void {
@@ -96,6 +136,7 @@ export function drawMarks(g: Ctx, marks: Mark[], lw: number, src?: CanvasImageSo
 
 export function drawMark(g: Ctx, m: Mark, lw: number, src?: CanvasImageSource, area?: { x: number; y: number; w: number; h: number }): void {
   const x = Math.min(m.x, m.x2), y = Math.min(m.y, m.y2), w = Math.abs(m.x2 - m.x), h = Math.abs(m.y2 - m.y);
+  lw *= m.k ?? 1;
   g.save();
   g.strokeStyle = g.fillStyle = m.color;
   g.lineWidth = lw;

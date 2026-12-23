@@ -5,7 +5,7 @@ sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 TMP = os.path.join(tempfile.gettempdir(), '')
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from playwright.async_api import async_playwright
-URL = 'http://127.0.0.1:4173/index.html'
+URL = os.environ.get('SB_URL', 'http://127.0.0.1:4173/index.html')
 MOCK = open(__import__('os').path.join(__import__('os').path.dirname(__file__), 'mock.js'), encoding='utf-8').read()
 results = []
 COVER = bool(__import__('os').environ.get('COVERAGE'))
@@ -51,6 +51,8 @@ async def page_for(b, view='studio', hash='', before='', key=True):
     p.on('pageerror', lambda e: errs.append(str(e)))
     p.on('console', lambda m: errs.append('console: ' + m.text) if m.type == 'error' else None)
     await p.add_init_script(MOCK)
+    # the look at the pictures before an export has its own checks; everywhere else an export goes straight on
+    if 'export.look' not in before: await p.add_init_script("localStorage.setItem('export.look', '0')")
     if before: await p.add_init_script(before)
     if COVER:
         cdp = await ctx.new_cdp_session(p)
@@ -74,6 +76,11 @@ async def wait_saved(p, n=1):
     for _ in range(50):
         if await p.evaluate('window.__saved.length') >= n: break
         await p.wait_for_timeout(100)
+
+async def card_menu(p, n, what):
+    """Picks something from the n-th card's right-click menu."""
+    await p.locator('.card').nth(n).click(button='right'); await p.locator(f'.menu [data-m="{what}"]').click()
+
 
 async def saved_soon(p):
     # Export reads every picture (OCR) for the blackout first: slow in a headless browser, so wait for the file itself
@@ -151,7 +158,7 @@ async def tidy(b):
     ok('Home names the key that works now', 'Ctrl+Shift+X' in await p.locator('[data-a="region"]').inner_text())
     p, errs2 = await page_for(b, hash='#edit/Case%201/ss1.png', before="window.__set = { replace_ok: false }"); await p.wait_for_timeout(900)
     async def mark():
-        await p.locator('body').press('b'); r = await p.locator('.ed-stage canvas').first.bounding_box()
+        await p.locator('body').press('p'); r = await p.locator('.ed-stage canvas').first.bounding_box()
         await p.mouse.move(r['x'] + 60, r['y'] + 60); await p.mouse.down(); await p.mouse.move(r['x'] + 160, r['y'] + 130, steps=4); await p.mouse.up()
     await mark(); await p.keyboard.press('Control+s'); await p.wait_for_timeout(500)
     ok('the first save over a screenshot asks', 'Save over ss1?' in await p.locator('.dlg').inner_text())
@@ -162,6 +169,56 @@ async def tidy(b):
     got = [await p.locator('.dlg').count(), await p.evaluate("window.__calls.filter(c => c === 'lib_replace').length")]
     ok('later saves go to the copy without asking', got == [0, 1], str(got))
     ok('tidy: no errors', not errs + errs2, '; '.join(errs + errs2)[:300])
+
+async def fresh(b):
+    """What first-time users tripped over: menus in words, undo after Delete, the look before an export, marks that move."""
+    import io, zipfile
+    from PIL import Image
+    p, errs = await page_for(b, hash='#collect', before="localStorage.setItem('export.look', '1')")
+    n = lambda: p.locator('.card').count()
+    await p.locator('.card').nth(0).click(button='right')
+    t = await p.locator('.menu').inner_text()
+    ok('a right click offers the actions in words', all(x in t for x in ('Copy', 'Rename', 'Move', 'Send', 'Delete')), t.replace('\n', ' '))
+    await p.keyboard.press('ArrowDown'); ok('the menu goes by arrows', await p.evaluate("document.activeElement.dataset.m") == 'edit')
+    await p.keyboard.press('Escape'); ok('Esc closes it and goes back to the picture', await p.locator('.menu').count() == 0 and await p.evaluate("document.activeElement.dataset.f") == 'ss1.png')
+    await p.keyboard.press('Shift+F10'); ok('Shift+F10 opens it', await p.locator('.menu').count() == 1); await p.keyboard.press('Escape')
+    await card_menu(p, 0, 'delete'); await p.wait_for_timeout(400); a = await n()
+    await p.locator('.toast button').click(); await p.wait_for_timeout(700)
+    ok('Undo brings a deleted picture back', a == 2 and await n() == 3, (a, await n()))
+    await card_menu(p, 0, 'delete'); await p.wait_for_timeout(400); await p.keyboard.press('Control+z'); await p.wait_for_timeout(700)
+    ok('Ctrl+Z too', await n() == 3)
+    await p.evaluate("(async () => { const c = document.createElement('canvas'); c.width = c.height = 50; const b = await new Promise(r => c.toBlob(r)); await window.__add('Trip', new Uint8Array(await b.arrayBuffer()), 'harbour'); })()")
+    await p.fill('.find', 'harbour'); await p.wait_for_selector('.other:not([hidden])', timeout=5000)
+    ok('search says it is in another collection', 'Trip · 1' in await p.locator('.other').inner_text())
+    await p.click('[data-other]'); await p.wait_for_timeout(600); ok('and goes there', 'harbour' in await p.locator('.card').first.inner_text() and await p.input_value('.find') == 'harbour')
+    # an export shows what leaves first; a drag there blacks out
+    p, errs2 = await page_for(b, hash='#collect', before="localStorage.setItem('export.look', '1')")
+    await p.locator('.card').nth(1).click(); await p.click('[data-a="export"]'); await p.wait_for_selector('.dlg')
+    await p.select_option('select[name="fmt"]', 'md'); await p.select_option('select[name="tpl"]', 'bug')
+    await p.fill('[data-said="Summary"]', 'The port stays down'); await p.click('.dlg [data-v="ok"]')
+    await p.wait_for_selector('.tu-big'); await p.wait_for_timeout(500)
+    ok('export shows the pictures first', not await p.evaluate('window.__saved.length') and '1 of 1' in await p.locator('.tu-dlg [data-n]').inner_text())
+    r = await p.locator('.tu-big').bounding_box()
+    await p.mouse.move(r['x'] + 20, r['y'] + 20); await p.mouse.down(); await p.mouse.move(r['x'] + 120, r['y'] + 90, steps=4); await p.mouse.up()
+    dark = await p.evaluate("(() => { const c = document.querySelector('.tu-big'), k = c.width / c.getBoundingClientRect().width; return Array.from(c.getContext('2d').getImageData(60 * k, 50 * k, 1, 1).data); })()")
+    await p.screenshot(path=TMP + 'scenebrick-ui-lookover.png')
+    await p.click('.tu-dlg [data-v="ok"]'); await wait_saved(p)
+    z = zipfile.ZipFile(io.BytesIO(bytes(await p.evaluate('Array.from(window.__saved.at(-1).bytes)')))); md = z.read('README.md').decode()
+    pic = Image.open(io.BytesIO(z.read(next(x for x in z.namelist() if x.endswith('.png'))))).convert('RGB'); k = pic.width / r['width']
+    ok('a black-out drawn there is in the export', max(dark[:3]) < 60 and max(pic.getpixel((int(60 * k), int(50 * k)))) < 60, (dark, pic.getpixel((int(60 * k), int(50 * k)))))
+    ok('empty parts of a template are left out', 'The port stays down' in md and 'Expected result' not in md and 'What happens' not in md, md[:300])
+    # capture: a mark made is moved by dragging it; a black-out stays where it is
+    p, errs3 = await page_for(b, view='overlay&m=0')
+    await p.mouse.move(200, 150); await p.mouse.down(); await p.mouse.move(900, 600, steps=5); await p.mouse.up(); await p.wait_for_timeout(200)
+    await p.keyboard.press('b'); await p.mouse.move(400, 300); await p.mouse.down(); await p.mouse.move(500, 380, steps=4); await p.mouse.up(); await p.keyboard.press('b')
+    shot = lambda: p.locator('canvas').first.screenshot()
+    was = Image.open(io.BytesIO(await shot())).convert('RGB')
+    await p.mouse.move(450, 340); await p.mouse.down(); await p.mouse.move(650, 440, steps=5); await p.mouse.up(); await p.mouse.move(210, 160); await p.wait_for_timeout(200)
+    now = Image.open(io.BytesIO(await shot())).convert('RGB')
+    diff = lambda a, c, box: sum(abs(x - y) for q, w in zip(a.crop(box).getdata(), c.crop(box).getdata()) for x, y in zip(q, w))
+    ok('a mark is moved by dragging it, the area stays', diff(was, now, (396, 330, 404, 350)) > 500 and diff(was, now, (596, 430, 604, 450)) > 500 and diff(was, now, (196, 300, 204, 310)) == 0)
+    ok('fresh no errors', not (errs or errs2 or errs3), '; '.join(errs + errs2 + errs3)[:300])
+
 
 async def hunt(b):
     # Draw: Tab and Esc can leave the drawing
@@ -245,7 +302,7 @@ async def hunt(b):
 
     # In the middle of a stroke, keys wait: undo and Save would leave the rest of it out
     p, errs = await page_for(b, hash='#edit/Case%201/ss1.png'); await p.wait_for_timeout(800)
-    await p.keyboard.press('b'); bb = await p.locator('canvas').first.bounding_box(); x, y = bb['x'] + bb['width'] / 2, bb['y'] + bb['height'] / 2
+    await p.keyboard.press('p'); bb = await p.locator('canvas').first.bounding_box(); x, y = bb['x'] + bb['width'] / 2, bb['y'] + bb['height'] / 2
     await p.mouse.move(x, y); await p.mouse.down(); await p.mouse.move(x + 40, y, steps=4)
     for k in ('Control+s', 'e', 'Control+z'): await p.keyboard.press(k)
     await p.mouse.move(x + 90, y, steps=4); await p.mouse.up(); await p.wait_for_timeout(200)
@@ -266,7 +323,7 @@ async def hunt(b):
     await p.locator('.card').nth(0).drag_to(p.locator('.card').nth(1)); await p.wait_for_timeout(500)
     got = await p.evaluate('window.__order')
     ok('collect: a card dropped on the next one comes after it', bool(got) and got[:2] == [f[1], f[0]], f'{f} {got}')
-    c = p.locator('.card').nth(0); await c.hover(); d = await c.locator('[data-c="delete"]').bounding_box()
+    await p.locator('.card').nth(0).click(button='right'); d = await p.locator('.menu [data-m="delete"]').bounding_box()
     for _ in range(2): await p.mouse.click(d['x'] + d['width'] / 2, d['y'] + d['height'] / 2); await p.wait_for_timeout(180)
     await p.wait_for_timeout(500)
     ok('collect: a double-click on Delete takes one', len(await p.evaluate(order)) == len(f) - 1, str(await p.evaluate(order)))
@@ -324,7 +381,7 @@ async def main():
     async with async_playwright() as pw:
         chrome = os.environ.get('CHROME') or next((c for c in ['/usr/bin/google-chrome', r'C:\Program Files\Google\Chrome\Application\chrome.exe'] if os.path.exists(c)), None)
         b = await pw.chromium.launch(executable_path=chrome, args=['--no-sandbox', '--enable-unsafe-swiftshader'])
-        which = sys.argv[1:] or ['home', 'collect', 'export', 'edit', 'draw', 'story', 'overlay', 'automate', 'settings', 'more', 'video', 'keys', 'photo', 'adjust', 'tutorial', 'hunt', 'viewer', 'batch', 'quick', 'note', 'incident', 'ask', 'daily', 'livedraw', 'saving', 'covers', 'closing', 'memory', 'tidy']
+        which = sys.argv[1:] or ['home', 'collect', 'export', 'edit', 'draw', 'story', 'overlay', 'automate', 'settings', 'more', 'video', 'keys', 'photo', 'adjust', 'tutorial', 'hunt', 'viewer', 'batch', 'quick', 'note', 'incident', 'ask', 'daily', 'livedraw', 'saving', 'covers', 'closing', 'memory', 'tidy', 'fresh']
         if 'home' in which:
             p, errs = await page_for(b)
             ok('home renders tiles', await p.locator('.tile').count() >= 10)
@@ -360,7 +417,7 @@ async def main():
             ok('collect drop no errors', not errs, '; '.join(errs)[:300])
             # one click on "Creative" must not make every picture a protected original: it asks first
             p, errs = await page_for(b, hash='#collect'); await p.wait_for_timeout(600)
-            await p.locator('[data-a="evidence"]').click(); await p.wait_for_timeout(300)
+            await p.select_option('[data-more]', 'evidence'); await p.wait_for_timeout(300)
             ok('evidence asks first', await p.locator('.dlg').count() == 1)
             await p.keyboard.press('Escape'); await p.wait_for_timeout(300)
             ok('cancel keeps it creative', 'lib_set_evidence' not in await p.evaluate("window.__calls"))
@@ -536,8 +593,8 @@ async def main():
             for fmt in ['md', 'docx', 'pptx', 'manifest']:
                 n = await p.evaluate('window.__saved.length'); await p.locator('[data-a="export"]').click(); await p.select_option('select[name="fmt"]', fmt)
                 await p.uncheck('.dlg [name="cap"]')
-                # a manifest blacks nothing out: its box is off, not ticked for nothing
-                if fmt == 'manifest': ok('manifest: the black-out box is off', await p.locator('.dlg [name="priv"]').is_disabled())
+                # a manifest has no pictures, but its captions are cleaned like any other export's
+                if fmt == 'manifest': ok('manifest: private info can be taken out', await p.locator('.dlg [name="priv"]').is_enabled())
                 else: await p.uncheck('.dlg [name="priv"]')
                 await p.locator('.dlg button[data-v="ok"]').click(); await p.wait_for_function(f'window.__saved.length > {n}', timeout=30000)
                 raw = bytes(await p.evaluate("Array.from(window.__saved.at(-1).bytes)"))
@@ -881,7 +938,7 @@ async def main():
             ok('the two port tables look alike', await p.locator('.rv [data-g]').count() == 1 and await p.locator('.rv [data-th]').count() == 2, str(await p.locator('.rv [data-th]').count()))
             await p.screenshot(path=TMP + 'scenebrick-ui-seen.png')
             await p.click('.rv [data-g="0"]'); await p.wait_for_timeout(300); ok('Select picks them in Collect', await p.locator('.card.sel').count() == 2 and await p.locator('[data-a="compare"]').is_enabled())
-            await p.select_option('[data-more]', 'pack'); await p.locator('.dlg [data-v="ok"]').click(); await p.wait_for_function('window.__saved?.length', timeout=20000)
+            await p.locator('.card.sel').first.focus(); await p.keyboard.press('Escape'); await p.select_option('[data-more]', 'pack'); await p.locator('.dlg [data-v="ok"]').click(); await p.wait_for_function('window.__saved?.length', timeout=20000)
             await p.evaluate("(() => { const i = window.__TAURI_INTERNALS__, o = i.invoke, f = window.__saved.at(-1).bytes; i.invoke = (c, a, h) => c === 'pick' || c === 'plugin:dialog|open' ? Promise.resolve(['/x.scenebrick']) : c === 'read_start_file' ? Promise.resolve(f.buffer.slice(0)) : o(c, a, h).then(r => { if (c === 'lib_save_named') { (window.__shots ??= []).push(h.headers['x-shot']); } return r; }); })()")
             await p.evaluate("location.hash"); await p.click('.side [data-p="home"]'); await p.wait_for_timeout(300); await p.click('[data-a="project"]'); await p.wait_for_function("Object.keys(window.__lib).length > 1 && Object.values(window.__lib).at(-1).scenes.Incidents", timeout=20000)
             got = await p.evaluate("(() => { const c = Object.values(window.__lib).at(-1), i = JSON.parse(c.scenes.Incidents).list[0]; return [i.title, i.shots.length, c.items.some(x => x.file === i.shots[0].file), window.__shots.filter(s => decodeURIComponent(s).includes('backup')).length]; })()")
@@ -940,9 +997,9 @@ async def main():
             ok('edit canvas present', bb is not None)
             cx, cy = bb['x'] + bb['width'] / 2, bb['y'] + bb['height'] / 2
             await p.mouse.move(cx - 100, cy); await p.mouse.down(); await p.mouse.move(cx + 100, cy + 40, steps=8); await p.mouse.up()
-            await p.keyboard.press('m'); await p.mouse.move(cx - 150, cy - 100); await p.mouse.down(); await p.mouse.move(cx + 150, cy + 100, steps=5); await p.mouse.up()
+            await p.keyboard.press('s'); await p.mouse.move(cx - 150, cy - 100); await p.mouse.down(); await p.mouse.move(cx + 150, cy + 100, steps=5); await p.mouse.up()
             await p.keyboard.press('Delete'); await p.keyboard.press('Control+z')
-            await p.locator('[data-a="more"]').click(); await p.wait_for_timeout(200)
+            await p.locator('[data-tab="layers"]').click(); await p.wait_for_timeout(200)
             await p.locator('[data-s="cutout"]').click(); await p.locator('[data-s="palette"]').click(); await p.wait_for_timeout(300)
             ok('palette swatches', await p.locator('[data-hex]').count() >= 2)
             await p.locator('[data-adj="gray"]').click()
@@ -962,7 +1019,7 @@ async def main():
             await p.keyboard.press('Control+z'); await p.wait_for_timeout(300)
             ok('undo takes the fill back', await px() == before, str(await px()))
             # a selection, then a click with the lasso: the selection stays, and Delete still clears inside it
-            await p.keyboard.press('m'); await p.mouse.move(cx - 60, cy - 60); await p.mouse.down(); await p.mouse.move(cx + 60, cy + 60, steps=4); await p.mouse.up()
+            await p.keyboard.press('s'); await p.mouse.move(cx - 60, cy - 60); await p.mouse.down(); await p.mouse.move(cx + 60, cy + 60, steps=4); await p.mouse.up()
             await p.keyboard.press('l'); await p.mouse.click(cx + 200, cy + 150); await p.wait_for_timeout(200)
             await p.keyboard.press('Delete'); await p.wait_for_timeout(300)
             ok('lasso click keeps the selection', await px() != before, str(await px()))
@@ -1102,7 +1159,7 @@ async def main():
             ok('edit: no base picture kept under Draw shapes', 'lib_edits_base' not in calls and not await p.evaluate("Object.keys(window.__edits || {}).length"))
             p, errs = await page_for(b, hash='#edit/Case%201/ss1.png'); await p.wait_for_timeout(600)
             await p.evaluate(COPYHOOK); m = await ed_map(p)
-            await p.click('[data-a="more"]'); await p.wait_for_timeout(300)
+            await p.click('[data-tab="layers"]'); await p.wait_for_timeout(300)
             await p.click('.ly-panel [data-s="addlayer"]'); await p.wait_for_timeout(200)
             await p.evaluate("() => { const i = document.querySelector('[data-a=color]'); i.value = '#000000'; i.dispatchEvent(new Event('input', { bubbles: true })); const s = document.querySelector('[data-a=size]'); s.value = '60'; s.dispatchEvent(new Event('input', { bubbles: true })); }")
             await p.click('.ed-tools [data-t="brush"]'); await ed_drag(p, m(30, 140), m(400, 140), 20)
@@ -1115,7 +1172,7 @@ async def main():
             p, errs = await page_for(b, hash='#edit/Case%201/ss1.png'); await p.wait_for_timeout(600); m = await ed_map(p)
             before = await lum(p, "window.__lib['Case 1'].files['ss1.png']", 40, 115, 290, 30)
             await p.click('.ed-tools [data-t="select"]'); await ed_drag(p, m(30, 110), m(330, 150))
-            await p.click('[data-a="more"]'); await p.wait_for_timeout(300)
+            await p.click('[data-tab="layers"]'); await p.wait_for_timeout(300)
             await p.click('.ly-panel [data-adj="blur"]'); await p.wait_for_timeout(300)
             await p.keyboard.press('Control+s'); await p.wait_for_timeout(2000)
             after = await lum(p, LAST, 40, 115, 290, 30)
@@ -1146,11 +1203,11 @@ async def main():
             await p.click('.ed-top [data-mode="draw"]'); await p.wait_for_timeout(1500)
             ok('edit: Draw starts again after a turn', shapes0 >= 1 and await p.locator('.dw-items [data-item]:not([data-item="DP:base"])').count() == 0, str(shapes0))
             await p.click('.dw-top [data-mode="edit"]'); await p.wait_for_timeout(800)
-            await p.click('[data-a="more"]'); await p.wait_for_timeout(300)
+            await p.click('[data-tab="layers"]'); await p.wait_for_timeout(300)
             ok('edit: the turned drawing is kept as a layer', 'Drawing' in await p.locator('.ly-panel').inner_text())
             # hiding a layer changes what is saved
             p, errs = await page_for(b, hash='#edit/Case%201/ss1.png'); await p.wait_for_timeout(600)
-            await p.click('[data-a="more"]'); await p.wait_for_timeout(300)
+            await p.click('[data-tab="layers"]'); await p.wait_for_timeout(300)
             await p.locator('[data-la="eye"]').first.click(); await p.wait_for_timeout(200)
             await p.keyboard.press('Control+s'); await p.wait_for_timeout(1500)
             ok('edit: hiding a layer is a change', 'lib_replace' in await p.evaluate('window.__calls'), await toasts(p))
@@ -1343,9 +1400,9 @@ async def main():
             try: await p.wait_for_function("document.querySelector('main').textContent.includes('shot 1')", timeout=8000)
             except Exception: pass
             ok('left arrow goes back through the folder', 'shot 1' in (await p.locator('main').text_content()))
-            await p.keyboard.press('b'); await p.mouse.move(cx - 80, cy); await p.mouse.down(); await p.mouse.move(cx + 80, cy, steps=5); await p.mouse.up()
+            await p.keyboard.press('p'); await p.mouse.move(cx - 80, cy); await p.mouse.down(); await p.mouse.move(cx + 80, cy, steps=5); await p.mouse.up()
             ok('picking a tool starts editing', await p.locator('[data-t="brush"].on').count() == 1)
-            await p.keyboard.press('h'); await p.keyboard.press('ArrowRight'); await p.wait_for_timeout(600)
+            await p.click('.ed-tools [data-a="more"]'); await p.click('[data-t="view"]'); await p.keyboard.press('ArrowRight'); await p.wait_for_timeout(600)
             ok('unsaved changes ask before moving on', await p.locator('.dlg').count() == 1)
             ok('viewer no errors', not errs, '; '.join(errs)[:300])
         if 'quick' in which:
@@ -1551,9 +1608,11 @@ async def main():
             # Collect: send to phone, add pictures, card actions, stitch, project, evidence, viewer
             p, errs = await page_for(b, hash='#collect'); await p.wait_for_timeout(600)
             await p.locator('[data-a="phone"]').click(); await p.wait_for_timeout(300)
+            ok('send asks first: nothing is blacked out', await p.locator('.dlg').count() == 1 and not await p.evaluate("window.__shared"))
+            await p.locator('.dlg [name="quiet"]').check(); await p.locator('.dlg [data-v="ok"]').click(); await p.wait_for_timeout(300)
             sh = await p.evaluate("window.__shared")
             ok('send all to phone', sh and len(sh['files']) == 3, json.dumps(sh))
-            await p.locator('.card').nth(1).hover(); await p.locator('.card').nth(1).locator('[data-c="phone"]').click(); await p.wait_for_timeout(300)
+            await card_menu(p, 1, 'phone'); await p.wait_for_timeout(300)
             sh = await p.evaluate("window.__shared")
             ok('send one card to phone', sh and sh['files'] == ['ss2.png'], json.dumps(sh))
             await p.evaluate("window.__pick = ['/home/test/Downloads/IMG_1.jpg', '/home/test/Downloads/IMG_2.png']")
@@ -1565,11 +1624,11 @@ async def main():
             ok('send selected to phone', len((await p.evaluate("window.__shared"))['files']) == 2)
             await p.locator('[data-a="stitch"]').click(); await p.wait_for_timeout(800)
             ok('stitch adds a picture', await p.locator('.card').count() == 6)
-            await p.locator('.card').nth(0).hover(); await p.locator('.card').nth(0).locator('[data-c="rename"]').click(); await p.wait_for_timeout(200)
+            await card_menu(p, 0, 'rename'); await p.wait_for_timeout(200)
             await p.fill('.dlg input', 'Login page'); await p.keyboard.press('Enter'); await p.wait_for_timeout(500)
             ok('rename card', await p.evaluate("window.__lib['Case 1'].items[0].label") == 'Login page')
             await p.locator('.card').nth(0).hover(); await p.locator('.card').nth(0).locator('[data-c="copy"]').click(); await p.wait_for_timeout(300)
-            await p.locator('.card').nth(0).hover(); await p.locator('.card').nth(0).locator('[data-c="pin"]').click(); await p.wait_for_timeout(300)
+            await card_menu(p, 0, 'pin'); await p.wait_for_timeout(300)
             calls = await p.evaluate("window.__calls")
             ok('card copy and pin', 'copy_bytes' in calls and 'pin_bytes' in calls)
             await p.locator('.card').nth(0).dblclick(); await p.wait_for_timeout(800)
@@ -1580,7 +1639,7 @@ async def main():
             await p.select_option('[data-more]', 'pack'); await p.locator('.dlg button[data-v="ok"]').click(); await p.wait_for_timeout(2500)
             s = await saved(p)
             ok('project file is a zip', bool(s) and s[-1]['name'].endswith('.scenebrick') and bytes(s[-1]['head'])[:2] == b'PK', s[-1]['name'] if s else '')
-            await p.locator('[data-a="evidence"]').click(); await p.wait_for_timeout(300)
+            await p.select_option('[data-more]', 'evidence'); await p.wait_for_timeout(300)
             await p.locator('.dlg button[data-v="ok"]').click(); await p.wait_for_timeout(500)
             await p.evaluate("window.__shared = null")
             await p.locator('[data-a="phone"]').click(); await p.wait_for_timeout(300)
@@ -1595,7 +1654,7 @@ async def main():
             await p.locator('.dlg [data-copyfp]').click(timeout=3000); await p.wait_for_timeout(200)
             ok('fingerprint copy leaves the dialog open', await p.locator('.dlg').count() == 1)
             await p.keyboard.press('Escape'); await p.wait_for_timeout(200)
-            await p.locator('.card').nth(0).hover(); await p.locator('.card').nth(0).locator('[data-c="delete"]').click(); await p.wait_for_timeout(300)
+            await card_menu(p, 0, 'delete'); await p.wait_for_timeout(300)
             if await p.locator('.dlg').count(): await p.locator('.dlg button.primary').click(); await p.wait_for_timeout(500)
             ok('delete card', 'lib_delete' in await p.evaluate("window.__calls"))
             await p.screenshot(path=TMP + 'scenebrick-ui-collect2.png')
@@ -1717,7 +1776,7 @@ async def main():
             # Edit: crop can be undone
             p, errs = await page_for(b, hash='#edit/Case%201/ss1.png'); await p.wait_for_timeout(900)
             size0 = await p.locator('[data-v="info"]').text_content()
-            await p.keyboard.press('m')
+            await p.keyboard.press('s')
             cv = await p.locator('.ed-cv').bounding_box()
             await p.mouse.move(cv['x'] + 300, cv['y'] + 200); await p.mouse.down(); await p.mouse.move(cv['x'] + 600, cv['y'] + 400, steps=4); await p.mouse.up()
             await p.locator('[data-a="crop"]').click(); await p.wait_for_timeout(400)
@@ -1760,8 +1819,8 @@ async def main():
             ok('draw: a drag that selects moves by the pointer', abs(r1['x'] - r0['x'] - 100) < 12 and abs(r1['y'] - r0['y'] - 60) < 12, f"{r1['x']-r0['x']:.0f},{r1['y']-r0['y']:.0f}")
             await p.mouse.dblclick(r1['x'] + r1['width'] / 2, r1['y'] + r1['height'] / 2); await p.wait_for_timeout(300)
             ok('draw: double-click edits a box', await p.locator('.dlg textarea').count() == 1 and await p.locator('.dlg textarea').input_value() == 'Alpha')
-            await p.locator('.dlg textarea').fill(''); await p.keyboard.type('Line one'); await p.keyboard.press('Enter'); await p.keyboard.type('Line two')
-            ok('draw: Enter adds a line in a label', await p.locator('.dlg').count() == 1)
+            await p.locator('.dlg textarea').fill(''); await p.keyboard.type('Line one'); await p.keyboard.press('Shift+Enter'); await p.keyboard.type('Line two')
+            ok('draw: Shift+Enter adds a line in a label', await p.locator('.dlg').count() == 1)
             await p.keyboard.press('Control+Enter'); await p.wait_for_timeout(200)
             await p.mouse.dblclick(r1['x'] + r1['width'] / 2, r1['y'] + r1['height'] / 2); await p.wait_for_timeout(300)
             ok('draw: line breaks survive editing', await p.locator('.dlg textarea').input_value() == 'Line one\nLine two')
@@ -1835,7 +1894,7 @@ async def main():
             ok('tune slider by keyboard', (await p.locator('[data-val="tune.exposure"]').text_content()) == '+10')
             await p.keyboard.press('Control+z'); await p.wait_for_timeout(200)
             await p.locator('.ed-cv').click(position={'x': 5, 'y': 5}) if False else None
-            await p.locator('[data-look="mono"]').click(); await p.wait_for_timeout(300)
+            await p.locator('[data-a="looks"]').click(); await p.locator('[data-look="mono"]').click(); await p.wait_for_timeout(300)
             ok('look adds its edits', await p.locator('.ad-item').count() >= 3)
             await p.locator('[data-a="split"]').click(); await p.wait_for_timeout(200)
             ok('before/after on', await p.locator('[data-a="split"]').get_attribute('aria-pressed') == 'true')
@@ -1888,7 +1947,7 @@ async def main():
             ok('text no errors', not errs, '; '.join(errs)[:300])
             # edits come back after saving
             p, errs = await page_for(b, hash='#edit/Case%201/ss3.png'); await p.wait_for_timeout(1200)
-            await p.locator('[data-look="warm"]').click(); await p.wait_for_timeout(300)
+            await p.evaluate("document.querySelector('.ed-looks').hidden && document.querySelector('[data-a=looks]').click()"); await p.locator('[data-look="warm"]').click(); await p.wait_for_timeout(300)
             await p.locator('.ed-top [data-a="save"]').click()
             try: await p.wait_for_function("window.__calls.includes('lib_edits_write')", timeout=15000)
             except Exception: pass
@@ -2060,6 +2119,7 @@ async def main():
             ok('video is reel shaped', bool(info) and info['h'] > 0 and abs(info['w'] / info['h'] - 9 / 16) < 0.03, json.dumps(info))
             ok('video no errors', not errs, '; '.join(errs)[:300])
         if 'tidy' in which: await tidy(b)
+        if 'fresh' in which: await fresh(b)
         if 'hunt' in which: await hunt(b)
         if 'memory' in which: await memory(b)
         if COVER: await take_coverage()

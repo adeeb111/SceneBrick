@@ -85,7 +85,7 @@ export function dialog(title: string, body: string, buttons: [string, string, st
     let downOnBack = false;
     back.addEventListener('mousedown', e => { downOnBack = e.target === back && e.detail < 2; });
     back.addEventListener('click', e => {
-      if (e.target === back) { if (downOnBack && e.detail < 2) done(null); return; }
+      if (e.target === back) { if (downOnBack && e.detail < 2) { if (back.dataset.keep !== undefined) done('ok'); else done(null); } return; }
       const b = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-v]');
       if (b) done(b.dataset.v!);
     });
@@ -113,15 +113,17 @@ export function dialog(title: string, body: string, buttons: [string, string, st
 
 /** One line of text, or null when cancelled (or left empty). `multi`: several lines (Enter starts a new line, Ctrl+Enter
  *  is OK); `empty`: an empty answer comes back as '' so it can clear something, null meaning cancel only. */
-export async function ask(title: string, label: string, value = '', opts: { multi?: boolean; empty?: boolean; mono?: boolean } = {}): Promise<string | null> {
+export async function ask(title: string, label: string, value = '', opts: { multi?: boolean; empty?: boolean; mono?: boolean; name?: boolean } = {}): Promise<string | null> {
   const field = opts.multi
     ? `<textarea rows="5" style="width:100%;resize:vertical;${opts.mono ? 'font:12px Consolas,monospace' : 'font:inherit'}" aria-label="${esc(label)}" placeholder="${esc(label)}">${esc(value)}</textarea>`
     : `<input type="text" style="width:100%" aria-label="${esc(label)}" placeholder="${esc(label)}" value="${esc(value)}">`;
   const shown = dialog(title, field, [['', 'Cancel'], ['ok', 'OK', 'primary']]);
+  /* `name`: a label or a line of text. Enter takes it (Shift+Enter: a new line), and so does a click beside the box */
+  if (opts.name) [...document.querySelectorAll<HTMLElement>('.dlg-back')].at(-1)!.dataset.keep = '';
   if (opts.multi) {
     const backs = document.querySelectorAll<HTMLElement>('.dlg-back'), back = backs[backs.length - 1];
     back?.querySelector('textarea')?.addEventListener('keydown', e => {
-      if (e.key === 'Enter' && e.ctrlKey) { e.preventDefault(); back.querySelector<HTMLButtonElement>('button.primary')?.click(); }
+      if (e.key === 'Enter' && (e.ctrlKey || (opts.name && !e.shiftKey))) { e.preventDefault(); back.querySelector<HTMLButtonElement>('button.primary')?.click(); }
     });
   }
   const r = await shown;

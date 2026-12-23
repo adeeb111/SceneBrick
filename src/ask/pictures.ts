@@ -143,7 +143,7 @@ export async function own(all: Ref[], asked: string, h: Here): Promise<Reply | n
   }
   if (LAST.test(t)) {
     const r = newest(all)[0];
-    return r ? { kind: 'files', text: `${r.item.label || r.item.file}, ${new Date(takenAt(r.item)).toLocaleString('en-CA', { dateStyle: 'medium', timeStyle: 'short' })}${program(r) ? `, ${program(r)}` : ''}.`, files: [cite(r)] } : say('There are no pictures yet.');
+    return r ? { kind: 'files', text: `${r.item.label || r.item.file}, ${new Date(takenAt(r.item)).toLocaleString('en-CA', { dateStyle: 'medium', timeStyle: 'short' })}${program(r) ? `, ${program(r)}` : ''}.`.replace(/\.\.$/, '.'), files: [cite(r)] } : say('There are no pictures yet.');
   }
   const count = COUNT.exec(t.replace(/\s*\b(?:in total|altogether|so far|right now|now)$/i, ''));
   if (count) {

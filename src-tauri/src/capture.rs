@@ -45,6 +45,8 @@ pub struct FrameInfo {
     pub mode: String,
     pub steps: bool,
     pub ocr_lang: String,
+    /// The person's own words that are always hidden (Settings), one a line.
+    pub words: String,
     /// The last region taken on this monitor (for "repeat last region").
     pub last: Option<(i32, i32, u32, u32)>,
     /// When the key was pressed and when the pictures were taken (ms since 1970), for the speed figures in Settings.
@@ -235,6 +237,7 @@ fn run(app: &AppHandle, mode: &str, pressed: u64) {
             mode: mode.to_string(),
             steps,
             ocr_lang: ocr_lang.clone(),
+            words: set.mcp_words.clone(),
             last: last.filter(|l| l.0 == index).map(|l| (l.1, l.2, l.3, l.4)),
             pressed,
             grabbed,
@@ -1047,7 +1050,7 @@ pub fn deliver(app: &AppHandle, action: &str, png: Vec<u8>, at: Captured) -> Res
     match action {
         "copy" => {
             let Err(e) = copy_png(&png) else {
-                crate::note::show(app, crate::note::Note { text: "Copied".into(), collection, ..Default::default() });
+                crate::note::show(app, crate::note::Note { text: "Copied, not saved".into(), collection, ..Default::default() });
                 return Ok("Copied".into());
             };
             /* another program holds the clipboard: the moment is gone, so the picture is kept */
@@ -1230,7 +1233,7 @@ mod tests {
     fn frame(index: usize) -> Frame {
         let info = FrameInfo {
             gen: 1, index, x: 0, y: 0, w: 1, h: 1, scale: 1.0, primary: true, windows: vec![], cursor: None, mode: "region".into(),
-            steps: false, ocr_lang: "eng".into(), last: None, pressed: 0, grabbed: 0,
+            steps: false, ocr_lang: "eng".into(), words: String::new(), last: None, pressed: 0, grabbed: 0,
         };
         Frame { info, rgba: Arc::new(vec![0; 4]) }
     }

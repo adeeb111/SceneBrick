@@ -4,7 +4,7 @@
 import { api, toast, errText, type Item } from '../api';
 import { icons } from '../ui/icons';
 import { esc, dialog, accentColor } from '../ui/dom';
-import { COLORS, FONTS, drawMarks, fitText, textFont, weight, type Mark } from '../core/marks';
+import { COLORS, FONTS, drawMarks, fitText, markBox, markHandles, pullMark, shifted, weight, type Mark } from '../core/marks';
 import { I } from './icons';
 import { canvas, pngOf, inside, region, maskBounds, goodQuad } from './pixels';
 import { History } from './history';
@@ -15,7 +15,7 @@ import { go, settings, saveSettings } from '../studio/studio';
 import { startEdit, syncDraw, isLive, isShown, savedBoth, modeSwitch, wireModeSwitch, onClose, pictureReshaped } from '../studio/workspace';
 import { takeDropped } from '../studio/drop';
 
-type T = 'view' | 'persp' | 'select' | 'lasso' | 'magic' | 'pen' | 'move' | 'pencil' | 'brush' | 'eraser' | 'fill' | 'line' | 'arrow' | 'box' | 'ellipse' | 'text' | 'redact' | 'pick' | 'clone' | 'heal' | 'maskpaint';
+type T = 'view' | 'persp' | 'select' | 'lasso' | 'magic' | 'pen' | 'move' | 'pencil' | 'brush' | 'eraser' | 'fill' | 'line' | 'arrow' | 'box' | 'ellipse' | 'text' | 'marker' | 'num' | 'redact' | 'pick' | 'clone' | 'heal' | 'maskpaint';
 interface Layer { id: number; name: string; c: HTMLCanvasElement; visible: boolean; opacity: number; blend: GlobalCompositeOperation; mask: HTMLCanvasElement | null; marks: Mark[] }
 interface Src { collection: string; file: string; item?: Item; evidence: boolean; name: string; path?: string; recovered?: boolean }
 
@@ -85,8 +85,13 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
   addLayer(bmp ? 'Picture' : 'Background', bmp ?? undefined, !bmp);
   let active = layers[0];
   /* a picture opened from Windows (the default viewer) opens to look at: no tool can mark it until one is picked */
-  let tool: T = src.path ? 'view' : 'brush';
-  let color = COLORS[0], color2 = '#ffffff', size = 8, tolerance = 32;
+  let tool: T = src.path ? 'view' : 'arrow';
+  let color = COLORS[0], color2 = '#ffffff', size = 8, tolerance = 32, markSize = 1;
+  /* a highlighter is amber until a colour is chosen */
+  let chosen = false;
+  const inkOf = () => (chosen ? color : '#f2a33a');
+  /** The mark that is picked, to change, pull or delete: in the active layer, by its place there. */
+  let picked = -1;
   let zoom = 1, panX = 0, panY = 0;
   let selMask: HTMLCanvasElement | null = null;
   let selPath: Path2D | null = null;
@@ -107,32 +112,36 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
       <button class="btn ghost" data-a="undo" title="Undo (Ctrl+Z)" aria-label="Undo (Ctrl+Z)">${icons.undo}</button><button class="btn ghost" data-a="redo" title="Redo (Ctrl+Y)" aria-label="Redo (Ctrl+Y)">${I.redo}</button>
       <button class="btn ghost" data-a="crop" title="Crop to selection" aria-label="Crop to selection">${I.crop}</button>
       <select data-a="transform" data-menu title="Rotate, flip, resize"><option value="">Rotate and size</option><option value="rl">Rotate left</option><option value="rr">Rotate right</option><option value="fh">Flip across</option><option value="fv">Flip down</option><option value="resize">Resize…</option><option value="canvas">Canvas size…</option></select>
-      <button class="btn auto" data-a="auto" title="One click: light and colour for a photo, a clean frame for a screenshot. Change anything after.">${AI.auto} Auto</button>
-      <button class="btn" data-a="split" aria-pressed="false" title="Before and after (hold \\ to see before)">${AI.split} Before / after</button>
-      <button class="btn" data-a="more">${I.more} More</button>
+      <button class="btn auto" data-a="auto" title="One click: light and colour for a photo, a clean frame for a screenshot. Change anything after.">${AI.auto} <span>Auto</span></button>
+      <button class="btn" data-a="split" aria-pressed="false" title="Before and after (hold \\ to see before)">${AI.split} <span>Before / after</span></button>
       <button class="btn" data-a="copy">${icons.copy} Copy</button>
       <button class="btn primary" data-a="save">${icons.save} Save</button>
     </div>
     <div class="ed-body">
       <div class="ed-tools">${([
-        ['view', I.view, 'Look and pan (H)'], ['select', I.select, 'Select (M)'], ['lasso', I.lasso, 'Lasso (L)'], ['magic', I.magic, 'Magic select (W)'], ['move', I.move, 'Move (V)'],
-        ['pencil', I.pencil, 'Pencil'], ['brush', I.brush, 'Brush (B)'], ['eraser', I.eraser, 'Eraser (E)'], ['fill', I.fill, 'Fill (G)'],
-        ['line', I.line, 'Line'], ['arrow', icons.arrow, 'Arrow (A)'], ['box', icons.box, 'Box (R)'], ['ellipse', icons.ellipse, 'Circle (O)'],
-        ['text', icons.text, 'Text (T)'], ['redact', icons.redact, 'Black out, for good (X)'], ['pick', I.pick, 'Colour picker (I)'],
+        ['move', I.move, 'Move and change (V)'], ['arrow', icons.arrow, 'Arrow (A)'], ['box', icons.box, 'Box (B)'], ['ellipse', icons.ellipse, 'Circle (O)'], ['marker', icons.marker, 'Highlight (H)'],
+        ['text', icons.text, 'Text (T)'], ['num', icons.num, 'Numbered step (N)'], ['redact', icons.redact, 'Black out, for good (X)'],
+        ['select', I.select, 'Select (S)'], ['brush', I.brush, 'Brush (P)'], ['eraser', I.eraser, 'Eraser (E)'],
       ] as [T, string, string][]).map(([t, ic, tip]) => `<button data-t="${t}" title="${tip}" aria-label="${tip}">${ic}</button>`).join('')}
+        <button data-a="more" title="More tools" aria-label="More tools" aria-expanded="false">${I.more}</button>
         <div class="ed-more-tools" hidden>
-          <button data-t="pen" title="Bézier pen (P)" aria-label="Bézier pen (P)">${icons.pen}</button><button data-t="clone" title="Clone (Alt+click sets the source)" aria-label="Clone">${I.clone}</button>
-          <button data-t="heal" title="Heal" aria-label="Heal">${I.heal}</button><button data-t="persp" title="Straighten: click the four corners" aria-label="Straighten">${I.crop}</button><button data-t="maskpaint" title="Paint the layer mask" aria-label="Paint the layer mask">${I.mask}</button>
+          <button data-t="view" title="Look and pan (hold Space)" aria-label="Look and pan (hold Space)">${I.view}</button><button data-t="pick" title="Colour picker (I)" aria-label="Colour picker (I)">${I.pick}</button>
+          <button data-t="line" title="Line" aria-label="Line">${I.line}</button><button data-t="pencil" title="Pencil" aria-label="Pencil">${I.pencil}</button>
+          <button data-t="fill" title="Fill (G)" aria-label="Fill (G)">${I.fill}</button><button data-t="lasso" title="Lasso (L)" aria-label="Lasso (L)">${I.lasso}</button>
+          <button data-t="magic" title="Magic select (W)" aria-label="Magic select (W)">${I.magic}</button>
+          <button data-t="pen" title="Curved selection" aria-label="Curved selection">${icons.pen}</button><button data-t="clone" title="Clone (Alt+click sets the source)" aria-label="Clone">${I.clone}</button>
+          <button data-t="heal" title="Heal" aria-label="Heal">${I.heal}</button><button data-t="persp" title="Straighten: click the four corners" aria-label="Straighten">${I.persp}</button><button data-t="maskpaint" title="Paint the layer mask" aria-label="Paint the layer mask">${I.mask}</button>
         </div>
         <span class="ed-sw" title="Colour (right-click: second colour)"><input type="color" value="${color}" data-a="color" aria-label="Colour"><input type="color" value="${color2}" data-a="color2" aria-label="Second colour"></span>
       </div>
-      <div class="ed-mid"><div class="ed-stage"><canvas class="ed-cv"></canvas><textarea class="ed-text" rows="1" aria-label="Text" hidden></textarea></div>
-        <div class="ed-looks" role="group" aria-label="Looks"></div></div>
+      <div class="ed-mid"><div class="ed-stage"><canvas class="ed-cv" tabindex="0" role="application" aria-label="Picture"></canvas><textarea class="ed-text" rows="1" aria-label="Text" hidden></textarea></div>
+        <div class="ed-looks" role="group" aria-label="Looks" hidden></div></div>
       <aside class="ed-side"><div class="ad-tabs" role="tablist"><button role="tab" data-tab="adjust" aria-selected="true">Adjust</button><button role="tab" data-tab="layers" aria-selected="false">Layers</button><button role="tab" data-tab="info" aria-selected="false">Info</button></div>
         <div class="ad-panel"></div><div class="ly-panel" hidden></div><div class="in-panel" hidden></div></aside>
     </div>
     <div class="ed-bottom row">
-      <label class="row">Size <input type="range" min="1" max="200" value="${size}" data-a="size"> <span data-v="size">${size}</span></label>
+      <button class="btn ghost" data-a="looks" aria-pressed="false" title="Ready-made looks for a photo">${I.looks} Looks</button>
+      <label class="row" data-mark>Size <input type="range" min="50" max="400" step="10" value="100" data-a="msize"> <span data-v="msize">100%</span></label><label class="row" data-brush>Size <input type="range" min="1" max="200" value="${size}" data-a="size"> <span data-v="size">${size}</span></label>
       <div class="row" data-textstyle hidden role="group" aria-label="Text style"><select data-a="font" aria-label="Font" title="Font">${FONTS.map(([v, l]) => `<option value="${v}" style="font-family:'${v}'">${l}</option>`).join('')}</select><button class="btn ghost fmt" data-a="bold" aria-pressed="false" title="Bold (Ctrl+B)" aria-label="Bold"><b>B</b></button><button class="btn ghost fmt" data-a="italic" aria-pressed="false" title="Italic (Ctrl+I)" aria-label="Italic"><i>I</i></button></div>
       <label class="row" data-tol>Tolerance <input type="range" min="0" max="128" value="${tolerance}" data-a="tol"></label>
       <span class="spacer"></span><span data-v="info" class="sub" style="margin:0"></span>
@@ -192,7 +201,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
   let live: Mark | null = null, hidingText: Mark | null = null;
   /** The layer as it shows: pixels, marks, mask. Uses the shared work canvas, so draw it before asking for another. */
   function layerImage(l: Layer, pixels: HTMLCanvasElement = l.c): CanvasImageSource {
-    const withLive = live && l === active && ['arrow', 'box', 'ellipse', 'pen', 'text', 'redact'].includes(live.t);
+    const withLive = live && l === active && ['arrow', 'box', 'ellipse', 'pen', 'text', 'marker', 'redact'].includes(live.t);
     if (!l.mask && !l.marks.length && !withLive) return pixels;
     const tg = workCtx();
     tg.drawImage(pixels, 0, 0);
@@ -246,6 +255,12 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     if (overlay) g.drawImage(overlay, overlayAt.x, overlayAt.y, overlayAt.w, overlayAt.h);
     /* a thin edge shows where a frame ends, whatever its colour */
     if (fb.x) { g.strokeStyle = 'rgba(20,22,36,.18)'; g.lineWidth = 1 / zoom; g.strokeRect(fb.x, fb.y, fb.w, fb.h); }
+    const pm = markPicked();
+    if (pm && !hidingText) {
+      const b = markBox(pm, weight(W, H)), pad = 4 / zoom, s = 9 / zoom;
+      g.strokeStyle = accent; g.lineWidth = 1.5 / zoom; g.setLineDash([4 / zoom, 3 / zoom]); g.strokeRect(b.x - pad, b.y - pad, b.w + 2 * pad, b.h + 2 * pad); g.setLineDash([]);
+      for (const [x, y] of markHandles(pm, weight(W, H))) { g.fillStyle = '#fff'; g.fillRect(x - s / 2, y - s / 2, s, s); g.strokeRect(x - s / 2, y - s / 2, s, s); }
+    }
     if (selPath) {
       g.lineWidth = 1 / zoom; g.setLineDash([5 / zoom, 4 / zoom]);
       g.strokeStyle = '#000'; g.stroke(selPath); g.lineDashOffset = 5 / zoom; g.strokeStyle = '#fff'; g.stroke(selPath);
@@ -270,6 +285,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     snap: () => { const st = ph.state(); hist.push(hist.listStep(st.list, st.masks)); dirty = true; },
     changed: () => { hist.changes++; dirty = true; },
     brushSize: () => size,
+    panel: () => showSize(),
     refit: () => zoomFit(),
   }, adjPanel, main.querySelector<HTMLElement>('.ed-looks')!);
 
@@ -286,6 +302,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     const from = back ? hist.undo : hist.redo, to = back ? hist.redo : hist.undo;
     const s = from.pop();
     if (!s) return;
+    pickMark(-1);
     let other: typeof s | null;
     if (s.kind === 'list') {
       const now = ph.state();
@@ -520,13 +537,20 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
   let moveStep: ReturnType<typeof hist.layerStep> | null = null;
   let persp: [number, number][] = [];
   cv.addEventListener('pointerdown', async e => {
+    main.querySelector<HTMLElement>('.ed-more-tools')!.hidden = true;
     if (down || panning) return;
     cv.setPointerCapture(e.pointerId);
     const p = toImg(e);
     if (e.button !== 1 && !spacePan && tool !== 'view' && ph.down(p, e, zoom)) { phDown = true; return; }
     down = p; last = p;
     if (e.button === 1 || spacePan || tool === 'view') { panning = true; down = { x: e.clientX, y: e.clientY }; return; }
-    const col = e.button === 2 ? color2 : color;
+    const col = e.button === 2 ? color2 : tool === 'marker' ? inkOf() : color, lw = weight(W, H), pm = markPicked();
+    /* a picked mark's handle is pulled, whatever tool drew it */
+    if (pm && (MARKS.has(tool) || tool === 'move')) {
+      const h = markHandles(pm, lw).findIndex(([x, y]) => Math.hypot(x - p.x, y - p.y) * zoom < 9);
+      if (h >= 0) { moveStep = hist.layerStep(active, W, H); moveMark = { i: picked, from: pm, x: p.x, y: p.y, h }; return; }
+    }
+    if (tool !== 'move' && tool !== 'text') pickMark(-1);
     switch (tool) {
       case 'pick': {
         down = null;
@@ -586,7 +610,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
       case 'move':
         moveStep = hist.layerStep(active, W, H);
         /* a mark under the mouse moves by itself */
-        if (!selMask) { const i = markAt(p); if (i >= 0) { moveMark = { i, from: active.marks[i], x: p.x, y: p.y }; return; } }
+        if (!selMask) { const i = markAt(p); pickMark(i); if (i >= 0) { moveMark = { i, from: active.marks[i], x: p.x, y: p.y, h: -1 }; return; } }
         if (selMask) {
           /* the layer's own pixels only: its marks stay marks and its mask keeps what it hides */
           const c = canvas(W, H), cg = c.getContext('2d')!;
@@ -608,11 +632,13 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
       }
       case 'lasso': lasso = [[p.x, p.y]]; lassoWas = selPath; selPath = new Path2D(); selPath.moveTo(p.x, p.y); return;
       case 'select': return;
+      case 'num':
+        down = null; addMark({ t: 'num', color: col, x: p.x, y: p.y, x2: p.x, y2: p.y, n: nextNum(), k: markSize }); return;
       case 'redact':
         live = { t: 'redact', color: '#1d1f29', x: p.x, y: p.y, x2: p.x, y2: p.y };
         return;
       default:
-        live = { t: tool === 'line' ? 'pen' : tool as Mark['t'], color: col, x: p.x, y: p.y, x2: p.x, y2: p.y, pts: tool === 'line' ? [[p.x, p.y], [p.x, p.y]] : undefined };
+        live = { t: tool === 'line' ? 'pen' : tool as Mark['t'], color: col, x: p.x, y: p.y, x2: p.x, y2: p.y, pts: tool === 'line' ? [[p.x, p.y], [p.x, p.y]] : undefined, k: markSize };
     }
   });
   let strokeColor = color;
@@ -637,7 +663,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
       paintPreview();
       return;
     }
-    if (moveMark) { active.marks = active.marks.map((m, i) => (i === moveMark!.i ? shifted(moveMark!.from, p.x - moveMark!.x, p.y - moveMark!.y) : m)); paint(); return; }
+    if (moveMark) { active.marks = active.marks.map((m, i) => (i !== moveMark!.i ? m : moveMark!.h < 0 ? shifted(moveMark!.from, p.x - moveMark!.x, p.y - moveMark!.y) : pullMark(moveMark!.from, moveMark!.h, p.x, p.y, weight(W, H)))); paint(); return; }
     if (movePx && last) { movePx.dx += p.x - last.x; movePx.dy += p.y - last.y; last = p; paintMove(); return; }
     /* the outline grows point by point; the picture itself is unchanged, so its edits are not redone */
     if (tool === 'lasso') { lasso.push([p.x, p.y]); selPath?.lineTo(p.x, p.y); paint(false); return; }
@@ -705,11 +731,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     }
     if (live) {
       if (Math.hypot(live.x2 - live.x, live.y2 - live.y) > 2) {
-        /* a black-out hides what is seen there, whatever layer that is on: a layer that can't hold it for sure gets one above */
-        if (live.t === 'redact' && (active !== layers[layers.length - 1] || active.mask || active.opacity < 1 || active.blend !== 'source-over' || !active.visible)) {
-          snapDoc(); active = addLayer('Black-out'); if (!side.hidden) renderSide();
-        } else snap();
-        active.marks.push(live);
+        addMark(live);
       }
       live = null; paint();
     }
@@ -754,17 +776,38 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
   main.querySelector('[data-textstyle]')!.addEventListener('pointerdown', e => { if ((e.target as HTMLElement).closest('button')) e.preventDefault(); });
   /** The text mark under a point on the active layer, if any (its box measured with its own font). */
   function textMarkAt(p: { x: number; y: number }): Mark | null {
-    const g2 = work.getContext('2d')!, sz = weight(W, H) * 8;
     for (const m of [...active.marks].reverse()) {
       if (m.t !== 'text' || !m.text) continue;
-      g2.font = textFont(m, sz);
-      const lines = m.text.split('\n'), w = Math.max(...lines.map(l => g2.measureText(l).width)), h = lines.length * sz * 1.25;
-      if (p.x >= m.x - 4 && p.x <= m.x + w + 4 && p.y >= m.y - 4 && p.y <= m.y + h + 4) return m;
+      const b = markBox(m, weight(W, H));
+      if (p.x >= b.x - 4 && p.x <= b.x + b.w + 4 && p.y >= b.y - 4 && p.y <= b.y + b.h + 4) return m;
     }
     return null;
   }
-  const shifted = (m: Mark, dx: number, dy: number): Mark => ({ ...m, x: m.x + dx, y: m.y + dy, x2: m.x2 + dx, y2: m.y2 + dy, pts: m.pts?.map(([a, b]) => [a + dx, b + dy] as [number, number]) });
-  let moveMark: { i: number; from: Mark; x: number; y: number } | null = null;
+  /** The tools that leave a mark, which can be picked and changed afterwards. */
+  const MARKS = new Set<T>(['arrow', 'box', 'ellipse', 'marker', 'text', 'num', 'redact', 'line']);
+  const markPicked = (): Mark | null => active.marks[picked] ?? null;
+  /* one undo step for a whole drag on the colour or the size */
+  let tuning = false;
+  function pickMark(i: number): void { picked = i; tuning = false; showSize(); paint(false); }
+  const nextNum = () => 1 + Math.max(0, ...layers.flatMap(l => l.marks.map(m => (m.t === 'num' ? m.n ?? 0 : 0))));
+  function addMark(m: Mark): void {
+    /* a black-out hides what is seen there, whatever layer that is on: a layer that can't hold it for sure gets one above */
+    if (m.t === 'redact' && (active !== layers[layers.length - 1] || active.mask || active.opacity < 1 || active.blend !== 'source-over' || !active.visible)) {
+      snapDoc(); active = addLayer('Black-out'); if (!side.hidden) renderSide();
+    } else snap();
+    active.marks.push(m); pickMark(active.marks.length - 1); paint();
+  }
+  /** The picked mark, changed. */
+  function changeMark(f: (m: Mark) => Mark): void {
+    const m = markPicked();
+    if (!m) return;
+    if (!tuning) snap();
+    tuning = true;
+    active.marks = active.marks.map((x, i) => (i === picked ? f(x) : x));
+    paint();
+  }
+  /* h: the handle pulled, or -1 to move all of it */
+  let moveMark: { i: number; from: Mark; x: number; y: number; h: number } | null = null;
   /** The topmost mark of the active layer under a point, or -1: a line near it, a frame at its edge, a black-out anywhere. */
   function markAt(p: { x: number; y: number }): number {
     const near = Math.max(weight(W, H) * 1.5, 7 / zoom), text = textMarkAt(p);
@@ -775,8 +818,8 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     for (let i = active.marks.length - 1; i >= 0; i--) {
       const m = active.marks[i], x = Math.min(m.x, m.x2), y = Math.min(m.y, m.y2), x2 = Math.max(m.x, m.x2), y2 = Math.max(m.y, m.y2);
       const inside = (d: number) => p.x > x - d && p.x < x2 + d && p.y > y - d && p.y < y2 + d;
-      if (m === text || (m.t === 'arrow' && toLine(m.x, m.y, m.x2, m.y2) < near) || (m.t === 'redact' && inside(0))
-        || (m.t === 'num' && Math.hypot(p.x - m.x, p.y - m.y) < weight(W, H) * 5.5)
+      if (m === text || (m.t === 'arrow' && toLine(m.x, m.y, m.x2, m.y2) < near) || ((m.t === 'redact' || m.t === 'marker') && inside(0))
+        || (m.t === 'num' && Math.hypot(p.x - m.x, p.y - m.y) < weight(W, H) * 5.5 * (m.k ?? 1))
         || ((m.t === 'box' || m.t === 'ellipse') && inside(near) && !inside(-near))
         || (m.pts ?? []).some((q, n, all) => n > 0 && toLine(all[n - 1][0], all[n - 1][1], q[0], q[1]) < near)) return i;
     }
@@ -801,7 +844,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     textInput.style.left = `${r.left - sr.left + panX + p.x * zoom}px`; textInput.style.top = `${r.top - sr.top + panY + p.y * zoom}px`;
     textInput.style.color = color;
     /* the size it will have; it wraps where the picture ends */
-    const size8 = weight(W, H) * 8;
+    const k8 = old ? old.k ?? 1 : markSize, size8 = weight(W, H) * 8 * k8;
     textInput.style.fontSize = `${size8 * zoom}px`; textInput.style.maxWidth = `${Math.max(size8 * 8, W - p.x) * zoom}px`;
     /* focused after the click has finished, so the click itself does not take the focus away again */
     requestAnimationFrame(() => textInput.focus());
@@ -810,7 +853,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
       openText = null;
       textInput.onkeydown = null; textInput.onblur = null; textInput.hidden = true; hidingText = null;
       if (!keep) { paint(); return; }
-      const typed: Mark = { t: 'text', color, x: p.x, y: p.y, x2: p.x, y2: p.y, text: textInput.value, b: bold, i: italic, f: font };
+      const typed: Mark = { t: 'text', color, x: p.x, y: p.y, x2: p.x, y2: p.y, text: textInput.value, b: bold, i: italic, f: font, k: k8 };
       const next = old && old.text === typed.text ? typed : fitText(typed, { x: 0, y: 0, w: W, h: H }, size8);
       if (old) {
         /* changed (or emptied, which removes it): one undo step either way */
@@ -818,7 +861,8 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
         snap();
         const k = active.marks.indexOf(old);
         if (next.text!.trim()) active.marks[k] = next; else active.marks.splice(k, 1);
-      } else if (next.text!.trim()) { snap(); active.marks.push(next); }
+        pickMark(next.text!.trim() ? k : -1);
+      } else if (next.text!.trim()) addMark(next);
       paint();
     };
     openText = done;
@@ -1076,24 +1120,43 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     main.querySelectorAll<HTMLElement>('[data-t]').forEach(b => { b.classList.toggle('on', b.dataset.t === t); b.setAttribute('aria-pressed', String(b.dataset.t === t)); });
     main.querySelector<HTMLElement>('[data-tol]')!.hidden = !(t === 'fill' || t === 'magic');
     main.querySelector<HTMLElement>('[data-textstyle]')!.hidden = t !== 'text';
+    if (!MARKS.has(t) && t !== 'move') picked = -1;
+    showSize(); paint(false);
     cv.style.cursor = t === 'view' ? 'grab' : t === 'move' ? 'move' : t === 'text' ? 'text' : 'crosshair';
+  }
+  /** The size that counts now: of the marks, of the brush, or none. */
+  function showSize(): void {
+    const m = markPicked(), mark = m ? m.t !== 'redact' && m.t !== 'marker' : MARKS.has(tool) && tool !== 'redact' && tool !== 'marker';
+    const k = Math.round((m?.k ?? markSize) * 100), el = main.querySelector<HTMLInputElement>('[data-a="msize"]')!;
+    main.querySelector<HTMLElement>('[data-mark]')!.hidden = !mark;
+    main.querySelector<HTMLElement>('[data-brush]')!.hidden = !['pencil', 'brush', 'eraser', 'clone', 'heal', 'maskpaint'].includes(tool) && !ph.brushOn();
+    el.value = String(k); main.querySelector('[data-v="msize"]')!.textContent = `${k}%`;
   }
   function syncColors(): void {
     main.querySelector<HTMLInputElement>('[data-a="color"]')!.value = color;
     main.querySelector<HTMLInputElement>('[data-a="color2"]')!.value = color2;
   }
   main.querySelector('.ed-tools')!.addEventListener('click', e => {
-    const t = (e.target as HTMLElement).closest<HTMLElement>('[data-t]')?.dataset.t as T | undefined;
+    const b = (e.target as HTMLElement).closest<HTMLElement>('button'), t = b?.dataset.t as T | undefined;
+    const more = main.querySelector<HTMLElement>('.ed-more-tools')!, was = more.hidden;
+    more.hidden = b?.dataset.a !== 'more' || !was;
+    main.querySelector('.ed-tools [data-a="more"]')!.setAttribute('aria-expanded', String(!more.hidden));
+    if (!more.hidden) { const r = b!.getBoundingClientRect(); more.style.left = `${r.right + 8}px`; more.style.top = `${Math.min(r.top, innerHeight - more.offsetHeight - 8)}px`; }
     if (t) setTool(t);
   });
   /* a slider let go after a drag gives the keys back to the picture (the arrow keys still move it while it has focus) */
   main.addEventListener('pointerup', e => { const t = e.target as HTMLElement; if (t.matches?.('input[type=range]')) t.blur(); });
-  main.addEventListener('change', e => { const t = e.target as HTMLElement; if (t.matches?.('input[type=color]')) t.blur(); });
+  main.addEventListener('change', e => { const t = e.target as HTMLElement; tuning = false; if (t.matches?.('input[type=color]')) t.blur(); });
+  /* the looks are for photos: a screenshot has the room instead */
+  const looksOn = (on: boolean) => { main.querySelector<HTMLElement>('.ed-looks')!.hidden = !on; main.querySelector('[data-a="looks"]')!.setAttribute('aria-pressed', String(on)); };
+  main.querySelector('[data-a="looks"]')!.addEventListener('click', () => { const on = !!main.querySelector<HTMLElement>('.ed-looks')!.hidden; looksOn(on); try { localStorage.setItem('edit.looks', on ? '1' : ''); } catch { /* asked again next time */ } if (on) paint(); });
+  try { looksOn(!!localStorage.getItem('edit.looks')); } catch { /* off */ }
   main.addEventListener('input', e => {
     const t = e.target as HTMLInputElement;
-    if (t.dataset.a === 'color') color = t.value;
+    if (t.dataset.a === 'color') { color = t.value; chosen = true; changeMark(m => (m.t === 'redact' ? m : { ...m, color })); }
     if (t.dataset.a === 'color2') color2 = t.value;
     if (t.dataset.a === 'color' || t.dataset.a === 'color2') void showContrast();
+    if (t.dataset.a === 'msize') { markSize = Number(t.value) / 100; changeMark(m => ({ ...m, k: markSize })); main.querySelector('[data-v="msize"]')!.textContent = `${t.value}%`; }
     if (t.dataset.a === 'size') setSize(Number(t.value));
     if (t.dataset.a === 'tol') tolerance = Number(t.value);
   });
@@ -1117,11 +1180,6 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     if (a === 'undo') restore(true);
     if (a === 'redo') restore(false);
     if (a === 'crop') crop();
-    if (a === 'more') {
-      const tools = main.querySelector<HTMLElement>('.ed-more-tools')!;
-      tools.hidden = !tools.hidden;
-      if (!tools.hidden) showTab('layers');
-    }
     if (a === 'back') back();
     if (a === 'auto') { showTab('adjust'); ph.auto(); }
     if (a === 'split') { const on = ph.toggleSplit(); main.querySelector('[data-a="split"]')!.setAttribute('aria-pressed', String(on)); }
@@ -1298,8 +1356,18 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     if (e.ctrlKey && k === 'd') { e.preventDefault(); setSelection(null); return; }
     if (e.ctrlKey && k === 'c') { e.preventDefault(); const b = selBounds(); const png = b ? pngOf(selectedOutput(b)) : outputPng(); void png.then(api.copy).then(() => toast('Copied'), err => toast(errText(err), true)); return; }
     if ((k === 'delete' || k === 'backspace') && selMask) { snap(); const lg = active.c.getContext('2d')!; lg.globalCompositeOperation = 'destination-out'; lg.drawImage(selMask, 0, 0); lg.globalCompositeOperation = 'source-over'; paint(); return; }
+    if ((k === 'delete' || k === 'backspace') && markPicked()) { e.preventDefault(); snap(); active.marks = active.marks.filter((_, i) => i !== picked); pickMark(-1); paint(); return; }
     if (k === 'enter' && tool === 'pen') { closePen(); return; }
-    if (k === 'escape') { penPts = []; persp = []; setSelection(null); return; }
+    /* by keyboard: Enter puts a mark in the middle; the arrow keys then move it, with Ctrl they size it */
+    if (k === 'enter' && el === cv && MARKS.has(tool)) { e.preventDefault(); placeMark(); return; }
+    if (k.startsWith('arrow') && markPicked() && !e.altKey) {
+      e.preventDefault();
+      const n = e.shiftKey ? 10 : 1, dx = k === 'arrowleft' ? -n : k === 'arrowright' ? n : 0, dy = k === 'arrowup' ? -n : k === 'arrowdown' ? n : 0;
+      if (!e.repeat) tuning = false;
+      changeMark(m => { if (!e.ctrlKey) return shifted(m, dx, dy); const lw = weight(W, H), h = markHandles(m, lw), i = Math.min(2, h.length - 1); return i < 0 ? m : pullMark(m, i, h[i][0] + dx, h[i][1] + dy, lw); });
+      return;
+    }
+    if (k === 'escape') { main.querySelector<HTMLElement>('.ed-more-tools')!.hidden = true; pickMark(-1); penPts = []; persp = []; setSelection(null); return; }
     /* Space pans while held; on a focused button it still presses the button */
     if (k === ' ') { if ((e.target as HTMLElement).closest('button')) return; e.preventDefault(); spacePan = true; cv.style.cursor = 'grab'; return; }
     if (k === '\\') { e.preventDefault(); ph.hold(true); return; }
@@ -1310,7 +1378,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
       panX = cx - (cx - panX) * (nz / zoom); panY = cy - (cy - panY) * (nz / zoom); zoom = nz; paint();
       return;
     }
-    const map: Record<string, T> = { h: 'view', m: 'select', l: 'lasso', w: 'magic', v: 'move', b: 'brush', e: 'eraser', g: 'fill', a: 'arrow', r: 'box', o: 'ellipse', t: 'text', x: 'redact', i: 'pick', p: 'pen' };
+    const map: Record<string, T> = { s: 'select', m: 'select', l: 'lasso', w: 'magic', v: 'move', p: 'brush', e: 'eraser', g: 'fill', a: 'arrow', b: 'box', r: 'box', o: 'ellipse', h: 'marker', n: 'num', t: 'text', x: 'redact', i: 'pick' };
     if (!e.ctrlKey && map[k]) setTool(map[k]);
     if (k === '[') setSize(size - 2);
     if (k === ']') setSize(size + 2);
@@ -1319,6 +1387,14 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     /* looking at pictures from a folder: left and right go to the one before and after (unsaved changes ask first) */
     if (tool === 'view' && src.path && (k === 'arrowleft' || k === 'arrowright')) { e.preventDefault(); void step(k === 'arrowright' ? 1 : -1); }
   };
+  /** A mark in the middle of what is shown, for the keyboard. */
+  function placeMark(): void {
+    const cx = Math.max(0, Math.min(W, (stage.clientWidth / 2 - panX) / zoom)), cy = Math.max(0, Math.min(H, (stage.clientHeight / 2 - panY) / zoom)), w = W / 10, h = H / 14;
+    if (tool === 'text') return textAt({ x: cx, y: cy });
+    if (tool === 'num') return addMark({ t: 'num', color, x: cx, y: cy, x2: cx, y2: cy, n: nextNum(), k: markSize });
+    const m: Mark = { t: tool === 'line' ? 'pen' : tool as Mark['t'], color: tool === 'redact' ? '#1d1f29' : tool === 'marker' ? inkOf() : color, x: cx - w, y: cy - h, x2: cx + w, y2: cy + h, k: markSize };
+    addMark(tool === 'line' ? { ...m, pts: [[m.x, m.y], [m.x2, m.y2]] } : m);
+  }
   let folder: string[] | null = null;
   async function step(d: 1 | -1): Promise<void> {
     if (!src.path) return;

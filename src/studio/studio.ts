@@ -10,7 +10,7 @@ let drops = 0;
 export type Page = 'home' | 'collect' | 'edit' | 'draw' | 'story' | 'automate' | 'batch' | 'settings' | 'recycle' | 'tutorial' | 'incident' | 'ask';
 const NAV: [Page, string, string][] = [
   ['home', icons.home, 'Home'], ['collect', icons.collect, 'Collect'], ['ask', icons.ask, 'Ask'], ['edit', icons.edit, 'Edit'], ['draw', icons.draw, 'Draw'],
-  ['story', icons.story, 'Story'], ['batch', icons.grid, 'Batch'], ['automate', icons.automate, 'Automate'],
+  ['story', icons.story, 'Story'], ['batch', icons.batch, 'Batch'], ['automate', icons.automate, 'Automate'],
 ];
 
 export let settings: Settings;
@@ -122,6 +122,10 @@ export async function go(page: Page, arg = ''): Promise<void> {
 
 /* Each page's code loads the first time it is opened; a later navigation wins over a slower earlier one. */
 let renderSeq = 0;
+/* the last thing used was the keyboard, not the mouse */
+let keyed = false;
+addEventListener('keydown', () => { keyed = true; }, true);
+addEventListener('pointerdown', () => { keyed = false; }, true);
 export async function render(keepScroll = false): Promise<void> {
   const top = keepScroll ? main.scrollTop : 0;
   const seq = ++renderSeq;
@@ -157,6 +161,12 @@ export async function render(keepScroll = false): Promise<void> {
     old.forEach(o => o.remove());
     host.hidden = false;
     main.scrollTop = top;
+    /* what had the focus went with the old page: the keyboard goes on from this page's title, not from the window's top */
+    if (keyed && (!document.activeElement || document.activeElement === document.body)) {
+      const h = host.querySelector<HTMLElement>('h1') ?? host.querySelector<HTMLElement>('button');
+      if (h?.tagName === 'H1') h.tabIndex = -1;
+      h?.focus({ preventScroll: true });
+    }
   } catch (e) {
     toast(errText(e), true);
     /* a page that could not open (a damaged picture) does not leave an empty page behind */
@@ -282,6 +292,24 @@ function editStart(main: HTMLElement): void {
   });
 }
 
+/** The newest six pictures of the active collection, as small pictures that open in Edit. */
+async function newest(main: HTMLElement, name: string): Promise<void> {
+  const box = main.querySelector<HTMLElement>('.shots'), items = (await api.items(name)).items.filter(i => !i.missing).slice(-6).reverse();
+  if (!box || !items.length) return;
+  box.innerHTML = items.map(i => `<button data-a="shot" data-c="${esc(name)}" data-f="${esc(i.file)}" title="Edit ${esc(i.label)}"><span></span>${esc(i.label)}</button>`).join('');
+  box.hidden = false;
+  for (const b of box.querySelectorAll<HTMLElement>('button')) {
+    const bytes = await api.read(name, b.dataset.f!, true).catch(() => null);
+    if (!main.isConnected) return;
+    if (!bytes) continue;
+    const u = URL.createObjectURL(new Blob([bytes as BlobPart], { type: 'image/jpeg' })), img = new Image();
+    img.alt = '';
+    img.onload = img.onerror = () => URL.revokeObjectURL(u);
+    img.src = u;
+    b.firstElementChild!.append(img);
+  }
+}
+
 /* set while Steps is being turned on or off */
 let stepping = false;
 function home(main: HTMLElement): void {
@@ -300,20 +328,19 @@ function home(main: HTMLElement): void {
       ${tile('clip', icons.record, 'Screen video', 'Reel, square or wide')}
     </div>
     <h3 class="group">Create</h3>
-    <div class="tiles eight">
+    <div class="tiles six">
       ${tile('steps', icons.steps, settings.steps ? 'Steps are on' : 'Record steps', settings.steps ? 'Every capture is a step' : 'For a guide: captures are numbered')}
-      ${tile('tutorial', icons.doc, 'Tutorial', 'A guide from your steps')}
-      ${tile('batch', icons.grid, 'Batch', 'Resize, convert, watermark many')}
+      ${tile('tutorial', icons.guide, 'Tutorial', 'A guide from your steps')}
       ${tile('draw', icons.draw, 'New drawing', 'Diagrams and notes')}
       ${tile('story', icons.story, 'New story', 'Scenes to a video')}
-      ${tile('cli', icons.doc, 'CLI to picture', 'Paste terminal output')}
-      ${tile('collect', icons.collect, 'Collection', 'Your screenshots')}
+      ${tile('cli', icons.terminal, 'CLI to picture', 'Paste terminal output')}
       ${tile('project', icons.folder, 'Open project', '.scenebrick file')}
-    </div><h3 class="group">Recent</h3><div class="row recent"></div></div>`;
+    </div><h3 class="group">Recent</h3><div class="shots" hidden></div><div class="row recent"></div></div>`;
   void api.info().then(info => {
     const el = main.querySelector('.recent');
     if (el) el.innerHTML = info.collections.slice(0, 8).map(c => `<button class="chip" data-a="recent" data-c="${esc(c.name)}">${c.evidence ? icons.lock.replace('<svg', '<svg width="12" height="12"') : ''} ${esc(c.name)} · ${c.count}</button>`).join('') || '<span class="sub">Nothing yet.</span>';
-  });
+    return newest(main, info.active);
+  }).catch(() => undefined);
   main.querySelector('.page')!.addEventListener('click', async e => {
     const a = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-a]')?.dataset.a;
     if (!a) return;
@@ -324,6 +351,7 @@ function home(main: HTMLElement): void {
     if (a === 'cli') { const { cliToPicture } = await import('./tools'); return void cliToPicture(); }
     if (a === 'project') { const { openProject } = await import('./tools'); return void openProject(); }
     if (a === 'clip') { const { recordClip } = await import('./clip'); return void recordClip(); }
+    if (a === 'shot') { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-f]')!; return void go('edit', `${b.dataset.c}/${b.dataset.f}`); }
     if (a === 'recent') return go('collect', (e.target as HTMLElement).closest<HTMLElement>('[data-c]')!.dataset.c!);
     if (a === 'repeat') return void api.repeatLast();
     if (a === 'steps') {

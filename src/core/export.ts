@@ -14,6 +14,8 @@ export interface Options {
   report?: Section[];
   /** The words around the pictures, instead of a template's (an incident's report). */
   words?: { before: Section[]; after: Section[] };
+  /** What was typed for the template's own parts (ASKED), by their title. */
+  said?: Record<string, string>;
 }
 
 export const TEMPLATES: [Template, string][] = [['howto', 'How-to guide'], ['bug', 'Bug report'], ['case', 'Case report'], ['lesson', 'Lesson handout']];
@@ -74,6 +76,14 @@ const mdNote = (lines: string[]) => lines.map(mdText).join('\\\n');
 /** A picture's heading as the documents write it, for slides too. */
 export const headingOf = (o: Options, n: number) => outline(o, n).heading;
 
+/** What each template asks for besides the pictures. A part left empty is left out of the document. */
+export const ASKED: Partial<Record<Template, [string, string][]>> = {
+  bug: [['Summary', 'What goes wrong, in one line'], ['Expected result', 'What should happen'], ['Actual result', 'What happens instead'], ['Environment', 'Version, computer, network']],
+  case: [['Summary', 'What was seen and where'], ['Notes', 'Anything else the reader needs']],
+  lesson: [['What you will learn', 'One or two lines'], ['Try it yourself', 'A short exercise']],
+};
+const told = (o: Options, title: string): Section[] => { const t = o.said?.[title]?.trim(); return t ? [{ kind: 'h2', text: title }, { kind: 'p', text: t }] : []; };
+
 /** The words around the pictures for each template. `shot` is called for every picture in order. */
 function outline(o: Options, n: number): { before: Section[]; heading: (i: number, s: Shot) => string; after: Section[]; meta: boolean } {
   /* with captions off, no part of one is written, the heading included */
@@ -86,27 +96,26 @@ function outline(o: Options, n: number): { before: Section[]; heading: (i: numbe
   switch (o.template) {
     case 'bug':
       return {
-        before: [{ kind: 'h1', text: o.title || 'Bug report' }, { kind: 'h2', text: 'Summary' }, { kind: 'hint', text: 'What goes wrong, in one line.' },
+        before: [{ kind: 'h1', text: o.title || 'Bug report' }, ...told(o, 'Summary'),
           { kind: 'h2', text: 'Steps to reproduce' }],
         heading: step,
-        after: [{ kind: 'h2', text: 'Expected result' }, { kind: 'hint', text: 'What should happen.' }, { kind: 'h2', text: 'Actual result' },
-          { kind: 'hint', text: 'What happens instead.' }, { kind: 'h2', text: 'Environment' }, { kind: 'hint', text: 'Version, computer, network.' }],
+        after: [...told(o, 'Expected result'), ...told(o, 'Actual result'), ...told(o, 'Environment')],
         meta: false,
       };
     case 'case':
       return {
-        before: [{ kind: 'h1', text: o.title || 'Case report' }, { kind: 'h2', text: 'Summary' }, { kind: 'hint', text: 'What was seen and where.' },
+        before: [{ kind: 'h1', text: o.title || 'Case report' }, ...told(o, 'Summary'),
           { kind: 'h2', text: `Evidence (${n} picture${n === 1 ? '' : 's'})` }],
         heading: (i, s) => `${i + 1}. ${first(s) || s.label}`,
-        after: [{ kind: 'h2', text: 'Notes' }, { kind: 'hint', text: 'Anything else the reader needs.' }],
+        after: [...told(o, 'Notes')],
         meta: true,
       };
     case 'lesson':
       return {
-        before: [{ kind: 'h1', text: o.title || 'Lesson' }, { kind: 'h2', text: 'What you will learn' }, { kind: 'hint', text: 'One or two lines.' },
+        before: [{ kind: 'h1', text: o.title || 'Lesson' }, ...told(o, 'What you will learn'),
           { kind: 'h2', text: 'Steps' }],
         heading: step,
-        after: [{ kind: 'h2', text: 'Try it yourself' }, { kind: 'hint', text: 'A short exercise.' }],
+        after: [...told(o, 'Try it yourself')],
         meta: false,
       };
     default:
