@@ -28,27 +28,111 @@ fn row_hashes(img: &RgbaImage, from: usize, to: usize) -> Vec<u64> {
 }
 
 /// The page in strips beside each other: a menu that stays put, or a picture that loads late, spoils only its own strips.
-const STRIPS: usize = 8;
+const STRIPS: usize = 16;
 fn strips(img: &RgbaImage) -> Vec<Vec<u64>> {
     let w = page_width(img.width());
     (0..STRIPS).filter(|i| w * (i + 1) / STRIPS > w * i / STRIPS).map(|i| row_hashes(img, w * i / STRIPS, w * (i + 1) / STRIPS)).collect()
 }
 
-/// How far the page moved when its rows as a whole match nowhere: what most of the strips that moved agree on. 0: it did
-/// not move, something on it changed.
-fn moved_strips(a: &[Vec<u64>], b: &[Vec<u64>], rows: (usize, usize)) -> Option<usize> {
-    let cut = |v: &Vec<u64>| v.get(rows.0..v.len().saturating_sub(rows.1)).unwrap_or_default().to_vec();
-    let by: Vec<usize> = a.iter().zip(b).filter_map(|(x, y)| moved(&cut(x), &cut(y))).collect();
-    let votes = |v: usize| by.iter().filter(|&&x| x == v).count();
-    let best = by.iter().copied().filter(|&v| v > 0).max_by_key(|&v| votes(v));
+/// How far a page went between two grabs, from its strips.
+enum Went {
+    /// Down, by so many rows.
+    Down(usize),
+    /// Nowhere: something on it changed.
+    Nowhere,
+    /// Back up, over what was already taken.
+    Up,
+    Unknown,
+}
+
+/// Every row that is there once in both grabs says how far it went. Blank space and rows that repeat say nothing, so
+/// they can't outvote the text; what stays put only speaks for its own strips.
+fn went(a: &[Vec<u64>], b: &[Vec<u64>]) -> Went {
+    use std::collections::HashMap;
+    let once = |v: &[u64]| {
+        let mut m: HashMap<u64, Option<usize>> = HashMap::new();
+        for (y, h) in v.iter().enumerate() {
+            m.entry(*h).and_modify(|p| *p = None).or_insert(Some(y));
+        }
+        m
+    };
+    /* strips for each distance, and strips that changed and can't be found again */
+    let (mut by, mut changed) = (HashMap::<i64, usize>::new(), 0);
+    for (x, y) in a.iter().zip(b) {
+        let (ma, mb) = (once(x), once(y));
+        let mut n = HashMap::<i64, usize>::new();
+        for (h, p) in &mb {
+            if let (Some(q), Some(Some(o))) = (p, ma.get(h)) {
+                *n.entry(*o as i64 - *q as i64).or_default() += 1;
+            }
+        }
+        match n.into_iter().max_by_key(|&(d, c)| (c, d)) {
+            Some((d, c)) if c >= 4 => *by.entry(d).or_default() += 1,
+            _ => changed += usize::from(x.iter().zip(y).filter(|(p, q)| p != q).count() > x.len() / 10),
+        }
+    }
+    let still = by.remove(&0).unwrap_or(0);
+    let best = by.iter().max_by_key(|&(d, c)| (*c, *d)).map(|(d, c)| (*d, *c));
     match best {
-        Some(v) if votes(v) >= 2 && votes(v) * 2 > by.iter().filter(|&&x| x > 0).count() => Some(v),
-        _ => (votes(0) * 2 > a.len()).then_some(0),
+        Some((d, c)) if c >= 3 && by.values().filter(|&&x| x == c).count() == 1 => if d > 0 { Went::Down(d as usize) } else { Went::Up },
+        _ if still > changed + by.values().sum::<usize>() => Went::Nowhere,
+        _ => Went::Unknown,
     }
 }
 
+/// The columns that stay put while the page beside them went down by `by` rows (a fixed menu). `known`: found so before.
+/// `rows`: without the bars at the top and the bottom.
+fn stays(a: &RgbaImage, b: &RgbaImage, by: usize, rows: (usize, usize), known: &[bool]) -> Vec<bool> {
+    let w = b.width() as usize;
+    let line = |p: &RgbaImage, y: usize| -> std::ops::Range<usize> { let n = p.width() as usize * 4; y * n..(y + 1) * n };
+    let (mut still, mut along) = (vec![0u32; w], vec![0u32; w]);
+    let differ = |n: &mut Vec<u32>, ya: usize, yb: usize| {
+        let (p, q) = (&a.as_raw()[line(a, ya)], &b.as_raw()[line(b, yb)]);
+        if p != q {
+            for (x, (c, d)) in p.chunks_exact(4).zip(q.chunks_exact(4)).enumerate() {
+                n[x] += u32::from(c != d);
+            }
+        }
+    };
+    for y in rows.0..rows.1 {
+        differ(&mut still, y, y);
+        if y + by < rows.1 {
+            differ(&mut along, y + by, y);
+        }
+    }
+    let mut out: Vec<bool> = (0..w).map(|x| still[x] == 0 && known.get(x).copied().unwrap_or(false)).collect();
+    /* from one column that stays to the last one beside it, over plain ones; two or more that move end it */
+    let (mut x, mut moving) = (0, 0);
+    let (mut from, mut last, mut n) = (0, 0, 0);
+    while x <= w {
+        let put = x < w && still[x] * 2 < along[x];
+        if put {
+            if n == 0 { from = x; }
+            (last, n, moving) = (x, n + 1, 0);
+        } else {
+            moving += usize::from(x == w || still[x] > 0);
+            if x == w || moving > 2 {
+                if n >= 12 { out[from..=last].fill(true); }
+                (n, moving) = (0, 0);
+            }
+        }
+        x += 1;
+    }
+    out
+}
+
+/// The colour most rows of each column have: what is behind a menu's text.
+fn behind(img: &RgbaImage, x: u32, rows: (usize, usize)) -> [u8; 4] {
+    let mut n: std::collections::HashMap<[u8; 4], u32> = std::collections::HashMap::new();
+    for y in rows.0..rows.1 {
+        *n.entry(img.get_pixel(x, y as u32).0).or_default() += 1;
+    }
+    n.into_iter().max_by_key(|&(c, k)| (k, c)).map_or([255; 4], |(c, _)| c)
+}
+
 /// Pictures joined top to bottom where each one's top overlaps the one before. A header that stays put (a sticky bar)
-/// is kept once. Only the joined picture is held, never the frames it came from. Stops at 16,000 pixels tall.
+/// is kept once, and so is a menu beside the page: below it, its columns are left plain. Only the joined picture and the last
+/// frame are held. Stops at 16,000 pixels tall.
 pub struct Joined {
     w: u32,
     data: Vec<u8>,
@@ -57,6 +141,9 @@ pub struct Joined {
     /// The same rows in strips (a page being scrolled), or whole with the right edge (pictures picked by hand).
     prev_strips: Vec<Vec<u64>>,
     prev_whole: Vec<u64>,
+    /// The last grab itself, of a page being scrolled, and the columns found to stay put.
+    last: Option<RgbaImage>,
+    put: Vec<bool>,
     /// The last grab that overlapped nothing, and how often it came again: the page stands still there.
     lost: Option<(Vec<u64>, u32)>,
     /// A part was added that overlaps nothing.
@@ -102,7 +189,7 @@ fn moved(a: &[u64], b: &[u64]) -> Option<usize> {
 
 impl Joined {
     fn new(w: u32) -> Self {
-        Joined { w: w.max(1), data: vec![], prev: vec![], prev_strips: vec![], prev_whole: vec![], lost: None, gap: false, count: 0, cut: false }
+        Joined { w: w.max(1), data: vec![], prev: vec![], prev_strips: vec![], prev_whole: vec![], last: None, put: vec![], lost: None, gap: false, count: 0, cut: false }
     }
 
     fn rows(&self) -> usize {
@@ -166,9 +253,24 @@ impl Joined {
                 self.lost = None;
                 return Step::Same;
             }
-            let by = moved(pa, pb).or_else(|| if live { moved_strips(&self.prev_strips, &sb, (fixed, foot)) } else { None });
+            let by = match if live { went(&self.prev_strips, &sb) } else { Went::Unknown } {
+                Went::Down(by) if by < h - fixed => Some(by),
+                Went::Nowhere => Some(0),
+                Went::Up => {
+                    self.lost = None;
+                    return Step::Lost;
+                }
+                _ => moved(pa, pb),
+            };
+            /* the last grab, to tell what stays put beside the page */
+            let before = self.last.take_if(|a| by.is_some_and(|by| by > 0) && a.dimensions() == b.dimensions());
             /* two pictures of one screen, picked by hand, are both wanted: only a page that was scrolled is overlapped */
             if let Some(by) = by.filter(|&by| live || (by > 0 && pa.len() - by < pb.len())) {
+                if let Some(a) = before {
+                    self.join_down(&a, b, by, fixed, foot);
+                    self.last = Some(b.clone());
+                    return self.took(hb, sb, whole);
+                }
                 let over = pa.len() - by;
                 if by == 0 || over >= pb.len() {
                     self.lost = None;
@@ -177,6 +279,7 @@ impl Joined {
                         self.prev = hb;
                         self.prev_strips = sb;
                     }
+                    self.last = live.then(|| b.clone());
                     return Step::Same;
                 }
                 self.data.truncate((self.rows() - foot.min(self.rows())) * self.w as usize * 4);
@@ -201,12 +304,38 @@ impl Joined {
                 self.push(b, from);
             }
         }
+        self.last = live.then(|| b.clone());
+        self.took(hb, sb, whole)
+    }
+
+    fn took(&mut self, hb: Vec<u64>, sb: Vec<Vec<u64>>, whole: Vec<u64>) -> Step {
         self.prev = hb;
         self.prev_strips = sb;
         self.prev_whole = whole;
         self.lost = None;
         self.count += 1;
         Step::Added
+    }
+
+    /// The page went down by `by` rows since `a`: only those are new. `foot`: rows at the bottom that are the same in both.
+    fn join_down(&mut self, a: &RgbaImage, b: &RgbaImage, by: usize, fixed: usize, foot: usize) {
+        let h = b.height() as usize;
+        let put = stays(a, b, by, (fixed, h - foot), &self.put);
+        /* those rows are a bar only when they did not come along with the page: a menu ends there too, or it is blank */
+        let bar = foot > 0 && h - foot >= by && (h - foot..h).any(|y| (0..b.width()).any(|x| !put[x as usize] && a.get_pixel(x, y as u32) != b.get_pixel(x, (y - by) as u32)));
+        let foot = if bar { foot } else { 0 };
+        let line = self.w as usize * 4;
+        self.data.truncate((self.rows() - foot.min(self.rows())) * line);
+        let (at, from) = (self.rows(), (h - foot).saturating_sub(by));
+        self.push(b, from);
+        let end = self.rows().min(at + (h - foot - from));
+        for x in (0..self.w).filter(|&x| put[x as usize]) {
+            let c = behind(b, x, (fixed, h - foot));
+            for y in at..end {
+                self.data[y * line + x as usize * 4..][..4].copy_from_slice(&c);
+            }
+        }
+        self.put = put;
     }
 
     /// The joined picture, and whether the end had to be left out.
@@ -510,6 +639,30 @@ mod tests {
         assert_eq!(j.join(&busy(0, false, true, None), true), Step::Same);
         assert_eq!(j.join(&busy(100, false, true, None), true), Step::Added);
         assert_eq!(j.rows(), 400);
+    }
+
+    /* a menu is there once, at the top; beside it every row of the page, once and in order */
+    #[test]
+    fn a_menu_that_stays_put_is_kept_once() {
+        for step in [40, 130, 250] {
+            let mut j = Joined::new(400);
+            for n in 0..8 {
+                assert_eq!(j.join(&busy(n * step, true, true, None), true), Step::Added);
+            }
+            let (out, _) = j.done().unwrap();
+            assert_eq!(out.height(), 300 + 7 * step);
+            for y in 0..out.height() {
+                assert_eq!(out.get_pixel(300, y).0[..2], [y as u8, (y >> 8) as u8], "row {y}");
+                if y >= 300 { assert_eq!(out.get_pixel(40, y), out.get_pixel(40, 300), "the menu again at {y}"); }
+            }
+            assert_eq!(out.get_pixel(40, 200), busy(0, true, true, None).get_pixel(40, 200));
+        }
+        /* back up over what is there is not a part that is missing */
+        let mut j = Joined::new(400);
+        for n in [0, 100, 200] { j.join(&busy(n, true, true, None), true); }
+        for _ in 0..10 { assert_eq!(j.join(&busy(60, true, true, None), true), Step::Lost); }
+        assert!(!j.gap);
+        assert_eq!(j.rows(), 500);
     }
 
     #[test]
