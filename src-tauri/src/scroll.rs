@@ -89,7 +89,7 @@ fn stays(a: &RgbaImage, b: &RgbaImage, by: usize, rows: (usize, usize), known: &
     let differ = |n: &mut Vec<u32>, ya: usize, yb: usize| {
         let (p, q) = (&a.as_raw()[line(a, ya)], &b.as_raw()[line(b, yb)]);
         if p != q {
-            for (x, (c, d)) in p.chunks_exact(4).zip(q.chunks_exact(4)).enumerate() {
+            for (x, (c, d)) in p.as_chunks::<4>().0.iter().zip(q.as_chunks::<4>().0).enumerate() {
                 n[x] += u32::from(c != d);
             }
         }

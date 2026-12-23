@@ -131,7 +131,7 @@ body.pin { background: transparent; overflow: hidden; }
 .pin-img { width: 100vw; height: 100vh; object-fit: contain; display: block; cursor: move; }
 /* hidden until the mouse is over the pin or the keyboard is in the bar; never display:none, so Tab still reaches it */
 .pin-bar { position: fixed; top: 6px; right: 6px; display: flex; gap: 4px; opacity: 0; }
-body.pin:hover .pin-bar, .pin-bar:focus-within { opacity: 1; }
+body.pin:hover .pin-bar, .pin-bar:focus-within, .pin-bar.through { opacity: 1; }
 .pin-bar button { width: 26px; height: 26px; border: 0; border-radius: 6px; background: rgba(20, 22, 36, .8); color: #fff; cursor: pointer;
   display: grid; place-items: center; }
 .pin-bar svg { width: 15px; height: 15px; }
@@ -229,7 +229,8 @@ body.pin:hover .pin-bar, .pin-bar:focus-within { opacity: 1; }
 .clip-pick .chip, .clip-pick .btn:not(.primary), .clip-pick select { color: var(--ink); }
 .countdown { position: fixed; inset: 0; display: grid; place-items: center; z-index: 950; font: 600 120px/1 "Segoe UI Variable", "Segoe UI", sans-serif;
   color: #fff; background: rgba(10, 12, 20, .45); font-variant-numeric: tabular-nums; pointer-events: none; }
-.recbar { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); z-index: 1000; display: flex; align-items: center; gap: 10px;
+/* at the top: Windows' own "sharing" bar comes up at the bottom of the screen, over whatever is there */
+.recbar { position: fixed; left: 50%; top: 14px; transform: translateX(-50%); z-index: 1000; display: flex; align-items: center; gap: 10px;
   padding: 6px 6px 6px 14px; background: #20222e; color: #fff; border-radius: 12px; box-shadow: var(--shadow); font-variant-numeric: tabular-nums; }
 .recbar .dot { width: 10px; height: 10px; border-radius: 50%; background: #e5484d; }
 .recbar.paused .dot { background: #f4bf4f; }

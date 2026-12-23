@@ -121,4 +121,37 @@ describe('compare', () => {
     expect(align(page(table('Up')), page(table('Down')))).toEqual({ x: 0, y: 0 });
     expect(changedPixels(page(table('Up')), page(table('Up')), { x: 0, y: 0 }).changed).toBe(0);
   });
+  /* what the PC test found (23 December) */
+  /* a window's title bar: a title and three buttons, `dark` how strong they are drawn, on a page with a table */
+  const win = (dark: number, light = 0): Pixels => {
+    const p = page(table('Up'), 420, 200);
+    const put = (x: number, y: number, w: number, h: number, c: [number, number, number]) => { for (let j = y; j < y + h; j++) for (let i = x; i < x + w; i++) p.data.set(c, (j * 420 + i) * 4); };
+    for (const x of [30, 330, 360, 390]) put(x, 2, x === 30 ? 60 : 10, 1, [dark, dark, dark]), put(x, 8, x === 30 ? 60 : 10, 2, [dark, dark, dark]);
+    if (light) put(150, 3, 8, 8, light === 1 ? [30, 170, 60] : [200, 40, 40]);
+    return p;
+  };
+  it('a title bar that went grey is one change, not one for each button', () => {
+    const r = compare(win(20), win(150), table('Up'), table('Up'));
+    expect(r.finds).toHaveLength(1);
+    expect(r.finds[0]).toMatchObject({ kind: 'area', label: 'Only fainter or darker' });
+    expect(r.finds[0].a).toMatchObject({ x: 30, w: 370 });
+  });
+  it('a light that changed colour in that bar stays a change of its own', () => {
+    const f = compare(win(20, 1), win(150, 2), table('Up'), table('Up')).finds;
+    expect(f).toHaveLength(2);
+    expect(f.find(x => !x.label)?.a).toMatchObject({ x: 150, y: 3, w: 8, h: 8 });
+  });
+  it('fainter text read differently is no change of text', () => {
+    const a = table('Up'), faint = page(a);
+    for (let i = 0; i < faint.data.length; i++) if (faint.data[i] === 20) faint.data[i] = 130;
+    expect(compare(page(a), faint, a, table('Uo')).finds.filter(f => f.kind === 'value')).toEqual([]);
+  });
+  it('never names a value after another value', () => {
+    const col = (s: string[]) => s.flatMap((t, i) => row(10 + i * 30, [[t, 200]]));
+    expect(valueChanges(col(['up', 'up', 'up']), col(['up', 'down', 'up'])).filter(f => f.label === 'up')).toEqual([]);
+    expect(valueChanges(row(10, [['up', 20], ['up', 200]]), row(10, [['up', 20], ['down', 200]]))).toMatchObject([{ label: '', before: 'up', after: 'down' }]);
+    /* the heading over it is found past other values */
+    const t = (v: string) => [...row(10, [['State', 20], ['Note', 200]]), ...row(40, [['up', 20], ['first line', 200]]), ...row(70, [[v, 20], ['second line', 200]]), ...row(100, [['up', 20], ['third line', 200]])];
+    expect(valueChanges(t('up'), t('down'))).toMatchObject([{ label: 'State', before: 'up', after: 'down' }]);
+  });
 });

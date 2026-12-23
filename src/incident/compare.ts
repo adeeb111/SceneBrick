@@ -105,7 +105,7 @@ async function open(name: string, two: Item[], add: (c: Comparison) => Promise<b
     return new Uint8Array(await (await c.convertToBlob({ type: 'image/png' })).arrayBuffer());
   };
   const item = (f: Change) => {
-    const name = f.kind === 'area' ? 'Another area changed' : [f.label, f.column].filter(Boolean).join(' · ') || (!f.after ? 'Line gone' : !f.before ? 'New line' : 'Text changed');
+    const name = f.kind === 'area' ? f.label || 'Another area changed' : [f.label, f.column].filter(Boolean).join(' · ') || (!f.after ? 'Line gone' : !f.before ? 'New line' : 'Text changed');
     return `<li class="cx-f ${f.state} ${f.id === pick ? 'on' : ''}" data-f="${f.id}"><button class="cx-go" data-go="${f.id}"><b>${esc(name)}</b>${f.kind === 'value' ? `<span class="cx-v"><s>${esc(f.before || '(nothing)')}</s> → <strong>${esc(f.after || '(nothing)')}</strong></span>` : ''}
       ${f.state === 'ask' && f.kind === 'value' ? '<span class="cx-ask">Not read clearly. Is this right?</span>' : ''}</button>
       <div class="row">${f.kind === 'value' ? `<button class="btn ghost ${f.state === 'yes' ? 'on' : ''}" data-yes="${f.id}" aria-pressed="${f.state === 'yes'}" aria-label="Right" title="Right">${icons.check}</button><button class="btn ghost" data-fix="${f.id}" aria-label="Correct the text" title="Correct the text">${icons.edit}</button>` : ''}

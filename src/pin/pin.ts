@@ -30,8 +30,10 @@ export async function pin(id: number): Promise<void> {
   const b = (a: string, icon: string, tip: string, on?: boolean) => `<button data-a="${a}" title="${tip}" aria-label="${tip}"${on === undefined ? '' : ` aria-pressed="${on}"`}>${icon}</button>`;
   const drawBar = () => {
     const f = (document.activeElement as HTMLElement | null)?.dataset.a;
-    bar.className = text ? 'pin-bar stay' : 'pin-bar';
-    bar.innerHTML = b('fade', icons.fade, 'Fade') + b('through', icons.through, 'Let clicks through (Desk turns it off)', info.through)
+    bar.className = info.through ? 'pin-bar through' : text ? 'pin-bar stay' : 'pin-bar';
+    /* only this corner answers the mouse then (pins.rs), so it holds just the way back and the X */
+    bar.innerHTML = info.through ? b('through', icons.through, 'Stop letting clicks through', true) + b('close', icons.close, 'Close')
+      : b('fade', icons.fade, 'Fade') + b('through', icons.through, 'Let clicks through (all but this corner)', info.through)
       + b('group', icons.link, 'Move together with other pins that have this on', info.group) + b('copy', icons.copy, 'Copy') + b('close', icons.close, 'Close (Esc)');
     if (f) bar.querySelector<HTMLElement>(`[data-a="${f}"]`)?.focus();
   };

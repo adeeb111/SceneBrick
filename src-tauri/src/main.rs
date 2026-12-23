@@ -20,6 +20,7 @@ mod mcp;
 mod door;
 mod pins;
 mod live;
+mod mp4;
 mod desk;
 mod agent;
 
@@ -84,6 +85,7 @@ fn main() {
                 /* Studio closed mid-recording: the take is kept and the next recording can start */
                 if w.label() == "studio" {
                     clip::studio_gone();
+                    capture::fresh_soon(w.app_handle());
                 }
             }
             _ => {}
