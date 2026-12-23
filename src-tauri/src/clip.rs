@@ -29,9 +29,20 @@ pub fn rescue(app: &AppHandle) {
         }
         if e.metadata().is_ok_and(|m| m.len() == 0) {
             let _ = std::fs::remove_file(&p);
-        } else if let Ok(dest) = kept_path(&format!("video {}.{}", stamp(), ext_of(&p))) {
+            continue;
+        }
+        index(&p);
+        if let Ok(dest) = kept_path(&format!("video {}.{}", stamp(), ext_of(&p))) {
             let _ = move_file(&p, &dest);
         }
+    }
+}
+
+/// A finished take gets its length and its list of frames, so players show how long it is and can skip around. A take
+/// that can't be read stays as it was recorded.
+fn index(part: &std::path::Path) {
+    if ext_of(part) == "mp4" {
+        let _ = crate::mp4::index(part);
     }
 }
 
@@ -47,7 +58,10 @@ pub fn quitting() {
     drop(file);
     if len == 0 {
         let _ = std::fs::remove_file(&part);
-    } else if let Ok(dest) = kept_path(&format!("video {}.{}", stamp(), ext_of(&part))) {
+        return;
+    }
+    index(&part);
+    if let Ok(dest) = kept_path(&format!("video {}.{}", stamp(), ext_of(&part))) {
         let _ = std::fs::rename(&part, &dest);
     }
 }
@@ -106,9 +120,10 @@ pub async fn clip_finish(app: AppHandle, name: String) -> Result<Saved, String> 
         let _ = std::fs::remove_file(&part);
         return Err("Nothing was recorded.".into());
     }
+    index(&part);
     let ext = ext_of(&part);
     let name = crate::library::clean_file_name(&name, ext, "video");
-    let pick = app.dialog().file().set_file_name(&name).add_filter(ext.to_uppercase(), &[ext]).blocking_save_file().and_then(|p| p.into_path().ok());
+    let pick = app.dialog().file().set_directory(crate::library::root(&app)).set_file_name(&name).add_filter(ext.to_uppercase(), &[ext]).blocking_save_file().and_then(|p| p.into_path().ok());
     /* never over a file in a collection: the take is kept in Videos instead */
     if let Some(dest) = pick.filter(|d| !crate::library::is_kept(&app, d)) {
         /* a full or missing drive: the take is kept in Videos\SceneBrick instead */
@@ -152,6 +167,7 @@ pub fn studio_gone() {
             let _ = std::fs::remove_file(&part);
             return;
         }
+        index(&part);
         if let Ok(dest) = kept_path(&format!("video {}.{}", stamp(), ext_of(&part))) {
             let _ = move_file(&part, &dest);
         }

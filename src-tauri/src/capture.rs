@@ -390,13 +390,13 @@ fn watch(app: &AppHandle, gen: u32) {
 /// Where the mouse is, asked from Windows itself: through the app it would wait for the main thread, which can be busy
 /// for seconds just after SceneBrick starts.
 #[cfg(windows)]
-fn cursor_now(_app: &AppHandle) -> Option<(i32, i32)> {
+pub(crate) fn cursor_now(_app: &AppHandle) -> Option<(i32, i32)> {
     let mut p = windows::Win32::Foundation::POINT::default();
     unsafe { windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut p) }.ok()?;
     Some((p.x, p.y))
 }
 #[cfg(not(windows))]
-fn cursor_now(app: &AppHandle) -> Option<(i32, i32)> {
+pub(crate) fn cursor_now(app: &AppHandle) -> Option<(i32, i32)> {
     app.cursor_position().ok().map(|p| (p.x as i32, p.y as i32))
 }
 
@@ -440,10 +440,26 @@ fn place(app: &AppHandle, geo: &[Place]) {
             .visible(false)
             .focused(true)
             .build()
-            .map(|w| watch_page(&w, *index));
+            .map(|w| {
+                still(&w);
+                watch_page(&w, *index);
+            });
     }
     put(app, &missing);
 }
+
+/// Windows fades and shrinks a window as it goes. The next capture, taken a moment later, would hold that: a small faint
+/// copy of the screen.
+#[cfg(windows)]
+fn still(w: &tauri::WebviewWindow) {
+    use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_TRANSITIONS_FORCEDISABLED};
+    let on = windows::core::BOOL::from(true);
+    if let Ok(h) = w.hwnd() {
+        let _ = unsafe { DwmSetWindowAttribute(windows::Win32::Foundation::HWND(h.0), DWMWA_TRANSITIONS_FORCEDISABLED, &on as *const _ as *const std::ffi::c_void, 4) };
+    }
+}
+#[cfg(not(windows))]
+fn still(_w: &tauri::WebviewWindow) {}
 
 /// A capture page whose browser dies or hangs can't end its capture: nothing would answer Esc or the key.
 #[cfg(windows)]
@@ -509,6 +525,44 @@ pub fn warm(app: &AppHandle) {
         let b = a.clone();
         let _ = a.run_on_main_thread(move || place(&b, &geo));
         rest_soon(&a);
+    });
+}
+
+/// Studio is closed: what its pages left behind in the browser underneath (about 140 MB) goes only when that browser
+/// ends, and it ends with its last page. So once nothing else is open and nobody is capturing, the hidden overlays are
+/// closed too and loaded anew, as after a start.
+pub fn fresh_soon(app: &AppHandle) {
+    static TURN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    use std::sync::atomic::Ordering::SeqCst;
+    let mine = TURN.fetch_add(1, SeqCst) + 1;
+    let a = app.clone();
+    std::thread::spawn(move || loop {
+        /* closed only for a moment, or a capture right after it: not yet */
+        std::thread::sleep(std::time::Duration::from_secs(20));
+        let open = a.webview_windows();
+        /* Studio is back: it asks again when it closes */
+        if TURN.load(SeqCst) != mine || open.contains_key("studio") {
+            return;
+        }
+        if open.keys().any(|l| !l.starts_with("overlay-")) || a.state::<State>().lock().unwrap().busy {
+            continue;
+        }
+        let b = a.clone();
+        let _ = a.run_on_main_thread(move || {
+            {
+                let st = b.state::<State>();
+                let mut s = st.lock().unwrap();
+                if s.busy || b.webview_windows().keys().any(|l| !l.starts_with("overlay-")) {
+                    return;
+                }
+                s.waiting.clear();
+            }
+            for w in b.webview_windows().into_values() {
+                let _ = w.destroy();
+            }
+            warm(&b);
+        });
+        return;
     });
 }
 
@@ -856,7 +910,8 @@ pub async fn capture_finish(app: AppHandle, request: tauri::ipc::Request<'_>) ->
         let win = win.filter(|w| !joined || areas.iter().all(|a| shown_window(&f.info.windows, a).is_some_and(|x| x.pid == w.pid)));
         let shot = ShotInfo { taken: f.info.grabbed, app: win.map(|w| w.app.clone()).unwrap_or_default(), version: String::new(), scale: f.info.scale, how: if joined { "areas".into() } else { f.info.mode.clone() } };
         let live = win.map(|w| (w.hwnd, f.info.x, f.info.y, if w.title.is_empty() { w.app.clone() } else { w.title.clone() }));
-        (shot, win.map_or(0, |w| w.pid), live)
+        let at = (region.len() == 4).then(|| (f.info.x + region[0], f.info.y + region[1]));
+        (shot, win.map_or(0, |w| w.pid), live, at)
     });
     close_overlays(&app);
     if action == "scroll" && region.len() == 4 {
@@ -874,8 +929,13 @@ pub async fn capture_finish(app: AppHandle, request: tauri::ipc::Request<'_>) ->
         };
         return made.map(|_| String::new()).inspect_err(|e| crate::studio::notify(&app, e.clone()));
     }
+    if action == "pin" {
+        /* over the very place it was taken from */
+        crate::pins::picture(&app, png, from.and_then(|f| f.3));
+        return Ok(String::new());
+    }
     let cursor = if cursor.len() == 2 { Some((cursor[0], cursor[1])) } else { None };
-    let shot = from.map(|(s, pid, _)| ShotInfo { version: if action == "copy" { String::new() } else { app_version(pid) }, ..s });
+    let shot = from.map(|(s, pid, ..)| ShotInfo { version: if action == "copy" { String::new() } else { app_version(pid) }, ..s });
     /* the overlay is gone by now, so the result (or the error) is shown in Studio, never lost */
     match deliver(&app, &action, png, Captured { cursor, shot }) {
         Ok(msg) => {
@@ -952,10 +1012,6 @@ pub fn deliver(app: &AppHandle, action: &str, png: Vec<u8>, at: Captured) -> Res
             }
         }
         "scroll" => Ok(String::new()),
-        "pin" => {
-            crate::pins::picture(app, png);
-            Ok(String::new())
-        }
         "edit" => {
             let item = library::save_png(app, &collection, &png, at).map_err(|e| on_clipboard(e, copy_png(&png)))?;
             crate::studio::open(app, Some(format!("edit/{}/{}", library::pct_encode(&collection), library::pct_encode(&item.file))));

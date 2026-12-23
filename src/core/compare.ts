@@ -112,6 +112,12 @@ export function apart(a: Pixels, b: Pixels, p: Box, q: Box): number | null {
   };
   const A = cut(a, p), B = cut(b, q);
   if (Math.abs(A.back - B.back) > 60) return null;
+  /* the same text only fainter or darker (the title bar of a window that lost the focus) is the same text */
+  if (Math.min(A.span, B.span) > 40 && Math.max(A.span, B.span) > 1.25 * Math.min(A.span, B.span)) {
+    const f = A.span / B.span;
+    for (let i = 0; i < B.out.length; i++) B.out[i] = A.back + (B.out[i] - B.back) * f;
+    B.span = A.span;
+  }
   const span = Math.max(A.span, B.span), k = Math.max(4, Math.round(H * 0.45));
   let best = Infinity;
   const col = new Float32Array(W);
@@ -200,10 +206,14 @@ function heads(rows: Row[], r: number): string[] | null {
   while (top > 0 && rows[top - 1].cells.length === rows[r].cells.length && rows[top].y - rows[top - 1].y < rows[r].h * 5) top--;
   return top < r && rows[top].cells.length > 1 && rows[top].cells.every(c => !/\d/.test(c.s) && !/:$/.test(c.s)) ? rows[top].cells.map(c => c.s) : null;
 }
-/** The words right above a cell ("CPU load" over "23%"), for a value whose row has no label. */
-function above(rows: Row[], r: number, c: Cell): string {
+/** The words right above a cell ("CPU load" over "23%"), for a value whose row has no label. Another value of the same
+ *  column is not a name for it ("up: up → down"): one of the two values, or a text that column holds more than once. */
+function above(rows: Row[], r: number, c: Cell, values: string[]): string {
+  const over = (x: Cell) => x.x < c.x + c.w && c.x < x.x + x.w;
+  const often = (s: string) => rows.filter(row => row.cells.some(x => over(x) && same(x.s, s))).length > 1;
   for (let i = r - 1; i >= 0 && rows[r].y - rows[i].y < rows[r].h * 6; i--) {
-    const u = rows[i].cells.find(x => x.x < c.x + c.w && c.x < x.x + x.w);
+    const u = rows[i].cells.find(over);
+    if (u && (values.some(v => same(v, u.s)) || often(u.s))) continue;
     if (u) return /\p{L}{2}/u.test(u.s) ? u.s.replace(/:$/, '') : '';
   }
   return '';
@@ -277,8 +287,10 @@ export function valueChanges(wa: Word[], wb: Word[], look: (a: Box | null, b: Bo
     }
     for (const [p, q, column] of pairs) {
       if (p && q && (same(p.s, q.s) || (p === ca[0] && first))) continue;
-      const name = p === ca[0] || !label ? above(B, j, (q ?? cb[0])) : label;
-      add({ label: name, column: name === label ? column : '', before: p?.s ?? '', after: q?.s ?? '', a: box(p), b: box(q), la: name === label ? la : null, lb: name === label ? lb : null },
+      /* a value is never the name of its own row */
+      const named = p !== ca[0] && !!label && !same(label, p?.s ?? '') && !same(label, q?.s ?? '');
+      const name = named ? label : above(B, j, q ?? cb[0], [p?.s ?? '', q?.s ?? '']);
+      add({ label: name, column: named ? column : '', before: p?.s ?? '', after: q?.s ?? '', a: box(p), b: box(q), la: named ? la : null, lb: named ? lb : null },
         !!p && !!q && ca.length === cb.length && same(ca[0].s, cb[0].s) && Math.min(p.c, q.c) >= CLEAR && best.c >= CLEAR);
     }
   }
@@ -308,6 +320,34 @@ export function valueChanges(wa: Word[], wb: Word[], look: (a: Box | null, b: Bo
   };
   A.forEach((r, i) => { if (!to.has(i)) alone(r, true); });
   B.forEach((r, i) => { if (!usedB.has(i)) alone(r, false); });
+  return out;
+}
+
+/** Whether an area only got fainter or darker: one straight line takes every colour of the first picture to the second's.
+ *  A light that went from green to red or to grey is not that. */
+export function faded(a: Pixels, b: Pixels, r: Box, by: Shift): boolean {
+  let n = 0, sa = 0, sb = 0, aa = 0, ab = 0, bb = 0;
+  for (let y = r.y; y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++) {
+    const i = (y * a.w + x) * 4, j = ((y + by.y) * b.w + x + by.x) * 4;
+    if (x + by.x < 0 || x + by.x >= b.w || y + by.y < 0 || y + by.y >= b.h) return false;
+    for (let c = 0; c < 3; c++) { const p = a.data[i + c], q = b.data[j + c]; n++; sa += p; sb += q; aa += p * p; ab += p * q; bb += q * q; }
+  }
+  const va = aa / n - (sa / n) ** 2, vb = bb / n - (sb / n) ** 2, cov = ab / n - (sa / n) * (sb / n);
+  /* one flat colour: both have to be one grey step apart in every channel */
+  if (va < 4) return vb < 4;
+  return cov > 0 && vb - (cov * cov) / va < Math.max(16, vb * 0.03);
+}
+/** Areas that only got fainter or darker and stand on one line are one change: the title, the buttons and the icon of a
+ *  window that lost the focus. Every other area stays by itself. */
+export function lines(list: Box[], fade: (b: Box) => boolean): { box: Box; faded: boolean }[] {
+  const out: { box: Box; faded: boolean }[] = [];
+  for (const box of list) {
+    const f = fade(box), on = (o: Box) => Math.min(o.y + o.h, box.y + box.h) - Math.max(o.y, box.y) >= Math.min(o.h, box.h) / 2;
+    const at = f ? out.find(o => o.faded && on(o.box) && Math.max(o.box.h, box.h) < 64) : undefined;
+    if (!at) { out.push({ box: { ...box }, faded: f }); continue; }
+    const o = at.box, x = Math.min(o.x, box.x), y = Math.min(o.y, box.y);
+    at.box = { x, y, w: Math.max(o.x + o.w, box.x + box.w) - x, h: Math.max(o.y + o.h, box.y + box.h) - y };
+  }
   return out;
 }
 
@@ -348,9 +388,9 @@ export function compare(a: Pixels, b: Pixels, wa: Word[] | null, wb: Word[] | nu
   const finds = wa && wb ? valueChanges(wa, wb, look).filter(f => !hidden(f)) : [];
   if (!doubt) {
     const told = finds.flatMap(f => [f.a, f.b && toA(f.b)]).filter((x): x is Box => !!x).map(t => ({ x: t.x - 6, y: t.y - 6, w: t.w + 12, h: t.h + 12 }));
-    const rest = areas(d.map, a.w, a.h).filter(r => !told.some(t => covered(r, t) > 0.6));
+    const rest = lines(areas(d.map, a.w, a.h).filter(r => !told.some(t => covered(r, t) > 0.6)), r => faded(a, b, r, s));
     more = Math.max(0, rest.length - MOST);
-    rest.slice(0, MOST).forEach((r, i) => finds.push({ id: `a${i + 1}`, kind: 'area', label: '', column: '', before: '', after: '', a: r, b: { ...r, x: r.x + s.x, y: r.y + s.y }, sure: false, key: `a|${r.x},${r.y},${r.w},${r.h}` }));
+    rest.slice(0, MOST).forEach(({ box: r, faded: f }, i) => finds.push({ id: `a${i + 1}`, kind: 'area', label: f ? 'Only fainter or darker' : '', column: '', before: '', after: '', a: r, b: { ...r, x: r.x + s.x, y: r.y + s.y }, sure: false, key: `a|${r.x},${r.y},${r.w},${r.h}` }));
   }
   return { by: s, share, ignored: d.ignored / (a.w * a.h), map: d.map, finds, more, doubt };
 }

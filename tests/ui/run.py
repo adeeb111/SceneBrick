@@ -535,6 +535,10 @@ async def main():
             await p.locator('[data-a="group"]').click(); await p.wait_for_timeout(200); ok('moving together is kept and shown', await p.evaluate('window.__pins[0].group') and await p.locator('[data-a="group"]').get_attribute('aria-pressed') == 'true')
             await p.locator('[data-a="fade"]').click(); ok('and it fades', await p.evaluate("document.querySelector('.pin-text').style.opacity") == '0.7')
             await p.evaluate("getSelection().removeAllRanges()"); await p.locator('[data-a="copy"]').click(); await p.wait_for_timeout(200); ok('its text is copied', 'port 1/1/2' in await p.evaluate('navigator.clipboard.readText()'))
+            await p.locator('[data-a="through"]').click(); await p.wait_for_timeout(200); await p.mouse.move(5, 300)
+            btns = await p.evaluate("[...document.querySelectorAll('.pin-bar button')].map(e => { const r = e.getBoundingClientRect(); return [e.dataset.a, innerWidth - r.left <= 70 && r.bottom <= 38 && r.width > 20] })")
+            ok('letting clicks through, a pin keeps its X in the corner that takes them', btns == [['through', True], ['close', True]] and await p.locator('.pin-bar').evaluate('e => getComputedStyle(e).opacity') == '1', str(btns))
+            await p.locator('[data-a="through"]').click(); await p.wait_for_timeout(200)
             await p.screenshot(path=TMP + 'scenebrick-ui-pin.png', clip={'x': 0, 'y': 0, 'width': 420, 'height': 200}); ok('no errors on a pin', not errs, '; '.join(errs)[:300])
             # Desk
             p, errs = await page_for(b, view='desk', before="window.__pins = [{ id: 1, kind: 'picture', text: '', through: true, group: false }, { id: 2, kind: 'live', text: 'Download', through: false, group: false }]"); await p.set_viewport_size({'width': 400, 'height': 560}); await p.wait_for_timeout(600)
@@ -1849,6 +1853,7 @@ async def main():
             ok('countdown shows', await p.locator('.countdown').count() == 1)
             await p.wait_for_timeout(3200)
             ok('recording bar shows', await p.locator('.recbar').count() == 1)
+            rb = await p.locator('.recbar').bounding_box(); ok('at the top, where the sharing bar of Windows is not', rb['y'] < 60, str(rb))
             await p.wait_for_timeout(2000)
             await p.locator('.recbar [data-r="pause"]').click(); await p.wait_for_timeout(1200)
             ok('pause marks bar', await p.locator('.recbar.paused').count() == 1)
