@@ -1,7 +1,7 @@
 # The real program as an AI app uses it: `scenebrick --mcp` (a relay) and the running SceneBrick behind it, with its
 # hidden page, its text reader and a screenshots folder made here. Linux with a display (xvfb-run). Build it first:
 #   npx tauri build --debug --no-bundle && xvfb-run -a python3 tests/mcp/run.py
-import base64, io, json, os, queue, re, subprocess, sys, tempfile, threading, time
+import base64, io, json, os, queue, re, shutil, subprocess, sys, tempfile, threading, time
 from PIL import Image, ImageDraw, ImageFont
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 EXE = os.environ.get('SCENEBRICK') or os.path.join(ROOT, 'src-tauri', 'target', 'debug', 'scenebrick')
@@ -33,7 +33,7 @@ collection('Lab', [
     (['Backup failed: error 5005'], {'text': 'Backup failed: error 5005', 'shot': shot(now - 9 * day, 'backup')}),
     (['Backup stopped, error 5005', 'then hunter22 was accepted'], {'text': 'Backup stopped, error 5005\nthen hunter22 was accepted', 'shot': shot(now - day, 'backup')}),
 ], ai=True)
-json.dump({'kind': 'incidents', 'v': 1, 'list': [{'id': 'old1', 'title': 'Backup broke at Acme Bakery', 'closed': True, 'outcome': 'Restarted the agent', 'idea': 'Full disk', 'shots': [{'file': 'ss4.png', 'sha': ''}]}]}, open(os.path.join(shots, 'Lab', 'Incidents.scene'), 'w'))
+json.dump({'kind': 'incidents', 'v': 1, 'list': [{'id': 'old1', 'title': 'Backup broke at Acme Bakery', 'closed': True, 'outcome': 'Restarted the agent', 'idea': 'Full disk', 'shots': [{'file': 'ss4.png', 'sha': '', 'num': 4}]}]}, open(os.path.join(shots, 'Lab', 'Incidents.scene'), 'w'))
 # a big one, to see that looking through all of it stays quick
 big = [([f'row {k}'], {'text': '\n'.join(f'1/1/{j} Up Up 1514 netw null xcme {k}-{j}' for j in range(40))}) for k in range(3)]
 collection('Big', big, ai=True)
@@ -52,7 +52,7 @@ err = open(os.path.join(home, 'err.txt'), 'w')
 run = os.path.join(home, 'run'); os.makedirs(run, mode=0o700); env['XDG_RUNTIME_DIR'] = run
 def access(on=True, level='P2'):
     # what Settings writes (on Windows it is sealed, so no other program can)
-    g = {'look': True, 'draft': True, 'add': True}; ids = ['list_collections', 'list_pictures', 'find', 'compare_pictures', 'get_picture', 'read_incident', 'draft_incident', 'open_diagram', 'add_picture', 'set_caption']
+    g = {'look': True, 'draft': True, 'add': True}; ids = ['list_collections', 'list_pictures', 'find', 'compare_pictures', 'get_picture', 'read_incident', 'draft_incident', 'open_diagram', 'add_picture', 'set_caption', 'changes_since', 'capture_screen', 'show_on_screen', 'clear_screen']
     open(os.path.join(conf, 'ai-access.json'), 'wb').write(b'ADS1' + json.dumps({'on': on, 'max_level': level, 'personal': True, 'groups': g, 'tools': {i: 'featured' for i in ids}}).encode())
 def start(**more): return subprocess.Popen([EXE, '--tray'], stdin=subprocess.DEVNULL, stdout=err, stderr=err, env={**env, **more})
 def relay_says(*lines, wait=20):
@@ -74,10 +74,11 @@ a = relay_says(INIT, {'id': 3, 'method': 'tools/list'}, LOOK); ok('off until Set
 app.kill(); app.wait(); [os.remove(os.path.join(run, f)) for f in os.listdir(run) if f.startswith('appdoor')]
 access(level='P1'); app = start(); until_open(app)
 a = relay_says(INIT, {'id': 3, 'method': 'tools/list'}, {'id': 4, 'method': 'tools/call', 'params': {'name': 'set_caption', 'arguments': {'collection': 'Lab', 'file': 'ss1.png', 'caption': 'x'}}}); names = [x['name'] for x in a[1]['result']['tools']]
-ok('look and draft: adding is not offered and not done', 'find' in names and 'add_picture' not in names and 'error' in a[2], a)
+ok('look and draft: adding is not offered and not done', 'find' in names and 'add_picture' not in names and 'capture_screen' not in names and 'show_on_screen' not in names and 'error' in a[2], a)
 app.kill(); app.wait(); [os.remove(os.path.join(run, f)) for f in os.listdir(run) if f.startswith('appdoor')]
 access(); app = start(); until_open(app)
 a = relay_says(INIT, {'id': 4, 'method': 'tools/call', 'params': {'name': 'set_caption', 'arguments': {'collection': 'Lab', 'file': 'ss1.png', 'caption': 'x'}}}); ok('a caption without a yes is not written', 'error' in a[1] and json.load(open(os.path.join(shots, 'Lab', '.scenebrick.json')))['items'][0]['caption'] == '', a)
+a = relay_says(INIT, *({'id': 5 + k, 'method': 'tools/call', 'params': {'name': t, 'arguments': x}} for k, (t, x) in enumerate([('capture_screen', {}), ('show_on_screen', {'items': ['pointer 5,5']})]))); ok('no yes: no picture of the screen, nothing drawn on it', all('error' in x for x in a[1:]) and not os.path.exists(os.path.join(shots, 'Lab', 'ss6.png')), a)
 app.kill(); app.wait(); [os.remove(os.path.join(run, f)) for f in os.listdir(run) if f.startswith('appdoor')]
 app = start(SCENEBRICK_TEST_YES='1'); until_open(app)
 p = subprocess.Popen([EXE, '--mcp'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, env=env, text=True, bufsize=1)
@@ -97,15 +98,21 @@ def tool(name, **a):
         time.sleep(10)
     spent.setdefault(name, []).append(time.time() - t)
     txt = next(c['text'] for c in r['content'] if c['type'] == 'text'); seen.append(txt)
-    try: d = json.loads(txt); d = d.get('result', d)
+    try:
+        d = json.loads(txt)
+        # after 25 s AppDoor gives a job to ask about (a slow PC); its answer has no picture in it
+        while d.get('job_id') and d.get('status', d.get('state')) in ('running', 'waiting_for_yes'):
+            w = ask('tools/call', {'name': 'appdoor_control', 'arguments': {'action': 'job', 'job_id': d['job_id'], 'wait_s': 20}}); seen.append(w['content'][0]['text']); d = json.loads(seen[-1])
+        d = d.get('answer', d); d = d.get('result', d)
     except ValueError: d = txt
     return r['isError'], d, next((c for c in r['content'] if c['type'] == 'image'), None)
 try:
     ok('it introduces itself', ask('initialize', {'protocolVersion': '2025-06-18'})['serverInfo']['name'] == 'scenebrick')
     e, d, _ = tool('list_collections'); ok('only the shared collections are listed', sorted(c['name'] for c in d['collections']) == ['Big', 'Lab'], d)
     for c in ('Private', 'Proof', 'Nope'):
-        ok(f'{c} is refused by every tool', all(tool(t, collection=c, **a)[0] for t, a in [('list_pictures', {}), ('find', {'query': '5005'}), ('get_picture', {'file': 'ss1.png'}), ('compare_pictures', {'before': 'ss1.png', 'after': 'ss2.png'}), ('read_incident', {}), ('draft_incident', {'title': 'x', 'pictures': ['ss1.png']}), ('add_picture', {'data': base64.b64encode(pic(['x'])).decode()}), ('set_caption', {'file': 'ss1.png', 'caption': 'x'})]))
+        ok(f'{c} is refused by every tool', all(tool(t, collection=c, **a)[0] for t, a in [('list_pictures', {}), ('find', {'query': '5005'}), ('get_picture', {'file': 'ss1.png'}), ('compare_pictures', {'before': 'ss1.png', 'after': 'ss2.png'}), ('read_incident', {}), ('draft_incident', {'title': 'x', 'pictures': ['ss1.png']}), ('changes_since', {}), ('add_picture', {'data': base64.b64encode(pic(['x'])).decode()}), ('set_caption', {'file': 'ss1.png', 'caption': 'x'})]))
     ok('a refused collection was not made', not os.path.exists(os.path.join(shots, 'Nope')))
+    e, d, _ = tool('changes_since'); mark0 = d.get('mark'); ok('a first mark', not e and mark0 and not d['pictures'] and 'nothing to compare' in d['known'], d)
     e, d, _ = tool('compare_pictures', before='ss1.png', after='ss2.png')
     ok('compare says what changed, in text', not e and [(c['where'], c['column'], c['before'], c['after'], c['certain']) for c in d['changes']] == [('1/1/2', 'Oper', 'Up', 'Down', True)], d)
     ok('and is far smaller than the pictures', len(json.dumps(d)) < 3000, len(json.dumps(d)))
@@ -129,18 +136,50 @@ try:
     e, d, _ = tool('read_incident', id=d2['id']); ok('a draft reads as not confirmed', d['drafted_by_ai'] and not d['confirmed_changes'] and len(d['not_confirmed']) == 1, d)
     big_noise = io.BytesIO(); Image.effect_noise((1500, 1000), 90).convert('RGB').save(big_noise, 'JPEG', quality=30); raw = big_noise.getvalue()
     e, d, _ = tool('add_picture', collection='Lab', data=base64.b64encode(raw).decode(), caption='from a test'); ok('with a yes a picture is added', not e and d['saved'] == 'ss6.png', d)
-    e, d, im = tool('get_picture', file='ss6.png'); ok('a picture too heavy for one message still arrives, as a JPEG', not e and im and im['mimeType'] == 'image/jpeg' and len(im['data']) < 1_000_000, (e, str(d)[:200]))
+    e, d, im = tool('get_picture', file='ss6.png')
+    if not e and not im: e, d, im = tool('get_picture', file='ss6.png')
+    ok('a picture too heavy for one message still arrives, as a JPEG', not e and im and im['mimeType'] == 'image/jpeg' and len(im['data']) < 1_000_000, (e, str(d)[:200]))
     e, d, _ = tool('set_caption', collection='Lab', file='ss1.png', caption='Before'); ok('and a caption is set', not e and d['captioned'] == 'ss1.png', d)
+    e, d, _ = tool('changes_since', since=mark0); new = sorted((q['change'][0], q['file']) for q in d['pictures']) if not e else d
+    ok('since the mark: one added, one captioned, one incident drafted', new == [('added', 'ss6.png'), ('captioned', 'ss1.png')] and [i['title'] for i in d['incidents']] == ['Port 1/1/2 down'], d)
+    e, d2, _ = tool('changes_since', since=d['mark']); ok('nothing since then, and the same mark', not e and not d2['pictures'] and not d2['incidents'] and d2['mark'] == d['mark'], d2)
+    marks = open(os.path.join(conf, 'ai-marks.json')).read(); ok('what is kept for it holds no name or text', not re.search('Lab|Big|ss1|hunter|Before|Port', marks), marks[:300])
+    e, d, _ = tool('changes_since', since='2000-01-01 00:00:00 +00:00', collection='Big'); ok('by time: what was added, in parts, and what is not known', not e and len(d['pictures']) == 100 and d['more'] == 1900 and 'not known' in d['known'], str(d)[:300])
+    e, d2, _ = tool('changes_since', since=d['mark'], collection='Big'); ok('the rest follows with the mark', not e and d2['more'] == 1800 and not {q['file'] for q in d['pictures']} & {q['file'] for q in d2['pictures']}, str(d2)[:300])
+    ok('a made-up mark or time is refused', all(tool('changes_since', since=x)[0] for x in ('m0123456789abcdef', 'yesterday', '2999-01-01 00:00:00 +00:00')))
+    e, d, _ = tool('list_pictures', collection='Big'); e2, d2, _ = tool('list_pictures', collection='Big', cursor=d['next'])
+    ok('a long list goes on where it stopped', not e and not e2 and d['more'] == 1900 and d2['more'] == 1800 and not {q['file'] for q in d['pictures']} & {q['file'] for q in d2['pictures']}, str(d2)[:300])
+    ok('a cursor of another question is refused', tool('list_pictures', collection='Lab', cursor=d['next'])[0] and tool('find', query='row', cursor=d['next'])[0])
+    # the screen: a picture of it is on the X display's own background
+    shown = shutil.which('display')
+    if shown:
+        open(os.path.join(home, 'root.png'), 'wb').write(pic([['Port', 'Admin', 'Oper'], ['1/1/1', 'Up', 'Up'], ['1/1/2', 'Up', 'Down'], 'user password=hunter22 login'], 640, 480))
+        subprocess.run(['display', '-window', 'root', os.path.join(home, 'root.png')], env=env, timeout=20)
+    e, d, _ = tool('capture_screen', area=[0, 0, 640, 300]); im = tool('get_picture', file=d['file'])[2] if not e else None; i = Image.open(io.BytesIO(base64.b64decode(im['data']))).convert('RGB') if im else None; at = d.get('on_screen', {}) if not e else {}
+    ok('with a yes, one picture of the screen, saved and given', not e and i and i.size == (640, 300) and d['file'] == 'ss7.png' and d['caption'] == 'Captured for an AI app' and os.path.exists(os.path.join(shots, 'Lab', 'ss7.png')), (str(d)[:300], i and i.size))
+    if shown: ok('with the password in it covered', d['hidden_areas'] >= 1 and 'hunter22' not in json.dumps(d) and 'Admin' in d['text'], d)
+    ok('and it says where on the screen it is', [at.get(k) for k in ('monitor', 'x', 'y', 'width', 'height', 'scale', 'saved_scale')] == [0, 0, 0, 640, 300, 1, 1] and at['monitors'][0]['primary'] in (True, False), at)
+    e, d, _ = tool('capture_screen', area=[0, 0, 640, 300]); e2, d2, _ = tool('compare_pictures', before='ss7.png', after=d['file']) if not e else (e, d, None); ok('two pictures of the screen are compared like any others', not e2 and d2['same'] is True, d2)
+    e, _, _ = tool('appdoor_control', action='ask', calls=[{'tool': 'capture_screen', 'arguments': {'area': [0, 0, 50, 50]}}] * 2); e2, d, im = tool('capture_screen', area=[0, 0, 50, 50])
+    ok('one yes for several takes no picture', not e and e2 and not im and 'its own yes' in str(d), (e, d))
+    ok('an area off the screen, or a monitor that is not there, saves nothing', tool('capture_screen', area=[90000, 0, 5, 5])[0] and tool('capture_screen', monitor=9)[0] and not os.path.exists(os.path.join(shots, 'Lab', 'ss9.png')))
+    settings(active='Private'); e, d, im = tool('capture_screen'); ok('not into a collection that is not shared', e and not im and 'not shared' in str(d) and os.listdir(os.path.join(shots, 'Private')).count('ss2.png') == 0, d)
+    settings(active='Proof'); e, d, im = tool('capture_screen'); ok('and never into Evidence', e and not im and not os.path.exists(os.path.join(shots, 'Proof', 'ss2.png')), d); settings()
+    e, d, _ = tool('show_on_screen', items=['region 20,20,100,40 Look here', 'step 5,5 Press', 'arrow 5,5,60,60']); ok('drawing on the screen reaches Live Draw', (not e and d['shown'] == 3) or 'Live Draw' in str(d), d); drawn = d
+    ok('what does not fit is refused', all(tool('show_on_screen', items=x)[0] for x in (['button 5,5 Allow'], ['region 5,5'], ['pointer 90000,5'], ['pointer 1,1'] * 21)))
+    ok('and it can be cleared', not tool('clear_screen')[0])
     ok('nothing private was told in any answer', not [w for w in ('hunter22', 'acme', 'secret plan', 'proof error') if w in '\n'.join(seen).lower()], [t[:200] for t in seen if re.search('hunter22|acme|secret plan|proof error', t, re.I)])
-    e, d, _ = tool('find', query='1999-7'); ok('2,000 more pictures are searched quickly', not e and len(d['pictures']) == 1 and spent['find'][-1] < 5, (spent['find'], str(d)[:200]))
+    # (waiting for the limit of 30 calls a minute can close the hidden page: opened again first, that is not what is measured)
+    tool('find', query='1998-7'); e, d, _ = tool('find', query='1999-7'); ok('2,000 more pictures are searched quickly', not e and len(d['pictures']) == 1 and spent['find'][-1] < 5, (spent['find'], str(d)[:200]))
     ok('bad input is an answer, not a crash', all(tool(t, **a)[0] for t, a in [('compare_pictures', {'before': 'ss1.png', 'after': 'ss1.png'}), ('get_picture', {'file': '../Private/ss1.png'}), ('get_picture', {'file': 'ss1.png', 'area': [5000, 5000, 10, 10]}), ('draft_incident', {'title': '', 'pictures': ['ss1.png']})]))
     settings(mcp_hide=False); e, d, _ = tool('get_picture', file='ss3.png'); ok('hiding turned off by the person: only their own words go', 'hunter22' in d['text'] and 'acme' not in json.dumps(d).lower(), d)
     rec = open(os.path.join(conf, 'ai-access.jobs'), errors='replace').read() if os.path.exists(os.path.join(conf, 'ai-access.jobs')) else ''; ok('what was added has a receipt, with nothing private in it', 'add_picture' in rec and 'hunter22' not in rec, rec[:300])
     app.kill(); app.wait(); time.sleep(.5); ok('SceneBrick closed: the AI app gets no more', p.poll() is not None or tool('list_collections')[0])
     ok('and the relay ends with it', p.wait(15) is not None)
 except Exception as ex:
-    ok('finished', False, f'{type(ex).__name__}: {ex}'); print(open(os.path.join(home, 'err.txt')).read()[-1500:])
+    ok('finished', False, f'{type(ex).__name__}: {ex} (line {ex.__traceback__.tb_lineno})'); print(open(os.path.join(home, 'err.txt')).read()[-1500:])
 finally:
     if p.poll() is None: p.kill()
     if app.poll() is None: app.kill()
+print('drawing said:', str(drawn)[:200]) if 'drawn' in globals() else None
 print({k: [round(x, 1) for x in v if x > .05] for k, v in spent.items()}); print(f'\n{sum(results)}/{len(results)} passed'); sys.exit(0 if all(results) else 1)

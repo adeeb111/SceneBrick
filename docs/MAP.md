@@ -26,6 +26,7 @@ Look up the part you need. `docs/THEORY-OF-EVERYTHING.md` explains each one in p
 - `src/agent/answers.ts`: what AI apps are told; `src-tauri/src/agent.rs`: the hidden page it runs in, and its gate.
   - `tests/mcp/run.py` asks the real program as an AI app would.
 - `src-tauri/src/door.rs`: what AI apps may ask and how it is done, behind AppDoor (`vendor/appdoor`); `--mcp` is its relay.
+- `src-tauri/src/screen.rs`: an AI app's one picture of the screen, and what it draws there; `since.rs`: what changed since it last asked.
 - `src-tauri/src/mcp.rs`: Draw's AI tools (the client); `src/core/mcp.ts`: forms.
 - `src-tauri/src/pins.rs`, `src/pin`: pins; `live.rs`: live pins, drawn by Windows; `desk.rs`, `src/desk`: Desk and its key.
 - `src-tauri/src/livedraw.rs`, `src/livedraw`: Live Draw. One clear window per monitor (`livedraw.ts`), its toolbar (`bar.ts`) and the X of
