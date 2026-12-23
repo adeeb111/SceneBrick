@@ -44,6 +44,9 @@ pub fn open(app: &AppHandle) -> Result<&'static Door, String> {
         let go = || if c.may_commit() { Ok(()) } else { Err("It was stopped.".to_string()) };
         call(&h, &c.tool, &c.args, &go)
     }, yes_off_windows)?;
+    if catch_up(&d) {
+        crate::studio::tell(app, "AI apps can do more now, also with your screen. Until you choose it again in Settings, AI apps, they only look and draft.".into());
+    }
     Ok(DOOR.get_or_init(|| d))
 }
 
@@ -100,6 +103,20 @@ fn change_for(mode: &str) -> Result<Value, String> {
     }
     /* personal: what is on a screen is the person's own; which collections go is chosen one by one */
     Ok(json!({ "on": true, "stop": "none", "max_level": level, "personal": true, "sensitive": false, "groups": { "*": true }, "tools": tools, "remote": { "on": false } }))
+}
+
+/// After an update: tools that came with it are off, whatever was chosen before. Looking and drafting stays as chosen, with
+/// what is new in it. "Add" now means the screen too, which nobody has said yes to: it goes back to looking until the
+/// person chooses it again. True: that happened.
+fn catch_up(d: &Door) -> bool {
+    let s = d.settings();
+    let mode = mode_of(&s);
+    let new = |t: &Value| t["set"] == "off" && (mode == "add" || t["id"] != "clear_screen");
+    if mode == "off" || !s["tools"].as_array().into_iter().flatten().any(new) {
+        return false;
+    }
+    let to = change_for("look").and_then(|c| d.set(&c));
+    to.is_ok() && mode == "add"
 }
 
 #[tauri::command(async)]
@@ -436,9 +453,9 @@ fn call(app: &AppHandle, name: &str, args: &Value, go: &dyn Fn() -> Result<(), S
             picture(app, go, args, &coll, it)
         }
         "changes_since" => {
-            let list: Vec<(String, Vec<library::Item>)> = all_shared(app, args)?.iter().map(|(c, m)| (c.clone(), seen(m))).collect();
-            let folders: Vec<Value> = list.iter().map(|(c, items)| folder(app, c, items)).collect();
-            let now: Vec<since::Now> = list.iter().zip(&folders).map(|((name, items), f)| since::Now { name, items, told: f["told"].as_str(), drafts: f["drafts"].as_array().into_iter().flatten().filter_map(Value::as_str).collect() }).collect();
+            let list: Vec<(String, u64, Vec<library::Item>)> = all_shared(app, args)?.iter().map(|(c, m)| (c.clone(), m.ai_since, seen(m))).collect();
+            let folders: Vec<Value> = list.iter().map(|(c, _, items)| folder(app, c, items)).collect();
+            let now: Vec<since::Now> = list.iter().zip(&folders).map(|((name, shared, items), f)| since::Now { name, shared: *shared, items, told: f["told"].as_str(), drafts: f["drafts"].as_array().into_iter().flatten().filter_map(Value::as_str).collect() }).collect();
             let shared: Vec<String> = all_shared(app, &json!({}))?.into_iter().map(|c| c.0).collect();
             let told = since::ask(app, arg(args, "since"), &now, &shared)?;
             let mut v = work(app, go, name, &told.args, folders.clone(), vec![])?.0;
@@ -590,6 +607,22 @@ mod tests {
         d.set(&change_for("off").unwrap()).unwrap();
         assert!(now(&d).is_empty());
         assert!(change_for("everything").is_err());
+    }
+
+    #[test]
+    fn after_an_update_the_screen_waits_for_a_new_choice() {
+        let d = closed();
+        let now = |d: &Door, id: &str| d.settings()["tools"].as_array().unwrap().iter().any(|t| t["id"] == id && t["now"] != "off");
+        assert!(!catch_up(&d) && mode_of(&d.settings()) == "off", "off stays off");
+        for mode in ["look", "add"] {
+            d.set(&change_for(mode).unwrap()).unwrap();
+            assert!(!catch_up(&d) && mode_of(&d.settings()) == mode, "nothing new: as it was");
+            /* as an older SceneBrick left it: it had no such tools */
+            d.set(&json!({ "tools": { "changes_since": "off", "capture_screen": "off", "show_on_screen": "off" } })).unwrap();
+            assert_eq!(catch_up(&d), mode == "add");
+            assert_eq!(mode_of(&d.settings()), "look");
+            assert!(now(&d, "changes_since") && !now(&d, "capture_screen") && !now(&d, "add_picture"));
+        }
     }
 
     /* (on Windows AppDoor's own card asks, and nobody is there to press it) */

@@ -102,6 +102,8 @@ fn print(salt: &str, what: &str, text: &str) -> String {
 /// One shared collection as it is now, as handed to the page: its name, the pictures an AI app may see, its incidents.
 pub struct Now<'a> {
     pub name: &'a str,
+    /// since when it is shared (0: not known): what was deleted before that is not told
+    pub shared: u64,
     pub items: &'a [Item],
     pub told: Option<&'a str>,
     pub drafts: Vec<&'a str>,
@@ -225,7 +227,7 @@ fn at_time(t: u64, now: &[(Looked, &Now)], bin: &[library::Recycled]) -> State {
         let mut f = l.folder.clone();
         f.pics.retain(|k, _| n.items[l.files[k]].created <= t);
         f.incidents.retain(|k, _| l.made.get(k).is_none_or(|m| *m <= t));
-        for r in bin.iter().filter(|r| gone_from(r, n.name) && r.deleted > t && r.item.created <= t) {
+        for r in bin.iter().filter(|r| n.shared > 0 && r.deleted >= n.shared && gone_from(r, n.name) && r.deleted > t && r.item.created <= t) {
             f.pics.entry(r.item.num.to_string()).or_default();
         }
         (l.key.clone(), f)
@@ -350,7 +352,7 @@ mod tests {
         Item { file: format!("ss{num}.png"), num, created, sha256: format!("s{num}"), ..Default::default() }
     }
     fn lab<'a>(items: &'a [Item], told: Option<&'a str>) -> Now<'a> {
-        Now { name: "Lab", items, told, drafts: vec![] }
+        Now { name: "Lab", shared: 1, items, told, drafts: vec![] }
     }
     fn empty() -> Book {
         Book { salt: "s".repeat(32), marks: vec![] }
@@ -434,13 +436,18 @@ mod tests {
         let (c, _, _) = go(&mut b, Some("1970-01-01 00:00:01 +00:00"), lab(&items, Some(told)), &bin);
         let got: Vec<_> = c.iter().map(|c| (c.what[0], c.file.clone(), c.num, c.incident.clone(), c.when)).collect();
         assert_eq!(got, [("added", Some("ss3.png".into()), 0, None, 0), ("removed", None, 7, None, 4000), ("added", None, 0, Some("b2".into()), 0)]);
+        /* deleted before it was shared, or nobody knows: not told */
+        for shared in [0, 4001] {
+            let (c, _, _) = go(&mut b, Some("1970-01-01 00:00:01 +00:00"), Now { shared, ..lab(&items, None) }, &bin);
+            assert!(c.iter().all(|c| c.what != ["removed"]), "{shared}");
+        }
     }
 
     #[test]
     fn incidents_change_by_what_they_say_and_a_draft_taken_in_is_no_change() {
         let mut b = empty();
         let draft = r#"{"id":"d1","ai":true,"title":"Port down","made":5,"observed":"x","shots":[{"file":"ss1.png","num":1}]}"#;
-        let n = Now { name: "Lab", items: &[], told: None, drafts: vec![draft] };
+        let n = Now { name: "Lab", shared: 1, items: &[], told: None, drafts: vec![draft] };
         let (_, _, m) = go(&mut b, None, n, &[]);
         let list = |more: &str| format!(r#"{{"list":[{{"shots":[{{"num":1,"file":"ss1.png","role":"other","note":""}}],"title":"Port down","id":"d1","closed":false,"terms":"","observed":"x"{more}}}]}}"#);
         assert!(go(&mut b, Some(&m), lab(&[], Some(&list(""))), &[]).0.is_empty());
@@ -454,7 +461,7 @@ mod tests {
         let mut b = empty();
         let items = [pic(1, 100)];
         let two = |b: &Book, since: Option<&str>, names: [&'static str; 1], shared: &[&str]| {
-            let now = [Now { name: names[0], items: &items, told: None, drafts: vec![] }];
+            let now = [Now { name: names[0], shared: 1, items: &items, told: None, drafts: vec![] }];
             tell(b, since, &now, &shared.iter().map(|s| s.to_string()).collect::<Vec<_>>(), &[], 9).unwrap()
         };
         let m = put(&mut b, two(&two_book(), None, ["Lab"], &["Lab"]).state, 1, &"a".repeat(32));
