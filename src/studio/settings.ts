@@ -115,7 +115,7 @@ export async function settingsPage(main: HTMLElement): Promise<void> {
       return;
     }
     const a = (e.target as HTMLElement).closest<HTMLElement>('[data-a]')?.dataset.a;
-    if (a === 'open') return void api.openFolder();
+    if (a === 'open') return void api.openFolder().catch(err => toast(errText(err), true));
     if (a === 'desk') return void api.deskOpen();
     if (a === 'live') return void api.liveOpen();
     if (a === 'ps-take' || a === 'ps-back') {

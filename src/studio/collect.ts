@@ -196,7 +196,7 @@ function wire(main: HTMLElement, name: string, meta: Meta): void {
         return;
       }
       if (a === 'ai') return go('settings');
-      if (a === 'folder') return void api.openFolder(name);
+      if (a === 'folder') return void await api.openFolder(name);
       if (a === 'compare' || a === 'verify') {
         /* a double-click opens it once */
         if (busy) return;
@@ -378,8 +378,9 @@ function wire(main: HTMLElement, name: string, meta: Meta): void {
     const to = cd.dataset.f!, from = dragging;
     dragging = '';
     if (!from || from === to) return;
-    const files = meta.items.map(i => i.file).filter(x => x !== from);
-    files.splice(files.indexOf(to), 0, from);
+    /* it takes the place of the card it was dropped on: after that one when it comes from before it */
+    const was = meta.items.map(i => i.file), files = was.filter(x => x !== from);
+    files.splice(files.indexOf(to) + (was.indexOf(from) < was.indexOf(to) ? 1 : 0), 0, from);
     await api.reorder(name, files).catch(e => toast(errText(e), true));
     void rerender();
   });
@@ -648,8 +649,10 @@ export async function viewer(name: string, meta: Meta, file: string, after: () =
   };
   const saveCaption = (it: Item, text: string) => {
     if (text === it.caption) return Promise.resolve();
+    const was = it.caption;
     it.caption = text;
-    return api.caption(name, it.file, text).catch(err => toast(errText(err), true));
+    /* not saved: tried again when the picture is left */
+    return api.caption(name, it.file, text).catch(err => { if (it.caption === text) it.caption = was; toast(errText(err), true); });
   };
   /* leaving the page closes it too, without refreshing Collect or taking the focus back there */
   const untrack = trackDialog(() => void close(false));

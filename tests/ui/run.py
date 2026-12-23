@@ -210,6 +210,57 @@ async def hunt(b):
     ok('overlay hunt no errors', not errs, '; '.join(errs)[:300])
     await p.context.close()
 
+    # In the middle of a stroke, keys wait: undo and Save would leave the rest of it out
+    p, errs = await page_for(b, hash='#edit/Case%201/ss1.png'); await p.wait_for_timeout(800)
+    await p.keyboard.press('b'); bb = await p.locator('canvas').first.bounding_box(); x, y = bb['x'] + bb['width'] / 2, bb['y'] + bb['height'] / 2
+    await p.mouse.move(x, y); await p.mouse.down(); await p.mouse.move(x + 40, y, steps=4)
+    for k in ('Control+s', 'e', 'Control+z'): await p.keyboard.press(k)
+    await p.mouse.move(x + 90, y, steps=4); await p.mouse.up(); await p.wait_for_timeout(200)
+    n = await p.evaluate("window.__calls.filter(c => c === 'lib_replace').length")
+    await p.keyboard.press('Control+s'); await p.wait_for_timeout(1800)
+    ok('edit: a stroke is whole, and then saved', n == 0 and await p.evaluate("window.__calls.filter(c => c === 'lib_replace').length") == 1, str(n))
+    # the first arrow key opens a menu, it does not already turn the picture
+    await p.evaluate("window.__opened = 0; HTMLSelectElement.prototype.showPicker = () => { window.__opened++; }; 0")
+    await p.focus('[data-a="transform"]'); await p.keyboard.press('ArrowDown'); await p.keyboard.press('F5'); await p.wait_for_timeout(500)
+    ok('edit: an arrow opens Rotate and size, F5 does nothing', await p.evaluate("[window.__opened, document.querySelector('[data-a=\"transform\"]').value]") == [1, ''])
+    ok('edit stroke no errors', not errs, '; '.join(errs)[:300]); await p.context.close()
+
+    # A double-click on Delete takes one; a card dropped on the one after it goes there
+    p, errs = await page_for(b, hash='#collect'); await p.wait_for_timeout(500)
+    order = "[...document.querySelectorAll('.card')].map(c => c.dataset.f)"
+    f = await p.evaluate(order)
+    await p.evaluate("(() => { const i = window.__TAURI_INTERNALS__, was = i.invoke; i.invoke = (c, a, o) => { if (c === 'lib_reorder') window.__order = a.files; return was(c, a, o); }; })()")
+    await p.locator('.card').nth(0).drag_to(p.locator('.card').nth(1)); await p.wait_for_timeout(500)
+    got = await p.evaluate('window.__order')
+    ok('collect: a card dropped on the next one comes after it', bool(got) and got[:2] == [f[1], f[0]], f'{f} {got}')
+    c = p.locator('.card').nth(0); await c.hover(); d = await c.locator('[data-c="delete"]').bounding_box()
+    for _ in range(2): await p.mouse.click(d['x'] + d['width'] / 2, d['y'] + d['height'] / 2); await p.wait_for_timeout(180)
+    await p.wait_for_timeout(500)
+    ok('collect: a double-click on Delete takes one', len(await p.evaluate(order)) == len(f) - 1, str(await p.evaluate(order)))
+    await p.evaluate("window.__delay = { lib_items: 400 }")
+    if await p.locator('[data-a="export"]').count():
+        await p.locator('.card').first.click(); await p.dblclick('[data-a="export"]'); await p.wait_for_timeout(1200)
+        ok('export: a double-click opens it once', await p.locator('.dlg').count() == 1)
+    ok('collect double-click no errors', not errs, '; '.join(errs)[:300]); await p.context.close()
+
+    # Tutorial: typing goes on while the page draws itself again; a double-click on the arrow moves once
+    p, errs = await page_for(b, hash='#tutorial'); await p.wait_for_timeout(1500)
+    await p.focus('.tu-title'); await p.keyboard.press('End'); await p.keyboard.type(' more')
+    await p.evaluate("document.querySelector('[data-a=\"zoom\"]').dispatchEvent(new MouseEvent('click', { bubbles: true }))")
+    await p.evaluate("document.querySelector('.tu-title').focus()"); await p.keyboard.press('End'); await p.keyboard.type(' words')
+    ok('tutorial: a title being typed stays', (await p.locator('.tu-title').input_value()).endswith(' more words'))
+    await p.evaluate("window.__delay = { lib_reorder: 300 }"); n = await p.locator('.tu-step').count(); names = "[...document.querySelectorAll('.tu-step')].map(c => c.dataset.f)"
+    was = await p.evaluate(names); await p.locator('.tu-step').nth(n - 2).locator('[data-a="down"]').dblclick(); await p.wait_for_timeout(900)
+    ok('tutorial: a double-click on the arrow moves once', await p.evaluate(names) == [*was[:-2], was[-1], was[-2]], str(was))
+    ok('tutorial hunt no errors', not errs, '; '.join(errs)[:300]); await p.context.close()
+
+    # CLI to picture: a very long line goes on below; one that can't be saved keeps its text
+    p, errs = await page_for(b); await p.evaluate("(() => { const i = window.__TAURI_INTERNALS__, was = i.invoke; i.invoke = (c, a, o) => { if (c === 'lib_save_named') { window.__png = [...new Uint8Array(a.buffer ?? a).slice(16, 24)]; if (window.__fail) return Promise.reject('disk full'); } return was(c, a, o); }; })()")
+    await p.evaluate("window.__fail = true"); await p.click('[data-a="cli"]'); await p.fill('.dlg textarea', '$ show ' + 'x' * 1200); await p.click('.dlg button.primary'); await p.wait_for_timeout(900)
+    v = await p.evaluate("[document.querySelector('.dlg textarea')?.value.length, window.__png]"); w, h = (int.from_bytes(bytes(v[1][i:i + 4]), 'big') for i in (0, 4)) if v[1] else (0, 0)
+    ok('CLI: long lines go on, and a failed save keeps the text', v[0] == 1207 and w <= 4000 and h > 34 + 56 + 2 * 21, str([v[0], w, h]))
+    await p.context.close()
+
 async def main():
     global SRV
     srv = SRV = ensure_preview()

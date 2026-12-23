@@ -3,7 +3,7 @@
 // Right: the scene's caption, length and easing. Play previews it all.
 import { api, toast, errText, type Item } from '../api';
 import { icons } from '../ui/icons';
-import { esc, ask, blobUrl, dialog, accentColor } from '../ui/dom';
+import { esc, ask, blobUrl, dialog, accentColor, trackDialog, trapTab } from '../ui/dom';
 import { guardLeave, job } from '../studio/studio';
 import { isLive, isShown, registerStory, pictureForStory, modeSwitch, wireModeSwitch, onClose } from '../studio/workspace';
 import { COLORS, drawMarks, weight, type Mark } from '../core/marks';
@@ -111,7 +111,7 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
       <select data-a="size" aria-label="Video size"><option value="1080p" ${st.size === '1080p' ? 'selected' : ''}>1080p</option><option value="720p" ${st.size === '720p' ? 'selected' : ''}>720p</option></select>
       <select data-a="theme" aria-label="Theme"><option value="dark" ${st.theme === 'dark' ? 'selected' : ''}>Dark</option><option value="light" ${st.theme === 'light' ? 'selected' : ''}>Light</option></select>
       <button class="btn" data-a="play">${icons.story} Play</button>
-      <select data-a="export" aria-label="Export"><option value="">Export…</option><option value="mp4">Video (MP4)</option><option value="gif">GIF</option><option value="board">Storyboard picture</option><option value="html">Web page</option><option value="frames">Picture frames (zip)</option><option value="srt">Subtitles (.srt)</option></select>
+      <select data-a="export" data-menu aria-label="Export"><option value="">Export…</option><option value="mp4">Video (MP4)</option><option value="gif">GIF</option><option value="board">Storyboard picture</option><option value="html">Web page</option><option value="frames">Picture frames (zip)</option><option value="srt">Subtitles (.srt)</option></select>
       <button class="btn" data-a="voice" title="Add a voiceover (MP3, WAV, M4A)">${icons.story} ${st.voice ? 'Voice ✓' : 'Voice'}</button>
       <button class="btn primary" data-a="save">${icons.save} Save</button></div>
     <div class="sy-body">
@@ -396,7 +396,14 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
 
   /* ---------- adding scenes ---------- */
   /* the picker needs live content, so it is built by hand instead of through dialog() */
+  let picking = false;
   async function pickPictures(): Promise<void> {
+    /* a double-click opens it once */
+    if (picking) return;
+    picking = true;
+    try { await picker(); } finally { picking = false; }
+  }
+  async function picker(): Promise<void> {
     const info = await api.info();
     let coll = info.active;
     const urls: string[] = [];
@@ -431,10 +438,16 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
       grid.querySelectorAll<HTMLElement>('[data-f]').forEach(b => { const k = chosen.indexOf(b.dataset.f!); b.classList.toggle('on', k >= 0); b.setAttribute('aria-pressed', String(k >= 0)); b.querySelector('b')!.textContent = k >= 0 ? String(k + 1) : ''; });
     });
     (grid.querySelector<HTMLElement>('[data-f]') ?? back.querySelector<HTMLElement>('select'))?.focus();
+    let gone = () => {};
     const v = await new Promise<string>(res => {
       back.addEventListener('click', e => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-v]'); if (b) res(b.dataset.v!); if (e.target === back) res('cancel'); });
-      back.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); res('cancel'); } });
+      /* also after a click on its bare parts, which leaves the keyboard with nothing in it; and Tab stays inside */
+      const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); res('cancel'); } else trapTab(back, e); };
+      const untrack = trackDialog(() => res('cancel'));
+      addEventListener('keydown', key, true);
+      gone = () => { removeEventListener('keydown', key, true); untrack(); };
     });
+    gone();
     back.remove();
     urls.forEach(URL.revokeObjectURL);
     if (v === 'cancel') return;
