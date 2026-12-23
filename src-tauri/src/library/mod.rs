@@ -71,6 +71,8 @@ pub struct ShotInfo {
 pub struct Captured {
     pub cursor: Option<(i32, i32)>,
     pub shot: Option<ShotInfo>,
+    /// The capture it comes from (0: none), for the marks that arrive beside it.
+    pub gen: u32,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]

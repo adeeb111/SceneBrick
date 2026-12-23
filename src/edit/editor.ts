@@ -5,7 +5,7 @@ import { api, toast, errText, type Item } from '../api';
 import { shaOf } from '../core/pair';
 import { icons } from '../ui/icons';
 import { announce, ask, esc, dialog, accentColor, quietFocus } from '../ui/dom';
-import { COLORS, COLOR_NAMES, FONTS, lineHigh, MARKER, textDrop, drawMarks, fitText, markBox, markHandles, pullMark, shifted, weight, type Mark } from '../core/marks';
+import { movable, safeMarks, COLORS, COLOR_NAMES, FONTS, lineHigh, MARKER, textDrop, drawMarks, fitText, markBox, markHandles, pullMark, shifted, weight, type Mark } from '../core/marks';
 import { I } from './icons';
 import { canvas, pngOf, inside, region, maskBounds, goodQuad } from './pixels';
 import { History, type Geo } from './history';
@@ -26,7 +26,7 @@ export async function editor(main: HTMLElement, arg: string): Promise<void> {
   let src: Src;
   let bmp: ImageBitmap | null = null;
   let kept: { list?: unknown; masks?: Record<string, string> } | undefined;
-  let keptOverlay: string | undefined, keptShapes: string | undefined;
+  let keptOverlay: string | undefined, keptShapes: string | undefined, marks: Mark[] = [];
   if (arg === 'recover') {
     const r = JSON.parse(await api.recoveryRead('edit')) as { src: Src; png: string; photo?: { list?: unknown; masks?: Record<string, string> }; overlay?: string; shapes?: string };
     bmp = await createImageBitmap(await (await fetch(r.png)).blob());
@@ -54,12 +54,12 @@ export async function editor(main: HTMLElement, arg: string): Promise<void> {
     const json = item?.sha256 && item.sha256 === now ? await api.editsRead(collection, item.sha256).catch(() => null) : null;
     if (json && item) {
       try {
-        const k = JSON.parse(json) as { photo?: { list?: unknown; masks?: Record<string, string> }; overlay?: string; shapes?: string };
+        const k = JSON.parse(json) as { photo?: { list?: unknown; masks?: Record<string, string> }; overlay?: string; shapes?: string; marks?: unknown };
         /* kept by an older build with Draw's shapes: the picture under them may show what they cover, so not used */
         if (k.overlay) throw new Error('shapes');
         bmp = await createImageBitmap(new Blob([await api.editsPng(collection, item.sha256) as BlobPart]));
-        kept = k.photo; keptOverlay = k.overlay; keptShapes = typeof k.shapes === 'string' ? k.shapes : undefined;
-      } catch { bmp = null; kept = undefined; keptOverlay = undefined; keptShapes = undefined; }
+        kept = k.photo; keptOverlay = k.overlay; keptShapes = typeof k.shapes === 'string' ? k.shapes : undefined; marks = safeMarks(k.marks);
+      } catch { bmp = null; marks = []; kept = undefined; keptOverlay = undefined; keptShapes = undefined; }
     }
     bmp ??= await createImageBitmap(new Blob([own as BlobPart]));
   } else {
@@ -68,11 +68,11 @@ export async function editor(main: HTMLElement, arg: string): Promise<void> {
   /* left while it loaded: a newer page is shown now, and must not be taken over */
   if (!main.isConnected) { bmp?.close(); return; }
   const W0 = bmp?.width ?? 1280, H0 = bmp?.height ?? 800;
-  start(main, src, W0, H0, bmp, kept, keptOverlay, keptShapes);
+  start(main, src, W0, H0, bmp, kept, keptOverlay, keptShapes, marks);
   bmp?.close();
 }
 
-function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBitmap | null, keptPhoto?: { list?: unknown; masks?: Record<string, string> }, keptOverlay?: string, keptShapes?: string): void {
+function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBitmap | null, keptPhoto?: { list?: unknown; masks?: Record<string, string> }, keptOverlay?: string, keptShapes?: string, keptMarks: Mark[] = []): void {
   let W = W0, H = H0;
   let nextId = 1;
   const layers: Layer[] = [];
@@ -85,7 +85,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     layers.push(l);
     return l;
   };
-  addLayer(bmp ? 'Picture' : 'Background', bmp ?? undefined, !bmp);
+  addLayer(bmp ? 'Picture' : 'Background', bmp ?? undefined, !bmp).marks = keptMarks;
   let active = layers[0];
   /* a picture opened from Windows (the default viewer) opens to look at: no tool can mark it until one is picked */
   let tool: T = src.path ? 'view' : 'arrow';
@@ -103,6 +103,8 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
   let penPts: { x: number; y: number; hx: number; hy: number }[] = [];
   let cloneSrc: { x: number; y: number } | null = null;
   let cloneOff: { x: number; y: number } | null = null;
+  /* something was blacked out here, or in the work brought back (that is not known) */
+  let hid = !!src.recovered;
   let dirty = !!src.recovered;
   const hist = new History<Layer>();
   /* the undo state last saved (or opened), and changes that undo does not track (layer opacity, blend, Draw's shapes) */
@@ -679,6 +681,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
         live = { t: 'spot', color: '#1d1f29', x: p.x, y: p.y, x2: p.x, y2: p.y };
         return;
       case 'redact':
+        hid = true;
         live = { t: 'redact', color: '#1d1f29', x: p.x, y: p.y, x2: p.x, y2: p.y };
         return;
       default:
@@ -845,6 +848,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
   const nextNum = () => 1 + Math.max(0, ...layers.flatMap(l => l.marks.map(m => (m.t === 'num' ? m.n ?? 0 : 0))));
   function addMark(m: Mark): void {
     /* a black-out hides what is seen there, whatever layer that is on: a layer that can't hold it for sure gets one above */
+    if (m.t === 'redact') hid = true;
     if (m.t === 'redact' && (active !== layers[layers.length - 1] || active.mask || active.opacity < 1 || active.blend !== 'source-over' || !active.visible)) {
       snapDoc(); active = addLayer('Black-out'); if (!side.hidden) renderSide();
     } else snap();
@@ -1356,6 +1360,8 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
   }
   /* asked already for this picture: later saves go where that one went */
   let mine = false;
+  /* the picture as it was before the first save here: into the Recycle bin, once */
+  let put = false;
   /** Under the name, or the next free one ("ss1 edited 2"). */
   async function saveCopy(collection: string, name: string, png: Uint8Array): Promise<Item> {
     const has = new Set((await api.items(collection)).items.map(i => i.label.toLowerCase()));
@@ -1371,24 +1377,28 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
       const png = await outputPng();
       if (src.collection) {
         let copy = false;
+        /* a black-out is there to be rid of something: no copy of what is under it, unless asked for */
+        const over = !src.evidence && !!src.item && !src.item.made && !put;
+        let keep = over && !hid && !overlay;
         /* the first save over a screenshot asks once: there is no way back to it */
         if (!src.evidence && src.item && !src.item.kept && !src.item.made && !mine && !settings.replace_ok) {
-          const r = await dialog(`Save over ${src.name}?`, `<p style="margin:0 0 10px">The screenshot becomes this edited picture, and what you added can't be moved later. A copy leaves the screenshot as it is.</p><label class="row"><input type="checkbox" data-ok> Don't ask again</label>`, [['', 'Cancel'], ['over', 'Save over'], ['copy', 'Save a copy', 'primary']]);
+          const r = await dialog(`Save over ${src.name}?`, `<p style="margin:0 0 10px">The screenshot becomes this edited picture. A copy leaves it as it is.</p><label class="row"><input type="checkbox" data-keep ${keep ? 'checked' : ''}> Keep the screenshot in the Recycle bin for 30 days</label>${hid ? '<p class="sub" style="margin:0 0 8px">Off, because you blacked something out.</p>' : ''}<label class="row"><input type="checkbox" data-ok> Don't ask again</label>`, [['', 'Cancel'], ['over', 'Save over'], ['copy', 'Save a copy', 'primary']]);
           if (!r?.value) return;
           if (r.value === 'over' && r.root.querySelector<HTMLInputElement>('[data-ok]')!.checked) await saveSettings({ replace_ok: true });
-          copy = r.value === 'copy';
+          copy = r.value === 'copy'; keep = r.root.querySelector<HTMLInputElement>('[data-keep]')!.checked;
           mine = true;
         }
         const it = copy ? await saveCopy(src.collection, `${src.name} edited`, png) 
-          : await api.replace(src.collection, src.file, png, src.evidence ? '' : src.sha).catch(async e => {
+          : await api.replace(src.collection, src.file, png, src.evidence ? '' : src.sha, keep).catch(async e => {
             if (errText(e) !== 'changed outside') throw e;
             const r = await dialog(`${src.name} was changed by another program`, '<p style="margin:0">Saving over it would lose that change.</p>', [['', 'Cancel'], ['over', 'Save over'], ['copy', 'Save a copy', 'primary']]);
-            return r?.value === 'copy' ? saveCopy(src.collection, `${src.name} edited`, png) : r?.value === 'over' ? api.replace(src.collection, src.file, png) : null;
+            return r?.value === 'copy' ? saveCopy(src.collection, `${src.name} edited`, png) : r?.value === 'over' ? api.replace(src.collection, src.file, png, '', keep) : null;
           });
         if (!it) return;
         await keepEdits(src.collection, it.sha256);
         if (src.evidence) toast(`Saved as ${it.label}. The original is unchanged.`);
-        else toast(`${it.label} saved`);
+        else toast(`${it.label} saved${!copy && keep ? '. The one before is in the Recycle bin' : ''}`);
+        put = true;
         /* later saves go to what this one wrote: the edited copy in Evidence, x.png for a picture that was not a PNG */
         src.file = it.file; src.item = it; src.sha = it.sha256; src.name = it.label; infoCheck();
         const shown = main.querySelector<HTMLElement>('.ed-name');
@@ -1421,14 +1431,20 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     void api.recoveryClear('edit'); savedBoth();
   }
   /** Keeps the picture before the photo edits, and the edit list, beside the saved picture, so opening it again brings
-   *  the edits back. Nothing is kept when there are no photo edits.
+   *  the edits back. Nothing is kept when there is nothing to change again.
    *  Never with Draw's shapes: the picture kept is the one under them, so whatever a shape covers (a box over a
    *  password) would be kept uncovered on disk. With shapes, opening it again opens the saved picture as it is. */
   async function keepEdits(collection: string, sha: string): Promise<void> {
-    if (!sha || !ph.state().list.length || overlay) return;
+    const top = layers.findLast(l => l.visible), free = top && !top.mask && top.opacity === 1 && top.blend === 'source-over' ? movable(top.marks, weight(W, H)) : [];
+    if (!sha || !(ph.state().list.length || free.length) || overlay) return;
     try {
-      await api.editsBase(collection, sha, await pngOf(flat()));
-      await api.editsWrite(collection, sha, JSON.stringify({ v: 1, photo: await ph.save() }));
+      /* the marks that stay movable are kept beside the picture, not in it */
+      const all = top?.marks ?? [];
+      if (free.length) top!.marks = all.filter(m => !free.includes(m));
+      let under: HTMLCanvasElement;
+      try { under = flat(); } finally { if (free.length) top!.marks = all; }
+      await api.editsBase(collection, sha, await pngOf(under));
+      await api.editsWrite(collection, sha, JSON.stringify({ v: 1, photo: await ph.save(), marks: free }));
     } catch { /* the picture is saved; only re-editing it later is lost */ }
   }
   function setSize(n: number): void {
@@ -1551,8 +1567,9 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
   /* stops watching once the editor is closed, so its layers can be freed */
   const ro = new ResizeObserver(() => { if (!isLive(cv)) return ro.disconnect(); if (!isShown(cv)) return; fit(); if (byHand) paint(false); else zoomFit(); });
   ro.observe(stage);
-  /* unsaved work is kept every 30 seconds (only when something changed), so a crash or power cut loses at most that */
-  let kept = -1;
+  /* unsaved work is kept once nothing changed for two seconds, and every 20 while drawing goes on: a crash or a power
+     cut loses at most that */
+  let kept = -1, seenAt = -1, since = 0;
   const keepNow = async () => {
     await syncDraw().catch(() => undefined);
     /* while saving, the save writes the picture (and clears the recovery copy): nothing is kept meanwhile */
@@ -1571,7 +1588,12 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
       await api.recoveryWrite('edit', JSON.stringify({ src: { ...src, item: undefined, recovered: undefined }, png: url, photo, at: Date.now() }));
     } catch { kept = -1; }
   };
-  const keep = setInterval(() => { if (!isLive(cv)) return clearInterval(keep); void keepNow(); }, 30_000);
+  const keep = setInterval(() => {
+    if (!isLive(cv)) return clearInterval(keep);
+    const calm = seenAt === hist.changes; seenAt = hist.changes;
+    if (kept === hist.changes) { since = 0; return; }
+    if (calm || ++since >= 10) { since = 0; void keepNow(); }
+  }, 2000);
   /* the window hidden or closing: keep the work at once */
   const onHide = () => { if (!isLive(cv)) return removeEventListener('visibilitychange', onHide); if (document.hidden) void keepNow(); };
   addEventListener('visibilitychange', onHide, { signal: life.signal });
@@ -1631,6 +1653,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
       overlay = c; overlayAt = ph.bounds();
     }
     ph.renderPanel(); ph.renderStrip(true); paint(); zoomFit();
-    if (keptPhoto && !src.recovered) toast('Your edits are back: change any of them');
+    const edits = ph.state().list.length > 0;
+    if ((edits || keptMarks.length) && !src.recovered) toast(edits ? 'Your edits are back: change any of them' : 'Your marks can still be moved and changed');
   });
 }

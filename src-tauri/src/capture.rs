@@ -1019,7 +1019,7 @@ pub async fn capture_finish(app: AppHandle, request: tauri::ipc::Request<'_>) ->
     let cursor = if cursor.len() == 2 { Some((cursor[0], cursor[1])) } else { None };
     let shot = from.map(|(s, pid, ..)| ShotInfo { version: if action == "copy" { String::new() } else { app_version(pid) }, ..s });
     /* the overlay is gone by now, so the result (or the error) is shown in Studio, never lost */
-    let done = deliver(&app, &action, png, Captured { cursor, shot });
+    let done = deliver(&app, &action, png, Captured { cursor, shot, gen: get("x-gen").parse().unwrap_or(0) });
     back_to_studio(&app);
     match done {
         Ok(msg) => {
@@ -1029,10 +1029,52 @@ pub async fn capture_finish(app: AppHandle, request: tauri::ipc::Request<'_>) ->
             Ok(msg)
         }
         Err(e) => {
+            *MARKS.lock().unwrap_or_else(|e| e.into_inner()) = None;
             crate::studio::notify(&app, format!("The screenshot was not saved: {e}"));
             Err(e)
         }
     }
+}
+
+/// The marks of a capture that can still be moved (JSON), and the picture without them, until that capture is saved.
+struct Beside {
+    gen: u32,
+    json: String,
+    pic: image::RgbaImage,
+}
+static MARKS: Mutex<Option<Beside>> = Mutex::new(None);
+
+/// They go beside the picture that was saved. A failure changes nothing for the picture: its marks only can't be moved.
+fn keep_marks(app: &AppHandle, gen: u32, collection: &str, sha: &str) {
+    let Some(m) = MARKS.lock().unwrap_or_else(|e| e.into_inner()).take().filter(|m| m.gen == gen) else { return };
+    let mut png = vec![];
+    if image::DynamicImage::ImageRgba8(m.pic).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).is_ok() {
+        let _ = library::keep_marks(app, collection, sha, &m.json, &png);
+    }
+}
+
+/// From the capture screen, just before it is finished: how long the JSON is, the width and the height (4 bytes each,
+/// little-endian), the marks as JSON, then the picture without them as RGBA.
+#[tauri::command(async)]
+pub fn capture_marks(app: AppHandle, request: tauri::ipc::Request) -> Result<(), String> {
+    let tauri::ipc::InvokeBody::Raw(b) = request.body() else { return Err("No picture.".into()) };
+    let gen: u32 = request.headers().get("x-gen").and_then(|v| v.to_str().ok()).and_then(|v| v.parse().ok()).unwrap_or(0);
+    if !app.state::<State>().lock().unwrap().on(gen) {
+        return Err("This capture is over.".into());
+    }
+    let (json, pic) = read_marks(b).ok_or("No picture.")?;
+    *MARKS.lock().unwrap_or_else(|e| e.into_inner()) = Some(Beside { gen, json, pic });
+    Ok(())
+}
+
+fn read_marks(b: &[u8]) -> Option<(String, image::RgbaImage)> {
+    let at = |i: usize| b.get(i..i + 4).and_then(|v| v.try_into().ok()).map(u32::from_le_bytes);
+    let (n, w, h) = (at(0)? as usize, at(4)?, at(8)?);
+    let end = 12usize.checked_add(n)?;
+    let json = std::str::from_utf8(b.get(12..end)?).ok()?.to_string();
+    let px = b.get(end..)?;
+    /* exactly the pixels it says: from_raw would take more */
+    (px.len() as u64 == u64::from(w) * u64::from(h) * 4).then(|| image::RgbaImage::from_raw(w, h, px.to_vec())).flatten().map(|p| (json, p))
 }
 
 /// Captures being copied or saved right now: Quit waits for them.
@@ -1055,6 +1097,7 @@ pub fn is_saving() -> bool {
 pub fn deliver(app: &AppHandle, action: &str, png: Vec<u8>, at: Captured) -> Result<String, String> {
     let _saving = saving();
     let collection = library::active_name(app);
+    let gen = at.gen;
     match action {
         "copy" => {
             let Err(e) = copy_png(&png) else {
@@ -1103,6 +1146,7 @@ pub fn deliver(app: &AppHandle, action: &str, png: Vec<u8>, at: Captured) -> Res
         "scroll" => Ok(String::new()),
         "edit" => {
             let item = library::save_png(app, &collection, &png, at).map_err(|e| on_clipboard(e, copy_png(&png)))?;
+            keep_marks(app, gen, &collection, &item.sha256);
             crate::studio::open(app, Some(format!("edit/{}/{}", library::pct_encode(&collection), library::pct_encode(&item.file))));
             Ok(String::new())
         }
@@ -1114,6 +1158,12 @@ pub fn deliver(app: &AppHandle, action: &str, png: Vec<u8>, at: Captured) -> Res
                 Ok(i) => i,
                 Err(e) => return Err(on_clipboard(e, copied)),
             };
+            /* not waited for: the picture is saved */
+            let (app2, coll, sha) = (app.clone(), collection.clone(), item.sha256.clone());
+            std::thread::spawn(move || {
+                let _saving = saving();
+                keep_marks(&app2, gen, &coll, &sha);
+            });
             let _ = app.emit("library-changed", &collection);
             let msg = match copied {
                 Ok(()) => format!("{} saved in {collection} and copied", item.label),
@@ -1245,6 +1295,20 @@ mod tests {
             steps: false, ocr_lang: "eng".into(), words: String::new(), last: None, pressed: 0, grabbed: 0,
         };
         Frame { info, rgba: Arc::new(vec![0; 4]) }
+    }
+
+    #[test]
+    fn marks_beside_a_capture_are_read_only_when_whole() {
+        let mut b = [2u32, 2, 1].iter().flat_map(|n| n.to_le_bytes()).collect::<Vec<u8>>();
+        b.extend(b"{}");
+        b.extend([7u8; 8]);
+        let (json, pic) = read_marks(&b).unwrap();
+        assert_eq!((json.as_str(), pic.dimensions()), ("{}", (2, 1)));
+        assert!(read_marks(&b[..b.len() - 1]).is_none());
+        b[0] = 200;
+        assert!(read_marks(&b).is_none());
+        assert!(read_marks(&[255; 12]).is_none());
+        assert!(read_marks(&[]).is_none());
     }
 
     #[test]

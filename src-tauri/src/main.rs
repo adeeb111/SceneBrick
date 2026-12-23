@@ -194,6 +194,7 @@ fn main() {
             capture::capture_ready,
             capture::capture_cancel,
             capture::capture_finish,
+            capture::capture_marks,
             capture::capture_start,
             pins::pin_image,
             pins::pin_close,

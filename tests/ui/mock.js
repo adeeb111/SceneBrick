@@ -118,6 +118,7 @@
       const it = c?.items.find(i => i.file === file);
       if (h['x-was'] && window.__outside) throw 'changed outside';
       if (!it || !/\.png$/i.test(file) || it.protected || (c.evidence && !it.edited)) { const n = await add(coll, png, ''); n.edited = true; delete n.protected; return n; }
+      if (h['x-keep'] === '1') (window.__kept ??= []).push(file);
       const bmp = await createImageBitmap(new Blob([png]));
       if (it.w !== bmp.width || it.h !== bmp.height) it.cursor = null;
       Object.assign(it, { sha256: await sha(png), w: bmp.width, h: bmp.height, text: null });
@@ -172,6 +173,7 @@
     capture_info: () => during({ gen: cap.gen, index: 0, x: 0, y: 0, w: frame.w, h: frame.h, scale: 1, primary: true, windows: [{ x: 200, y: 150, w: 900, h: 500, title: 'Text editor', app: 'editor' }], cursor: [400, 300], mode: 'region', steps: true, ocr_lang: 'eng', last: null, pressed: Date.now() - 90 }),
     capture_frame: () => during(shot), capture_cancel: a => { if (a.gen == null || (shot && a.gen === cap.gen)) capEnd(); },
     capture_ready: a => { if (!shot || a.gen !== cap.gen) return null; cap.shown = true; const c = document.querySelector('.ov-canvas'); cap.painted = !!c && c.getContext('2d').getImageData(5, 5, 1, 1).data[3] === 255; },
+    capture_marks: (body, h) => { if (!shot || Number(h['x-gen']) !== cap.gen) throw 'This capture is over.'; const u = body instanceof Uint8Array ? body : new Uint8Array(body), d = new DataView(u.buffer, u.byteOffset), n = d.getUint32(0, true); window.__beside = { json: JSON.parse(new TextDecoder().decode(u.slice(12, 12 + n))), w: d.getUint32(4, true), h: d.getUint32(8, true), px: u.slice(12 + n) }; },
     capture_finish: (body, h) => { if (!shot || Number(h['x-gen']) !== cap.gen) throw 'This capture is over.'; capEnd(); saved.push({ name: `capture-${h['x-action']}`, bytes: new Uint8Array(body), headers: h }); return 'ok'; },
     'plugin:event|listen': a => { (window.__targets ??= {})[a.event] = a.target?.label ?? ''; ((window.__listeners ??= {})[a.event] ??= []).push(a.handler); const id = cbId++; (window.__heard ??= {})[id] = a.handler; return id; }, 'plugin:event|unlisten': () => {},
     'plugin:dialog|open': () => window.__open ?? null,

@@ -71,6 +71,7 @@ const COMMANDS: &[&str] = &[
     "capture_ready",
     "capture_cancel",
     "capture_finish",
+    "capture_marks",
     "capture_start",
     "pin_image",
     "pin_close",

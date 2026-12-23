@@ -270,6 +270,23 @@ export function drawCursorRing(g: Ctx, x: number, y: number, lw: number): void {
 }
 
 /** The picture with its marks burned in. `src` is the whole picture; `crop` is the part kept. */
+/** The marks that can stay movable once the picture is saved: no black-outs, no pen strokes (a scribble may be there to
+ *  hide something), and nothing under a later black-out, magnifier or light. The rest goes into the pixels for good. */
+export const movable = (ms: Mark[], lw: number): Mark[] => {
+  type B = ReturnType<typeof markBox>;
+  const NEAR = 12 * lw, over = (a: B, b: B) => a.x < b.x + b.w + NEAR && b.x < a.x + a.w + NEAR && a.y < b.y + b.h + NEAR && b.y < a.y + a.h + NEAR;
+  return ms.filter((m, i) => !['redact', 'magnify', 'spot', 'pen'].includes(m.t)
+    && !ms.slice(i + 1).some(l => l.t === 'magnify' || l.t === 'spot' || (l.t === 'redact' && over(markBox(m, lw), markBox(l, lw)))));
+};
+/** Marks read from a file, made safe: known kinds, real numbers, short text. */
+export function safeMarks(v: unknown): Mark[] {
+  const num = (x: unknown) => typeof x === 'number' && Number.isFinite(x) && Math.abs(x) < 1e6;
+  return (Array.isArray(v) ? v : []).slice(0, 1000).filter((m): m is Mark => !!m && typeof m === 'object' && ['arrow', 'box', 'ellipse', 'num', 'text', 'marker'].includes((m as Mark).t)
+    && [(m as Mark).x, (m as Mark).y, (m as Mark).x2, (m as Mark).y2].every(num) && typeof (m as Mark).color === 'string'
+    && ((m as Mark).text === undefined || typeof (m as Mark).text === 'string') && ((m as Mark).n === undefined || num((m as Mark).n)) && ((m as Mark).k === undefined || num((m as Mark).k)))
+    .map(({ t, color, x, y, x2, y2, n, text, b, i, f, k }) => ({ t, color: color.slice(0, 40), x, y, x2, y2, ...(n === undefined ? {} : { n }), ...(text === undefined ? {} : { text: text.slice(0, 5000) }), ...(b === undefined ? {} : { b: !!b }), ...(i === undefined ? {} : { i: !!i }), ...(typeof f === 'string' ? { f } : {}), ...(k === undefined ? {} : { k }) }));
+}
+
 export function cut(src: CanvasImageSource, crop: { x: number; y: number; w: number; h: number }, marks: Mark[]): OffscreenCanvas {
   const c = new OffscreenCanvas(Math.max(1, Math.round(crop.w)), Math.max(1, Math.round(crop.h)));
   /* in plain memory: it is read back at once, to be saved */

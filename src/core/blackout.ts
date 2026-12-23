@@ -3,7 +3,10 @@
 import type { Finding } from './private';
 
 export type Found = { x: number; y: number; w: number; h: number; text?: string } | Finding;
-export type Finder = (c: OffscreenCanvas) => Promise<Found[]>;
+/** `unread`: how many places in the pictures so far look like text and could not be read. They are left as they are. */
+export type Finder = ((c: OffscreenCanvas) => Promise<Found[]>) & { unread?: number };
+/** What to say after hiding: that it is no promise, and where that is known. */
+export const lookToo = (f?: Finder) => (f?.unread ? `${f.unread} place${f.unread === 1 ? '' : 's'} could not be read, so look too.` : 'It can miss some, so look too.');
 
 /** What Settings says about hiding: the reading language, and the words that are always hidden, one a line. */
 export interface Own { ocr_lang?: string; mcp_words?: string }
@@ -11,7 +14,12 @@ export interface Own { ocr_lang?: string; mcp_words?: string }
 export async function privateFinder(s: Own): Promise<Finder> {
   const [{ readWords }, { toHide, ownTerms }, { findQr }] = await Promise.all([import('./ocr'), import('./incident'), import('./qr')]);
   const own = ownTerms(s.mcp_words ?? '');
-  return async c => toHide([await readWords(c, s.ocr_lang || 'eng', 0, true)], [await findQr(c)], own)[0].map(h => ({ x: h.x, y: h.y, w: h.w, h: h.h, text: h.key ? h.says : h.text }));
+  const find: Finder = async c => {
+    const words = await readWords(c, s.ocr_lang || 'eng', 0, true), hide = toHide([words], [await findQr(c)], own)[0];
+    find.unread = (find.unread ?? 0) + words.filter(w => w.unsure && !hide.some(h => w.x + w.w / 2 > h.x && w.x + w.w / 2 < h.x + h.w && w.y + w.h / 2 > h.y && w.y + w.h / 2 < h.y + h.h)).length;
+    return hide.map(h => ({ x: h.x, y: h.y, w: h.w, h: h.h, text: h.key ? h.says : h.text }));
+  };
+  return find;
 }
 
 /** Covers them on this canvas. `texts` is what they said. */

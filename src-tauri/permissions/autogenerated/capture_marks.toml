@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-capture-marks"
+description = "Enables the capture_marks command without any pre-configured scope."
+commands.allow = ["capture_marks"]
+
+[[permission]]
+identifier = "deny-capture-marks"
+description = "Denies the capture_marks command without any pre-configured scope."
+commands.deny = ["capture_marks"]

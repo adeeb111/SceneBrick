@@ -500,7 +500,7 @@ pub(crate) fn may_overwrite(m: &Meta, it: &Item) -> bool {
     !it.protected && (!m.evidence || it.edited)
 }
 
-fn replace_locked(app: &AppHandle, collection: &str, file: &str, png: &[u8]) -> Result<Item, String> {
+fn replace_locked(app: &AppHandle, collection: &str, file: &str, png: &[u8], keep: bool) -> Result<Item, String> {
     let dir = existing_dir(app, collection)?;
     let mut m = read_meta(&dir)?;
     let pos = m.items.iter().position(|i| i.file == file);
@@ -518,6 +518,9 @@ fn replace_locked(app: &AppHandle, collection: &str, file: &str, png: &[u8]) -> 
     let (w, h) = dims(png)?;
     let before = it.sha256.clone();
     let new_sha = sha(png);
+    if keep {
+        recycle::keep_copy(&root(app), &dir, collection, it)?;
+    }
     write_logged(&dir.join(&it.file), png, || log(&dir, m.evidence, "edited copy updated", &it.file, &new_sha, &before))?;
     it.sha256 = new_sha;
     if (it.w, it.h) != (w, h) {
@@ -557,7 +560,7 @@ pub async fn lib_replace(app: AppHandle, request: tauri::ipc::Request<'_>) -> Re
     if !was.is_empty() && std::fs::read(existing_dir(&app, &collection)?.join(check_file(&file)?)).is_ok_and(|b| sha(&b) != was) {
         return Err("changed outside".into());
     }
-    replace_locked(&app, &collection, &file, &png)
+    replace_locked(&app, &collection, &file, &png, get("x-keep") == "1")
 }
 
 /// Saves a picture opened from disk ("Edit with SceneBrick") that lives in the screenshots folder: it goes through the
@@ -571,7 +574,7 @@ pub fn replace_by_path(app: &AppHandle, path: &Path, png: &[u8]) -> Result<Optio
     }
     let collection = dir.file_name().unwrap_or_default().to_string_lossy().to_string();
     let _g = lock();
-    replace_locked(app, &collection, &name.to_string_lossy(), &as_png(png)?).map(Some)
+    replace_locked(app, &collection, &name.to_string_lossy(), &as_png(png)?, false).map(Some)
 }
 
 /// Details from a project file, cut to what a real capture could hold.
@@ -928,6 +931,19 @@ pub fn lib_edits_write(app: AppHandle, collection: String, sha: String, json: St
     }
     let p = edits_path(&app, &collection, &sha, "json")?;
     make_edits_dir(&p)?;
+    write_atomic(&p, json.as_bytes())
+}
+
+/// The same for a capture: the picture without the marks that can still be moved, and those marks.
+pub fn keep_marks(app: &AppHandle, collection: &str, sha: &str, json: &str, png: &[u8]) -> Result<(), String> {
+    let _g = lock();
+    let p = edits_path(app, collection, sha, "json")?;
+    /* deleted, moved or blacked out meanwhile: nothing of it is left behind */
+    if !read_meta(&existing_dir(app, collection)?)?.items.iter().any(|i| i.sha256 == sha && !i.protected) {
+        return Ok(());
+    }
+    make_edits_dir(&p)?;
+    write_atomic(&p.with_extension("png"), png)?;
     write_atomic(&p, json.as_bytes())
 }
 

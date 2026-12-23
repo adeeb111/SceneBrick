@@ -1,7 +1,9 @@
 // Reading text out of a picture, offline. Tesseract (from PDFBrick, same files) loads only when it is first used. One
 // worker serves a run of pictures (Suggest titles, a recipe), a second joins when two are read at once (Compare, Read
 // all), and each is shut down 15 seconds after its last picture, so they cost nothing while idle.
-export interface Word { s: string; x: number; y: number; w: number; h: number; c: number; line: number }
+export interface Word { s: string; x: number; y: number; w: number; h: number; c: number; line: number;
+  /** Something like text that could not be read, also not looked at closely; `s` is a guess. */
+  unsure?: boolean }
 
 type Src = HTMLCanvasElement | OffscreenCanvas | ImageBitmap | Blob;
 
@@ -51,6 +53,58 @@ export function joinReads(a: Word[], b: Word[], better: (x: Word, on: Word[]) =>
   return all.map(w => ({ ...w, line: place.get(w.line)! })).sort((p, q) => p.line - q.line);
 }
 
+interface Box { x: number; y: number; w: number; h: number }
+/** Places that look like a line of text and that no word lies on (or only one the reader was unsure of): letters change
+ *  from light to dark many times across, and end above and below. Pixels are the picture as it is read. */
+export function unread(px: Uint8ClampedArray, w: number, h: number, words: Box[]): Box[] {
+  const C = 8, cw = Math.floor(w / C), ch = Math.floor(h / C), busy = new Uint8Array(cw * ch);
+  const at = (x: number, y: number) => { const i = (y * w + x) * 4; return (px[i] * 77 + px[i + 1] * 150 + px[i + 2] * 29) >> 8; };
+  for (let cy = 0; cy < ch; cy++) for (let cx = 0; cx < cw; cx++) {
+    let n = 0;
+    /* only from left to right: the edge of a window's part running across is no text */
+    for (let y = cy * C; y < cy * C + C; y += 2) { let a = at(cx * C, y); for (let x = cx * C + 2; x < Math.min(w, cx * C + C + 2); x += 2) { const b = at(x, y); if (Math.abs(b - a) > 14) n++; a = b; } }
+    if (n >= 3) busy[cy * cw + cx] = 1;
+  }
+  for (const b of words) for (let cy = Math.max(0, Math.floor((b.y - 2) / C)); cy < Math.min(ch, (b.y + b.h + 2) / C); cy++) for (let cx = Math.max(0, Math.floor((b.x - 6) / C)); cx < Math.min(cw, (b.x + b.w + 6) / C); cx++) busy[cy * cw + cx] = 0;
+  /* what hangs together, a letter's gap apart */
+  const out: Box[] = [], todo: number[] = [];
+  for (let i = 0; i < busy.length; i++) {
+    if (!busy[i]) continue;
+    let x0 = cw, x1 = 0, y0 = ch, y1 = 0, n = 0;
+    busy[i] = 0; todo.push(i);
+    while (todo.length) {
+      const j = todo.pop()!, x = j % cw, y = (j - x) / cw;
+      n++; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -3; dx <= 3; dx++) { const k = (y + dy) * cw + x + dx; if (x + dx >= 0 && x + dx < cw && y + dy >= 0 && y + dy < ch && busy[k]) { busy[k] = 0; todo.push(k); } }
+    }
+    const b = { x: x0 * C, y: y0 * C, w: (x1 - x0 + 1) * C, h: (y1 - y0 + 1) * C };
+    if (b.h >= 16 && b.h <= 96 && b.w >= b.h * 2 && n > (b.w / C) * (b.h / C) * 0.3) out.push(b);
+  }
+  return out;
+}
+
+/** One such place, black on white at the size the reader likes: each row against its own background, so the edge of a
+ *  light running through the letters does not matter. */
+function spotOf(from: HTMLCanvasElement, b: Box): { c: HTMLCanvasElement; k: number; x: number; y: number } {
+  const x = Math.max(0, b.x - 12), y = Math.max(0, b.y - 10), w = Math.min(from.width - x, b.w + 24), h = Math.min(from.height - y, b.h + 20), k = Math.max(1, Math.min(3, 64 / b.h));
+  const one = document.createElement('canvas'); one.width = w; one.height = h;
+  const g = one.getContext('2d', { willReadFrequently: true })!;
+  g.drawImage(from, x, y, w, h, 0, 0, w, h);
+  const im = g.getImageData(0, 0, w, h), d = im.data, row = new Uint8Array(w);
+  for (let j = 0; j < h; j++) {
+    for (let i = 0; i < w; i++) { const p = (j * w + i) * 4; row[i] = (d[p] * 77 + d[p + 1] * 150 + d[p + 2] * 29) >> 8; }
+    const back = row.slice().sort()[w >> 1];
+    let far = 24;
+    for (let i = 0; i < w; i++) far = Math.max(far, Math.abs(row[i] - back));
+    for (let i = 0; i < w; i++) { const p = (j * w + i) * 4; d[p] = d[p + 1] = d[p + 2] = 255 - (Math.abs(row[i] - back) / far) * 255; }
+  }
+  g.putImageData(im, 0, 0);
+  const c = document.createElement('canvas'); c.width = Math.round(w * k); c.height = Math.round(h * k);
+  const cg = c.getContext('2d')!; cg.imageSmoothingQuality = 'high'; cg.drawImage(one, 0, 0, c.width, c.height);
+  one.width = one.height = 0;
+  return { c, k, x, y };
+}
+
 /** The words in a picture with their boxes (picture pixels). `sure` reads every picture twice, for what must not be missed:
  *  private details. */
 export async function readWords(from: Src, lang = 'eng', minConf = 35, sure = false): Promise<Word[]> {
@@ -62,11 +116,11 @@ export async function readWords(from: Src, lang = 'eng', minConf = 35, sure = fa
   g.imageSmoothingQuality = 'high';
   g.drawImage(src as CanvasImageSource, 0, 0, input.width, input.height);
   if (from instanceof Blob) (src as ImageBitmap).close();
-  const read = async (how: string): Promise<Word[]> => {
+  const read = async (how: string, pic = input, k = 1, dx = 0, dy = 0): Promise<Word[]> => {
     const reader = await take(lang);
     try {
     /* 0: light and dark judged over the whole picture, 1: place by place */
-    const r = await (await reader.worker).recognize(input, { thresholding_method: how } as never, { blocks: true } as never);
+    const r = await (await reader.worker).recognize(pic, { thresholding_method: how } as never, { blocks: true } as never);
     type W = { text: string; confidence: number; bbox: { x0: number; y0: number; x1: number; y1: number } };
     const blocks = (r.data as unknown as { blocks?: { paragraphs: { lines: { words: W[] }[] }[] }[] }).blocks ?? [];
     const out: Word[] = [];
@@ -74,7 +128,7 @@ export async function readWords(from: Src, lang = 'eng', minConf = 35, sure = fa
     for (const b of blocks) for (const p of b.paragraphs) for (const l of p.lines) {
       for (const w of l.words) {
         if (w.text.trim() && w.confidence >= minConf) {
-          out.push({ s: w.text, x: w.bbox.x0 / scale, y: w.bbox.y0 / scale, w: (w.bbox.x1 - w.bbox.x0) / scale, h: (w.bbox.y1 - w.bbox.y0) / scale, c: w.confidence, line });
+          out.push({ s: w.text, x: (w.bbox.x0 / k + dx) / scale, y: (w.bbox.y0 / k + dy) / scale, w: (w.bbox.x1 - w.bbox.x0) / k / scale, h: (w.bbox.y1 - w.bbox.y0) / k / scale, c: w.confidence, line });
         }
       }
       line++;
@@ -87,7 +141,28 @@ export async function readWords(from: Src, lang = 'eng', minConf = 35, sure = fa
     const [a, b] = await Promise.all([read('0'), read('1')]);
     if (!sure) return joinReads(a, b.filter(x => x.c >= 60));
     const { classify } = await import('./private');
-    return joinReads(a, b, (x, on) => !!classify(x.s) && !on.some(o => classify(o.s)));
+    const better = (x: Word, on: Word[]) => (!!classify(x.s) && !on.some(o => classify(o.s))) || (x.c >= 60 && on.every(o => o.c < 35));
+    let all = joinReads(a, b, better);
+    /* and a closer look where something like text was not read */
+    const sureOf = all.filter(x => x.c >= 45 && x.s.length > 1).map(x => ({ x: x.x * scale, y: x.y * scale, w: x.w * scale, h: x.h * scale }));
+    const spots = unread(g.getImageData(0, 0, input.width, input.height).data, input.width, input.height, sureOf).slice(0, 24);
+    await twoByTwo(spots, async spot => {
+      const o = spotOf(input, spot);
+      try {
+        const got = await read('0', o.c, o.k, o.x, o.y), sure = got.filter(x => x.c >= 60);
+        if (sure.length) all = joinReads(all, sure, better);
+        if (sure.length === got.length && got.length) return;
+        /* still not read: kept as one word that says so, in place of the scraps there */
+        const said = got.map(x => x.s).join(' ').replace(/^[^\p{L}\p{N}@]+|[^\p{L}\p{N}@]+$/gu, ''), b = { x: spot.x / scale, y: spot.y / scale, w: spot.w / scale, h: spot.h / scale };
+        if (sure.length) return;
+        const on = all.filter(x => x.c < 45 && x.y + x.h / 2 > b.y && x.y + x.h / 2 < b.y + b.h && x.x + x.w / 2 > b.x - 4 && x.x + x.w / 2 < b.x + b.w + 4);
+        const line = on[0]?.line ?? all.find(x => x.y < b.y + b.h && x.y + x.h > b.y && x.c >= 45)?.line, word = { ...b, s: said || on.map(x => x.s).join(' ') || '?', c: Math.min(29, Math.round(got[0]?.c ?? 0)), line: line ?? 0, unsure: true };
+        all = all.filter(x => !on.includes(x));
+        if (line === undefined) all = joinReads(all, [word]);
+        else { const at = all.findIndex(x => x.line > line || (x.line === line && x.x > b.x)); all.splice(at < 0 ? all.length : at, 0, word); }
+      } finally { o.c.width = o.c.height = 0; }
+    });
+    return all;
   } finally {
     /* tens of megabytes: not left for the browser to clear up some time */
     input.width = input.height = 0;

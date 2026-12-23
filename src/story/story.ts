@@ -778,7 +778,7 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
     const now = JSON.stringify(st);
     if (now !== lastKept && now !== savedJson && st.scenes.length) { lastKept = now; void api.recoveryWrite('story', JSON.stringify({ where, st })).catch(() => { lastKept = ''; }); }
   };
-  const keep = setInterval(() => { if (!isLive(cv)) return clearInterval(keep); keepNow(); }, 30_000);
+  const keep = setInterval(() => { if (!isLive(cv)) return clearInterval(keep); keepNow(); }, 3000);
   const life = new AbortController();
   const onHide = () => { if (!isLive(cv)) return removeEventListener('visibilitychange', onHide); if (document.hidden) keepNow(); };
   addEventListener('visibilitychange', onHide, { signal: life.signal });

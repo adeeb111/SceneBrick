@@ -54,6 +54,26 @@ pub(super) fn recycle_one(root: &Path, dir: &Path, collection: &str, m: &mut Met
     Ok(())
 }
 
+/// A copy of a picture about to be saved over goes into the bin, as if it had been deleted: 30 days to bring it back.
+/// It has no number: that stays with the picture.
+pub(super) fn keep_copy(root: &Path, dir: &Path, collection: &str, item: &Item) -> Result<(), String> {
+    let d = sub_dir(root, RECYCLE, true)?;
+    let mut idx = recycle_index(root)?;
+    let mut k = 0;
+    let id = loop {
+        let id = format!("{}-0-{k}", now_ms());
+        if !d.join(&id).exists() {
+            break id;
+        }
+        k += 1;
+    };
+    std::fs::copy(dir.join(&item.file), d.join(&id)).map_err(|e| format!("The picture could not be kept in the Recycle bin: {e}"))?;
+    idx.push(Recycled { id: id.clone(), collection: collection.to_string(), item: Item { num: 0, ..item.clone() }, deleted: now_ms(), evidence: false });
+    write_recycle(root, &idx).inspect_err(|_| {
+        let _ = std::fs::remove_file(d.join(&id));
+    })
+}
+
 #[tauri::command(async)]
 pub fn lib_delete(app: AppHandle, collection: String, files: Vec<String>) -> Result<(), String> {
     let _g = lock();
@@ -306,4 +326,28 @@ pub(crate) fn auto_clean(m: &Meta, cut: u64, used: &str) -> Vec<String> {
         .filter(|i| !used.contains(&format!("\"{}\"", i.file)))
         .map(|i| i.file.clone())
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A picture saved over is in the bin as it was, and the one in the collection keeps its place and number.
+    #[test]
+    fn a_picture_saved_over_is_kept_in_the_bin() {
+        let r = std::env::temp_dir().join(format!("sb-keep-{}", std::process::id()));
+        let dir = r.join("Case");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("ss1.png"), b"before").unwrap();
+        let it = Item { file: "ss1.png".into(), label: "ss1".into(), num: 1, ..Default::default() };
+        keep_copy(&r, &dir, "Case", &it).unwrap();
+        keep_copy(&r, &dir, "Case", &it).unwrap();
+        let idx = recycle_index(&r).unwrap();
+        assert_eq!(idx.len(), 2);
+        assert_ne!(idx[0].id, idx[1].id);
+        assert_eq!((idx[0].item.num, idx[0].item.file.as_str(), idx[0].collection.as_str()), (0, "ss1.png", "Case"));
+        assert_eq!(std::fs::read(r.join(RECYCLE).join(&idx[0].id)).unwrap(), b"before");
+        assert!(dir.join("ss1.png").exists());
+        let _ = std::fs::remove_dir_all(&r);
+    }
 }

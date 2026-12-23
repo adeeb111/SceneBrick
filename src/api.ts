@@ -101,9 +101,10 @@ export const api = {
   openDefaultApps: () => invoke<void>('open_default_apps'),
   writeStartFile: (path: string, bytes: Uint8Array) => invoke<string>('write_start_file', bytes, { headers: { 'x-path': encodeURIComponent(path) } }),
   reorder: (collection: string, files: string[], /** a chosen order: whether new pictures go first from now on */ newest?: boolean) => invoke<void>('lib_reorder', { collection, files, newest }),
-  /** `was`: the SHA-256 it had when opened; a file changed since is refused with "changed outside". */
-  replace: (collection: string, file: string, png: Uint8Array, was = '') =>
-    invoke<Item>('lib_replace', png, { headers: { 'x-collection': encodeURIComponent(collection), 'x-file': encodeURIComponent(file), 'x-was': was } }),
+  /** `was`: the SHA-256 it had when opened; a file changed since is refused with "changed outside".
+   *  `keep`: the picture as it was goes into the Recycle bin. */
+  replace: (collection: string, file: string, png: Uint8Array, was = '', keep = false) =>
+    invoke<Item>('lib_replace', png, { headers: { 'x-collection': encodeURIComponent(collection), 'x-file': encodeURIComponent(file), 'x-was': was, ...(keep ? { 'x-keep': '1' } : {}) } }),
   saveNamed: (collection: string, label: string, png: Uint8Array, created = 0) => invoke<Item>('lib_save_named', png, { headers: { 'x-collection': encodeURIComponent(collection), 'x-label': encodeURIComponent(label), 'x-created': String(created) } }),
   /** `fresh`: a first save, which never lands on anything there: 'ask' refuses a taken name, 'next' takes the next free one. Returns the name used. */
   sceneWrite: (collection: string, label: string, json: string, fresh?: 'ask' | 'next') => kept(invoke<string>('lib_scene_write', { collection, label, json, new: fresh ?? null })),
@@ -120,6 +121,12 @@ export const api = {
   captureReady: (m: number, gen: number) => invoke<Press | null>('capture_ready', { m, gen }),
   captureArmed: (m: number) => invoke<boolean>('capture_armed', { m }),
   captureCancel: (gen?: number) => invoke<void>('capture_cancel', { gen: gen ?? null }),
+  /** The picture without the marks that can still be moved, and those marks: kept beside what that capture saved. */
+  captureMarks: (gen: number, marks: unknown, px: ImageData) => {
+    const j = new TextEncoder().encode(JSON.stringify({ v: 1, marks })), b = new Uint8Array(12 + j.length + px.data.length), d = new DataView(b.buffer);
+    d.setUint32(0, j.length, true); d.setUint32(4, px.width, true); d.setUint32(8, px.height, true); b.set(j, 12); b.set(px.data, 12 + j.length);
+    return invoke<void>('capture_marks', b, { headers: { 'x-gen': String(gen) } });
+  },
   captureFinish: (png: Uint8Array, h: Record<string, string>) => invoke<string>('capture_finish', png, { headers: h }),
   move: (collection: string, to: string, files: string[]) => invoke<number>('lib_move', { collection, to, files }),
   renameCollection: (name: string, to: string) => invoke<string>('lib_rename_collection', { name, to }),
