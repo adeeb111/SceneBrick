@@ -42,6 +42,8 @@ pub struct FrameInfo {
     pub windows: Vec<WinRect>,
     /// The mouse, in this monitor's pixels, if it is on this monitor.
     pub cursor: Option<(i32, i32)>,
+    /// The mouse was on what is captured, not on the button that started this: a step may point at it.
+    pub pointing: bool,
     pub mode: String,
     pub steps: bool,
     pub ocr_lang: String,
@@ -153,12 +155,17 @@ fn rest_soon(app: &AppHandle) {
 
 /// Starts a capture. `mode` is "region", "window" or "screen". Never on the main thread: the overlays need it free.
 pub fn start(app: &AppHandle, mode: &str) {
-    let pressed = library::now_ms();
-    let (app, mode) = (app.clone(), mode.to_string());
-    std::thread::spawn(move || run(&app, &mode, pressed));
+    start_from(app, mode, true);
 }
 
-fn run(app: &AppHandle, mode: &str, pressed: u64) {
+/// `pointing` false: started with a click on SceneBrick itself, so where the mouse is says nothing about the picture.
+pub fn start_from(app: &AppHandle, mode: &str, pointing: bool) {
+    let pressed = library::now_ms();
+    let (app, mode) = (app.clone(), mode.to_string());
+    std::thread::spawn(move || run(&app, &mode, pressed, pointing));
+}
+
+fn run(app: &AppHandle, mode: &str, pressed: u64, pointing: bool) {
     let st = app.state::<State>();
     let gen = {
         let mut s = st.lock().unwrap();
@@ -234,6 +241,7 @@ fn run(app: &AppHandle, mode: &str, pressed: u64) {
             primary,
             windows,
             cursor: cursor.filter(|c| on(c.0, c.1)).map(|c| local(c.0, c.1)),
+            pointing,
             mode: mode.to_string(),
             steps,
             ocr_lang: ocr_lang.clone(),
@@ -1222,7 +1230,8 @@ pub fn capture_start(app: AppHandle, mode: String, delay: u64) {
         if delay > 0 {
             crate::note::hide(&app);
         }
-        start(&app, &mode);
+        /* after a wait the mouse is where the person put it */
+        start_from(&app, &mode, delay > 0);
     });
 }
 
@@ -1232,7 +1241,7 @@ mod tests {
 
     fn frame(index: usize) -> Frame {
         let info = FrameInfo {
-            gen: 1, index, x: 0, y: 0, w: 1, h: 1, scale: 1.0, primary: true, windows: vec![], cursor: None, mode: "region".into(),
+            gen: 1, index, x: 0, y: 0, w: 1, h: 1, scale: 1.0, primary: true, windows: vec![], cursor: None, pointing: true, mode: "region".into(),
             steps: false, ocr_lang: "eng".into(), words: String::new(), last: None, pressed: 0, grabbed: 0,
         };
         Frame { info, rgba: Arc::new(vec![0; 4]) }

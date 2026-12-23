@@ -293,7 +293,7 @@ async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuff
   ];
   const ACTS: [string, string, string][] = [
     ['copy', icons.copy, 'Copy (Ctrl+C, or double-click)'], ['ocr', icons.ocr, 'Copy the text in it (Ctrl+Shift+C)'], ['tray', icons.save, 'Save to collection (Enter)'], ['pin', icons.pin, 'Pin on screen'],
-    ['edit', icons.open, 'Edit in Studio'],
+    ['edit', icons.edit, 'Edit in Studio'],
   ];
   const btn = (attr: string, id: string, ic: string, tip: string, cls = '') => `<button ${attr}="${id}" title="${tip}" aria-label="${tip}" class="${cls}">${ic}</button>`;
   function showTools(): void {
@@ -308,7 +308,7 @@ async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuff
       + `<button ${opener('color')}="color" title="Colour: ${COLOR_NAMES[ci] ?? ''}" aria-label="Colour: ${COLOR_NAMES[ci] ?? ''}" class="${menu === 'color' ? 'open' : ''}"><span class="sw" style="background:${color}"></span></button>`
       + (menu === 'color' ? `<div class="ov-menu ov-colors">${COLORS.slice(0, 5).map((c, i) => `<button data-color="${c}" title="${COLOR_NAMES[i]}" aria-label="${COLOR_NAMES[i]}" aria-pressed="${c === color}" class="${c === color ? 'on' : ''}"><span class="sw" style="background:${c}"></span></button>`).join('')}</div>` : '')
       + '<span class="sep"></span>' + btn('data-act', 'undo', icons.undo, 'Undo (Ctrl+Z)');
-    tools.innerHTML = ACTS.map(([id, ic, tip]) => btn('data-act', id, ic, tip, id === 'copy' ? 'primary' : '')).join('')
+    tools.innerHTML = ACTS.map(([id, ic, tip]) => btn('data-act', id, ic, tip, id === 'tray' ? 'primary' : '')).join('')
       + btn(opener('more'), 'more', icons.more, 'More: another area, table, QR code, pin the text, live pin, private info, measure, scrolling, save as file', menu === 'more' ? 'open' : '')
       + (menu === 'more' ? `<div class="ov-menu ov-list">${MORE.map(([id, ic, tip]) => `<button data-${id === 'ruler' ? 'tool' : 'act'}="${id}" title="${tip}">${ic}<span>${tip}</span></button>`).join('')}</div>` : '')
       + '<span class="sep"></span>' + btn('data-act', 'cancel', icons.close, 'Close (Esc)');
@@ -435,7 +435,7 @@ async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuff
     finishing = true;
     try {
       const png = await pngNow(result()).catch(() => pngOf(result()));
-      const cur = !parts.length && info.cursor && info.cursor[0] >= sel.x && info.cursor[1] >= sel.y && info.cursor[0] < sel.x + sel.w && info.cursor[1] < sel.y + sel.h
+      const cur = !parts.length && info.pointing !== false && info.cursor && info.cursor[0] >= sel.x && info.cursor[1] >= sel.y && info.cursor[0] < sel.x + sel.w && info.cursor[1] < sel.y + sel.h
         ? `${Math.round(info.cursor[0] - sel.x)},${Math.round(info.cursor[1] - sel.y)}` : '';
       await api.captureFinish(png, {
         'x-action': a, 'x-gen': String(info.gen), 'x-monitor': String(m),

@@ -18,6 +18,8 @@ export interface DBox {
   go?: number;
   /** A device icon (glyphs.ts) drawn in place of the box, its name under it. */
   icon?: string;
+  /** items with the same group are picked and moved as one */
+  g?: string;
   /** Turned this many degrees round its centre (older files kept it as props.rot). */
   rot?: number;
   origin?: Origin;
@@ -27,26 +29,30 @@ export interface DBox {
 export interface Origin { file: string; where?: string; at: number }
 /** A Live Brick: this item shows a project workbook's cell or chart and updates with it. */
 export interface LiveRef { book: string; sheet: string; /** the sheet's lasting id (a rename keeps it); older items have only the name */ sheetId?: string; range: { r: number; c: number; r2: number; c2: number }; chart?: { type: 'bar' | 'line' | 'pie'; title: string; w: number; h: number } }
-export interface DText { id: string; text: string; x: number; y: number; size?: number; color?: string; b?: boolean; mono?: boolean; layer?: 'drawing' | 'notes'; live?: LiveRef; origin?: Origin }
-export interface DNote { id: string; text: string; x: number; y: number }
+export interface DText { /** items with the same group are picked and moved as one */ g?: string; id: string; text: string; x: number; y: number; size?: number; color?: string; b?: boolean; mono?: boolean; layer?: 'drawing' | 'notes'; live?: LiveRef; origin?: Origin }
+export interface DNote { id: string; text: string; x: number; y: number; g?: string }
 export interface DLink {
   id: string; a: string; b: string; label?: string; color?: string; width?: number;
   dash?: '' | 'dash' | 'dot'; arrow?: '' | 'to' | 'from' | 'both'; curve?: '' | 'elbow';
   em?: number;                                             /* right-angle middle shift */
   ja?: Port; jb?: Port;
   radio?: boolean;                                         /* a wireless (radio) link: drawn as waves, not a cable */
+  la?: string; lb?: string;                                /* words at the end near a, and near b (interface names) */
+  /** how far each of its words was pulled from its own place: m the middle, a and b the ends */
+  ld?: { m?: [number, number]; a?: [number, number]; b?: [number, number] };
   lt?: string;                                             /* a TopoDraw link type (linktypes.ts): its colour, dash, weight */
 }
 export interface DInk {
+  g?: string;
   id: string; col: string; kind: 'pen' | 'marker' | 'hl' | 'arrow';
   straight?: boolean;                                      /* drawn point to point, not smoothed (CAD lines, area sides) */
   pts: [number, number, number][];                         /* x, y, width */
   lock?: boolean; layer?: 'drawing' | 'notes';
 }
 /** A table (TopoDraw "Add > Table" or a paste from Excel). Top-left placed; widths per column. */
-export interface DTable { id: string; x: number; y: number; cols: number[]; rows: string[][]; header: boolean; fs?: number; lock?: boolean; layer?: 'drawing' | 'notes'; origin?: Origin }
+export interface DTable { g?: string; id: string; x: number; y: number; cols: number[]; rows: string[][]; header: boolean; fs?: number; lock?: boolean; layer?: 'drawing' | 'notes'; origin?: Origin }
 /** A picture (pasted screenshot or imported image / icon). `src` is a PNG or JPEG data URI. */
-export interface DPic { id: string; x: number; y: number; w: number; h: number; src: string; lock?: boolean; layer?: 'drawing' | 'notes'; live?: LiveRef; origin?: Origin }
+export interface DPic { g?: string; id: string; x: number; y: number; w: number; h: number; src: string; lock?: boolean; layer?: 'drawing' | 'notes'; live?: LiveRef; origin?: Origin }
 /** A Word-style text box (Edit workspace). `html` is sanitized rich text; 1 CSS px = 1 pt. */
 export interface DFrame { id: string; x: number; y: number; w: number; h: number; html: string; border?: string; fill?: string; lock?: boolean; layer?: 'drawing' | 'notes';
   /** A Word-style document body: flows over as many pages as it needs (page 0 holds it; margin in pt). */
@@ -111,10 +117,19 @@ const common = <T extends object>(x: T): T => {
   if (o.layer !== undefined && o.layer !== 'drawing' && o.layer !== 'notes') delete o.layer;
   /* on a link, `b` is the box at its other end, not bold */
   for (const k of ['lock', 'i', 'mono', 'straight', 'radio', ...('a' in o ? [] : ['b'])]) if (o[k] !== undefined && typeof o[k] !== 'boolean') delete o[k];
+  if (o.g !== undefined && (typeof o.g !== 'string' || o.g.length > 40)) delete o.g;
   if (o.live !== undefined) { const l = cleanLive(o.live); if (l) o.live = l; else delete o.live; }
   return o as T;
 };
 const pick = <T extends string>(v: unknown, ok: readonly T[], dflt: T | undefined): T | undefined => (ok.includes(v as T) ? v as T : dflt);
+
+/** How far a link's words were pulled, checked. */
+const pulled = (v: unknown): DLink['ld'] => {
+  if (!v || typeof v !== 'object') return undefined;
+  const o = v as Record<string, unknown>, out: Record<string, [number, number]> = {};
+  for (const k of ['m', 'a', 'b']) { const q = o[k]; if (Array.isArray(q) && q.length === 2 && q.every(n => typeof n === 'number' && Number.isFinite(n))) out[k] = [q[0], q[1]]; }
+  return out;
+};
 
 /** Light validation of JSON read from a file, so a damaged or crafted drawing cannot break the editor or run anything:
  *  rich text is cleaned, colours must be #rrggbb, sizes are kept positive and sane, and lists are capped. */
@@ -142,8 +157,8 @@ export function sanitizePage(raw: unknown): DPage {
       return cleanOrigin(size(colour(rotOut(o), 'color', 'fill')));
     }),
     texts: arr<DText>('texts', x => str(x.id) && num(x.x) && num(x.y)).map(t => cleanOrigin(size(colour(common({ ...t, text: textOf(t.text) }), 'color')))),
-    notes: arr<DNote>('notes', x => str(x.id) && num(x.x) && num(x.y)).map(n => ({ ...n, text: textOf(n.text) })),
-    links: arr<DLink>('links', x => str(x.id) && ids.has(x.a as string) && ids.has(x.b as string)).map(l => colour({ ...common(l), dash: pick(l.dash, ['', 'dash', 'dot'] as const, undefined), arrow: pick(l.arrow, ['', 'to', 'from', 'both'] as const, undefined), curve: pick(l.curve, ['', 'elbow'] as const, undefined), label: typeof l.label === 'string' ? l.label.slice(0, 500) : undefined, em: num(l.em) ? l.em : undefined, lt: l.lt === undefined || (typeof l.lt === 'string' && /^[a-z0-9]{1,8}$/.test(l.lt)) ? l.lt : undefined, ja: port(l.ja), jb: port(l.jb), ...(l.width !== undefined ? { width: clamp(l.width, 0.25, 40) } : {}) }, 'color')),
+    notes: arr<DNote>('notes', x => str(x.id) && num(x.x) && num(x.y)).map(n => common({ ...n, text: textOf(n.text) })),
+    links: arr<DLink>('links', x => str(x.id) && ids.has(x.a as string) && ids.has(x.b as string)).map(l => colour({ ...common(l), dash: pick(l.dash, ['', 'dash', 'dot'] as const, undefined), arrow: pick(l.arrow, ['', 'to', 'from', 'both'] as const, undefined), curve: pick(l.curve, ['', 'elbow'] as const, undefined), label: typeof l.label === 'string' ? l.label.slice(0, 500) : undefined, la: typeof l.la === 'string' ? l.la.slice(0, 200) : undefined, lb: typeof l.lb === 'string' ? l.lb.slice(0, 200) : undefined, ld: pulled(l.ld), em: num(l.em) ? l.em : undefined, lt: l.lt === undefined || (typeof l.lt === 'string' && /^[a-z0-9]{1,8}$/.test(l.lt)) ? l.lt : undefined, ja: port(l.ja), jb: port(l.jb), ...(l.width !== undefined ? { width: clamp(l.width, 0.25, 40) } : {}) }, 'color')),
     // every row as wide as the column list, so no cell is drawn outside the table
     tables: arr<DTable>('tables', x => str(x.id) && num(x.x) && num(x.y) && Array.isArray(x.rows) && Array.isArray(x.cols) && (x.cols as unknown[]).length > 0).map(t => {
       const cols = t.cols.slice(0, TABLE_MAX_COLS).map(w => (Number.isFinite(w) && w > 0 ? Number(w) : 80));

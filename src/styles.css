@@ -227,7 +227,7 @@ body.livefrom svg { width: 16px; height: 16px; }
 @media (max-width: 760px) { .tiles.eight { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .tile { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px; cursor: pointer; display: flex; flex-direction: column;
   gap: 8px; text-align: left; box-shadow: var(--shadow); transition: border-color 150ms ease, transform 160ms var(--ease-out); }
-.tile:hover { border-color: var(--accent2); }
+button.tile:hover { border-color: var(--accent2); }
 .tile > svg { width: 26px; height: 26px; color: var(--accent); }
 .tile > .row:last-child:not(:first-child) { margin-top: auto; }
 .tile b { font-weight: 600; }
@@ -274,6 +274,9 @@ body.livefrom svg { width: 16px; height: 16px; }
 .menu button:hover, .menu button:focus { background: var(--panel2); outline: none; }
 .menu svg { width: 16px; height: 16px; flex: none; }
 .cl-bar { min-height: 38px; }
+/* narrow window: the plain ones by icon only (their name still shows on hover and is read out) */
+@media (max-width: 1180px) { .cl-bar .lb, .sy-top .lb { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } }
+.cl-bar .btn.on { background: var(--accentl); color: var(--accent); border-color: var(--accent); }
 .cl-bar [hidden] { display: none; }
 h1:focus { outline: none; }
 .card.drag { opacity: .4; }
@@ -283,7 +286,7 @@ h1:focus { outline: none; }
 .scatter .card:nth-child(4n) { transform: rotate(2.2deg); }
 @media (hover: hover) and (pointer: fine) { .scatter .card:hover { transform: rotate(0) scale(1.02); z-index: 2; } }
 .empty { text-align: center; color: var(--mute); padding: 60px 0; }
-.empty svg { width: 44px; height: 44px; opacity: .5; }
+.empty > svg { width: 44px; height: 44px; opacity: .5; }
 .dlg-back { position: fixed; inset: 0; background: rgba(10, 12, 20, .45); display: grid; place-items: center; z-index: 900; transition: opacity 180ms var(--ease-out); }
 .dlg { background: var(--panel); border-radius: 14px; padding: 20px; width: min(520px, 92vw); box-shadow: 0 2px 6px rgba(10, 12, 20, .08), 0 18px 48px rgba(10, 12, 20, .18);
   display: flex; flex-direction: column; gap: 12px; transition: opacity 180ms var(--ease-out), transform 200ms var(--ease-out); }
@@ -299,6 +302,8 @@ h1:focus { outline: none; }
 .dlg-body:has(label.col) { display: flex; flex-direction: column; gap: 10px; max-height: 60vh; overflow: auto; }
 .dlg-body:has(label.col) { margin: 0 -4px; padding: 3px 4px; }
 .viewer { position: fixed; inset: 0; background: rgba(10, 12, 20, .88); z-index: 800; display: grid; place-items: center; overflow: auto; padding: 12px 0; }
+/* a message must not cover the buttons under an opened picture */
+body:has(.viewer) .toast { top: 18px; bottom: auto; }
 .viewer .info { max-height: 22vh; overflow: auto; }
 .viewer img { max-width: 92vw; max-height: calc(100vh - 200px); object-fit: contain; box-shadow: 0 10px 40px rgba(0, 0, 0, .5); }
 
@@ -359,6 +364,8 @@ h1:focus { outline: none; }
 .dw-tools{background:var(--panel);border-right:1px solid var(--line);display:flex;flex-direction:column;align-items:center;gap:2px;padding:6px 0;overflow:auto}
 .dw-tools button{flex:none;width:38px;height:34px;border:0;border-radius:8px;background:transparent;cursor:pointer;display:grid;place-items:center;color:var(--ink2)}
 .dw-tools button:hover{background:var(--panel2)}.dw-tools button.on{background:var(--accentl);color:var(--accent)}.dw-tools svg{width:19px;height:19px}
+.dw-type{position:absolute;z-index:6;margin:0;padding:4px 6px;box-sizing:border-box;border:2px solid var(--accent2);border-radius:6px;background:#fff;color:#16181d;font:13px "Segoe UI",system-ui,sans-serif;line-height:1.35;resize:none;overflow:hidden;outline:none;user-select:text}
+.dw-cols{display:flex;flex-direction:column;gap:2px}@media (max-height:760px){.dw-cols{display:grid;grid-template-columns:repeat(2,24px);gap:1px}.dw-cols button{width:24px;height:26px}}
 .dw-sep{width:24px;height:1px;background:var(--line);margin:4px 0}.dw-sw{width:16px;height:16px;border-radius:50%;display:block;box-shadow:0 0 0 1.5px var(--panel),0 0 0 2.5px var(--line2,var(--mute))}
 .dw-stage{position:relative;min-width:0;background:#fff}.dw-svg{width:100%;height:100%;display:block;touch-action:none;user-select:none}
 .dw-svg .sel{stroke:var(--accent2)!important;stroke-width:2.5}
@@ -385,7 +392,7 @@ h1:focus { outline: none; }
 .sy-item span{display:block;padding:3px 2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .sy-item em{position:absolute;top:4px;right:6px;font-style:normal;background:rgba(20,22,36,.75);color:#fff;padding:1px 5px;border-radius:5px;font-size:11px}
 .sy-mid{display:grid;grid-template-rows:auto minmax(0,1fr) auto auto;min-width:0;min-height:0;padding:8px;gap:6px;overflow:hidden}
-.sy-top{flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden}.sy-top>*{flex:none}.sy-top>.spacer{flex:1}
+.sy-top{flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden}.sy-top>*{flex:none}.sy-top>[data-a="save"]{position:sticky;right:0;z-index:1}.sy-top>.spacer{flex:1}
 .sy-top>.sy-title{flex:0 1 auto;min-width:40px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .sy-modes{flex-wrap:wrap}.sy-time{overflow-x:auto;overflow-y:hidden}
 /* the canvas follows the stage's size and never sets it, so the stage can narrow with the window */

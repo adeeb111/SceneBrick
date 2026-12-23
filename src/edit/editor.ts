@@ -93,6 +93,8 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
   /** The mark that is picked, to change, pull or delete: in the active layer, by its place there. */
   let picked = -1;
   let zoom = 1, panX = 0, panY = 0;
+  /* zoomed or moved by hand: a change of the window's size leaves it so. Until then the whole picture stays in view */
+  let byHand = false;
   let selMask: HTMLCanvasElement | null = null;
   let selPath: Path2D | null = null;
   let penPts: { x: number; y: number; hx: number; hy: number }[] = [];
@@ -111,7 +113,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
       <span class="spacer"></span>
       <button class="btn ghost" data-a="undo" title="Undo (Ctrl+Z)" aria-label="Undo (Ctrl+Z)">${icons.undo}</button><button class="btn ghost" data-a="redo" title="Redo (Ctrl+Y)" aria-label="Redo (Ctrl+Y)">${I.redo}</button>
       <button class="btn ghost" data-a="crop" title="Crop to selection" aria-label="Crop to selection">${I.crop}</button>
-      <select data-a="transform" data-menu title="Rotate, flip, resize"><option value="">Rotate and size</option><option value="rl">Rotate left</option><option value="rr">Rotate right</option><option value="fh">Flip across</option><option value="fv">Flip down</option><option value="resize">Resize…</option><option value="canvas">Canvas size…</option></select>
+      <select data-a="transform" data-menu title="Rotate, flip, resize"><option value="">Rotate, size</option><option value="rl">Rotate left</option><option value="rr">Rotate right</option><option value="fh">Flip across</option><option value="fv">Flip down</option><option value="resize">Resize…</option><option value="canvas">Canvas size…</option></select>
       <button class="btn auto" data-a="auto" title="One click: light and colour for a photo, a clean frame for a screenshot. Change anything after.">${AI.auto} <span>Auto</span></button>
       <button class="btn" data-a="split" aria-pressed="false" title="Before and after (hold \\ to see before)">${AI.split} <span>Before / after</span></button>
       <button class="btn" data-a="copy">${icons.copy} Copy</button>
@@ -178,6 +180,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     cv.style.width = `${stage.clientWidth}px`; cv.style.height = `${stage.clientHeight}px`;
   }
   function zoomFit(): void {
+    byHand = false;
     const b = ph?.bounds() ?? { x: 0, y: 0, w: W, h: H };
     zoom = Math.min(1, (stage.clientWidth - 40) / b.w, (stage.clientHeight - 40) / b.h);
     panX = (stage.clientWidth - b.w * zoom) / 2 - b.x * zoom; panY = (stage.clientHeight - b.h * zoom) / 2 - b.y * zoom;
@@ -646,7 +649,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     const p = toImg(e);
     if (ph.move(p)) return;
     if (!down) return;
-    if (panning) { panX += e.clientX - down.x; panY += e.clientY - down.y; down = { x: e.clientX, y: e.clientY }; paint(false); return; }
+    if (panning) { byHand = true; panX += e.clientX - down.x; panY += e.clientY - down.y; down = { x: e.clientX, y: e.clientY }; paint(false); return; }
     if (tool === 'pen' && dragPen !== null) {
       const pt = dragPen === -1 ? penPts[penPts.length - 1] : penPts[dragPen];
       if (dragPen === -1) { pt.hx = pt.x - (p.x - pt.x); pt.hy = pt.y - (p.y - pt.y); }
@@ -727,7 +730,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     else if (tool === 'lasso' && lasso.length) { selPath = lassoWas; lasso = []; paint(false); }
     if (tool === 'select' && down) {
       if (Math.hypot(p.x - down.x, p.y - down.y) < 2) setSelection(null);
-      else { const pa = new Path2D(); pa.rect(Math.min(down.x, p.x), Math.min(down.y, p.y), Math.abs(p.x - down.x), Math.abs(p.y - down.y)); setSelection(pa); }
+      else { const pa = new Path2D(); pa.rect(Math.min(down.x, p.x), Math.min(down.y, p.y), Math.abs(p.x - down.x), Math.abs(p.y - down.y)); setSelection(pa); if (cropNext) crop(); }
     }
     if (live) {
       if (Math.hypot(live.x2 - live.x, live.y2 - live.y) > 2) {
@@ -746,7 +749,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     if (e.ctrlKey || !e.shiftKey) {
       const r = cv.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
       const f = e.deltaY < 0 ? 1.15 : 1 / 1.15, nz = Math.max(0.05, Math.min(32, zoom * f));
-      panX = mx - (mx - panX) * (nz / zoom); panY = my - (my - panY) * (nz / zoom); zoom = nz;
+      byHand = true; panX = mx - (mx - panX) * (nz / zoom); panY = my - (my - panY) * (nz / zoom); zoom = nz;
     } else panX -= e.deltaY;
     paint(false);
   }, { passive: false });
@@ -958,9 +961,12 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     if (fresh) l.c = t; else { const lg = l.c.getContext('2d')!; lg.clearRect(0, 0, W, H); lg.drawImage(t, 0, 0); }
     l.marks = [];
   }
+  /* Crop pressed with nothing selected: the next selection is what to keep */
+  let cropNext = false;
   function crop(): void {
+    cropNext = false;
     const b = selBounds();
-    if (!b) return toast('Select the part to keep first.');
+    if (!b) { setTool('select'); cropNext = true; return toast('Drag over the part to keep.'); }
     snapDoc(true); burnMarks();
     resizeAll(b.w, b.h, false, -b.x, -b.y);
   }
@@ -1113,6 +1119,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
   /* ---------- toolbar ---------- */
   /** `keepBrush`: only the cursor comes back (after Space panning); any tool picked ends painting an Adjust Brush. */
   function setTool(t: T, keepBrush = false): void {
+    cropNext = false;
     tool = t;
     if (!keepBrush) ph.deselectBrush();
     if (t !== 'pen' && penPts.length) closePen();
@@ -1283,7 +1290,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
         let copy = false;
         /* the first save over a screenshot asks once: there is no way back to it */
         if (!src.evidence && src.item && !src.item.kept && !src.item.made && !mine && !settings.replace_ok) {
-          const r = await dialog(`Save over ${src.name}?`, `<p style="margin:0 0 10px">The screenshot becomes this edited picture. A copy leaves it as it is.</p><label class="row"><input type="checkbox" data-ok> Don't ask again</label>`, [['', 'Cancel'], ['copy', 'Save a copy'], ['over', 'Save over', 'primary']]);
+          const r = await dialog(`Save over ${src.name}?`, `<p style="margin:0 0 10px">The screenshot becomes this edited picture, and what you added can't be moved later. A copy leaves the screenshot as it is.</p><label class="row"><input type="checkbox" data-ok> Don't ask again</label>`, [['', 'Cancel'], ['copy', 'Save a copy'], ['over', 'Save over', 'primary']]);
           if (!r?.value) return;
           if (r.value === 'over' && r.root.querySelector<HTMLInputElement>('[data-ok]')!.checked) await saveSettings({ replace_ok: true });
           copy = r.value === 'copy';
@@ -1358,6 +1365,8 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     if ((k === 'delete' || k === 'backspace') && selMask) { snap(); const lg = active.c.getContext('2d')!; lg.globalCompositeOperation = 'destination-out'; lg.drawImage(selMask, 0, 0); lg.globalCompositeOperation = 'source-over'; paint(); return; }
     if ((k === 'delete' || k === 'backspace') && markPicked()) { e.preventDefault(); snap(); active.marks = active.marks.filter((_, i) => i !== picked); pickMark(-1); paint(); return; }
     if (k === 'enter' && tool === 'pen') { closePen(); return; }
+    /* Enter after drawing a mark: it is done, not another one */
+    if (k === 'enter' && el === cv && markPicked()) { e.preventDefault(); pickMark(-1); return; }
     /* by keyboard: Enter puts a mark in the middle; the arrow keys then move it, with Ctrl they size it */
     if (k === 'enter' && el === cv && MARKS.has(tool)) { e.preventDefault(); placeMark(); return; }
     if (k.startsWith('arrow') && markPicked() && !e.altKey) {
@@ -1375,7 +1384,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
       e.preventDefault();
       if (k === '0') return zoomFit();
       const f = k === '-' ? 1 / 1.25 : 1.25, cx = stage.clientWidth / 2, cy = stage.clientHeight / 2, nz = Math.max(0.05, Math.min(32, zoom * f));
-      panX = cx - (cx - panX) * (nz / zoom); panY = cy - (cy - panY) * (nz / zoom); zoom = nz; paint();
+      byHand = true; panX = cx - (cx - panX) * (nz / zoom); panY = cy - (cy - panY) * (nz / zoom); zoom = nz; paint();
       return;
     }
     const map: Record<string, T> = { s: 'select', m: 'select', l: 'lasso', w: 'magic', v: 'move', p: 'brush', e: 'eraser', g: 'fill', a: 'arrow', b: 'box', r: 'box', o: 'ellipse', h: 'marker', n: 'num', t: 'text', x: 'redact', i: 'pick' };
@@ -1424,7 +1433,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
   addEventListener('keydown', onKey, { signal: life.signal });
   addEventListener('keyup', onUp, { signal: life.signal });
   /* stops watching once the editor is closed, so its layers can be freed */
-  const ro = new ResizeObserver(() => { if (!isLive(cv)) return ro.disconnect(); if (!isShown(cv)) return; fit(); paint(false); });
+  const ro = new ResizeObserver(() => { if (!isLive(cv)) return ro.disconnect(); if (!isShown(cv)) return; fit(); if (byHand) paint(false); else zoomFit(); });
   ro.observe(stage);
   /* unsaved work is kept every 30 seconds (only when something changed), so a crash or power cut loses at most that */
   let kept = -1;

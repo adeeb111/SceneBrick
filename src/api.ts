@@ -28,7 +28,7 @@ export interface FrameInfo {
   /** Which capture this is; said back with ready, cancel and finish. */
   gen: number;
   index: number; x: number; y: number; w: number; h: number; scale: number; primary: boolean; windows: WinRect[];
-  cursor: [number, number] | null; mode: 'region' | 'window' | 'screen'; steps: boolean; ocr_lang: string; words?: string; last: [number, number, number, number] | null;
+  cursor: [number, number] | null; /** false: the mouse was on the button that started this, so it points at nothing */ pointing?: boolean; mode: 'region' | 'window' | 'screen'; steps: boolean; ocr_lang: string; words?: string; last: [number, number, number, number] | null;
   /** When the key was pressed and when the pictures were taken (ms since 1970), for the speed figures in Settings. */
   pressed?: number; grabbed?: number;
 }

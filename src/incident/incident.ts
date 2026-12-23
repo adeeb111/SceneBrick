@@ -102,7 +102,7 @@ export async function incident(main: HTMLElement, arg: string): Promise<void> {
   onClose(() => { gone = true; if (timer) void now(); urls.forEach(u => URL.revokeObjectURL(u)); });
 
   if (!inc) {
-    main.innerHTML = `<div class="page"><h1>Incidents</h1><div class="surface"><div class="empty">${icons.flag}<p>None in ${esc(coll)} yet. In Collect, pick the pictures and choose Incident.</p><button class="btn primary" data-a="collect">${icons.collect} Collect</button> <button class="btn" data-a="check">${icons.check} Check a package</button></div></div></div>`;
+    main.innerHTML = `<div class="page"><h1>Incidents</h1><div class="surface"><div class="empty">${icons.flag}<p>None in ${esc(coll)} yet. In Collect, pick the pictures and choose Incident.</p><button class="btn primary" data-a="collect">${icons.collect} Pick pictures</button> <button class="btn" data-a="check">${icons.check} Check a package</button></div></div></div>`;
     main.addEventListener('click', e => { const a = (e.target as HTMLElement).closest<HTMLElement>('[data-a]')?.dataset.a; if (a === 'collect') void go('collect', coll); if (a === 'check') void checkFile(); });
     return;
   }

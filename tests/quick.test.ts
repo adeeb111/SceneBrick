@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { layOut } from '../src/core/areas';
-import { rowsOf, tableHtml } from '../src/core/table';
+import { rowsOf, tableHtml, tableWords } from '../src/core/table';
 import { wordsToTsv } from '../src/core/extras';
 import { toCheck, worthCopying, type Word } from '../src/core/ocr';
 
@@ -51,5 +51,15 @@ describe('a table from a picture', () => {
     expect(toCheck(port)).toBe('');
     /* plain text keeps ports and addresses, not the specks around them */
     expect(worthCopying([{ ...w('10.0.0.1', 0, 0, 0), c: 9 }, { ...w('0', 90, 0, 0), c: 9 }, { ...w('ae', 120, 0, 0), c: 9 }]).map(x => x.s)).toEqual(['10.0.0.1']);
+  });
+});
+
+describe('a table in a picture of a whole window', () => {
+  it('leaves the menu, the heading and the words under it out', () => {
+    const at = (s: string, x: number, line: number): Word => ({ s, x, y: line * 30, w: s.length * 8, h: 14, c: 90, line });
+    const words = [at('File', 0, 0), at('Edit', 60, 0), at('View', 120, 0), at('Help', 700, 0), at('Ports', 200, 3), at('overview', 246, 3),
+      at('Port', 200, 5), at('Admin', 400, 5), at('Oper', 600, 5), at('1/1/1', 200, 6), at('Up', 400, 6), at('Up', 600, 6), at('1/1/2', 200, 7), at('Up', 400, 7), at('Down', 600, 7),
+      at('Last', 200, 9), at('refresh', 240, 9), at('today', 304, 9)];
+    expect(rowsOf(wordsToTsv(tableWords(words)))).toEqual([['Port', 'Admin', 'Oper'], ['1/1/1', 'Up', 'Up'], ['1/1/2', 'Up', 'Down']]);
   });
 });

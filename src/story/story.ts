@@ -113,8 +113,8 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
       <select data-a="theme" aria-label="Theme"><option value="dark" ${st.theme === 'dark' ? 'selected' : ''}>Dark</option><option value="light" ${st.theme === 'light' ? 'selected' : ''}>Light</option></select>
       <button class="btn" data-a="play">${icons.play} Play</button>
       <select data-a="export" data-menu aria-label="Export"><option value="">Export…</option><option value="mp4">Video (MP4)</option><option value="gif">GIF</option><option value="board">Storyboard picture</option><option value="html">Web page</option><option value="frames">Picture frames (zip)</option><option value="srt">Subtitles (.srt)</option></select>
-      <button class="btn ${st.hide === false ? '' : 'on'}" data-a="hide" aria-pressed="${st.hide !== false}" title="Black out IPs, emails, card numbers, passwords and QR codes in what you export">${icons.lock} Hide private info</button>
-      <button class="btn" data-a="voice" title="Add a voiceover (MP3, WAV, M4A)">${icons.voice} ${st.voice ? 'Voice ✓' : 'Voice file'}</button>
+      <button class="btn ${st.hide === false ? '' : 'on'}" data-a="hide" aria-pressed="${st.hide !== false}" title="Black out IPs, emails, card numbers, passwords and QR codes in what you export">${icons.lock} <span class="lb">Hide private info</span></button>
+      <button class="btn" data-a="voice" title="Add a voiceover (MP3, WAV, M4A)">${icons.voice} <span class="lb">${st.voice ? 'Voice ✓' : 'Voice file'}</span></button>
       <button class="btn primary" data-a="save">${icons.save} Save</button></div>
     <div class="sy-body">
       <div class="sy-list"><div class="sy-scenes"></div>
