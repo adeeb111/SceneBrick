@@ -108,8 +108,11 @@ Check each item by hand. Note anything that fails with the steps to reproduce it
 - Batch: 1,000 pictures to a folder, memory stays flat (Task Manager); Stop works; nothing is overwritten.
 - AI apps (MCP): with Settings > "Let AI apps use SceneBrick?" on No, an AI app running `scenebrick.exe --mcp` lists no
       tools. On "Yes, look and draft" and with a collection ticked: search, compare, look at a picture, draft an incident.
-      On "Yes, and add pictures": adding one shows AppDoor's card (SceneBrick's name, icon and teal); Don't allow, Esc and a
+      On "Yes, and add pictures and use the screen": adding one shows AppDoor's card (SceneBrick's name, icon and teal); Don't allow, Esc and a
       minute's wait each add nothing. SceneBrick quit: the AI app is told to open it, and works again once it is open.
+      capture_screen: a card each time, the card is not in the picture, one monitor at 150% and the second one; a place from
+      on_screen shown with show_on_screen lands where it should. While something is drawn, make the AI app ask for another
+      yes: the drawing is gone before Allow can be pressed. clear_screen and the time running out take it away too.
       Evidence never shows. `ai-access.json` can't be read as text. Memory of the tray before and after.
 - Live pin: part of a browser with a download, of a console, of a window on the other monitor, at 100% and 150%. It moves, resizes
       and fades; double-click and Esc close it; it closes with its window; the title bar alone is refused.
