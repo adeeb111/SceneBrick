@@ -432,6 +432,15 @@ async def main():
                 await region(p, at(690, 30), at(830, 150)); await p.keyboard.press('x')
                 await p.mouse.move(*at(705, 45)); await p.mouse.down(); await p.mouse.move(*at(815, 135), steps=5); await p.keyboard.press(key); await p.wait_for_timeout(900); im = await pic_of(p); await p.mouse.up()
                 ok(f'a black-out still being drawn is kept ({key})', px(im, 70, 60)[0] < 60, px(im, 70, 60))
+            # moving the selection never moves a black-out off what it hides, with the keys or the mouse
+            for how in ('keys', 'mouse'):
+                p, errs = await page_for(b, view='overlay&m=0', before=drawn); await p.wait_for_timeout(500)
+                await region(p, at(640, 20), at(860, 200)); await p.keyboard.press('x'); await region(p, at(695, 35), at(825, 145)); await p.keyboard.press('x')
+                if how == 'keys':
+                    for _ in range(4): await p.keyboard.press('Shift+ArrowLeft')
+                else: await region(p, at(660, 180), at(620, 180))
+                await p.keyboard.press('Control+c'); await p.wait_for_function('window.__saved?.length', timeout=15000); im = await pic_of(p)
+                ok(f'a black-out stays on the secret when the selection moves ({how})', px(im, 760 - 600, 90 - 20)[0] < 60 and px(im, 760 - 640, 170 - 20)[0] > 60 and not any(c == (0xc0, 0x20, 0x40) and n > 50 for n, c in im.getcolors(1 << 20)), (im.size, px(im, 160, 70)))
             # Ctrl+Z, a drag and Shift+drag while private text is looked for: the areas stay as they are
             secret = "window.__draw = g => { g.fillStyle = '#fff'; g.fillRect(0, 0, 5000, 5000); g.fillStyle = '#111'; g.font = '30px Arial'; g.fillText('password: hunter22', 60, 90); }"
             p, errs = await page_for(b, view='overlay&m=0', before=secret); await p.wait_for_timeout(500)

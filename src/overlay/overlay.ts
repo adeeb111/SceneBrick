@@ -105,9 +105,11 @@ async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuff
     const x = Math.min(pw - 1, Math.max(0, Math.round(r.x))), y = Math.min(ph - 1, Math.max(0, Math.round(r.y)));
     return { x, y, w: Math.max(1, Math.min(pw, Math.round(r.x + r.w)) - x), h: Math.max(1, Math.min(ph, Math.round(r.y + r.h)) - y) };
   };
+  /** Drawings go along when the selection is moved; a black-out stays on what it hides (Adeeb). */
   const shiftMarks = (dx: number, dy: number) => {
     if (!dx && !dy) return;
     for (const mk of marks) {
+      if (mk.t === 'redact') continue;
       mk.x += dx; mk.x2 += dx; mk.y += dy; mk.y2 += dy;
       if (mk.pts) mk.pts = mk.pts.map(([a, b]) => [a + dx, b + dy] as [number, number]);
     }
