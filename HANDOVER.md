@@ -5,7 +5,6 @@ Last rewritten 23 December 2026. The only handover and the only list of what is 
 
 - Branch `dev-1.0`. Live release: **1.0.0** (6 December 2026), signed, on `main` and the website.
 - **Everything goes in 1.1** (Adeeb, 21 December), the daily-use tools below included. First in it: instant capture.
-- This cloud work is on `dev-1.0-lm3sh1`, ahead of `dev-1.0`: bring it over when Adeeb says so.
 - Tried on Windows with a test copy (22 December): tray, capture, tools, table, Esc, Collect, Settings. The version files still say 1.0.0.
 
 ## Next
