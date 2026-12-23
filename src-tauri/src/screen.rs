@@ -120,6 +120,10 @@ pub fn from(jobs: &Value, tool: &str) -> String {
 /// Draws what the AI app asked for. Never beside an open yes card: that is refused, and a card that opens later takes the
 /// drawing away before its Allow counts (AppDoor waits 0.7 s), so nothing can stand over it or look like part of it.
 pub fn show(app: &AppHandle, args: &Value, jobs: fn() -> Value, go: &dyn Fn() -> Result<(), String>) -> Result<Value, String> {
+    /* one yes for several calls lasts ten minutes: a drawing could then come later, unseen, beside another program's prompt */
+    if !asked_now(&jobs(), "show_on_screen") {
+        return Err("Each drawing on the screen needs its own yes. Call show_on_screen by itself, not with one yes for several calls.".into());
+    }
     let list = guides(args, &screens()?.1)?;
     let (shown, seconds) = (list.len(), list[0].seconds);
     let now = jobs();
@@ -231,7 +235,14 @@ pub fn take(app: &AppHandle, args: &Value, jobs: fn() -> Value, go: &dyn Fn() ->
     let part = (at.w, at.h) != (on.w, on.h);
     let c = cut(&at, on, (img.width(), img.height()));
     let own = if part { (c[2], c[3]) } else { (img.width(), img.height()) };
-    let (png, around) = if part { (png_of(image::imageops::crop_imm(&img, c[0], c[1], c[2], c[3]).to_image())?, Some((png_of(img)?, c))) } else { (png_of(img)?, None) };
+    /* the whole monitor is looked over too: else its passwords were saved as they are, for any AI app to ask for */
+    let (iw, ih) = (img.width(), img.height());
+    let (png, around) = if part {
+        (png_of(image::imageops::crop_imm(&img, c[0], c[1], c[2], c[3]).to_image())?, Some((png_of(img)?, c)))
+    } else {
+        let p = png_of(img)?;
+        (p.clone(), Some((p, [0, 0, iw, ih])))
+    };
     Ok(Taken { png, about: crate::capture::from_screen(if part { "region" } else { "screen" }, mon.scale_factor().unwrap_or(0.0)), shown: Shown { at, own, all }, around })
 }
 

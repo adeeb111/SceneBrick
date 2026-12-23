@@ -109,10 +109,13 @@ async function exportAsked(collection: string, items: Item[]): Promise<void> {
       const out: Leaving[] = shots.map(s => ({ label: s.label, bytes: s.bytes, boxes: [], ring: o.rings ? s.cursor : null }));
       const canvas = async (bytes: Uint8Array) => { const b = await createImageBitmap(new Blob([bytes as BlobPart])), c = new OffscreenCanvas(b.width, b.height); c.getContext('2d')!.drawImage(b, 0, 0); b.close(); return c; };
       const texts = new Set<string>();
+      /* the note stays up until the check is over: one slow picture outlasted it, and nothing on screen looked broken */
+      let note = '';
+      const still = setInterval(() => { if (note) toast(note); }, 2000);
       if (hide) try {
         const [finder, { twoByTwo }] = await Promise.all([privateFinder(settings), import('../core/ocr')]);
         await twoByTwo(out, async (p, i) => {
-          toast(`Checking for private details ${i + 1} of ${out.length}…`);
+          toast(note = `Checking for private details ${i + 1} of ${out.length}…`);
           const seen = await finder(await canvas(p.bytes)), it = items.find(x => x.file === files[i])!;
           seen.forEach(b => b.text && texts.add(b.text));
           /* what the person set for this picture in Tutorial counts here too */
@@ -123,7 +126,8 @@ async function exportAsked(collection: string, items: Item[]): Promise<void> {
         for (const s of shots) { s.caption = clean(s.caption); if (fmt !== 'manifest') s.label = clean(s.label); }
         o.title = clean(o.title);
         for (const k of Object.keys(o.said ?? {})) o.said![k] = clean(o.said![k]);
-      } catch { return toast("Couldn't read the pictures to black out private details. Untick it to export anyway.", true); }
+      } catch { clearInterval(still); return toast("Couldn't read the pictures to black out private details. Untick it to export anyway.", true); }
+      clearInterval(still);
       /* "Checking 5 of 5" is over */
       document.querySelectorAll('.toast').forEach(t => t.remove());
       if (look && !await lookOver(out, 'Export')) return;

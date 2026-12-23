@@ -400,6 +400,10 @@ fn show(app: &AppHandle, label: &str, how: How) {
         if how != How::Hide && AWAY.lock().unwrap_or_else(|e| e.into_inner()).contains(&l) {
             return;
         }
+        /* asked before a new capture began (Esc, then the key again at once): it would take the keys from its screen */
+        if how != How::Hide && live().quiet {
+            return;
+        }
         if let Some(w) = a.get_webview_window(&l) {
             show_now(&w, how);
         }

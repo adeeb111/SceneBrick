@@ -174,9 +174,18 @@ fn start(s: &Server) -> Result<Running, String> {
     let stdout = child.stdout.take().ok_or("The tool has no output.")?;
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        for line in std::io::BufReader::new(stdout).lines() {
-            let Ok(line) = line else { break };
-            if let Ok(v) = serde_json::from_str::<Value>(&line) {
+        /* one line at most 64 MB: a program that writes without end must not fill the memory */
+        const MOST: u64 = 64 << 20;
+        let mut rd = std::io::BufReader::new(stdout);
+        let mut line = Vec::new();
+        loop {
+            line.clear();
+            match std::io::Read::take(&mut rd, MOST).read_until(b'\n', &mut line) {
+                Ok(0) | Err(_) => break,
+                Ok(n) if n as u64 == MOST && !line.ends_with(b"\n") => break,
+                Ok(_) => {}
+            }
+            if let Ok(v) = serde_json::from_slice::<Value>(&line) {
                 if tx.send(v).is_err() {
                     break;
                 }

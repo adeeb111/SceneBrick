@@ -115,7 +115,8 @@ pub fn lib_recycle_read(app: AppHandle, id: String) -> Result<tauri::ipc::Respon
     Ok(tauri::ipc::Response::new(out))
 }
 
-/// Puts a picture back where it was. Its number stays; the name gets " (restored)" if the old one is taken.
+/// Puts a picture back where it was. Its number stays unless another picture has it now; the name gets " (restored)"
+/// if the old one is taken.
 #[tauri::command(async)]
 pub fn lib_restore(app: AppHandle, id: String) -> Result<(), String> {
     let _g = lock();
@@ -142,6 +143,11 @@ pub fn lib_restore(app: AppHandle, id: String) -> Result<(), String> {
         item.file = format!("{stem}{tag}.{ext}");
         item.label = format!("{label}{tag}");
         k += 1;
+    }
+    /* its number is taken meanwhile (a file put back by hand): a new one, as numbers are never shared */
+    if item.num > 0 && m.items.iter().any(|i| i.num == item.num) {
+        item.num = m.next.max(1);
+        m.next = item.num.saturating_add(1);
     }
     std::fs::rename(bin.join(&rec.id), dir.join(&item.file)).map_err(|e| e.to_string())?;
     let scene_to = dir.join(format!("{}.scene", item.label));

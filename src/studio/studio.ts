@@ -171,7 +171,9 @@ export async function render(keepScroll = false): Promise<void> {
       h?.focus({ preventScroll: true });
     }
   } catch (e) {
-    toast(errText(e), true);
+    /* a page's code that did not load: said plainly, not as the browser's message with its address */
+    const t = errText(e);
+    toast(/dynamically imported module|Importing a module script failed/i.test(t) ? `Couldn't open ${page[0].toUpperCase()}${page.slice(1)}. Try again.` : t, true);
     /* a page that could not open (a damaged picture) does not leave an empty page behind */
     if (!stale() && current !== 'home') void (page === 'edit' && from.includes('/') ? go('collect', from.slice(0, from.indexOf('/'))) : go('home'));
   }
@@ -395,7 +397,7 @@ const JOBS: [string, string][] = [['network', 'Network'], ['it', 'IT and office'
 
 async function firstRun(): Promise<void> {
   const r = await dialog('What do you do?', `<p style="margin:0 0 8px"><b>${esc(captureKey())}</b> takes a screenshot, any time.</p><p class="sub" style="margin:0">For Draw: the icons for your work come first. You can change it in Settings.</p>
-    <div class="row" style="margin-top:10px">${JOBS.map(([v, l]) => `<button class="chip" data-v="${v}">${esc(l)}</button>`).join('')}</div>`, [['everyday', 'Skip']]);
+    <div class="row" style="margin-top:10px">${JOBS.map(([v, l]) => `<button class="chip" data-v="${v}">${esc(l)}</button>`).join('')}</div>`, [['everyday', 'Skip', 'primary']]);
   await saveSettings({ job: r?.value || 'everyday' });
 }
 

@@ -279,7 +279,15 @@ export async function tutorial(main: HTMLElement, arg: string): Promise<void> {
       toast(`Reading ${++done} of ${todo.length}…`);
       try {
         /* every word, however unsure, is checked for private things, as the export does; only sure words make a title */
-        const all = await readWords(new Blob([await api.read(coll, it.file) as BlobPart]), settings.ocr_lang || 'eng', 0);
+        const read = readWords(new Blob([await api.read(coll, it.file) as BlobPart]), settings.ocr_lang || 'eng', 0);
+        /* the page left while reading: let go of it at once, or every visit kept the one before in memory */
+        const left = new Promise<null>(ok => {
+          const iv = setInterval(() => { if (!main.isConnected) { clearInterval(iv); ok(null); } }, 500);
+          const stop = () => clearInterval(iv);
+          read.then(stop, stop);
+        });
+        const all = await Promise.race([read, left]);
+        if (!all) return;
         /* read: not suggested again on opening, even if no title comes of it (one that could not be read is tried again) */
         if (!t.tried.includes(it.file)) t.tried.push(it.file);
         /* words that are private (or labelled so, like "password:") never go into a title: titles are plain text */

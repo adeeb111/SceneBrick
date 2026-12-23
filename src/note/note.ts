@@ -26,7 +26,11 @@ export async function note(): Promise<void> {
   let counting: ReturnType<typeof setInterval> | undefined;
   function count(secs: number): void {
     document.body.innerHTML = `<div class="nt"><span class="nt-ic">${icons.timer}</span><p>Capture in <b>${secs}</b></p></div>`;
-    counting = setInterval(() => { document.querySelector('.nt b')!.textContent = String(--secs); if (secs < 1) close(); }, 1000);
+    /* at 0 it stops: never "Capture in -2" while the app is slow to close it */
+    counting = setInterval(() => {
+      document.querySelector('.nt b')!.textContent = String(--secs);
+      if (secs < 1) { clearInterval(counting); close(); }
+    }, 1000);
   }
 
   async function show(n: Note): Promise<void> {

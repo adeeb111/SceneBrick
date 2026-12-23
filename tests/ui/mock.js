@@ -204,7 +204,7 @@
     view_read: a => { const b = folder[a.path]; if (!b) throw 'That picture is gone.'; return b.buffer.slice(0); },
     view_edit: a => { window.__edited = a.path; },
     view_trash: a => { if (!folder[a.path]) throw 'Only a picture shown here can be deleted.'; delete folder[a.path]; (window.__trashed ??= []).push(a.path); },
-    'plugin:window|hide': () => {}, 'plugin:window|close': () => { window.__closed = true; }, 'plugin:window|show': () => {}, 'plugin:window|set_focus': () => {},
+    'plugin:window|hide': () => {}, 'plugin:window|close': () => { window.__closed = true; }, 'plugin:window|show': () => {}, 'plugin:window|set_focus': () => {}, 'plugin:window|start_dragging': () => {}, 'plugin:window|set_size': () => {},
   };
   /* an event from the app side, to every page listener for it */
   window.__emit = (event, payload) => { for (const h of window.__listeners?.[event] ?? []) callbacks[h]?.({ event, id: 0, payload }); };

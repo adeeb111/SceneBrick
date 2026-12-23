@@ -1382,10 +1382,11 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
         let keep = over && !hid && !overlay;
         /* the first save over a screenshot asks once: there is no way back to it */
         if (!src.evidence && src.item && !src.item.kept && !src.item.made && !mine && !settings.replace_ok) {
-          const r = await dialog(`Save over ${src.name}?`, `<p style="margin:0 0 10px">The screenshot becomes this edited picture. A copy leaves it as it is.</p><label class="row"><input type="checkbox" data-keep ${keep ? 'checked' : ''}> Keep the screenshot in the Recycle bin for 30 days</label>${hid ? '<p class="sub" style="margin:0 0 8px">Off, because you blacked something out.</p>' : ''}<label class="row"><input type="checkbox" data-ok> Don't ask again</label>`, [['', 'Cancel'], ['over', 'Save over'], ['copy', 'Save a copy', 'primary']]);
+          const r = await dialog(`Save over ${src.name}?`, `<p style="margin:0 0 10px">The screenshot becomes this edited picture. A copy leaves it as it is.</p><label class="row"><input type="checkbox" data-keep ${keep ? 'checked' : ''} ${hid ? 'disabled' : ''}> Keep the screenshot in the Recycle bin for 30 days</label>${hid ? '<p class="sub" style="margin:0 0 8px">Off, because you blacked something out.</p>' : ''}<label class="row"><input type="checkbox" data-ok> Don't ask again</label>`, [['', 'Cancel'], ['over', 'Save over'], ['copy', 'Save a copy', 'primary']]);
           if (!r?.value) return;
           if (r.value === 'over' && r.root.querySelector<HTMLInputElement>('[data-ok]')!.checked) await saveSettings({ replace_ok: true });
-          copy = r.value === 'copy'; keep = r.root.querySelector<HTMLInputElement>('[data-keep]')!.checked;
+          /* never a copy of what a black-out hides, even if the box was ticked some other way */
+          copy = r.value === 'copy'; keep = !hid && r.root.querySelector<HTMLInputElement>('[data-keep]')!.checked;
           mine = true;
         }
         const it = copy ? await saveCopy(src.collection, `${src.name} edited`, png) 

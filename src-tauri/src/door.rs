@@ -638,8 +638,10 @@ fn call(app: &AppHandle, name: &str, args: &Value, go: &dyn Fn() -> Result<(), S
             let (coll, m) = shared(app, args)?;
             let mut items: Vec<library::Item> = vec![];
             for f in args.get("pictures").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str) {
-                if !items.iter().any(|i| i.file == f) {
-                    items.push(shared_item(&m, f)?);
+                /* by the picture it names: "#12" and its file are one picture */
+                let it = shared_item(&m, f)?;
+                if !items.iter().any(|i| i.file == it.file) {
+                    items.push(it);
                 }
             }
             if items.is_empty() || items.len() > 20 {
@@ -666,6 +668,7 @@ fn call(app: &AppHandle, name: &str, args: &Value, go: &dyn Fn() -> Result<(), S
             let it = library::save_png_from(app, &coll, &png, "added by an AI app", &library::sha(&bytes))?;
             let caption = arg(args, "caption").unwrap_or("Added by an AI app").to_string();
             library::lib_caption(app.clone(), coll.clone(), it.file.clone(), caption)?;
+            changed(app, &coll);
             Ok(json!({ "saved": it.file, "label": it.label, "collection": told_name(&name_rules(app), &coll, m.created) }))
         }
         "set_caption" => {
@@ -684,9 +687,17 @@ fn call(app: &AppHandle, name: &str, args: &Value, go: &dyn Fn() -> Result<(), S
         "open_diagram" => {
             let d = diagram_text(args.get("mermaid").and_then(Value::as_str).unwrap_or(""))?;
             let exe = crate::packaged::exe().map_err(|e| e.to_string())?;
+            /* it needs no yes, so at most one window in 10 s: thirty a minute would take the screen from the person */
+            static LAST: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+            let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+            if last.is_some_and(|t| t.elapsed() < Duration::from_secs(10)) {
+                return Err("A diagram was opened a moment ago. Wait 10 seconds, or ask the person to look at Draw.".into());
+            }
             go()?;
             /* the running SceneBrick takes it (or this one starts it), like a right-click entry */
             std::process::Command::new(exe).arg("--diagram").arg(d).spawn().map_err(|e| e.to_string())?;
+            /* counted only once one opened: a call that was stopped or failed does not hold up the next */
+            *last = Some(std::time::Instant::now());
             Ok(json!({ "opened": "SceneBrick's Draw. The person can move, restyle and save it there." }))
         }
         _ => Err(format!("SceneBrick has no tool called {name}.")),
