@@ -28,6 +28,9 @@ Look up the part you need. `docs/THEORY-OF-EVERYTHING.md` explains each one in p
 - `src-tauri/src/door.rs`: what AI apps may ask and how it is done, behind AppDoor (`vendor/appdoor`); `--mcp` is its relay.
 - `src-tauri/src/mcp.rs`: Draw's AI tools (the client); `src/core/mcp.ts`: forms.
 - `src-tauri/src/pins.rs`, `src/pin`: pins; `live.rs`: live pins, drawn by Windows; `desk.rs`, `src/desk`: Desk and its key.
+- `src-tauri/src/livedraw.rs`, `src/livedraw`: Live Draw. One clear window per monitor (`livedraw.ts`), its toolbar (`bar.ts`) and the X of
+  an AI app's guides (`guides.ts`) are windows of their own; the state is kept in Rust. `ink.ts`: adding, erasing, undo, fading.
+  `livedraw::guide` is what an AI app's pointing goes through.
 - `src/core/areas.ts`: several areas as one picture; `src/core/table.ts`: a table on the clipboard.
 - `src/ask`: the Ask page. `pictures.ts`: which pictures a question gets, and what SceneBrick answers itself; `howto.ts`: how-tos;
   the engine and the screen are MindBot's (`vendor/mindbot`, copied as `vendor/README.md` says).

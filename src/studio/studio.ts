@@ -274,6 +274,7 @@ function home(main: HTMLElement): void {
       ${tile('delay', icons.timer, 'In 3 seconds', 'Open a menu first')}
       ${tile('repeat', icons.repeat, 'Last region', 'Same spot again')}
       ${tile('desk', icons.desk, 'Desk', 'Newest pictures and pins')}
+      ${tile('live', icons.pen, 'Live Draw', settings.draw_hotkey ? `Draw on the screen: ${settings.draw_hotkey}` : 'Draw on the screen')}
       ${tile('clip', icons.record, 'Screen video', 'Reel, square or wide')}
     </div>
     <h3 class="group">Create</h3>
@@ -297,6 +298,7 @@ function home(main: HTMLElement): void {
     if (a === 'region' || a === 'window' || a === 'screen') return void api.captureStart(a);
     if (a === 'delay') return void api.captureStart('region', 3);
     if (a === 'desk') return void api.deskOpen();
+    if (a === 'live') return void api.liveOpen();
     if (a === 'cli') { const { cliToPicture } = await import('./tools'); return void cliToPicture(); }
     if (a === 'project') { const { openProject } = await import('./tools'); return void openProject(); }
     if (a === 'clip') { const { recordClip } = await import('./clip'); return void recordClip(); }

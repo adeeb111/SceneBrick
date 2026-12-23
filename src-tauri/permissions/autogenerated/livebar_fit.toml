@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-livebar-fit"
+description = "Enables the livebar_fit command without any pre-configured scope."
+commands.allow = ["livebar_fit"]
+
+[[permission]]
+identifier = "deny-livebar-fit"
+description = "Denies the livebar_fit command without any pre-configured scope."
+commands.deny = ["livebar_fit"]

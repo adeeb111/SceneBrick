@@ -97,6 +97,7 @@
     "allow-lib-import-bytes",
     "allow-drag-items",
     "allow-pin-text",
-    "allow-desk-open"
+    "allow-desk-open",
+    "allow-livedraw-open"
   ]
 }

@@ -3,7 +3,7 @@ import type { McpTool, McpPart } from './core/mcp';
 import { invoke } from '@tauri-apps/api/core';
 
 export interface Settings {
-  root: string; active: string; steps: boolean; autoclean_days: number; hotkey: string; desk_hotkey?: string; job: string;
+  root: string; active: string; steps: boolean; autoclean_days: number; hotkey: string; desk_hotkey?: string; draw_hotkey?: string; job: string;
   default_mode: 'creative' | 'evidence'; scatter: boolean; cloud_ok: boolean; theme: 'system' | 'light' | 'dark'; accent: string; ocr_lang: string; recipes: unknown[] | null; looks?: unknown[] | null; batch?: unknown[] | null; open_with?: 'view' | 'edit'; note_after_save?: boolean; prtsc_asked?: boolean; keep_warm: boolean; autostart: boolean;
   mcp_hide?: boolean; mcp_words?: string; mcp_client?: boolean; mcp_servers?: McpServer[];
 }
@@ -37,6 +37,15 @@ export interface Press { m: number; x: number; y: number; up: [number, number] |
 
 /** A pin: `text` is all of it for its own page, its first line (or the window's name) in Desk's list. */
 export interface PinInfo { id: number; kind: 'picture' | 'text' | 'live'; text: string; through: boolean; group: boolean }
+
+/** Something an AI app points at, in the pixels of its monitor. `from` and `text` are untrusted. */
+export interface LiveGuide { id: number; from: string; monitor: number; kind: 'pointer' | 'region' | 'arrow' | 'text' | 'step' | 'spotlight'; x: number; y: number; w: number; h: number; text: string; n: number; until: number }
+/** Live Draw's state, the same in all its windows (livedraw.rs says what each is). */
+export interface LiveView {
+  person: boolean; draw: boolean; tool: string; color: string; ink: number; spot: boolean; spot_r: number; frozen: number; lens: boolean; zoom: number;
+  num: number; timer_end: number; timer_on: number; guides: LiveGuide[];
+}
+export type LiveChange = Partial<{ tool: string; draw: boolean; color: string; ink: number; spot: boolean; spot_r: number; freeze: boolean; lens: boolean; zoom: number; num: number; timer: number }>;
 
 const bytes = (v: unknown) => new Uint8Array(v as ArrayBuffer);
 
@@ -117,6 +126,17 @@ export const api = {
   pinClipboard: () => invoke<void>('pin_clipboard'),
   deskOpen: () => invoke<void>('desk_open'),
   deskClose: () => invoke<void>('desk_close'),
+  liveOpen: () => invoke<void>('livedraw_open'),
+  liveReady: (m: number) => invoke<{ screen: { m: number; w: number; h: number } | null; view: LiveView }>('livedraw_ready', { m }),
+  liveStill: async (m: number) => bytes(await invoke('livedraw_still', { m })),
+  liveSet: (change: LiveChange) => invoke<void>('livedraw_set', { change }),
+  /** Undo has a step of this monitor to take back. */
+  liveDid: (m: number) => invoke<void>('livedraw_did', { m }),
+  liveAct: (what: 'undo' | 'clear' | 'capture' | 'close') => invoke<void>('livedraw_act', { what }),
+  barReady: () => invoke<{ view: LiveView }>('livebar_ready'),
+  barFit: (w: number, h: number) => invoke<void>('livebar_fit', { w, h }),
+  barDrag: (step: 'start' | 'move' | 'end') => invoke<void>('livebar_drag', { step }),
+  liveFromClose: () => invoke<void>('livefrom_close'),
   /** Opens a web address in the person's browser. */
   openLink: (url: string) => invoke<void>('open_link', { url }),
   pinBytes: (png: Uint8Array) => invoke<void>('pin_bytes', png),
