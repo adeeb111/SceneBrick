@@ -777,7 +777,7 @@ fn shown_window<'a>(windows: &'a [WinRect], region: &[i32]) -> Option<&'a WinRec
 
 /// The details of a picture taken without the overlay: which window it shows is not known.
 pub fn from_screen(how: &str, scale: f32) -> Captured {
-    Captured { cursor: None, shot: Some(ShotInfo { taken: library::now_ms(), how: how.into(), scale, ..Default::default() }) }
+    Captured { shot: Some(ShotInfo { taken: library::now_ms(), how: how.into(), scale, ..Default::default() }), ..Default::default() }
 }
 
 #[cfg(not(windows))]
@@ -964,7 +964,7 @@ pub async fn capture_finish(app: AppHandle, request: tauri::ipc::Request<'_>) ->
     let cursor = if cursor.len() == 2 { Some((cursor[0], cursor[1])) } else { None };
     let shot = from.map(|(s, pid, ..)| ShotInfo { version: if action == "copy" { String::new() } else { app_version(pid) }, ..s });
     /* the overlay is gone by now, so the result (or the error) is shown in Studio, never lost */
-    match deliver(&app, &action, png, Captured { cursor, shot }) {
+    match deliver(&app, &action, png, Captured { cursor, shot, covers: None }) {
         Ok(msg) => {
             if !msg.is_empty() {
                 let _ = app.emit("toast", &msg);

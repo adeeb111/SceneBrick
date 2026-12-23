@@ -56,7 +56,7 @@ fn save_png_locked(app: &AppHandle, collection: &str, png: &[u8], at: Captured, 
         }
         num = num.checked_add(1).ok_or("This collection has no capture numbers left. Start a new collection.")?;
     };
-    let item = Item { file: file.clone(), label: format!("ss{num}"), num, created: now_ms(), sha256: sha(png), w, h, cursor: at.cursor, shot: at.shot, edited, protected: m.evidence && !edited, ..Default::default() };
+    let item = Item { file: file.clone(), label: format!("ss{num}"), num, created: now_ms(), sha256: sha(png), w, h, cursor: at.cursor, shot: at.shot, covers: at.covers, edited, protected: m.evidence && !edited, ..Default::default() };
     write_logged(&dir.join(&file), png, || log(&dir, m.evidence, if edited { "edited copy" } else { action }, &item.file, &item.sha256, source))?;
     m.next = num.saturating_add(1);
     m.items.push(item.clone());
@@ -180,6 +180,9 @@ pub fn lib_set_ai(app: AppHandle, collection: String, on: bool) -> Result<(), St
         return Err("Evidence collections are never shared with AI apps.".into());
     }
     m.ai = on;
+    if !on {
+        crate::door::forget_answers();
+    }
     if on {
         /* an AI app is told a collection with a private name by its date: a folder made in Explorer has none yet */
         begin(&mut m, false);
@@ -250,6 +253,7 @@ pub fn lib_set_evidence(app: AppHandle, collection: String, evidence: bool) -> R
     begin(&mut m, false);
     m.evidence = evidence;
     m.ai &= !evidence;
+    crate::door::forget_answers();
     /* turning it on makes the pictures there originals, each recorded in the history with its SHA-256 as it is now;
        turning it off leaves originals protected */
     if evidence {

@@ -689,7 +689,7 @@ mod tests {
                 let v = y + from;
                 let line = v % 24;
                 /* words of another shape in each row; the last word is the same in every row */
-                let word = (6..18).contains(&line) && ((20..180).contains(&x) && ((x + 200 * v).wrapping_mul(2654435761) >> 13) % 5 < 2 || (300..330).contains(&x) && (x + line) % 3 == 0);
+                let word = (6..18).contains(&line) && ((20..180).contains(&x) && ((x + 200 * v).wrapping_mul(2654435761) >> 13) % 5 < 2 || (300..330).contains(&x) && (x + line).is_multiple_of(3));
                 if word { image::Rgba([20, 20, 20, 255]) } else if lit && (120..144).contains(&y) { image::Rgba([225, 235, 250, 255]) } else { image::Rgba([255, 255, 255, 255]) }
             })
         };

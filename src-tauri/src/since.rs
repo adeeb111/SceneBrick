@@ -77,6 +77,24 @@ pub fn forget(app: &AppHandle) {
     }
 }
 
+/// An AI app wrote this picture's caption: every mark tells it as changed, also when it is the very text that stood there.
+/// Otherwise writing guesses and asking what changed would tell a caption that is hidden from it.
+pub fn written(app: &AppHandle, collection: &str, file: &str) -> Result<(), String> {
+    let _one = OPEN.lock().unwrap_or_else(|e| e.into_inner());
+    let mut b = book(app)?;
+    if unknown_caption(&mut b, collection, file) { keep(app, &b) } else { Ok(()) }
+}
+
+fn unknown_caption(b: &mut Book, collection: &str, file: &str) -> bool {
+    let (key, file) = (print(&b.salt, "collection", collection), print(&b.salt, "file", file));
+    let mut any = false;
+    for p in b.marks.iter_mut().filter_map(|m| m.state.get_mut(&key)).flat_map(|f| f.pics.values_mut()).filter(|p| p[0] == file) {
+        p[2] = "written".into();
+        any = true;
+    }
+    any
+}
+
 fn print(salt: &str, what: &str, text: &str) -> String {
     library::sha(format!("{salt}\n{what}\n{text}").as_bytes())[..10].to_string()
 }
@@ -373,6 +391,18 @@ mod tests {
         assert!(c.is_empty());
         assert_eq!(m2, m3, "nothing changed: the same mark");
         assert!(tell(&b, Some("m0123456789abcdef"), &[], &[], &[], 1).is_err(), "a mark nobody gave");
+    }
+
+    #[test]
+    fn writing_a_guess_never_tells_whether_it_was_the_caption() {
+        let mut b = empty();
+        let items = [Item { caption: "pw hunter22".into(), ..pic(1, 100) }, pic(2, 100)];
+        let (_, _, m) = go(&mut b, None, lab(&items, None), &[]);
+        assert!(!unknown_caption(&mut b, "Other", "ss1.png") && unknown_caption(&mut b, "Lab", "ss1.png"));
+        /* the same text again: a change like any other, once */
+        let (c, _, m2) = go(&mut b, Some(&m), lab(&items, None), &[]);
+        assert_eq!(c.iter().map(|c| (c.file.clone().unwrap(), c.what.clone())).collect::<Vec<_>>(), [("ss1.png".to_string(), vec!["captioned"])]);
+        assert!(go(&mut b, Some(&m2), lab(&items, None), &[]).0.is_empty());
     }
 
     #[test]

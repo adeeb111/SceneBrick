@@ -32,7 +32,7 @@ export async function shareView(box: HTMLElement, coll: string, inc: Incident, c
       const it = item(s.file), png = await api.read(coll, s.file);
       const sha = [...new Uint8Array(await crypto.subtle.digest('SHA-256', png as BufferSource))].map(v => v.toString(16).padStart(2, '0')).join('');
       if (it.sha256 && sha !== it.sha256) throw new Error(`${it.label} was changed outside SceneBrick, so it can't be shared as it was taken.`);
-      const words = await wordsIn(png, it.sha256);
+      const words = await wordsIn(png);
       const bmp = await createImageBitmap(new Blob([png as BlobPart]));
       try { const qr = await findQr(bmp), p = { it, png, url: blobUrl(png), w: bmp.width, h: bmp.height, words, qr, late: [], ok: false }; urls.push(p.url); return p; } finally { bmp.close(); }
     });
@@ -93,7 +93,7 @@ export async function shareView(box: HTMLElement, coll: string, inc: Incident, c
           toast(`Reading picture ${++begun} of ${pics.length} again, as it will leave…`);
           const { png } = await flatten(p.png, all[i], marks[i]);
           /* read as a stranger would: anything still readable is brought back to the person */
-          const again = toHide([await wordsIn(png, '')], [[]], sec)[0]
+          const again = toHide([await wordsIn(png)], [[]], sec)[0]
             .filter(h => !open(i, h) && !found[i].some(k => open(i, k) && covered(h, k) > 0.3) && !all[i].some(k => covered(h, k) > 0.3));
           if (again.length) { p.late.push(...again); p.ok = false; }
           return { png, w: p.w, h: p.h, hides: all[i] };

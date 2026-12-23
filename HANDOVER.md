@@ -1,26 +1,26 @@
 # Handover: what is true now
 Last rewritten 23 December 2026. The only handover and the only list of what is next. Rewrite it at the end of your session.
-## In one minute
 - Live release: **1.0.0** (6 December 2026), signed, on `main` and the website. The version files still say 1.0.0.
 - **Everything goes in 1.1** (Adeeb, 23 December): the daily-use tools, **Live Draw** and the new tools for AI apps too. 1.1 waits for the test below.
 
 ## Test on Adeeb's PC: one build, 24 December
-Unsigned copy: `tauri build --no-bundle --config` with identifier `...scenebrick.test`, its `settings.json` written first with `root` in its own
+**His PC is off limits until he says it is free.** Unsigned copy: `tauri build --no-bundle --config` with identifier `...scenebrick.test`, its `settings.json` written first with `root` in its own
 LOCALAPPDATA folder; delete both its folders after. Another screenshot program holds (Shift+)Print Screen there: use Ctrl+Shift+X.
 Fixed in the cloud, **none of it seen on Windows yet**; try each (the steps: `docs/WINDOWS-CHECKS.md`):
 | What | Expect |
 | --- | --- |
 | Recording | the Stop bar is at the top of Studio, free of Windows' sharing bar; the MP4 has its length and skips around; Save opens in the screenshots folder |
-| Pins | open where they were captured (others: by the mouse); with click-through on, two buttons stay in the corner and the X works |
-| Compare, active against inactive window | the title bar is one card, "Only fainter or darker"; no "up: up → down" |
+| Pins | open exactly where they were captured, to the pixel (others: by the mouse); with click-through on, two buttons stay in the corner and the X works |
+| Compare, active against inactive window | a title bar that only went grey is one or a few cards, "only fainter or darker"; a title with another number is a plain change; no "up: up → down" |
 | Memory | open Studio, use it, close it, wait 30 s: near a fresh start (346 MB there, was 485). The browser underneath is started anew (`fresh_soon`) |
 | Print Screen again right after Esc, 20 times | no small faint copy of the screen (the overlay's fading out is turned off; a likely cause, not proven) |
 | Desk into Paint | **by hand**: the simulated mouse may have been the reason; nothing was changed |
-| Scrolling capture (doc.rust-lang.org, Vec) | the side menu once; is the first code block still there twice? Quick drags on the capture screen: the size asked for |
-| Live Draw, AI apps' new tools | everything: neither has ever run on Windows. Clicks through, keyboard stays, Teams, two monitors, the yes card |
+| Scrolling capture (doc.rust-lang.org, Vec; a long table whose row lights up under the mouse) | the side menu once, no text missing; is the first code block still there twice? Quick drags on the capture screen: the size asked for |
+| Live Draw | everything: it never ran on Windows. In mouse mode typing goes to the program in front at once; two monitors: Undo takes one drawing; Print Screen, then Save as while drawing; Esc works elsewhere after |
+| AI apps' new tools | a yes for each picture, and the card is not in it; an area beside "password:" comes back covered; a drawing goes the moment a card opens, and never lies under the toolbar |
 | Not checked before either | Compare and Incident on real screenshots (small fonts, dark mode, long tables), 150%, after sleep, Desk into Teams or Outlook, a table into Excel, setup, `scripts/test-build.ps1` (signed) |
 
-Speed and memory measured there on 22 December: key to capture screen 50-95 ms (was 200); 45 captures 363 MB RAM, 72 MB graphics (was 521).
+Measured there on 22 December: key to capture screen 50-95 ms (was 200); 45 captures 363 MB RAM (was 521).
 Can't be changed: Windows' own window picker names the page ("tauri.localhost") and shows its sharing bar.
 
 ## Next
@@ -39,13 +39,14 @@ Can't be changed: Windows' own window picker names the page ("tauri.localhost") 
   - **AI apps** go through **AppDoor** (`door.rs`): the sealed switch (No; look and draft; also add pictures, each with a yes), its card, limits
     (30 calls a minute, 1 MB a message, so pictures sent in are at most about 650 KB) and record (kept until SceneBrick quits). SceneBrick has to be
     running. Its own rules stay: only ticked collections, never Evidence, private details taken out by the hidden page (`agent.rs`, `src/agent`).
-    Whoever used AI apps in 1.0.0 turns them on and ticks collections once more. Agents on other PCs: off, not offered.
+    Agents on other PCs: off, not offered.
   - **Ask** (`src/ask`): SceneBrick answers which, how many, errors that came back and what changed; MindBot the rest, from at most 40 likely
     pictures. It can't change anything, keeps no chat, runs only while its page is open. Memory keeps what the person tells it.
-  - Tested with the real program on Linux (`tests/mcp/run.py`, 36) and in a browser (`run.py ask`, 13). **Not on Windows: the yes card, the sealed
-    switch, memory.** It adds about 10 MB to the installed app.
-  - For MindBot's own repo: pictures in AppDoor's answers and the patched signature library (both done here, `vendor/README.md`); Enter doesn't send in `mindbot/ui` (done in `ask.ts`);
-    "is port 1/1/2 up?" is sometimes read as a network port.
+  - New for AI apps (`screen.rs`, `since.rs`): long lists in parts, what changed since a mark, one picture of the screen, pointing at things on it.
+    Rules: private details of an area are looked for on the whole screen (`Item.covers`); kept answers go when sharing or hiding changes
+    (`forget_answers`); a collection told by number isn't taken by its name. Whoever had them on turns them on again for the new tools.
+  - Tested with the real program on Linux (`tests/mcp/run.py`, 58) and in a browser (`run.py ask`, 13). Not on Windows. About 10 MB in the installed app.
+  - For MindBot's own repo: pictures in AppDoor's answers and the patched signature library (done here, `vendor/README.md`); Enter doesn't send in `mindbot/ui` (done in `ask.ts`).
 - **Daily use**: after a capture, several areas, copy as a table, read a QR code, pin the text, live pin. **Pins** (`pins.rs`), **live pins** (`live.rs`:
   Windows draws part of another window, nothing is captured), **Desk** (`desk.rs`, `src/desk`, Shift+Print Screen). Live pin and Desk seen on Windows.
 - **Rules to keep**: a black-out holds in every area that shows the place (`hiddenIn`); nothing moves while text is read; AI apps search the
@@ -54,22 +55,20 @@ Can't be changed: Windows' own window picker names the page ("tauri.localhost") 
 ## The check of 21 to 23 December
 - New rules in the code: a first save asks Rust for its name (`new_label`), so it never lands on another file; captions off means none are handed on;
   a project carries stories, the tutorial's settings and clicks, and says what could not be read; Stitch refuses instead of leaving the end out.
-- Text the reader was unsure of is kept in copies, pins and tables, and the message says which words to check (not for a pin).
-- Six more reviews (23 December), about 45 findings fixed. Rules: private words leave titles, notes and names only after **every** picture was read
+- Rules from the reviews: private words leave titles, notes and names only after **every** picture was read
   (`core/blackout.ts`); a cover stays on what it hides through a frame, a look and an SVG; Evidence is never turned off by a capture; only a drawing
   owns a `.scene` (`owns_scene`); work found after a crash is put aside (`story-old1`) so new work can't replace it.
-- Round 2 (23 December, six senior reviews): some 28 findings, all but the ones under Open fixed. Rules: Batch blacks out **first**, whatever the order
+- Batch blacks out **first**, whatever the order
   of the steps; Studio waits for what is being typed before it closes (`written`) and asks while an export runs (`job`); a picture edited after a part
   was covered by hand is hidden from AI apps until it is looked over in Review and share; clean-up takes only captures nobody touched.
-- Scrolling capture: rows that are there once in both grabs say how far the page went (`went`); columns that stay put are kept once (`stays`).
+- Scrolling capture: rows that are there once in both grabs say how far the page went (`went`); a menu that stays put is kept once (`stays`), and
+  when unsure twice: text is never painted over. Compare calls a fade a fade only if every small part of it is (`faded`).
 - **Live Draw** (`livedraw.rs`, `src/livedraw`): Ctrl+Shift+D (his choice, changeable) draws over the live desktop; the key again gives the mouse back.
   Nothing runs while it is closed. The screen is only taken for Freeze and Capture. AI apps' marks look different, carry their name, go by themselves.
-- A recording is made an ordinary MP4 where it lies (`mp4.rs`); a WebM (only where WebView2 can't do MP4) still has no length.
-- On the capture screen a black-out stays on what it hides when the selection moves; drawings go along (Adeeb).
+- A recording is made an ordinary MP4 where it lies (`mp4.rs`); a WebM still has no length.
 - Open: a finished capture is encoded and decoded twice (about 85 ms at 4K, after the screen is free again); AppDoor keeps up to 180 MB of pictures AI apps sent (MindBot's repo);
   a password labelled in one picture and alone in the next is covered there only in Incident and for AI apps.
-- **His PC is off limits until he says it is free.** A test copy there: id `.test`, its own pictures folder, delete its two folders after.
-- Known gap: renaming a picture does not update the stories that show it; the scene then says its picture is missing.
+- Known gap: a renamed picture is missing in the stories that show it.
 
 ## Decided, don't ask again
 - No clipboard history, no meeting tools, receipts, reminders or translation (21 December). Later, not now: saved searches in Collect, screenshots on a
@@ -85,6 +84,6 @@ Can't be changed: Windows' own window picker names the page ("tauri.localhost") 
 - With Windows' own Print Screen tool on, or another screenshot program running, the key goes there. Ctrl+Shift+X then works too.
 - Windows clippy runs in a Linux session too: `rustup target add x86_64-pc-windows-msvc`, then `cargo clippy --target x86_64-pc-windows-msvc
   --all-targets -- -D warnings`. It checks, it can't run the app.
-- A new copy of `vendor/appdoor` without the picture patch loses pictures for AI apps.
+- A new copy of `vendor/appdoor` needs the three changes in `vendor/README.md` again.
 - `tests/names.test.ts` fails on a company or product name anywhere, texts included.
 - The release is signed with a code from Adeeb's phone, so GitHub can't finish it: `scripts/finish-release.ps1 v<version> -Publish` on his PC.

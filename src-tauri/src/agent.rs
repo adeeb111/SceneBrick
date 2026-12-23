@@ -17,6 +17,8 @@ pub struct Pic {
     pub collection: String,
     pub file: String,
     pub thumb: bool,
+    /// one not saved yet: this is it
+    pub bytes: Option<Vec<u8>>,
 }
 
 #[derive(Serialize, Clone)]
@@ -186,6 +188,9 @@ fn granted(s: &Inner, id: u64, n: usize) -> Result<Pic, String> {
 #[tauri::command(async)]
 pub fn agent_picture(app: AppHandle, state: tauri::State<Engine>, id: u64, n: usize) -> Result<tauri::ipc::Response, String> {
     let p = granted(&state.inner.lock().unwrap(), id, n)?;
+    if let Some(b) = p.bytes {
+        return Ok(tauri::ipc::Response::new(b));
+    }
     crate::library::lib_read(app, p.collection, p.file, p.thumb)
 }
 
@@ -224,7 +229,7 @@ mod tests {
 
     #[test]
     fn the_page_reads_only_the_pictures_of_the_question_it_works_on() {
-        let pic = Pic { collection: "A".into(), file: "ss1.png".into(), thumb: false };
+        let pic = Pic { collection: "A".into(), file: "ss1.png".into(), thumb: false, bytes: None };
         let mut s = Inner { now: 3, pics: vec![pic], ..Default::default() };
         assert_eq!(granted(&s, 3, 0).unwrap().file, "ss1.png");
         assert!(granted(&s, 3, 1).is_err());

@@ -218,6 +218,11 @@ impl Ops {
         let mut n: usize = self.all.iter().map(Op::size).sum();
         for x in self.all.iter_mut().filter(|x| x.state.over()) { if n <= KEEP_BYTES { break; } n -= x.size(); x.answer = None; }
     }
+    /// Answers already kept are given to nobody any more; that the thing was done, and its receipt, stay.
+    pub fn forget_answers(&mut self) {
+        for x in self.all.iter_mut().filter(|x| x.state.over()) { x.answer = None; }
+        if let Some(f) = self.file.clone().filter(|f| f.exists()) { let _ = self.rewrite(&f); }
+    }
     /// Whether every receipt is as it was written, and none between them is gone.
     pub fn whole(&self) -> bool {
         let mut last: Option<&str> = None;

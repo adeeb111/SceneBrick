@@ -68,6 +68,18 @@ pub struct ShotInfo {
 pub struct Captured {
     pub cursor: Option<(i32, i32)>,
     pub shot: Option<ShotInfo>,
+    pub covers: Option<Covers>,
+}
+
+/// Private places found with what stood around the picture on the screen (a password whose label is outside it): the
+/// picture alone doesn't show that they are private. Covered in all an AI app gets.
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct Covers {
+    /// the picture they were found in: one edited since is covered whole
+    pub sha: String,
+    /// x, y, width, height
+    pub at: Vec<[f64; 4]>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -98,6 +110,8 @@ pub struct Item {
     /// Edited or taken back from the Recycle bin: automatic clean-up leaves it.
     pub kept: bool,
     pub shot: Option<ShotInfo>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub covers: Option<Covers>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]

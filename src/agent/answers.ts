@@ -64,7 +64,9 @@ function masksOf(q: Ask): (i: Item) => Box[] {
     const now = itemOf(f.items, s);
     if (now && now.sha256 !== s.sha) add(now.file, now.sha256, [{ x: 0, y: 0, w: now.w, h: now.h }]);
   }
-  return i => all.get(key(i.file, i.sha256)) ?? [];
+  /* and what stood beside its label only on the whole screen (`around`), as long as private details are hidden */
+  const seen = (i: Item): Box[] => (!q.hide || !i.covers?.at.length ? [] : i.covers.sha !== i.sha256 ? [{ x: 0, y: 0, w: i.w, h: i.h }] : i.covers.at.map(([x, y, w, h]) => ({ x, y, w, h })));
+  return i => [...all.get(key(i.file, i.sha256)) ?? [], ...seen(i)];
 }
 const box = (b?: Box | null) => (b ? [b.x, b.y, b.w, b.h].map(Math.round) : null);
 const incidents = (f: Folder) => withDrafts(readIncidents(f.told), f.drafts).map(i => { settle(i, f.items); return i; });
@@ -124,7 +126,11 @@ async function find(q: Ask, read: Read): Promise<Answer> {
   const wait = unread ? { not_read: unread, hint: 'These pictures are not searchable yet: the person can press Read all in Collect.' } : {};
   if (a.repeated === true) {
     const refs: Ref[] = all.filter(x => x.i.text != null && matches(x.i, { q: str(a.query), app: str(a.program), days: Number(a.days) || 0 }, q.now)).map(x => ({ collection: x.f.name, item: x.i }));
-    const { shown, rest } = await part(q, 'repeated', repeats(refs).map(g => ({ v: g, at: takenAt(g.seen[g.seen.length - 1].item), num: 0, id: g.key })), 20);
+    /* in the order of the first part, whose time the cursor holds: an error seen again meanwhile would jump over the place
+       reached, and never be told. One that is new since then is for the next question */
+    const began = Number(/^\d{1,16}\.(\d{1,16})\./.exec(str(a.cursor))?.[1] ?? q.now);
+    const groups = repeats(refs).flatMap(g => { const then = g.seen.filter(r => r.item.created <= began); return then.length > 1 ? [{ v: g, at: takenAt(then[then.length - 1].item), num: began, id: g.key }] : []; });
+    const { shown, rest } = await part(q, 'repeated', groups, 20);
     return { data: { errors: shown.map(g => {
       const told = q.folders.flatMap(f => incidents(f).filter(n => g.seen.some(r => r.collection === f.name && n.shots.some(s => itemOf([r.item], s)))).map(n => ({ collection: f.name, id: n.id, title: clean(n.title), state: n.closed ? 'solved' : 'open', ...(n.outcome ? { result: clean(n.outcome) } : {}) })));
       const [x, y] = [g.seen[0], g.seen[g.seen.length - 1]];
@@ -184,8 +190,8 @@ async function small({ png, w, h }: { png: Uint8Array; w: number; h: number }): 
 
 async function picture(q: Ask, read: Read): Promise<Answer> {
   const f = q.folders[0], i = f.items[0], png = await read(0);
-  if (masksOf(q)(i).some(m => m.x === 0 && m.y === 0 && m.w >= i.w && m.h >= i.h)) throw new Error('This picture is hidden: it was edited after a part of it was covered by hand. The person can look it over again in SceneBrick (the incident, Review and share).');
-  const words = await wordsOf(png, i.sha256, q.lang);
+  if (masksOf(q)(i).some(m => m.x === 0 && m.y === 0 && m.w >= i.w && m.h >= i.h)) throw new Error('This picture is hidden: it was edited after a part of it was covered. Where it was covered by hand, the person can look it over again in SceneBrick (the incident, Review and share).');
+  const words = await wordsOf(png, q.lang);
   const { hides, secret } = await covers(q, [{ png, words, item: i }]);
   const a = Array.isArray(q.args.area) && q.args.area.length === 4 && q.args.area.every(n => typeof n === 'number' && Number.isFinite(n)) ? q.args.area as number[] : null;
   const part = a ? { x: a[0], y: a[1], w: a[2], h: a[3] } : undefined;
@@ -197,9 +203,18 @@ async function picture(q: Ask, read: Read): Promise<Answer> {
   return { image, data: { ...about(f, i, clean), sent, hidden_areas: hides[0].length, text: text.slice(0, 12000), ...(text.length > 12000 ? { text_cut: true, hint: 'There is more text. Use get_picture with an area for the rest.' } : {}), note: NOTE } };
 }
 
+/** What to cover in an area of a picture, found with all of it in view: a password whose label is outside the area. Always
+ *  looked for, also while nothing is hidden: the person may turn hiding on again. */
+async function around(q: Ask, read: Read): Promise<Answer> {
+  const png = await read(0), [x, y, w, h] = q.args.area as number[];
+  const { hides } = await covers({ ...q, hide: true }, [{ png, words: await wordsOf(png, q.lang), item: { file: '', sha256: '' } as Item }]);
+  const at = hides[0].map(b => ({ l: Math.max(b.x, x), t: Math.max(b.y, y), r: Math.min(b.x + b.w, x + w), b: Math.min(b.y + b.h, y + h) })).filter(b => b.r > b.l && b.b > b.t);
+  return { data: { covers: at.map(b => [b.l - x, b.t - y, b.r - b.l, b.b - b.t]) } };
+}
+
 async function compared(q: Ask, read: Read): Promise<Answer> {
   const f = q.folders[0], [a, b] = f.items, [ba, bb] = [await read(0), await read(1)];
-  const { wa, w2, res, finds } = await both(a, b, ba, bb, q.lang);
+  const { wa, w2, res, finds } = await both(ba, bb, q.lang);
   const { hides, secret } = await covers(q, [{ png: ba, words: wa, item: a }, { png: bb, words: w2, item: b }]);
   const clean = (t: string) => scrub(t, secret, [], q.hide);
   const under = (n: 0 | 1, x?: Box | null) => !!x && hides[n].some(h => covered(x, h) > 0.1);
@@ -261,7 +276,7 @@ function changed(q: Ask): Answer {
     : by === 'time' ? 'By time only this is known: what was added, and what was removed and is still in the Recycle bin. Whether pictures were edited, captioned or renamed, or incidents changed, since then is not known: SceneBrick keeps no time for that. Use the mark next time to be told.'
       : 'Edited means saved again in SceneBrick; a file changed by another program is not noticed.';
   return { data: { since: by === 'nothing' ? null : zoned(q.args.since as number), pictures, incidents: cases, more, ...(more ? { hint: 'There is more: ask again with this mark.' } : {}),
-    ...(new_.length ? { shared_since: new_.map(n => q.folders[n].name), shared_since_hint: 'These were not shared when the mark was made. See them with list_pictures.' } : {}), known: how, note: NOTE } };
+    ...(new_.length ? { not_in_mark: new_.map(n => q.folders[n].name), not_in_mark_hint: 'The mark says nothing of these: they were shared later, or it was made for another collection. See them with list_pictures. The new mark has them.' } : {}), known: how, note: NOTE } };
 }
 
 /** A draft for the person to check. Every change in it waits for them, however clear it looked. */
@@ -275,7 +290,7 @@ async function draft(q: Ask, read: Read): Promise<Answer> {
   const items = f.items.map((i, n) => ({ i, n })).sort((x, y) => takenAt(x.i) - takenAt(y.i));
   inc.shots = items.map(({ i }) => ({ file: i.file, sha: i.sha256, num: i.num, role: 'other', note: '', masks: [], shown: [] }));
   if (a.compare === true) for (let k = 1; k < Math.min(items.length, 6); k++) {
-    const [x, y] = [items[k - 1], items[k]], r = await both(x.i, y.i, await read(x.n), await read(y.n), q.lang);
+    const [x, y] = [items[k - 1], items[k]], r = await both(await read(x.n), await read(y.n), q.lang);
     const c: Comparison = { a: x.i.file, b: y.i.file, sa: x.i.sha256, sb: y.i.sha256, made: q.now, share: r.res.share, ignored: 0, doubt: r.res.doubt, masks: [], by: null, finds: r.finds.map(v => ({ ...v, state: 'ask' as const })) };
     inc.comparisons.push(c);
   }
@@ -285,6 +300,6 @@ async function draft(q: Ask, read: Read): Promise<Answer> {
 
 export async function answer(kind: string, q: Ask, read: Read): Promise<Answer> {
   const out = await (kind === 'list_pictures' ? list(q) : kind === 'find' ? find(q, read) : kind === 'get_picture' ? picture(q, read) : kind === 'compare_pictures' ? compared(q, read)
-    : kind === 'read_incident' ? told(q) : kind === 'changes_since' ? changed(q) : kind === 'draft_incident' ? draft(q, read) : Promise.reject(new Error(`SceneBrick has no tool called ${kind}.`)));
+    : kind === 'read_incident' ? told(q) : kind === 'changes_since' ? changed(q) : kind === 'draft_incident' ? draft(q, read) : kind === 'look_around' ? around(q, read) : Promise.reject(new Error(`SceneBrick has no tool called ${kind}.`)));
   return { ...out, data: { schema_version: 1, ...out.data } };
 }

@@ -182,13 +182,17 @@ pub fn get_settings(app: AppHandle) -> Result<Settings, String> {
 
 #[tauri::command]
 pub fn set_settings(app: AppHandle, settings: Settings) -> Result<(), String> {
-    let mut old = (String::new(), String::new(), String::new());
+    let (mut old, mut hid) = ((String::new(), String::new(), String::new()), (false, String::new()));
     let saved = update(&app, |s| {
         old = (s.hotkey.clone(), s.desk_hotkey.clone(), s.draw_hotkey.clone());
+        hid = (s.mcp_hide, s.mcp_words.clone());
         /* the page's copy can be out of date on what other commands own: the folder, the active collection, Steps and the
            AI tool programs */
         *s = Settings { root: s.root.clone(), active: s.active.clone(), steps: s.steps, mcp_servers: s.mcp_servers.clone(), ..settings };
     })?;
+    if hid != (saved.mcp_hide, saved.mcp_words) {
+        crate::door::forget_answers();
+    }
     if old != (saved.hotkey, saved.desk_hotkey, saved.draw_hotkey) {
         crate::hotkey::register(&app);
     }

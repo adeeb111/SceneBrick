@@ -7,7 +7,7 @@ Both folders are copies of commit `9614ea6` (main, 21 December 2026). Each is re
 | `appdoor/` | The door for AI apps: the switch, the yes card, limits, record. Rust | `appdoor/native` (`Cargo.toml`, `README.md`, `src`, `include`), `appdoor/LICENSE` |
 | `mindbot/` | The engine and the screen behind Ask | `dist/mindbot` after `npm ci && npm run build:lib` |
 
-## The two changes made here
+## The three changes made here
 
 Both belong in MindBot too; until then, make them again after a new copy.
 
@@ -15,6 +15,8 @@ Both belong in MindBot too; until then, make them again after a new copy.
    AppDoor had only text. Without it `tests/mcp/run.py` fails.
 2. `appdoor/Cargo.toml`: `ed25519-dalek` 3, not 2, whose `curve25519-dalek` 4 has a known fault (RUSTSEC-2026-0620). AppDoor's own 51 tests pass
    with it. Without it the audit on GitHub fails.
+3. `appdoor/src/lib.rs` and `ops.rs`, `forget_answers()`: answers kept for a job or a repeated request go when the person stops sharing a
+   collection. Without it an AI app could fetch one afterwards.
 
 ## What is used
 

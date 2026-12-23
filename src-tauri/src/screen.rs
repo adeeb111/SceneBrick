@@ -130,9 +130,9 @@ pub fn show(app: &AppHandle, args: &Value, jobs: fn() -> Value, go: &dyn Fn() ->
     livedraw::guide(app, &from(&now, "show_on_screen"), list)?;
     let a = app.clone();
     std::thread::spawn(move || {
-        /* a little longer than it shows: its pages load first. Cleared for as long as a card is open, not once: what was
+        /* a good while longer than it shows: its pages load first. Cleared for as long as a card is open, not once: what was
            still being put on the screen when it opened goes too */
-        let until = Instant::now() + Duration::from_secs(u64::from(seconds) + 4);
+        let until = Instant::now() + Duration::from_secs(u64::from(seconds) + 30);
         while Instant::now() < until {
             if card_open(&jobs()) {
                 livedraw::guide_clear(&a);
@@ -168,8 +168,31 @@ fn place(args: &Value, all: &[Screen]) -> Result<Place, String> {
     Ok(Place { monitor, x: l as i32, y: t as i32, w: (r - l) as u32, h: (b - t) as u32 })
 }
 
+/// The picture, and with an area what it was cut from: private details are looked for in all of the monitor, as the word
+/// that says a text is a password can stand outside the area.
+pub struct Taken {
+    pub png: Vec<u8>,
+    pub about: Captured,
+    pub shown: Shown,
+    /// the whole monitor, and the area in that picture's pixels
+    pub around: Option<(Vec<u8>, [u32; 4])>,
+}
+
+fn png_of(img: image::RgbaImage) -> Result<Vec<u8>, String> {
+    let mut png = vec![];
+    image::DynamicImage::ImageRgba8(img).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).map_err(|e| e.to_string())?;
+    Ok(png)
+}
+
+/// The area in the pixels of a picture of all of the monitor (`size`), which can be another number than the monitor's own.
+fn cut(at: &Place, on: Screen, size: (u32, u32)) -> [u32; 4] {
+    let (kx, ky) = (f64::from(size.0) / f64::from(on.w.max(1)), f64::from(size.1) / f64::from(on.h.max(1)));
+    let (x, y) = (((f64::from(at.x) * kx) as u32).min(size.0.saturating_sub(1)), ((f64::from(at.y) * ky) as u32).min(size.1.saturating_sub(1)));
+    [x, y, ((f64::from(at.w) * kx).round() as u32).clamp(1, size.0 - x), ((f64::from(at.h) * ky).round() as u32).clamp(1, size.1 - y)]
+}
+
 /// Takes the picture, once. Only called after the person said yes to this very one.
-pub fn take(app: &AppHandle, args: &Value, jobs: fn() -> Value, go: &dyn Fn() -> Result<(), String>) -> Result<(Vec<u8>, Captured, Shown), String> {
+pub fn take(app: &AppHandle, args: &Value, jobs: fn() -> Value, go: &dyn Fn() -> Result<(), String>) -> Result<Taken, String> {
     if !asked_now(&jobs()) {
         return Err("Each picture of the screen needs its own yes. Call capture_screen by itself, not with one yes for several calls.".into());
     }
@@ -186,15 +209,16 @@ pub fn take(app: &AppHandle, args: &Value, jobs: fn() -> Value, go: &dyn Fn() ->
     }
     go()?;
     let mon = &monitors[at.monitor];
-    let img = crate::capture::grab_region(mon, at.x, at.y, at.w, at.h).ok_or("The monitor did not answer.")?;
+    let img = crate::capture::grab_region(mon, 0, 0, all[at.monitor].w, all[at.monitor].h).ok_or("The monitor did not answer.")?;
     if card_open(&jobs()) {
         return Err(WAITING.into());
     }
-    let own = (img.width(), img.height());
-    let mut png = vec![];
-    image::DynamicImage::ImageRgba8(img).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).map_err(|e| e.to_string())?;
-    let how = if (at.w, at.h) == (all[at.monitor].w, all[at.monitor].h) { "screen" } else { "region" };
-    Ok((png, crate::capture::from_screen(how, mon.scale_factor().unwrap_or(0.0)), Shown { at, own, all }))
+    let on = all[at.monitor];
+    let part = (at.w, at.h) != (on.w, on.h);
+    let c = cut(&at, on, (img.width(), img.height()));
+    let own = if part { (c[2], c[3]) } else { (img.width(), img.height()) };
+    let (png, around) = if part { (png_of(image::imageops::crop_imm(&img, c[0], c[1], c[2], c[3]).to_image())?, Some((png_of(img)?, c))) } else { (png_of(img)?, None) };
+    Ok(Taken { png, about: crate::capture::from_screen(if part { "region" } else { "screen" }, mon.scale_factor().unwrap_or(0.0)), shown: Shown { at, own, all }, around })
 }
 
 pub struct Shown {
@@ -290,6 +314,9 @@ mod tests {
         assert_eq!(at, Place { monitor: 0, x: 100, y: 50, w: 1820, h: 21 });
         let tall = place(&json!({ "monitor": 0, "area": [10, 20, 30, 1000] }), &TWO).unwrap();
         assert_eq!(Shown { at: tall, own: (30, 1000), all: vec![] }.told((15, 500))["scale"], 2.0);
+        /* a picture of the monitor with twice its pixels: the same place in it, never off its edge */
+        assert_eq!(cut(&at, TWO[0], (3840, 2160)), [200, 100, 3640, 42]);
+        assert_eq!(cut(&at, TWO[0], (1920, 1080)), [100, 50, 1820, 21]);
         for bad in [json!([2000, 0, 5, 5]), json!([0, 0, 0, 5]), json!([-9, 0, 5, 5]), json!([1, 2, 3])] {
             assert!(place(&json!({ "monitor": 0, "area": bad }), &TWO).is_err());
         }

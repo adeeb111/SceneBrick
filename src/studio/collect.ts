@@ -639,7 +639,7 @@ export async function viewer(name: string, meta: Meta, file: string, after: () =
     const q = query.trim().toLowerCase();
     if (!q || !(it.text ?? '').toLowerCase().includes(q)) return;
     const { wordsIn } = await import('../incident/compare');
-    const parts = q.split(/\s+/), hits = (await wordsIn(bytes, it.sha256).catch(() => [] as Word[])).filter(w => parts.some(p => w.s.toLowerCase().includes(p)));
+    const parts = q.split(/\s+/), hits = (await wordsIn(bytes).catch(() => [] as Word[])).filter(w => parts.some(p => w.s.toLowerCase().includes(p)));
     const img = v.querySelector('img');
     if (my !== seq || !v.isConnected || !img || !hits.length) return;
     const box = el('<div class="hits"></div>');

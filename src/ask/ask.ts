@@ -34,7 +34,7 @@ async function pictures(): Promise<Ref[]> {
 
 async function compareTwo(a: Ref, b: Ref): Promise<Changed> {
   const [ba, bb] = await Promise.all([api.read(a.collection, a.item.file), api.read(b.collection, b.item.file)]);
-  const { res, finds } = await both(a.item, b.item, ba, bb, settings.ocr_lang || 'eng');
+  const { res, finds } = await both(ba, bb, settings.ocr_lang || 'eng');
   const values = finds.filter(f => f.kind === 'value');
   /* a value is a password by its label, its column, or where else it stands in either picture */
   const keys = [a, b].flatMap(r => keysIn(r.item.text ?? ''));

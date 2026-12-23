@@ -29,22 +29,24 @@ export async function pairUp(a: Uint8Array, b: Uint8Array) {
   };
 }
 
-/** A picture's words, read once while the page is open (by fingerprint; pictures without one are read each time). */
+/** A picture's words, read once while the page is open. Known by the bytes themselves: the fingerprint in the list can be an
+ *  older one, when another program changed the file, and what is private is looked for in these words. */
 const read = new Map<string, Word[]>();
-export async function wordsOf(png: Uint8Array, sha: string, lang: string): Promise<Word[]> {
-  const k = sha && `${sha} ${lang}`, had = k ? read.get(k) : undefined;
+export async function wordsOf(png: Uint8Array, lang: string): Promise<Word[]> {
+  const sha = [...new Uint8Array(await crypto.subtle.digest('SHA-256', png as BufferSource))].map(v => v.toString(16).padStart(2, '0')).join('');
+  const k = `${sha} ${lang}`, had = read.get(k);
   if (had) return had;
   const bmp = await open(png);
   try {
     const w = await readWords(bmp, lang, 0);
-    if (k) { read.set(k, w); if (read.size > 40) read.delete(read.keys().next().value!); }
+    read.set(k, w); if (read.size > 40) read.delete(read.keys().next().value!);
     return w;
   } finally { bmp.close(); }
 }
 
-/** Two pictures compared as Compare does it, by their fingerprints and bytes. */
-export async function both(a: { sha256: string }, b: { sha256: string }, ba: Uint8Array, bb: Uint8Array, lang: string) {
-  const [pair, wa, w2] = await Promise.all([pairUp(ba, bb), wordsOf(ba, a.sha256, lang), wordsOf(bb, b.sha256, lang)]);
+/** Two pictures compared as Compare does it. */
+export async function both(ba: Uint8Array, bb: Uint8Array, lang: string) {
+  const [pair, wa, w2] = await Promise.all([pairUp(ba, bb), wordsOf(ba, lang), wordsOf(bb, lang)]);
   const res = compare(pair.pa, pair.pb, wa, pair.words(w2), [], undefined, pair.shape, pair.scaled);
   return { wa, w2, res, finds: res.finds.map(f => ({ ...f, b: pair.own(f.b), lb: pair.own(f.lb) })) };
 }
