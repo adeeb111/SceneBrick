@@ -78,6 +78,32 @@ fn installed_version() -> Option<String> {
     k.get_value::<String, _>("DisplayVersion").ok().filter(|v| !v.is_empty())
 }
 
+/// "1.2.3" as numbers; what follows ("-beta") is left out.
+fn numbers(v: &str) -> [u32; 3] {
+    let mut n = v.split(|c: char| !c.is_ascii_digit()).map(|p| p.parse().unwrap_or(0));
+    [n.next().unwrap_or(0), n.next().unwrap_or(0), n.next().unwrap_or(0)]
+}
+
+/// The version inside a program file; none when it has none.
+fn exe_version(exe: &std::path::Path) -> Option<[u32; 3]> {
+    use windows_sys::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW, VS_FIXEDFILEINFO};
+    let path = wide(&exe.to_string_lossy());
+    unsafe {
+        let n = GetFileVersionInfoSizeW(path.as_ptr(), std::ptr::null_mut());
+        /* in 8-byte steps, so the numbers inside are aligned */
+        let mut buf = vec![0u64; n as usize / 8 + 1];
+        if n == 0 || GetFileVersionInfoW(path.as_ptr(), 0, n, buf.as_mut_ptr().cast()) == 0 {
+            return None;
+        }
+        let (mut at, mut len) = (std::ptr::null_mut(), 0);
+        if VerQueryValueW(buf.as_ptr().cast(), wide("\\").as_ptr(), &mut at, &mut len) == 0 || at.is_null() || (len as usize) < std::mem::size_of::<VS_FIXEDFILEINFO>() {
+            return None;
+        }
+        let f = &*(at as *const VS_FIXEDFILEINFO);
+        Some([f.dwFileVersionMS >> 16, f.dwFileVersionMS & 0xffff, f.dwFileVersionLS >> 16])
+    }
+}
+
 fn app_exe() -> PathBuf {
     let from_key = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER)
         .open_subkey(UNINSTALL)
@@ -178,7 +204,11 @@ fn install() -> Result<(), String> {
     let r = std::process::Command::new(&exe).arg("/S").status();
     let _ = std::fs::remove_dir_all(&dir);
     match r {
-        Ok(s) if s.success() && app_exe().is_file() => Ok(()),
+        Ok(s) if s.success() && app_exe().is_file() => match exe_version(&app_exe()) {
+            /* the installer goes on when it could not replace a program in use */
+            Some(v) if v != numbers(VERSION) => Err("SceneBrick was in use, so the old version is still there. Close SceneBrick and any AI app that uses it, then try again".into()),
+            _ => Ok(()),
+        },
         Ok(s) => Err(format!("the installer stopped (code {})", s.code().unwrap_or(-1))),
         Err(e) => Err(e.to_string()),
     }

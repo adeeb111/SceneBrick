@@ -162,3 +162,32 @@ export function cut(src: CanvasImageSource, crop: { x: number; y: number; w: num
 /** The same as PNG bytes. */
 export async function flatten(...a: Parameters<typeof cut>): Promise<Uint8Array> { return pngOf(cut(...a)); }
 export const pngOf = async (c: OffscreenCanvas) => new Uint8Array(await (await c.convertToBlob({ type: 'image/png' })).arrayBuffer());
+
+/* On a page where nothing moves the browser puts encoding off until it is idle, about a second. A worker does not wait. */
+const ENCODE = `onmessage = async e => {
+  try {
+    const b = e.data, c = new OffscreenCanvas(b.width, b.height);
+    c.getContext('2d', { willReadFrequently: true }).drawImage(b, 0, 0); b.close();
+    const a = await (await c.convertToBlob({ type: 'image/png' })).arrayBuffer();
+    postMessage(a, [a]);
+  } catch (err) { postMessage(String(err)); }
+}`;
+let encoder: Worker | null = null;
+/** Starts the worker ahead, so the first picture does not wait for it. */
+export function readyPng(): Worker {
+  if (!encoder) { const u = URL.createObjectURL(new Blob([ENCODE], { type: 'text/javascript' })); encoder = new Worker(u); URL.revokeObjectURL(u); }
+  return encoder;
+}
+/** PNG bytes from the worker. The canvas is empty afterwards. */
+export async function pngNow(c: OffscreenCanvas): Promise<Uint8Array> {
+  const w = readyPng(), b = c.transferToImageBitmap();
+  c.width = c.height = 0;
+  try {
+    return await new Promise<Uint8Array>((ok, no) => {
+      const late = setTimeout(() => no(new Error('The picture could not be made.')), 20_000);
+      w.onmessage = e => { clearTimeout(late); if (typeof e.data === 'string') no(new Error(e.data)); else ok(new Uint8Array(e.data as ArrayBuffer)); };
+      w.onerror = () => { clearTimeout(late); no(new Error('The picture could not be made.')); };
+      w.postMessage(b, [b]);
+    });
+  } finally { w.terminate(); encoder = null; }
+}

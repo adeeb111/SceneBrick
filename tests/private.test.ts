@@ -4,6 +4,9 @@ import { wordsToText, type Word } from '../src/core/ocr';
 
 const w = (s: string, x: number, line = 0): Word => ({ s, x, y: line * 20, w: s.length * 8, h: 14, c: 90, line });
 
+/** A line of words, spaced as on a page. */
+const line = (t: string) => { let x = 0; return t.split(' ').map(q => { const n = w(q, x); x += q.length * 8 + 8; return n; }); };
+
 describe('private things', () => {
   it('knows single words', () => {
     expect(classify('192.168.1.10')).toBe('ip');
@@ -48,6 +51,9 @@ describe('private things', () => {
     expect(one('password=Winter2025')).toEqual(['secret']);
     expect(one('psk=Summer2024!')).toEqual(['secret']);
     expect(one('key:abc123')).toEqual(['secret']);
+    /* the names Windows gives screenshots and videos */
+    for (const t of ['Screenshot 2026-12-23 140533', '2026-12-23-140533', 'video 2026-12-23-14-05']) expect(findPrivate(line(t)), t).toEqual([]);
+    expect(findPrivate(line('2026-12-23 613 555 1234')).map(f => f.text)).toEqual(['613 555 1234']);
     expect(one('613-555-1234')).toEqual(['phone']);
     expect(one('+16135551234')).toEqual(['phone']);
     expect(one('<john@x.com>')).toEqual(['email']);

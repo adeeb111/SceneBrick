@@ -6,7 +6,7 @@ import { accentColor } from '../ui/dom';
 import { listen } from '@tauri-apps/api/event';
 import { api, toast, errText, type FrameInfo } from '../api';
 import { icons } from '../ui/icons';
-import { COLORS, cut, drawMarks, pngOf, weight, type Mark, type Tool } from '../core/marks';
+import { COLORS, cut, drawMarks, pngNow, pngOf, readyPng, weight, type Mark, type Tool } from '../core/marks';
 import { hiddenIn, join, type Area } from '../core/areas';
 
 type Rect = { x: number; y: number; w: number; h: number };
@@ -66,11 +66,14 @@ async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuff
   addEventListener('pagehide', () => { pic.width = pic.height = cv.width = cv.height = 0; });
   /* read every time: the window is moved onto its monitor after loading, and that monitor's scale can differ */
   let dpr = devicePixelRatio || 1;
-  let k = 1;
+  let k = 1, s0 = 1;
   const fit = () => {
     dpr = devicePixelRatio || 1;
     cv.width = Math.round(innerWidth * dpr); cv.height = Math.round(innerHeight * dpr);
-    k = innerWidth / pw;
+    /* the page's size is in whole points, so at some scales it comes out a pixel off: the whole screen would be resized
+       on every repaint */
+    if (Math.abs(cv.width - pw) <= 2 && Math.abs(cv.height - ph) <= 2) { cv.width = pw; cv.height = ph; }
+    k = innerWidth / pw; s0 = cv.width / innerWidth;
   };
   fit();
 
@@ -168,7 +171,7 @@ async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuff
 
   function paint(): void {
     if ((devicePixelRatio || 1) !== dpr) fit();
-    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.setTransform(s0, 0, 0, s0, 0, 0);
     g.imageSmoothingQuality = 'high';
     g.drawImage(shot, 0, 0, pw * k, ph * k);
     /* the areas picked before, lit and numbered; under the one being picked now, so its edge stays clear */
@@ -269,6 +272,7 @@ async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuff
     for (let i = 0; i < d.length; i += 64) if (d[i] < 6 && d[i + 1] < 6 && d[i + 2] < 6) dark++;
     if (sel.w * sel.h > 4000 && dark / (d.length / 64) > 0.97) toast('This looks black: the window may block screenshots (protected content).', true);
     stage = 'edit';
+    readyPng();
     hint.hidden = true;
     menu = null;
     showTools();
@@ -429,8 +433,7 @@ async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuff
     if (!sel || finishing) return;
     finishing = true;
     try {
-      const c = result(), png = await pngOf(c);
-      c.width = c.height = 0;
+      const png = await pngNow(result()).catch(() => pngOf(result()));
       const cur = !parts.length && info.cursor && info.cursor[0] >= sel.x && info.cursor[1] >= sel.y && info.cursor[0] < sel.x + sel.w && info.cursor[1] < sel.y + sel.h
         ? `${Math.round(info.cursor[0] - sel.x)},${Math.round(info.cursor[1] - sel.y)}` : '';
       await api.captureFinish(png, {

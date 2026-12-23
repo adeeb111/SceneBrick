@@ -216,7 +216,7 @@ async def main():
     async with async_playwright() as pw:
         chrome = os.environ.get('CHROME') or next((c for c in ['/usr/bin/google-chrome', r'C:\Program Files\Google\Chrome\Application\chrome.exe'] if os.path.exists(c)), None)
         b = await pw.chromium.launch(executable_path=chrome, args=['--no-sandbox', '--enable-unsafe-swiftshader'])
-        which = sys.argv[1:] or ['home', 'collect', 'export', 'edit', 'draw', 'story', 'overlay', 'automate', 'settings', 'more', 'video', 'keys', 'photo', 'adjust', 'tutorial', 'hunt', 'viewer', 'batch', 'quick', 'note', 'incident', 'ask', 'daily', 'saving', 'covers']
+        which = sys.argv[1:] or ['home', 'collect', 'export', 'edit', 'draw', 'story', 'overlay', 'automate', 'settings', 'more', 'video', 'keys', 'photo', 'adjust', 'tutorial', 'hunt', 'viewer', 'batch', 'quick', 'note', 'incident', 'ask', 'daily', 'saving', 'covers', 'closing']
         if 'home' in which:
             p, errs = await page_for(b)
             ok('home renders tiles', await p.locator('.tile').count() >= 10)
@@ -263,6 +263,53 @@ async def main():
             ok('viewer stays within the search', 'ss3' in (await p.locator('.viewer b').first.text_content() or ''))
             await p.keyboard.press('Escape'); await p.wait_for_timeout(300)
             ok('collect safety no errors', not errs, '; '.join(errs)[:300])
+        if 'closing' in which:
+            # the window's X keeps what is being typed; a page left behind by a new capture has the newest captions
+            async def open_first(p):
+                await p.locator('.card[data-f="ss1.png"]').dblclick(); await p.wait_for_selector('.viewer textarea', timeout=5000)
+            cap = "window.__lib['Case 1'].items.find(i => i.file === 'ss1.png').caption"
+            p, errs = await page_for(b, hash='#collect'); await p.wait_for_timeout(500); await open_first(p)
+            await p.fill('.viewer textarea', ''); await p.locator('.viewer textarea').press_sequentially('Typed last'); await p.evaluate("window.__closing = []; window.__delay = { lib_caption: 400 }; window.__emit('closing')"); await p.wait_for_timeout(200)
+            early = await p.evaluate('window.__closing'); await p.wait_for_function('window.__closing.length', timeout=5000)
+            ok('X keeps a caption being typed, and waits for it', early == [] and await p.evaluate(cap) == 'Typed last' and await p.evaluate('window.__closing') == [True], str((early, await p.evaluate(cap))))
+            p, errs = await page_for(b, hash='#collect', before="(() => { const i = window.__TAURI_INTERNALS__, o = i.invoke; i.invoke = async (c, a, h) => { const r = await o(c, a, h); return c === 'lib_items' ? structuredClone(r) : r; }; })()")
+            await p.wait_for_timeout(500); await open_first(p)
+            await p.fill('.viewer textarea', 'Newest'); await p.evaluate("window.__emit('library-changed', 'Case 1')"); await p.wait_for_timeout(600)
+            await p.keyboard.press('Escape'); await p.wait_for_timeout(500); await p.locator('[data-a="pack"]').click(); await p.locator('.dlg [data-v="ok"]').click(); await p.wait_for_function('window.__saved?.length', timeout=20000)
+            z = zipfile.ZipFile(io.BytesIO(bytes(await p.evaluate("Array.from(window.__saved.at(-1).bytes)"))))
+            ok('a project has the caption that was just typed', [i['caption'] for i in json.loads(z.read('collection.json'))['items'] if i['file'] == 'ss1.png'] == ['Newest'])
+            # Batch: blacking out works wherever it stands, and what is covered is not in a name either
+            p, errs = await page_for(b, hash='#batch'); await p.wait_for_timeout(300)
+            await p.evaluate("""async () => { const c = new OffscreenCanvas(900, 300), g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, 900, 300); g.fillStyle = '#111'; g.font = '34px Arial';
+              g.fillText('Mail anna.lopez@example.com', 40, 90); g.fillText('Host 10.20.30.40', 40, 180);
+              const f = new File([await c.convertToBlob({ type: 'image/png' })], 'anna.lopez@example.com.png'), d = new DataTransfer(); d.items.add(f);
+              document.querySelector('.bt').dispatchEvent(new DragEvent('drop', { dataTransfer: d, bubbles: true, cancelable: true })); window.__pickDir = '/out'; }""")
+            await p.wait_for_timeout(300); await p.select_option('[data-a="add"]', 'rotate'); await p.select_option('[data-a="add"]', 'private'); await p.locator('[data-a="dir"]').click(); await p.wait_for_timeout(200)
+            await p.locator('[data-a="run"]').click(); await p.wait_for_function('window.__batch?.length', timeout=60000); await p.wait_for_timeout(200)
+            r = await p.evaluate("""async () => { const x = window.__batch[0], b = await createImageBitmap(new Blob([x.bytes])), c = new OffscreenCanvas(b.width, b.height), g = c.getContext('2d'); g.drawImage(b, 0, 0);
+              const d = g.getImageData(0, 0, b.width, b.height).data; let dark = 0; for (let i = 0; i < d.length; i += 4) if (d[i] < 60) dark++; return { name: x.name, turned: b.height > b.width, dark, said: [...document.querySelectorAll('.toast')].map(t => t.textContent).join() }; }""")
+            ok('batch blacks out before it turns the picture', r['turned'] and r['dark'] > 12000 and '2 private details' in r['said'], str(r))
+            ok('batch: a covered address is not in the name', 'anna' not in r['name'], r['name'])
+            # a recipe: one finished picture deleted meanwhile does not cost the others their captions
+            p, errs = await page_for(b, hash='#automate'); await p.wait_for_timeout(500)
+            got = await p.evaluate("""async () => { const c = window.__lib['Case 1']; c.items.forEach((i, n) => { i.caption = 'Cap ' + n; });
+              const i = window.__TAURI_INTERNALS__, o = i.invoke; let first = true; i.invoke = async (a, b, h) => { if (a === 'lib_caption' && b.collection !== 'Case 1' && first) { first = false; throw 'gone'; } return o(a, b, h); }; return c.items.length; }""")
+            await p.evaluate("(() => { const s = [...document.querySelectorAll('[data-id]')].map(x => x.dataset.id); window.__ids = s; })()")
+            await p.locator('[data-a="new"]').first.click(); await p.wait_for_selector('.dlg [name="output"]'); await p.fill('.dlg [name="name"]', 'Copy'); await p.select_option('.dlg [name="output"]', 'collection'); await p.locator('.dlg [data-v="ok"]').click(); await p.wait_for_timeout(500)
+            await p.evaluate("(() => { const x = [...document.querySelectorAll('[data-id]')].find(x => !window.__ids.includes(x.dataset.id)); x.querySelector('[data-a=run]').click(); })()"); await p.wait_for_function("Object.keys(window.__lib).some(k => k.includes('(Copy)'))", timeout=20000); await p.wait_for_timeout(2500)
+            caps = await p.evaluate("Object.entries(window.__lib).find(([k]) => k.includes('(Copy)'))[1].items.map(i => i.caption)")
+            ok('one failed caption does not lose the others', len(caps) == got and all(caps) and got > 2, str(caps))
+            # copying with nothing moving on the page does not wait for the browser to be idle
+            for how in ('Control+c', 'dbl'):
+                p, errs = await page_for(b, view='overlay&m=0'); await p.wait_for_timeout(1500)
+                await p.mouse.move(200, 200); await p.mouse.down(); await p.mouse.move(700, 500, steps=4); await p.mouse.up(); await p.wait_for_timeout(700)
+                await p.evaluate("""() => { const i = window.__TAURI_INTERNALS__, o = i.invoke; i.invoke = (c, a, h) => { if (c === 'capture_finish') window.__took = performance.now() - window.__t0; return o(c, a, h); };
+                  for (const e of ['keydown', 'dblclick']) addEventListener(e, () => { window.__t0 = performance.now(); }, true); }""")
+                if how == 'dbl': await p.mouse.dblclick(450, 350)
+                else: await p.keyboard.press(how)
+                await p.wait_for_function('window.__took', timeout=15000); ms = await p.evaluate('window.__took')
+                ok(f'copy is made at once ({how})', ms < 600, f'{ms:.0f} ms')
+                ok(f'copy no errors ({how})', not errs, '; '.join(errs)[:300])
         if 'covers' in which:
             # a cover drawn on a screenshot stays on what it hides: through a new frame, undo, and every way out
             p, errs = await page_for(b, hash='#edit/Case%201/ss1.png'); await p.wait_for_timeout(1000)

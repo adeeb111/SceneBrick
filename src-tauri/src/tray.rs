@@ -39,7 +39,16 @@ pub fn set_hotkey_label(app: &AppHandle, key: &str) {
 #[tauri::command]
 pub fn quit_app(app: AppHandle) {
     crate::clip::quitting();
-    app.exit(0);
+    std::thread::spawn(move || {
+        /* a capture still being copied or saved is finished first; ten seconds at most */
+        for _ in 0..200 {
+            if !crate::capture::is_saving() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        app.exit(0);
+    });
 }
 
 /// Studio's "Repeat last region".

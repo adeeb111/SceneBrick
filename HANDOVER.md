@@ -2,13 +2,11 @@
 
 Last rewritten 23 December 2026. The only handover and the only list of what is next. Rewrite it at the end of your session.
 ## In one minute
-
 - Branch `dev-1.0`; the fixes of 23 December are on `dev-1.0-lm3sh1`, not yet on `dev-1.0`. Live release: **1.0.0** (6 December 2026), signed, on `main` and the website.
 - **Everything goes in 1.1** (Adeeb, 21 December), the daily-use tools below included. First in it: instant capture.
 - Tried on Windows with a test copy (22 December): tray, capture, tools, table, Esc, Collect, Settings. The version files still say 1.0.0.
 
 ## Next
-
 | # | What | State |
 | --- | --- | --- |
 | 1 | A signed test build on Adeeb's PC: `scripts/test-build.ps1` (new, **never run yet**). First note 1.0.0's delay, then Settings, Speed, "Key to picture taken". Also Esc and the key again at once, two monitors, after sleep. **Live pins, see-through and click-through pins, dragging from Desk into Teams or Outlook, a table into Excel** | **Adeeb** |
@@ -18,7 +16,6 @@ Last rewritten 23 December 2026. The only handover and the only list of what is 
 | 5 | Then: capture by AI apps and the PC monitor link (after 1), P4 guides that share a step, P3 rules, P6 short replay last | after |
 
 ## New on dev-1.0, not released
-
 - **Compare**: names the row, column and both values, marks them in both pictures; asks where the text was not read clearly; slider, overlay,
   changes, ignore an area, line up by hand.
 - **Incident** (Collect): pictures in order, confirmed changes, notes; a guess at the cause is kept apart.
@@ -47,8 +44,6 @@ Last rewritten 23 December 2026. The only handover and the only list of what is 
   cleaned text, never the original (`plain`), and get no answer from a collection unticked meanwhile; Ask hides passwords in its own lists.
 
 ## The check of 21 to 23 December
-
-- Fixed with tests: a second reviewer's 28 findings and some 60 found here.
 - New rules in the code: a first save asks Rust for its name (`new_label`), so it never lands on another file; captions off means none are handed on;
   a project carries stories, the tutorial's settings and clicks, and says what could not be read; Stitch refuses instead of leaving the end out.
 - Text the reader was unsure of is kept in copies, pins and tables, and the message says which words to check (not for a pin).
@@ -56,9 +51,15 @@ Last rewritten 23 December 2026. The only handover and the only list of what is 
   (`core/blackout.ts`); a cover stays on what it hides through a frame, a look and an SVG; Evidence is never turned off by a capture; only a drawing
   owns a `.scene` (`owns_scene`); work found after a crash is put aside (`story-old1`) so new work can't replace it.
 - Scrolling capture copes with scroll bars, status bars and a caret, and says "scroll back a little" when a grab overlaps nothing. **Try it on real pages.**
-- Passed in the cloud: Rust tests, Windows lint, unit tests, every page touched (`run.py saving` and `covers` are new). **None of it has run on Windows.**
+- Round 2 (23 December, six senior reviews): some 28 findings, all but the ones under Open fixed. Rules: Batch blacks out **first**, whatever the order
+  of the steps; Studio waits for what is being typed before it closes (`written`) and asks while an export runs (`job`); a picture edited after a part
+  was covered by hand is hidden from AI apps until it is looked over in Review and share; clean-up takes only captures nobody touched.
+- Scrolling capture matches in 8 strips, so a fixed menu or a late picture doesn't stop it; standing still 3 s elsewhere adds that part and says so.
+- Passed in the cloud: Rust tests, Windows lint, unit tests, every page (`run.py saving`, `covers`, `closing` are new). **None of it has run on Windows.**
+  Try there first: Ctrl+C with the mouse still, a capture page that crashes (`watch_page`), setup's version check, Quit right after a capture.
 - On the capture screen a black-out stays on what it hides when the selection moves; drawings go along (Adeeb).
-- Open: AppDoor keeps up to 180 MB of pictures AI apps sent (MindBot's repo);
+- Open: a finished capture is encoded and decoded twice (about 85 ms at 4K, after the screen is free again); key to screen 2 s and 60 s after the last
+  capture (`ease` may slow the second); AppDoor keeps up to 180 MB of pictures AI apps sent (MindBot's repo);
   a password labelled in one picture and alone in the next is covered there only in Incident and for AI apps.
 - Speed on Adeeb's PC before that batch: key to capture screen about 200 ms, 100 of them handing the picture to the page. It now goes over in shared
   memory (`give`). **Not measured.** Graphics memory was 521 MB after 45 captures; with the canvas in plain memory 60 MB after 25.
@@ -75,7 +76,6 @@ Last rewritten 23 December 2026. The only handover and the only list of what is 
 - The installer carries WebView2, so setup never goes online (about 330 MB).
 
 ## Finished, don't check again
-
 0.2 (Tutorial Studio, Evidence, re-edit after save), the tester rounds of 2 December, the security check of 5 December, Quick view, Batch, AI apps
 over MCP, signing and SceneBrick's own setup window.
 

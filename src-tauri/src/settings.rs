@@ -103,7 +103,28 @@ pub fn load(app: &AppHandle) -> Settings {
 }
 
 fn load_from(f: &Path) -> Settings {
-    std::fs::read(f).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    read(f).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+/// A backup or sync program can hold the file for a moment: a few quick tries.
+fn read(f: &Path) -> std::io::Result<Vec<u8>> {
+    let mut tries = 0;
+    loop {
+        match std::fs::read(f) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound && tries < 5 => tries += 1,
+            r => return r,
+        }
+        std::thread::sleep(std::time::Duration::from_millis(30));
+    }
+}
+
+/// For Studio, which saves what it was given with one thing changed: never the defaults in place of a file that is there.
+fn for_studio(f: &Path) -> Result<Settings, String> {
+    match read(f) {
+        Ok(b) => Ok(serde_json::from_slice(&b).unwrap_or_default()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Settings::default()),
+        Err(e) => Err(format!("The settings could not be read: {e}")),
+    }
 }
 
 /// Loads the settings, changes them and saves them, under one lock. Returns what was saved.
@@ -117,7 +138,7 @@ fn update_at(f: &Path, change: impl FnOnce(&mut Settings)) -> Result<Settings, S
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
     /* a settings file that can't be read is kept beside it before it is ever written over */
-    let mut s = match std::fs::read(f) {
+    let mut s = match read(f) {
         Ok(old) => match serde_json::from_slice(&old) {
             Ok(s) => s,
             Err(_) => {
@@ -150,10 +171,10 @@ fn update_at(f: &Path, change: impl FnOnce(&mut Settings)) -> Result<Settings, S
 }
 
 #[tauri::command]
-pub fn get_settings(app: AppHandle) -> Settings {
-    let s = load(&app);
+pub fn get_settings(app: AppHandle) -> Result<Settings, String> {
+    let s = for_studio(&file(&app).ok_or("no settings folder")?)?;
     /* what Windows has, not what was picked once: an uninstall or another program can have taken it out */
-    Settings { autostart: crate::extra::autostart_on().unwrap_or(s.autostart), ..s }
+    Ok(Settings { autostart: crate::extra::autostart_on().unwrap_or(s.autostart), ..s })
 }
 
 #[tauri::command]
@@ -182,6 +203,7 @@ mod tests {
         std::fs::create_dir_all(&f).unwrap();
         assert!(update_at(&f, |s| s.steps = true).unwrap_err().contains("nothing was changed"));
         assert!(f.is_dir());
+        assert!(for_studio(&f).is_err() && for_studio(&f.with_file_name("none")).is_ok());
         let _ = std::fs::remove_dir_all(f.parent().unwrap());
     }
 

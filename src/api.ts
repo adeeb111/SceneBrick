@@ -40,9 +40,18 @@ export interface PinInfo { id: number; kind: 'picture' | 'text' | 'live'; text: 
 
 const bytes = (v: unknown) => new Uint8Array(v as ArrayBuffer);
 
+/* what the person typed and is on its way to the disk: Studio waits for it before it closes */
+const writing = new Set<Promise<unknown>>();
+function kept<T>(p: Promise<T>): Promise<T> { writing.add(p); const off = () => writing.delete(p); p.then(off, off); return p; }
+/** Resolves once every such write is done, failed or not; three seconds at most. */
+export async function written(): Promise<void> {
+  const end = Date.now() + 3000;
+  while (writing.size && Date.now() < end) await Promise.race([Promise.allSettled([...writing]), new Promise(r => setTimeout(r, end - Date.now()))]);
+}
+
 export const api = {
   settings: () => invoke<Settings>('get_settings'),
-  setSettings: (settings: Settings) => invoke<void>('set_settings', { settings }),
+  setSettings: (settings: Settings) => kept(invoke<void>('set_settings', { settings })),
   info: () => invoke<LibInfo>('lib_info'),
   items: (collection: string) => invoke<Meta>('lib_items', { collection }),
   read: async (collection: string, file: string, thumb = false) => bytes(await invoke('lib_read', { collection, file, thumb })),
@@ -56,7 +65,7 @@ export const api = {
   aiMode: () => invoke<AiMode>('ai_mode'),
   setAiMode: (mode: AiMode) => invoke<AiMode>('ai_set_mode', { mode }),
   rename: (collection: string, file: string, label: string) => invoke<Item>('lib_rename', { collection, file, label }),
-  caption: (collection: string, file: string, caption: string) => invoke<void>('lib_caption', { collection, file, caption }),
+  caption: (collection: string, file: string, caption: string) => kept(invoke<void>('lib_caption', { collection, file, caption })),
   /** Keeps the text read from pictures; `sha` is the picture it was read from. Answers with the files it was kept for. */
   setTexts: (collection: string, texts: { file: string; sha: string; text: string }[]) => invoke<string[]>('lib_set_texts', { collection, texts }),
   systemFont: (name: string) => invoke<ArrayBuffer>('system_font', { name }).then(b => new Uint8Array(b)),
@@ -83,7 +92,7 @@ export const api = {
     invoke<Item>('lib_replace', png, { headers: { 'x-collection': encodeURIComponent(collection), 'x-file': encodeURIComponent(file) } }),
   saveNamed: (collection: string, label: string, png: Uint8Array, created = 0) => invoke<Item>('lib_save_named', png, { headers: { 'x-collection': encodeURIComponent(collection), 'x-label': encodeURIComponent(label), 'x-created': String(created) } }),
   /** `fresh`: a first save, which never lands on anything there: 'ask' refuses a taken name, 'next' takes the next free one. Returns the name used. */
-  sceneWrite: (collection: string, label: string, json: string, fresh?: 'ask' | 'next') => invoke<string>('lib_scene_write', { collection, label, json, new: fresh ?? null }),
+  sceneWrite: (collection: string, label: string, json: string, fresh?: 'ask' | 'next') => kept(invoke<string>('lib_scene_write', { collection, label, json, new: fresh ?? null })),
   sceneRead: (collection: string, label: string) => invoke<string | null>('lib_scene_read', { collection, label }),
   remove: (collection: string, files: string[]) => invoke<void>('lib_delete', { collection, files }),
   recycle: () => invoke<Recycled[]>('lib_recycle'),
