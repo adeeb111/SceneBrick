@@ -926,6 +926,9 @@ pub async fn capture_finish(app: AppHandle, request: tauri::ipc::Request<'_>) ->
         let at = (region.len() == 4).then(|| (f.info.x + region[0], f.info.y + region[1]));
         (shot, win.map_or(0, |w| w.pid), live, at)
     });
+    if ["saveas", "edit", "scroll"].contains(&action.as_str()) {
+        crate::livedraw::step_back();
+    }
     close_overlays(&app);
     if action == "scroll" && region.len() == 4 {
         /* the overlay is gone by now: a refusal is shown in Studio, never lost */

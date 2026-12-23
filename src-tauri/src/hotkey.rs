@@ -4,7 +4,7 @@
 // Print Screen needs more: when Windows' "Use the Print screen key to open screen capture" is on (the Windows 11
 // default), Windows can hand the key to its own capture tool even though registering it worked, so nothing tells us it
 // is lost. Then Ctrl+Shift+X is kept as well, and Print Screen still works whenever Windows passes it on.
-use tauri::{AppHandle, Emitter};
+use tauri::AppHandle;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
 pub const FALLBACK: &str = "Ctrl+Shift+X";
@@ -213,7 +213,7 @@ pub fn register(app: &AppHandle) {
             .is_ok()
         });
         if !took {
-            let _ = app.emit("toast", format!("{desk} is taken by another app. Pick another key for Desk in Settings."));
+            crate::studio::tell(app, format!("{desk} is taken by another app. Pick another key for Desk in Settings."));
         }
     }
     /* Live Draw's key comes last: never the capture's or Desk's */
@@ -231,17 +231,17 @@ pub fn register(app: &AppHandle) {
             });
         if !took {
             let by = if own { "in use for captures or Desk" } else { "taken by another app" };
-            let _ = app.emit("toast", format!("{draw} is {by}. Pick another key for Live Draw in Settings."));
+            crate::studio::tell(app, format!("{draw} is {by}. Pick another key for Live Draw in Settings."));
         }
     }
     let shown: Vec<String> = used.iter().map(|k| k.replace("PrintScreen", "Print Screen")).collect();
     crate::tray::set_hotkey_label(app, &shown.join(" or "));
     if !valid {
-        let _ = app.emit("toast", format!("{want} can't be used as a key. Captures use {FALLBACK} for now."));
+        crate::studio::tell(app, format!("{want} can't be used as a key. Captures use {FALLBACK} for now."));
     } else if used.is_empty() {
-        let _ = app.emit("toast", format!("{want} and {FALLBACK} are both taken. Click the tray icon to capture."));
+        crate::studio::tell(app, format!("{want} and {FALLBACK} are both taken. Click the tray icon to capture."));
     } else if !used.contains(&want.as_str()) {
-        let _ = app.emit("toast", format!("{want} is taken by another app. Captures use {FALLBACK} for now."));
+        crate::studio::tell(app, format!("{want} is taken by another app. Captures use {FALLBACK} for now."));
     }
 }
 

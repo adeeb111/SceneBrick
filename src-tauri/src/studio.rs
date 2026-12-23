@@ -64,6 +64,18 @@ pub fn notify(app: &AppHandle, msg: String) {
     let _ = app.run_on_main_thread(move || open(&a, None));
 }
 
+/// Something the person should know, but not worth opening Studio for: shown now if it is there, else when it next opens.
+pub fn tell(app: &AppHandle, msg: String) {
+    if app.get_webview_window("studio").is_some() {
+        let _ = app.emit("toast", msg);
+        return;
+    }
+    let mut n = NOTICES.lock().unwrap();
+    if !n.contains(&msg) {
+        n.push(msg);
+    }
+}
+
 #[tauri::command]
 pub fn take_notices() -> Vec<String> {
     std::mem::take(&mut *NOTICES.lock().unwrap())

@@ -20,13 +20,17 @@ export async function livedraw(m: number): Promise<void> {
   const queue: LiveView[] = [];
   let view: LiveView | null = null;
   const take = (v: LiveView) => { if (view) update(v); else queue.push(v); };
-  await listen<LiveView>('livedraw', e => take(e.payload));
-  await listen<string>('livedraw-do', e => { if (view) act(e.payload); });
-  await listen<[number, number] | null>('livedraw-at', e => { if (view && !drag) { at = e.payload; follow(); } });
+  /* only what is meant for this monitor: without a target a page hears what every other one is told */
+  const mine = { target: `livedraw-${m}` };
+  await listen<LiveView>('livedraw', e => take(e.payload), mine);
+  await listen<string>('livedraw-do', e => { if (view) act(e.payload); }, mine);
+  await listen<[number, number] | null>('livedraw-at', e => { if (view && !drag) { at = e.payload; follow(); } }, mine);
 
   const start = await api.liveReady(m);
   const { w, h } = start.screen!;
-  for (const c of [inkCv, nowCv]) { c.width = w; c.height = h; }
+  /* a page that only shows what an AI app points at needs no canvas: two of a 4K screen are 66 MB */
+  const room = (v: LiveView) => { if (v.person && inkCv.width !== w) for (const c of [inkCv, nowCv]) { c.width = w; c.height = h; } };
+  for (const c of [inkCv, nowCv]) c.width = c.height = 1;
   const g = inkCv.getContext('2d')!, gn = nowCv.getContext('2d')!;
   const lw = weight(w, h), ink = new Ink();
   /* page pixels in one of the monitor's */
@@ -141,6 +145,7 @@ export async function livedraw(m: number): Promise<void> {
   function update(v: LiveView): void {
     const was = view;
     view = v;
+    room(v);
     if (was && was.draw && !v.draw) finish();
     if (was && was.tool !== v.tool) text?.(true);
     document.body.dataset.tool = v.draw ? v.tool : 'mouse';
@@ -168,7 +173,13 @@ export async function livedraw(m: number): Promise<void> {
     }
     retop();
   }
-  const wipe = (p: [number, number]) => { if (ink.erase(p[0], p[1], lw)) { did(); repaint(); } };
+  /* all the way from where the eraser was: a quick swipe jumps over a line */
+  let wiped: [number, number] = [0, 0];
+  const wipe = (p: [number, number], from = wiped) => {
+    const n = Math.max(1, Math.ceil(Math.hypot(p[0] - from[0], p[1] - from[1]) / (lw * 2)));
+    for (let i = 1; i <= n; i++) if (ink.erase(from[0] + (p[0] - from[0]) * i / n, from[1] + (p[1] - from[1]) * i / n, lw)) { did(); repaint(); }
+    wiped = p;
+  };
 
   function type(p: [number, number]): void {
     const inp = document.createElement('div'), color = view!.color;
@@ -183,7 +194,7 @@ export async function livedraw(m: number): Promise<void> {
       inp.remove();
       if (keep && said) add({ t: 'text', color, x: p[0], y: p[1], x2: p[0], y2: p[1], text: said });
     };
-    inp.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); text?.(true); } });
+    inp.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); text?.(true); } });
     inp.addEventListener('paste', e => { e.preventDefault(); document.execCommand('insertText', false, e.clipboardData?.getData('text/plain') ?? ''); });
     inp.addEventListener('blur', () => text?.(true));
     inp.addEventListener('pointerdown', e => e.stopPropagation());
@@ -204,7 +215,7 @@ export async function livedraw(m: number): Promise<void> {
       return void api.liveSet({ num: v.num });
     }
     document.body.setPointerCapture(e.pointerId);
-    if (v.tool === 'eraser') { erasing = true; return wipe(p); }
+    if (v.tool === 'eraser') { erasing = true; return wipe(p, p); }
     const wide = v.tool === 'marker', pen = wide || v.tool === 'pen';
     drag = { t: pen ? 'pen' : (v.tool as 'arrow' | 'box' | 'ellipse'), color: v.color, x, y, x2: x, y2: y, wide, pts: pen ? [[x, y]] : undefined };
     retop();
@@ -240,15 +251,17 @@ export async function livedraw(m: number): Promise<void> {
       if (drag) { drag = null; return retop(); }
       return void api.liveSet({ draw: false });
     }
-    if (e.ctrlKey && e.key.toLowerCase() === 'z' && !text) { e.preventDefault(); void api.liveAct('undo'); }
+    if (e.ctrlKey && e.key.toLowerCase() === 'z' && !text && view!.draw) { e.preventDefault(); void api.liveAct('undo'); }
   });
 
   function act(what: string): void {
     if (what === 'undo') {
-      const had = ink.marks.length;
+      const had = ink.marks;
       if (!ink.undo(Date.now())) return void api.liveAct('undo');
-      /* the numbers go on from what is there now */
-      if (view!.tool === 'num' || had < ink.marks.length) void api.liveSet({ num: ink.nextNum() });
+      /* a step's number is free again; steps that came back are counted on from. The other monitors may have some too */
+      const gone = had.find(x => x.t === 'num' && !ink.marks.some(y => y.id === x.id));
+      if (gone) void api.liveSet({ num: gone.n });
+      else if (had.length < ink.marks.length && ink.nextNum() > view!.num) void api.liveSet({ num: ink.nextNum() });
     }
     if (what === 'clear') { text?.(false); if (ink.clear()) did(); }
     repaint();
