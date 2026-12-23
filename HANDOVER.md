@@ -77,7 +77,7 @@ Measured there on 22 December: key to capture screen 50-95 ms (was 200); 45 capt
 ## Decided, don't ask again
 - No clipboard history, no meeting tools, receipts, reminders or translation (21 December). Later, not now: saved searches in Collect, screenshots on a board in Draw, promo graphics. By default only Print Screen keys are taken, and Ctrl+Shift+D for Live Draw (23 December).
 - 1.1 is about speed: the capture screen stays loaded, and memory may be a little higher for it.
-- SceneBrick is for capture to documentation, it doesn't chase photo editors. Video without sound. The installer carries WebView2 (about 330 MB): setup never goes online.
+- SceneBrick is for capture to documentation, it doesn't chase photo editors. Video without sound. Setup no longer carries WebView2 (Adeeb, 23 December: 357 MB was too big): without it SceneBrick says to get it from Microsoft (`webview_missing`). Setup never goes online.
 - **Finished, don't check again:** 0.2, the tester rounds of 2 December, the security check of 5 December, Quick view, Batch, AI apps over MCP, signing, setup window.
 
 ## Traps that cost time before

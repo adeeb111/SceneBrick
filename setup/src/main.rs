@@ -1,7 +1,7 @@
 // SceneBrick's own setup: one small window in our look, in front of the installer it carries. The installer (built by
 // `tauri build`) is appended to this exe by `npm run setup:pack` and run silently from here, so everything it does
-// stays as tested: per user, no admin, WebView2 offline, Explorer's entries, Print Screen given back on uninstall.
-// Plain Win32, so it runs before WebView2 is there. `/S` installs without the window (for scripts).
+// stays as tested: per user, no admin, Explorer's entries, Print Screen given back on uninstall.
+// Plain Win32, so it runs without WebView2. `/S` installs without the window (for scripts).
 #![windows_subsystem = "windows"]
 
 use std::cell::RefCell;

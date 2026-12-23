@@ -123,8 +123,8 @@ fn off_thread<T: Send + 'static>(f: impl FnOnce() -> windows::core::Result<T> + 
     std::thread::spawn(f).join().map_err(|_| "Windows didn't answer.".to_string())?.map_err(|e| e.to_string())
 }
 
-/// SceneBrick's pages need Microsoft's WebView2. Setup carries it and Windows 11 has it; a Store copy on an older PC can be
-/// without. Then SceneBrick says so instead of not opening.
+/// SceneBrick's pages need Microsoft's WebView2. Windows 11 has it and most Windows 10 PCs do; neither setup nor the
+/// Store package brings it. Then SceneBrick says so instead of not opening.
 pub fn webview_missing() -> bool {
     if tauri::webview_version().is_ok() {
         return false;

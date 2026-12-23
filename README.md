@@ -45,8 +45,9 @@
 3. Press **Print Screen**. If SceneBrick asks to take the key from Windows' own tool, it works after you sign out and in
    once; Ctrl+Shift+X works until then.
 
-Needs Windows 10 or 11 with WebView2. It's already on almost every PC. If it isn't, the installer carries it and puts
-it in, with no internet. Neither the setup nor the app ever goes online. That is why the setup file is about 330 MB.
+Needs Windows 10 or 11 with Microsoft's WebView2 Runtime. Windows 11 has it, and so do most Windows 10 PCs. If yours
+doesn't, SceneBrick says so when it opens: get it from Microsoft, then open SceneBrick again. Neither the setup nor the
+app ever goes online.
 
 ## How it works
 
