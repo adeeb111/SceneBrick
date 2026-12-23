@@ -1120,6 +1120,18 @@ mod tests {
     }
 
     #[test]
+    fn a_deleted_original_is_told_until_it_is_restored() {
+        let mk = |a: &str, sha: &str| format!(r#"{{"action":"{a}","file":"ss1.png","sha256":"{sha}"}}"#);
+        let names = |t: &str| history::replay(t).deleted.iter().map(|r| r.file.clone()).collect::<Vec<_>>();
+        let gone = format!("{}\n{}", mk("taken", "abc"), mk("deleted", "abc"));
+        assert_eq!(names(&gone), ["ss1.png"]);
+        assert_eq!(names(&format!("{gone}\n{}", mk("deleted for good", "abc"))), ["ss1.png"]);
+        assert!(names(&format!("{gone}\n{}", mk("restored", "abc"))).is_empty());
+        /* a copy someone edited is no original */
+        assert!(names(&format!("{}\n{}", mk("edited copy", "abc"), mk("deleted", "abc"))).is_empty());
+    }
+
+    #[test]
     fn removing_prev_breaks_the_chain() {
         let r = tmp("prev");
         let d = r.join("c");

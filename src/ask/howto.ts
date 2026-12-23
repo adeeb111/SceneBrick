@@ -13,7 +13,7 @@ export const HOWTO = [
   inOrder('compare', 'compare two screenshots', ['In Collect, select the two pictures', 'Choose Compare', 'Confirm or correct each change']),
   inOrder('incident', 'report an incident', ['In Collect, select the pictures and choose Incident', 'Compare them and write what you saw', 'Choose Review and share, look over each picture, then Save package']),
   inOrder('check', 'check a package you were sent', ['In Collect, choose Incident', 'Choose Check a package and pick the file']),
-  inOrder('evidence', 'keep screenshots as evidence', ['In Collect, turn the collection from Creative to Evidence', 'Capture as usual: originals never change', 'Choose Verify to check them, and keep the fingerprint somewhere else']),
+  inOrder('evidence', 'keep screenshots as evidence', ['In Collect, choose More, then Make this Evidence', 'Capture as usual: originals never change', 'Choose Verify to check them, and keep the fingerprint somewhere else']),
   inOrder('seen', 'see whether an error happened before', ['In Collect, choose Seen before']),
   inOrder('export', 'export a collection', ['Open it in Collect', 'Choose Export and pick the format']),
   inOrder('batch', 'resize, convert or watermark many pictures', ['Open Batch', 'Add the pictures and choose the steps', 'Run it: the originals stay as they are']),

@@ -1,7 +1,7 @@
 // Settings as a few plain questions. Every change saves at once.
 import { api, toast, errText } from '../api';
 import { icons } from '../ui/icons';
-import { esc, dialog, when } from '../ui/dom';
+import { size, esc, dialog, when } from '../ui/dom';
 import { splitCommand, joinCommand } from '../core/mcp';
 import type { McpServer } from '../api';
 import { settings, saveSettings, go, captureKey, askKeys } from './studio';
@@ -25,7 +25,6 @@ export async function settingsPage(main: HTMLElement): Promise<void> {
     return `<div class="ai"><div class="row"><span>${on} of ${all.length} shared</span><span class="bar" style="width:80px"><i style="width:${all.length ? (on / all.length) * 100 : 0}%"></i></span></div>
       <div class="ai-list">${can.map(c => `<label class="row"><input type="checkbox" data-ai="${esc(c.name)}" ${c.ai ? 'checked' : ''}> ${esc(c.name)}</label>`).join('')}${all.filter(c => c.evidence).map(c => `<span class="row sub">${icons.lock} ${esc(c.name)}: Evidence, never shared</span>`).join('')}</div>
       <label class="row"><input type="checkbox" data-hide ${settings.mcp_hide === false ? '' : 'checked'}> Hide private details first</label>
-      <label class="col"><span>Always hide these words</span><textarea rows="2" data-words placeholder="Customer, site… one a line">${esc(settings.mcp_words ?? '')}</textarea></label>
       <span>Hiding can miss things. What an AI app reads may leave this PC.</span>
       ${log.length ? `<details><summary>What AI apps did</summary><ul>${log.map(l => `<li>${esc(when(l.at))} · ${esc(TOOL[l.tool] ?? l.tool)}${l.files.length ? ` ${esc(l.files.join(', '))}` : ''}${l.collection ? `, ${esc(l.collection)}` : ''}${l.outcome === 'completed' ? '' : ' (not done)'}</li>`).join('')}</ul></details>` : ''}</div>`;
   };
@@ -58,20 +57,21 @@ export async function settingsPage(main: HTMLElement): Promise<void> {
   const q = (title: string, body: string) => `<div class="tile" style="cursor:default"><b>${esc(title)}</b>${body}</div>`;
   main.innerHTML = `<div class="page"><h1>Settings</h1><p class="sub">SceneBrick ${__APP_VERSION__}. Offline: nothing is sent anywhere.</p>
     <div class="tiles" style="grid-template-columns:repeat(auto-fill,minmax(300px,1fr))">
-    ${q('Where do screenshots go?', `<span style="overflow-wrap:anywhere" title="${esc(info.root)}">${esc(info.root)}</span><div class="row"><button class="btn" data-a="root">${icons.folder} Change</button><button class="btn" data-a="open">${icons.open} Open</button></div>`)}
+    ${q('Where do screenshots go?', `<span style="overflow-wrap:anywhere" title="${esc(info.root)}">${esc(info.root)}</span><span>${size(info.bytes)} used</span><div class="row"><button class="btn" data-a="root">${icons.folder} Change</button><button class="btn" data-a="open">${icons.open} Open</button></div>`)}
     ${q('Which key takes a screenshot?', sel('hotkey', KEYS.map(k => [k, k.replace('PrintScreen', 'Print Screen')]), settings.hotkey) + `<span class="hk-ps">${psHtml(ps0, settings.hotkey)}</span>`)}
     ${q('Which key opens Desk?', sel('desk_hotkey', [['Shift+PrintScreen', 'Shift+Print Screen'], ['Ctrl+PrintScreen', 'Ctrl+Print Screen'], ['Ctrl+Shift+Space', 'Ctrl+Shift+Space'], ['', 'None']], settings.desk_hotkey ?? 'Shift+PrintScreen') + `<span>Your newest pictures and pins in a small window.</span><div class="row"><button class="btn" data-a="desk">${icons.desk} Open Desk</button></div>`)}
     ${q('Which key starts Live Draw?', sel('draw_hotkey', [['Ctrl+Shift+D', 'Ctrl+Shift+D'], ['Ctrl+Alt+D', 'Ctrl+Alt+D'], ['Ctrl+Shift+F9', 'Ctrl+Shift+F9'], ['', 'None']], settings.draw_hotkey ?? 'Ctrl+Shift+D') + `<span>Draw over your programs. Press it again for the mouse, and Esc works too.</span><div class="row"><button class="btn" data-a="live">${icons.pen} Start Live Draw</button></div>`)}
     ${q('Clean up old captures?', sel('autoclean_days', [['0', 'Never'], ['7', 'After 7 days'], ['30', 'After 30 days'], ['90', 'After 90 days']], String(settings.autoclean_days)) + '<span>Only captures you did nothing with: one you named, captioned, edited or used in an incident, tutorial or story stays. Evidence is never cleaned up. The Recycle bin keeps them 30 days.</span>')}
-    ${q('New collections start as', sel('default_mode', [['creative', 'Creative'], ['evidence', 'Evidence']], settings.default_mode))}
+    ${q('New collections start as', sel('default_mode', [['creative', 'Ordinary'], ['evidence', 'Evidence']], settings.default_mode))}
     ${q('What do you do?', sel('job', JOBS, settings.job || 'everyday') + '<span>Draw shows these icons first.</span>')}
+    ${q('Always hide these words', `<textarea rows="3" data-words aria-label="Always hide these words" placeholder="Customer, site… one a line">${esc(settings.mcp_words ?? '')}</textarea><span>Blacked out wherever private info is: captures, exports, guides, Batch, incidents and AI apps.</span>`)}
     ${q('Text in pictures is in', sel('ocr_lang', OCR_LANGS, settings.ocr_lang || 'eng') + '<span>For Copy text and Find private info.</span>')}
     ${q('Start with Windows?', sel('autostart', [['false', 'No'], ['true', 'Yes, in the tray']], String(settings.autostart)) + '<span>Your key works right after you sign in.</span>')}
     ${q('Open Studio faster?', sel('keep_warm', [['false', 'No, close it fully'], ['true', 'Yes, keep it ready']], String(settings.keep_warm)) + '<span>Keeping it ready uses more memory.</span>')}
     ${q('After a capture is saved', sel('note_after_save', [['true', 'Show a small note'], ['false', 'Nothing']], String(settings.note_after_save ?? true)) + '<span>Only when Studio is closed. Edit and Open are on it.</span>')}
     ${speedTile()}
     ${q('Pictures open in', sel('open_with', [['view', 'Quick view (fast)'], ['edit', 'Edit']], settings.open_with ?? 'view') + `<span>← → next picture, E edit, Delete to the Recycle Bin. To make SceneBrick your viewer, pick it in Windows:</span><div class="row"><button class="btn" data-a="defaults">${icons.open} Default apps</button>${noAsk ? `<button class="btn ghost" data-a="ask-again" title="Quick view deletes without asking">${icons.trash} Ask before deleting</button>` : ''}</div>`)}
-    ${q('Let AI apps use SceneBrick?', sel('ai_mode', [['off', 'No'], ['look', 'Yes, look and draft'], ['add', 'Yes, and add pictures and use the screen']], aiNow) + `<span>It can't share or delete. Adding a picture or a caption, taking a picture of your screen and drawing on it ask you each time.</span><div class="ai-box">${aiFirst}</div><span>In the AI app, add this command (MCP):</span><div class="row"><code class="mcp-cmd" style="overflow-wrap:anywhere">${esc(mcpCmd)}</code><button class="btn ghost" data-a="mcp-copy" title="Copy" aria-label="Copy the command">${icons.copy}</button></div>`)}
+    ${q('Let AI apps use SceneBrick?', sel('ai_mode', [['off', 'No'], ['look', 'Yes, look and draft'], ['add', 'Yes, and add pictures and use the screen']], aiNow) + `<span>It can't share or delete. Adding a picture or a caption, taking a picture of your screen and drawing on it ask you each time.</span><div class="ai-box">${aiFirst}</div><span>In the AI app, add this command (MCP):</span><div class="row"><code class="mcp-cmd">${mcpCmd.split(' ').map(w => (w.startsWith('-') ? `<span>${esc(w)}</span>` : esc(w))).join(' ')}</code><button class="btn ghost" data-a="mcp-copy" title="Copy" aria-label="Copy the command">${icons.copy}</button></div>`)}
     ${q('AI tools in Draw?', sel('mcp_client', [['false', 'No'], ['true', 'Yes']], String(settings.mcp_client ?? false)) + `<span>Tool programs (MCP) you add here can make pictures and diagrams. SceneBrick stays offline; a tool you add may not.</span><div class="mcp-list">${serversHtml()}</div><div class="row"><button class="btn" data-a="mcp-add">${icons.plus} Add a tool program</button></div>`)}
     ${q('Look', sel('theme', [['system', 'Like Windows'], ['light', 'Light'], ['dark', 'Dark']], settings.theme)
       + `<div class="swatches" role="group" aria-label="Accent colour">${ACCENTS.map(([id, name, c]) => `<button data-accent="${id}" title="${name}" aria-label="${name}" aria-pressed="${(settings.accent || 'teal') === id}" style="background:${c}"></button>`).join('')}</div>`)}
@@ -95,6 +95,7 @@ export async function settingsPage(main: HTMLElement): Promise<void> {
       if (s.name === 'hotkey') main.querySelector('.hk-ps')!.innerHTML = psHtml(await api.printScreen().catch(() => null), s.value);
     } catch (e) { s.value = before; toast(errText(e), true); }
   }); });
+  main.querySelector<HTMLTextAreaElement>('[data-words]')!.addEventListener('change', e => { saveSettings({ mcp_words: (e.target as HTMLTextAreaElement).value }).then(() => toast('Saved'), err => toast(errText(err), true)); });
   main.querySelector('.ai-box')!.addEventListener('change', async e => {
     const t = e.target as HTMLInputElement, name = t.dataset.ai;
     try {
@@ -106,7 +107,6 @@ export async function settingsPage(main: HTMLElement): Promise<void> {
         return toast(t.checked ? `AI apps can see ${name}` : `${name} is not shared any more`);
       }
       if (t.dataset.hide !== undefined) await saveSettings({ mcp_hide: t.checked });
-      if (t.dataset.words !== undefined) await saveSettings({ mcp_words: t.value });
       toast('Saved');
     } catch (err) { if (t.type === 'checkbox') t.checked = !t.checked; toast(errText(err), true); }
   });

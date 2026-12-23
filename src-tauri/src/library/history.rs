@@ -23,6 +23,8 @@ pub(super) struct Hist {
     /// The highest capture number the history ever named.
     pub top: u32,
     pub lines: usize,
+    /// Originals someone deleted and did not restore, in the order they went.
+    pub deleted: Vec<Rec>,
 }
 
 /// The history's text. Bytes that are not text are kept as replacement letters, so such a line counts as unreadable
@@ -110,10 +112,16 @@ pub(super) fn replay(text: &str) -> Hist {
             }
             "deleted" => {
                 if let Some(r) = h.files.remove(&key) {
+                    if r.original {
+                        h.deleted.push(r.clone());
+                    }
                     binned.push(r);
                 }
             }
             "restored" => {
+                if let Some(p) = h.deleted.iter().rposition(|r| r.sha == hash) {
+                    h.deleted.remove(p);
+                }
                 let rec = match binned.iter().rposition(|r| r.sha == hash) {
                     Some(p) => Rec { file: file.clone(), ..binned.remove(p) },
                     None => plain(hash),

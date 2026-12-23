@@ -15,7 +15,7 @@ export async function stepDialog(title: string, bmp: ImageBitmap, look: StepLook
       <button class="btn on" data-k="hide" aria-pressed="true">${icons.redact} Black out</button>
       <button class="btn" data-k="click" aria-pressed="false">${icons.region} Show the click</button>
       <span class="sub tu-say" role="status" style="margin:0"></span></div>
-    <canvas class="tu-big" width="${bmp.width}" height="${bmp.height}" aria-label="${esc(title)}"></canvas>`, [['', 'Cancel'], ['ok', 'Save', 'primary']]);
+    <canvas class="tu-big" width="${bmp.width}" height="${bmp.height}" tabindex="0" role="application" aria-label="${esc(title)}. Enter adds a black box or shows the click, arrows move it, Ctrl+arrows size it, Delete removes it."></canvas>`, [['', 'Cancel'], ['ok', 'Save', 'primary']]);
   const root = [...document.querySelectorAll<HTMLElement>('.dlg')].at(-1)!;
   root.classList.add('tu-dlg');
   const cv = root.querySelector<HTMLCanvasElement>('.tu-big')!, say = root.querySelector<HTMLElement>('.tu-say')!, g = cv.getContext('2d')!;
@@ -45,6 +45,20 @@ export async function stepDialog(title: string, bmp: ImageBitmap, look: StepLook
     drag = [Math.round(Math.min(from[0], p[0])), Math.round(Math.min(from[1], p[1])), Math.round(Math.abs(p[0] - from[0])), Math.round(Math.abs(p[1] - from[1]))];
     paint();
   });
+  /* without a mouse: Enter adds one in the middle, the arrows move it, Ctrl+arrows size it, Delete takes it away */
+  cv.addEventListener('keydown', e => {
+    const s = (e.shiftKey ? 40 : 8), dx = e.key === 'ArrowLeft' ? -s : e.key === 'ArrowRight' ? s : 0, dy = e.key === 'ArrowUp' ? -s : e.key === 'ArrowDown' ? s : 0;
+    const box = boxes.at(-1), W = bmp.width, H = bmp.height, keep = (v: number, top: number) => Math.max(0, Math.min(top, v));
+    if (e.key === 'Enter') {
+      if (tool === 'click') click = [Math.round(W / 2), Math.round(H / 2)];
+      else boxes.push([Math.round(W * 0.4), Math.round(H * 0.45), Math.round(W * 0.2), Math.round(H * 0.1)]);
+    } else if (e.key === 'Delete') { if (tool === 'click') click = null; else boxes.pop(); }
+    else if (dx || dy) {
+      if (tool === 'click') { if (click) click = [keep(click[0] + dx, W), keep(click[1] + dy, H)]; }
+      else if (box) boxes[boxes.length - 1] = e.ctrlKey ? [box[0], box[1], Math.max(8, box[2] + dx), Math.max(8, box[3] + dy)] : [keep(box[0] + dx, W - box[2]), keep(box[1] + dy, H - box[3]), box[2], box[3]];
+    } else return;
+    e.preventDefault(); e.stopPropagation(); paint();
+  });
   const up = () => {
     if (!from) return;
     if (drag && drag[2] > 5 && drag[3] > 5) boxes.push(drag);
@@ -53,6 +67,7 @@ export async function stepDialog(title: string, bmp: ImageBitmap, look: StepLook
   };
   cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
   paint();
+  cv.focus();
   /* what it finds is added to a box drawn while it was looking */
   void find?.().then(b => { if (open) { boxes = [...b, ...boxes]; reading = false; paint(); } }, () => { if (open) { reading = false; paint(); say.textContent = "Couldn't read this picture. Drag to black out."; } });
   const done = find ? root.querySelector<HTMLButtonElement>('.primary') : null;

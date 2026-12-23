@@ -129,7 +129,7 @@ export async function incident(main: HTMLElement, arg: string): Promise<void> {
   const render = () => {
     main.innerHTML = `<div class="page in">
       <div class="row tu-head"><input class="tu-title" type="text" value="${esc(inc.title)}" aria-label="Incident title">
-        <button class="btn ${inc.closed ? 'on' : ''}" data-a="closed" aria-pressed="${inc.closed}">${inc.closed ? icons.check : icons.flag} ${inc.closed ? 'Solved' : 'Open'}</button>
+        <button class="btn ${inc.closed ? 'on' : ''}" data-a="closed" aria-pressed="${inc.closed}">${inc.closed ? icons.check : icons.flag} ${inc.closed ? 'Status: solved' : 'Status: open'}</button>
         <button class="btn primary" data-a="share" ${inc.shots.length ? '' : 'disabled'}>${icons.doc} Review and share</button></div>
       <div class="row tu-sub">${list.length > 1 ? `<select data-a="which" aria-label="Incident">${list.map(i => `<option value="${i.id}" ${i === inc ? 'selected' : ''}>${esc(i.title)}${i.ai ? ' (AI draft)' : ''}</option>`).join('')}</select>` : ''}
         ${inc.ai ? `<span class="chip">${icons.spark} Drafted by an AI app: check it</span>` : ''}

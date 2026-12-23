@@ -2,7 +2,7 @@
 // name you gave it) and date on the white strip. Click to select, double-click to open, drag to reorder.
 import { api, toast, errText, type Item, type LibInfo, type Meta } from '../api';
 import { icons } from '../ui/icons';
-import { el, esc, when, size, dialog, ask, blobUrl, trackDialog, trapTab } from '../ui/dom';
+import { el, esc, when, dialog, ask, blobUrl, trackDialog, trapTab } from '../ui/dom';
 import { settings, saveSettings, go, toggleSteps, captureKey } from './studio';
 import { onClose } from './workspace';
 import { exportDialog } from './exporter';
@@ -42,10 +42,8 @@ export async function collect(main: HTMLElement, arg: string): Promise<void> {
   if (name !== shownName) { selected.clear(); shownName = name; query = ''; app = ''; days = 0; }
   const here = new Set(meta.items.map(i => i.file));
   for (const f of [...selected]) if (!here.has(f)) selected.delete(f);
-  const total = Math.max(1, info.bytes);
   const apps = [...new Set(meta.items.map(i => i.shot?.app || NO_APP))].sort((a, b) => a.localeCompare(b));
   if (app && !apps.includes(app)) app = '';
-  const coll = info.collections.find(c => c.name === name);
   main.innerHTML = `<div class="page">${meta.items.length ? cardSprite() : ''}
     ${cloudWarning(info)}
     <div class="row" style="margin-bottom:4px"><h1 style="margin:0">${esc(name)}</h1>
@@ -57,37 +55,37 @@ export async function collect(main: HTMLElement, arg: string): Promise<void> {
       <button class="btn" data-a="new">${icons.plus} New</button>
     </div>
     <p class="sub">${meta.items.length} picture${meta.items.length === 1 ? '' : 's'}${name === info.active ? ' · new captures go here' : ''}</p>
-    <div class="row">
-      ${name === info.active ? '' : `<button class="btn" data-a="active">${icons.check} Capture into this</button>`}
-      <button class="btn ${settings.steps ? 'primary' : ''}" data-a="steps" aria-pressed="${!!settings.steps}">${icons.steps} Steps ${settings.steps ? 'on' : 'off'}</button>
-      <button class="btn" data-a="tutorial" ${meta.items.length ? '' : 'disabled'} title="Turn these pictures into a step-by-step tutorial">${icons.doc} Tutorial${selected.size ? ` ${selected.size}` : ''}</button>
-      <button class="btn" data-a="export" ${meta.items.length ? '' : 'disabled'}>${icons.doc} Export${selected.size ? ` ${selected.size}` : ''}</button>
-      <button class="btn" data-a="compare" ${selected.size === 2 ? '' : 'hidden'} title="Select two pictures to compare">${icons.compare} Compare</button>
-      <button class="btn" data-a="incident" title="${selected.size ? 'Tell what happened with these pictures' : 'The incidents in this collection'}">${icons.flag} Incident${selected.size ? ` ${selected.size}` : ''}</button>
-      <button class="btn" data-a="stitch" ${selected.size >= 2 ? '' : 'hidden'} title="Join overlapping screenshots top to bottom">${icons.steps} Stitch</button>
-      <button class="btn" data-a="move" ${selected.size && !meta.evidence ? '' : 'hidden'} title="Move to another collection">${icons.folder} Move${selected.size ? ` ${selected.size}` : ''}</button>
-      <button class="btn" data-a="phone" ${meta.items.length ? '' : 'disabled'} title="Send to phone: Nearby sharing, Phone Link, Mail and other apps">${icons.phone} Send${selected.size ? ` ${selected.size}` : ''}</button>
-      <button class="btn" data-a="add" title="Add pictures from this PC, such as photos your phone sent">${icons.import} Add</button>
-      <button class="btn" data-a="evidence">${icons.lock} ${meta.evidence ? 'Evidence' : 'Creative'}</button>
-      <select data-more data-menu aria-label="More" style="width:92px"><option value="">More…</option><option value="folder">Open folder</option><option value="pack">Save as a project file</option><option value="rename">Rename this collection</option><option value="delete">Delete this collection</option></select>
+    <div class="row cl-bar">
+      <b data-sel class="cl-n" role="status"></b>
+      ${name === info.active ? '' : `<button class="btn" data-none data-a="active">${icons.check} Capture into this</button>`}
+      <button class="btn" data-none data-a="add" title="Add pictures from this PC, such as photos your phone sent">${icons.import} Add</button>
+      <button class="btn" data-a="export" ${meta.items.length ? '' : 'disabled'}>${icons.export} Export</button>
+      <button class="btn" data-a="phone" ${meta.items.length ? '' : 'disabled'} title="Send to phone: Nearby sharing, Phone Link, Mail and other apps">${icons.phone} Send</button>
+      <button class="btn" data-sel data-a="compare" title="Select two pictures to compare">${icons.compare} Compare</button>
+      <button class="btn" data-sel data-a="stitch" title="Join overlapping screenshots top to bottom">${icons.stitch} Stitch</button>
+      ${meta.evidence ? '' : `<button class="btn" data-sel data-a="move" title="Move to another collection">${icons.folder} Move</button>`}
+      <button class="btn" data-a="tutorial" ${meta.items.length ? '' : 'disabled'} title="Turn these pictures into a step-by-step tutorial">${icons.guide} Tutorial</button>
+      <button class="btn" data-a="incident">${icons.flag} Incident</button>
+      <button class="btn" data-sel data-a="delsel" title="Delete (Delete)">${icons.trash} Delete</button>
+      <button class="btn ghost" data-sel data-a="clear" title="Select nothing (Esc)" aria-label="Select nothing">${icons.close}</button>
+      <button class="btn ${settings.steps ? 'on' : ''}" data-none data-a="steps" aria-pressed="${!!settings.steps}" title="Every capture becomes a numbered step of a guide">${icons.steps} Record steps</button>
+      <select data-none data-more data-menu aria-label="More" style="width:92px"><option value="">More…</option><option value="folder">Open folder</option><option value="pack">Save as a project file</option><option value="evidence">${meta.evidence ? 'Stop protecting new pictures…' : 'Make this Evidence…'}</option><option value="rename">Rename this collection</option><option value="delete">Delete this collection</option></select>
       <span class="row" style="margin-left:auto;flex-wrap:nowrap;gap:2px"><button class="btn ghost ${settings.scatter ? '' : 'on'}" data-a="neat" title="Neat" aria-label="Neat" aria-pressed="${!settings.scatter}">${icons.grid}</button>
       <button class="btn ghost ${settings.scatter ? 'on' : ''}" data-a="scatter" title="Scatter" aria-label="Scatter" aria-pressed="${!!settings.scatter}">${icons.scatter}</button>
-      <button class="btn ghost" data-a="recycle" title="Recycle bin" aria-label="Recycle bin${info.recycled ? ` (${info.recycled})` : ''}">${icons.trash} ${info.recycled || ''}</button></span>
+      <button class="btn ghost" data-a="recycle" title="Recycle bin" aria-label="Recycle bin${info.recycled ? ` (${info.recycled})` : ''}">${icons.bin} ${info.recycled || ''}</button></span>
     </div>
     <div class="row" style="margin-top:12px"><input type="search" class="find" aria-label="Search" placeholder="Search names, captions, programs and the text in pictures" style="flex:1;max-width:460px" value="${esc(query)}">
       ${apps.length > 1 ? `<select data-k="app" aria-label="Program"><option value="">Any program</option>${apps.map(a => `<option value="${esc(a)}" ${a === app ? 'selected' : ''}>${a === NO_APP ? 'Not known' : esc(a)}</option>`).join('')}</select>` : ''}
       <select data-k="days" aria-label="When">${[[0, 'Any time'], [1, 'Today'], [7, 'Last 7 days'], [30, 'Last 30 days'], [365, 'Last year']].map(([d, l]) => `<option value="${d}" ${d === days ? 'selected' : ''}>${l}</option>`).join('')}</select>
       <button class="btn ghost" data-a="seen" ${meta.items.length ? '' : 'disabled'} title="Pictures that look alike, and errors that came back">${icons.repeat} Seen before</button>
       <button class="btn ghost" data-a="readall" title="Read the text in every picture so search finds it">${icons.ocr} Read all</button></div>
-    <div class="row" style="margin-top:10px;gap:10px" title="Space used by the screenshots folder">
-      <div class="bar" style="width:160px"><i style="width:${Math.min(100, ((coll?.bytes ?? 0) / total) * 100).toFixed(1)}%"></i></div>
-      <span class="sub" style="margin:0;font-size:12px">${size(coll?.bytes ?? 0)} of ${size(info.bytes)}</span>
-    </div>
+    <p class="sub other" style="margin:10px 0 0" hidden></p>
     <div class="surface ${settings.scatter ? 'scatter' : ''}">
       ${meta.items.length ? `<div class="cards">${meta.items.map(card(meta)).join('')}</div><p class="sub nohit" ${meta.items.some(matches) ? 'hidden' : ''}>${noHit(meta)}</p>`
         : `<div class="empty">${icons.collect}<p>No pictures yet. Press ${esc(captureKey())}, drag over what you want, press Enter.</p></div>`}
     </div></div>`;
   wire(main, name, meta);
+  updateSel(main);
   loadThumbs(main, name, meta.items);
 }
 
@@ -103,9 +101,9 @@ function cloudWarning(info: LibInfo): string {
     <span class="spacer"></span><button class="btn" data-a="pickroot">Pick another folder</button><button class="btn ghost" data-a="keepcloud">Keep it here</button></div>`;
 }
 
-/* The card icons are drawn once per page and each card points at them: 2,000 cards each holding nine copies of every
+/* The card icons are drawn once per page and each card points at them: 2,000 cards each holding copies of every
    icon made a big collection slow to open. */
-const CARD_ICONS = ['lock', 'copy', 'ocr', 'grid', 'pin', 'phone', 'edit', 'text', 'trash', 'dragout'] as const;
+const CARD_ICONS = ['lock', 'copy', 'edit', 'dragout', 'more', 'check'] as const;
 const ic = Object.fromEntries(CARD_ICONS.map(k => [k, `<svg><use href="#cic-${k}"/></svg>`])) as Record<typeof CARD_ICONS[number], string>;
 const cardSprite = () => `<svg class="cic" aria-hidden="true" width="0" height="0" style="position:absolute;width:0;height:0;overflow:hidden">${CARD_ICONS.map(k => {
   const svg = icons[k];
@@ -114,10 +112,9 @@ const cardSprite = () => `<svg class="cic" aria-hidden="true" width="0" height="
 }).join('')}</svg>`;
 
 const card = (meta: Meta) => (it: Item) => `<div class="card ${selected.has(it.file) ? 'sel' : ''} ${it.missing ? 'missing' : ''}" ${matches(it) ? '' : 'hidden'} draggable="true" tabindex="0" role="button" aria-pressed="${selected.has(it.file)}" aria-label="${esc(it.label)}" data-f="${esc(it.file)}">
-  <div class="ph"></div>
-  <div class="strip">${meta.evidence ? `<span class="lock" title="Evidence">${ic.lock}</span>` : ''}<span class="lbl" title="${esc(it.label)}">${esc(it.label)}</span><span class="dt">${it.missing ? 'Missing' : esc(when(takenAt(it)))}</span></div>
-  <div class="acts"><button tabindex="-1" data-c="dragout" title="Drag out to another app or a folder" aria-label="Drag out">${ic.dragout}</button><button tabindex="-1" data-c="copy" title="Copy" aria-label="Copy">${ic.copy}</button><button data-c="ocr" title="Copy the text in it" aria-label="Copy the text in it">${ic.ocr}</button><button data-c="table" title="Copy a table in it, for a spreadsheet" aria-label="Copy a table in it, for a spreadsheet">${ic.grid}</button><button data-c="pin" title="Pin on screen" aria-label="Pin on screen">${ic.pin}</button><button data-c="phone" title="Send to phone" aria-label="Send to phone">${ic.phone}</button>
-  <button data-c="edit" title="Edit" aria-label="Edit">${ic.edit}</button><button data-c="rename" title="Rename" aria-label="Rename">${ic.text}</button><button data-c="delete" title="Delete" aria-label="Delete">${ic.trash}</button></div></div>`;
+  <div class="ph"></div><span class="tick">${ic.check}</span>
+  <div class="strip">${it.protected || (meta.evidence && !it.edited) ? `<span class="lock" title="Evidence original: never changed">${ic.lock}</span>` : meta.evidence ? `<span class="lock" title="Edited copy, not an original">${ic.edit}</span>` : ''}<span class="lbl" title="${esc(it.label)}">${esc(it.label)}</span><span class="dt">${it.missing ? 'Missing' : esc(when(takenAt(it)))}</span></div>
+  <div class="acts"><button tabindex="-1" data-c="dragout" title="Drag out to another app or a folder" aria-label="Drag out: ${esc(it.label)}">${ic.dragout}</button><button tabindex="-1" data-c="copy" title="Copy" aria-label="Copy: ${esc(it.label)}">${ic.copy}</button><button tabindex="-1" data-c="edit" title="Edit" aria-label="Edit: ${esc(it.label)}">${ic.edit}</button><button tabindex="-1" data-c="more" title="More" aria-label="More: ${esc(it.label)}" aria-haspopup="menu">${ic.more}</button></div></div>`;
 
 function loadThumbs(main: HTMLElement, name: string, items: Item[]): void {
   thumbsIo?.disconnect();
@@ -162,10 +159,32 @@ function wire(main: HTMLElement, name: string, meta: Meta): void {
     main.querySelectorAll<HTMLElement>('.card').forEach(c => { c.hidden = !shown.has(c.dataset.f!); });
     const none = main.querySelector<HTMLElement>('.nohit');
     if (none) { none.innerHTML = noHit(meta); none.hidden = shown.size > 0; }
+    void elsewhere();
     let dropped = false;
     for (const f of [...selected]) if (!shown.has(f)) { selected.delete(f); dropped = true; }
     if (dropped) updateSel(main);
   };
+  /* the words can stand in another collection: said, with a button that goes there */
+  const elsewhere = async () => {
+    const box = main.querySelector<HTMLElement>('.other')!, q = query.trim();
+    if (!q) { box.hidden = true; return; }
+    const hits: [string, number][] = [];
+    for (const c of (await api.info()).collections) {
+      if (c.name === name || !c.count) continue;
+      const n = (await api.items(c.name).catch(() => null))?.items.filter(i => found(i, { q, app: '', days: 0 })).length ?? 0;
+      if (q !== query.trim() || !main.isConnected) return;
+      if (n) hits.push([c.name, n]);
+    }
+    box.innerHTML = `Also in ${hits.map(([c, n]) => `<button class="btn" data-other="${esc(c)}">${esc(c)} · ${n}</button>`).join(' ')}`;
+    box.hidden = !hits.length;
+  };
+  main.querySelector('.other')!.addEventListener('click', e => {
+    const to = (e.target as HTMLElement).closest<HTMLElement>('[data-other]')?.dataset.other;
+    if (!to) return;
+    /* the search goes along */
+    selected.clear(); shownName = to; app = ''; days = 0;
+    void go('collect', to);
+  });
   /* once typing pauses: every key would search the text of every picture */
   let typed: ReturnType<typeof setTimeout> | undefined;
   find.addEventListener('input', () => { query = find.value; clearTimeout(typed); typed = setTimeout(() => { if (main.isConnected) applyFind(); }, 120); });
@@ -177,18 +196,70 @@ function wire(main: HTMLElement, name: string, meta: Meta): void {
   main.querySelector<HTMLSelectElement>('.pick')!.addEventListener('change', e => go('collect', (e.target as HTMLSelectElement).value));
   /* the pictures an action is for: the selected ones, else the ones the search shows; a missing original is left out */
   const chosen = () => meta.items.filter(i => !i.missing && (selected.size ? selected.has(i.file) : matches(i)));
+  /* one thing done with one picture: from its buttons or from its menu */
+  const run = async (cardEl: HTMLElement, c: string): Promise<void> => {
+    const f = cardEl.dataset.f!, it = meta.items.find(i => i.file === f)!;
+    try {
+      if (c === 'copy') { await api.copy(await api.read(name, f)); return toast(`${it.label} copied`); }
+      if (c === 'ocr') {
+        toast('Reading…');
+        const { readWords, toCheck, wordsToText, worthCopying } = await import('../core/ocr');
+        const words = worthCopying(await readWords(new Blob([await api.read(name, f) as BlobPart]), settings.ocr_lang || 'eng', 0)), text = wordsToText(words);
+        if (!text.trim()) return toast('No text found.');
+        await navigator.clipboard.writeText(text);
+        return toast(`Text of ${it.label} copied${toCheck(words)}`);
+      }
+      if (c === 'table') {
+        toast('Reading…');
+        const { readWords } = await import('../core/ocr');
+        const { copyTable } = await import('../core/table');
+        const got = await copyTable(await readWords(new Blob([await api.read(name, f) as BlobPart]), settings.ocr_lang || 'eng', 0));
+        return toast(got ? `Table copied: ${got.rows} rows, ${got.cols} columns${got.check}` : 'No table found.');
+      }
+      if (c === 'pin') return void api.pinBytes(await api.read(name, f));
+      if (c === 'phone') return void sendToPhone(name, selected.has(f) ? [...selected] : [f]);
+      if (c === 'open') return void viewer(name, meta, f, afterViewer);
+      if (c === 'move') {
+        if (busy) return;
+        busy = true;
+        if (!selected.has(f)) { selected.clear(); selected.add(f); updateSel(main); }
+        try { if (await moveTo(name, meta)) await rerender(); } finally { busy = false; }
+        return;
+      }
+      if (c === 'edit') return await openEdit(name, it);
+      if (c === 'rename') {
+        const n = await ask('Rename', 'Name', it.label);
+        if (n && n !== it.label) {
+          const done = await api.rename(name, f, n);
+          await rerender();
+          document.querySelector<HTMLElement>(`.card[data-f="${CSS.escape(done.file)}"]`)?.focus();
+          return;
+        }
+        cardEl.focus();
+        return;
+      }
+      if (c === 'delete') return void remove(name, meta, selected.has(f) ? [...selected] : [f]);
+    } catch (err) { toast(errText(err), true); }
+  };
+  const menuOf = (cd: HTMLElement, x: number, y: number) => cardMenu(cd, x, y, meta.evidence || !!meta.items.find(i => i.file === cd.dataset.f)?.protected, c => void run(cd, c));
+  /* a right click has the same menu; the browser's own (Back, Reload) never shows here */
+  main.querySelector('.page')!.addEventListener('contextmenu', e => {
+    if ((e.target as HTMLElement).closest('input')) return;
+    e.preventDefault();
+    const cd = (e.target as HTMLElement).closest<HTMLElement>('.card');
+    if (cd) menuOf(cd, (e as MouseEvent).clientX, (e as MouseEvent).clientY);
+  });
   main.querySelector('.page')!.addEventListener('click', async e => {
     const t = e.target as HTMLElement;
     const a = t.closest<HTMLElement>('[data-a]')?.dataset.a;
     try {
       if (a === 'new') {
-        const n = await ask('New collection', 'Name, e.g. Case 123');
-        if (!n) return;
+        const r = await dialog('New collection', `<input type="text" style="width:100%" name="n" aria-label="Name" placeholder="Name, e.g. Case 123">
+          <label class="row" style="margin-top:10px"><input type="checkbox" name="ev" ${settings.default_mode === 'evidence' ? 'checked' : ''}> ${icons.lock} Evidence: originals can never be changed</label>`, [['', 'Cancel'], ['ok', 'Create', 'primary']]);
+        if (r?.value !== 'ok') return;
+        const n = r.root.querySelector<HTMLInputElement>('[name="n"]')!.value.trim();
         if (!/[\p{L}\p{N}]/u.test(n)) return toast('Give the collection a name with letters or numbers.', true);
-        const ev = await dialog('Evidence or Creative?', `<p style="margin:0">Evidence keeps every original untouched, records each picture's SHA-256 and never cleans up. Creative lets you edit freely.</p>`,
-          settings.default_mode === 'evidence' ? [['', 'Cancel'], ['creative', 'Creative'], ['evidence', 'Evidence', 'primary']] : [['', 'Cancel'], ['evidence', 'Evidence'], ['creative', 'Creative', 'primary']]);
-        if (!ev?.value) return;
-        const made = await api.newCollection(n, ev?.value === 'evidence');
+        const made = await api.newCollection(n, r.root.querySelector<HTMLInputElement>('[name="ev"]')!.checked);
         await api.setActive(made);
         return go('collect', made);
       }
@@ -251,17 +322,8 @@ function wire(main: HTMLElement, name: string, meta: Meta): void {
       }
       if (a === 'recycle') return go('recycle', name);
       if (a === 'neat' || a === 'scatter') { await saveSettings({ scatter: a === 'scatter' }); return await again(a); }
-      if (a === 'evidence') {
-        if (!meta.evidence) {
-          const r = await dialog('Make this an Evidence collection?', '<p style="margin:0">Every picture here becomes a protected original with its SHA-256 recorded. Switching back later does not unprotect them.</p>', [['', 'Cancel'], ['ok', 'Make Evidence', 'primary']]);
-          if (r?.value !== 'ok') return;
-        } else {
-          const r = await dialog('Switch to Creative?', '<p style="margin:0">Edits will then change pictures in place, and clean-up may move old ones to the Recycle bin.</p>', [['', 'Cancel'], ['ok', 'Switch', 'primary']]);
-          if (r?.value !== 'ok') return;
-        }
-        await api.setEvidence(name, !meta.evidence);
-        return await again(a);
-      }
+      if (a === 'delsel') return void remove(name, meta, [...selected]);
+      if (a === 'clear') { selected.clear(); updateSel(main); return; }
       if (a === 'export') {
         const files = chosen();
         if (!files.length) return toast('Nothing to export here.');
@@ -277,42 +339,9 @@ function wire(main: HTMLElement, name: string, meta: Meta): void {
 
     const cardEl = t.closest<HTMLElement>('.card');
     if (!cardEl) return;
-    const f = cardEl.dataset.f!;
-    const it = meta.items.find(i => i.file === f)!;
-    const c = t.closest<HTMLElement>('[data-c]')?.dataset.c;
-    try {
-      if (c === 'copy') { await api.copy(await api.read(name, f)); return toast(`${it.label} copied`); }
-      if (c === 'ocr') {
-        toast('Reading…');
-        const { readWords, toCheck, wordsToText, worthCopying } = await import('../core/ocr');
-        const words = worthCopying(await readWords(new Blob([await api.read(name, f) as BlobPart]), settings.ocr_lang || 'eng', 0)), text = wordsToText(words);
-        if (!text.trim()) return toast('No text found.');
-        await navigator.clipboard.writeText(text);
-        return toast(`Text of ${it.label} copied${toCheck(words)}`);
-      }
-      if (c === 'table') {
-        toast('Reading…');
-        const { readWords } = await import('../core/ocr');
-        const { copyTable } = await import('../core/table');
-        const got = await copyTable(await readWords(new Blob([await api.read(name, f) as BlobPart]), settings.ocr_lang || 'eng', 0));
-        return toast(got ? `Table copied: ${got.rows} rows, ${got.cols} columns${got.check}` : 'No table found.');
-      }
-      if (c === 'pin') return void api.pinBytes(await api.read(name, f));
-      if (c === 'phone') return void sendToPhone(name, selected.has(f) ? [...selected] : [f]);
-      if (c === 'edit') return await openEdit(name, it);
-      if (c === 'rename') {
-        const n = await ask('Rename', 'Name', it.label);
-        if (n && n !== it.label) {
-          const done = await api.rename(name, f, n);
-          await rerender();
-          document.querySelector<HTMLElement>(`.card[data-f="${CSS.escape(done.file)}"]`)?.focus();
-          return;
-        }
-        cardEl.focus();
-        return;
-      }
-      if (c === 'delete') return void remove(name, meta, selected.has(f) ? [...selected] : [f]);
-    } catch (err) { return toast(errText(err), true); }
+    const f = cardEl.dataset.f!, c = t.closest<HTMLElement>('[data-c]')?.dataset.c;
+    if (c === 'more') { const b = t.closest('[data-c]')!.getBoundingClientRect(); return menuOf(cardEl, b.left, b.bottom + 4); }
+    if (c) return void run(cardEl, c);
     const me = e as MouseEvent;
     if (me.ctrlKey || me.metaKey) { if (selected.has(f)) selected.delete(f); else selected.add(f); }
     else if (me.shiftKey && selected.size) {
@@ -327,7 +356,7 @@ function wire(main: HTMLElement, name: string, meta: Meta): void {
   main.querySelector('[data-more]')?.addEventListener('change', e => {
     const s = e.target as HTMLSelectElement, v = s.value;
     s.value = '';
-    const done = v === 'pack' ? packProject(name) : v === 'folder' ? api.openFolder(name) : v === 'rename' ? renameThis(name) : v === 'delete' ? deleteThis(name, meta) : null;
+    const done = v === 'pack' ? packProject(name) : v === 'folder' ? api.openFolder(name) : v === 'rename' ? renameThis(name) : v === 'delete' ? deleteThis(name, meta) : v === 'evidence' ? protect(name, meta) : null;
     void done?.catch(err => toast(errText(err), true));
   });
   main.querySelector('.page')!.addEventListener('dblclick', e => {
@@ -411,8 +440,11 @@ function wire(main: HTMLElement, name: string, meta: Meta): void {
       if (selected.has(f)) selected.delete(f); else selected.add(f);
       return updateSel(main);
     }
+    if (focused && ev.target === focused && (ev.key === 'ContextMenu' || (ev.shiftKey && ev.key === 'F10'))) { ev.preventDefault(); const b = focused.getBoundingClientRect(); return menuOf(focused, b.left + 20, b.top + 20); }
+    if (ev.ctrlKey && ev.key.toLowerCase() === 'z' && gone?.name === name) { ev.preventDefault(); return void undoDelete(); }
+    if (ev.key === 'Escape' && selected.size) { selected.clear(); return updateSel(main); }
     if (focused && ev.target === focused && ev.key.startsWith('Arrow')) { ev.preventDefault(); return moveFocus(main, focused, ev.key); }
-    if (focused && ev.target === focused && ev.key === 'F2') { ev.preventDefault(); return void focused.querySelector<HTMLElement>('[data-c="rename"]')?.click(); }
+    if (focused && ev.target === focused && ev.key === 'F2') { ev.preventDefault(); return void run(focused, 'rename'); }
     if (ev.key === 'Delete' && selected.size) void remove(name, meta, [...selected]);
     /* Ctrl+A picks what the search shows, not pictures hidden by it */
     if (ev.ctrlKey && ev.key.toLowerCase() === 'a') { ev.preventDefault(); meta.items.filter(matches).forEach(i => selected.add(i.file)); updateSel(main); }
@@ -444,38 +476,72 @@ function moveFocus(main: HTMLElement, from: HTMLElement, key: string): void {
   to?.scrollIntoView({ block: 'nearest' });
 }
 
+/** What a right click on a picture (or its "…", or the menu key) offers, in words. */
+const MENU: [string, string, string][] = [['open', icons.collect, 'Open'], ['edit', icons.edit, 'Edit'], ['copy', icons.copy, 'Copy'], ['rename', icons.rename, 'Rename'],
+  ['ocr', icons.ocr, 'Copy the text in it'], ['table', icons.table, 'Copy a table in it'], ['pin', icons.pin, 'Pin on the screen'], ['phone', icons.phone, 'Send'], ['move', icons.folder, 'Move'], ['delete', icons.trash, 'Delete']];
+function cardMenu(cd: HTMLElement, x: number, y: number, evidence: boolean, pick: (c: string) => void): void {
+  document.querySelector('.menu')?.remove();
+  const m = el(`<div class="menu" role="menu">${MENU.filter(([id]) => id !== 'move' || !evidence).map(([id, ic, t]) => `<button role="menuitem" tabindex="-1" data-m="${id}">${ic}<span>${t}</span></button>`).join('')}</div>`);
+  document.body.append(m);
+  m.style.left = `${Math.max(4, Math.min(x, innerWidth - m.offsetWidth - 4))}px`;
+  m.style.top = `${Math.max(4, Math.min(y, innerHeight - m.offsetHeight - 4))}px`;
+  const all = [...m.querySelectorAll<HTMLElement>('button')];
+  const close = (back: boolean) => { m.remove(); removeEventListener('pointerdown', out, true); removeEventListener('blur', gone); if (back && cd.isConnected) cd.focus(); };
+  const out = (e: Event) => { if (!m.contains(e.target as Node)) close(false); }, gone = () => close(false);
+  addEventListener('pointerdown', out, true); addEventListener('blur', gone);
+  m.addEventListener('click', e => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-m]'); if (b) { close(true); pick(b.dataset.m!); } });
+  m.addEventListener('contextmenu', e => e.preventDefault());
+  m.addEventListener('keydown', e => {
+    e.stopPropagation();
+    const i = all.indexOf(document.activeElement as HTMLElement), to = e.key === 'ArrowDown' ? i + 1 : e.key === 'ArrowUp' ? i - 1 : e.key === 'Home' ? 0 : e.key === 'End' ? all.length - 1 : null;
+    if (e.key === 'Escape' || e.key === 'Tab') { e.preventDefault(); return close(true); }
+    if (to !== null) { e.preventDefault(); all[(to + all.length) % all.length].focus(); }
+  });
+  all[0].focus();
+}
+
 /** Marks the selected cards and puts the count on the buttons that act on a selection. */
 function updateSel(main: HTMLElement): void {
   main.querySelectorAll<HTMLElement>('.card').forEach(x => { const on = selected.has(x.dataset.f!); x.classList.toggle('sel', on); x.setAttribute('aria-pressed', String(on)); });
-  const ex = main.querySelector<HTMLElement>('[data-a="export"]');
-  if (ex) ex.innerHTML = `${icons.doc} Export${selected.size ? ` ${selected.size}` : ''}`;
-  const ph = main.querySelector<HTMLElement>('[data-a="phone"]');
-  if (ph) ph.innerHTML = `${icons.phone} Send${selected.size ? ` ${selected.size}` : ''}`;
-  const cmpBtn = main.querySelector<HTMLButtonElement>('[data-a="compare"]');
-  if (cmpBtn) cmpBtn.hidden = selected.size !== 2;
-  const tu = main.querySelector<HTMLElement>('[data-a="tutorial"]');
-  if (tu) tu.innerHTML = `${icons.doc} Tutorial${selected.size ? ` ${selected.size}` : ''}`;
-  const inBtn = main.querySelector<HTMLButtonElement>('[data-a="incident"]');
-  if (inBtn) { inBtn.innerHTML = `${icons.flag} Incident${selected.size ? ` ${selected.size}` : ''}`; inBtn.title = selected.size ? 'Tell what happened with these pictures' : 'The incidents in this collection'; }
-  const stBtn = main.querySelector<HTMLButtonElement>('[data-a="stitch"]');
-  if (stBtn) stBtn.hidden = selected.size < 2;
-  const mv = main.querySelector<HTMLButtonElement>('[data-a="move"]');
-  if (mv) { mv.hidden = !selected.size || !!main.querySelector('[data-a="evidence"]')?.textContent?.includes('Evidence'); mv.innerHTML = `${icons.folder} Move${selected.size ? ` ${selected.size}` : ''}`; }
+  /* one bar, the same height with and without a selection, so nothing jumps under the mouse */
+  const n = selected.size;
+  main.querySelectorAll<HTMLElement>('.cl-bar [data-sel]').forEach(b => { b.hidden = !n; });
+  main.querySelectorAll<HTMLElement>('.cl-bar [data-none]').forEach(b => { b.hidden = !!n; });
+  const count = main.querySelector<HTMLElement>('.cl-n'), off = (a: string, no: boolean) => { const b = main.querySelector<HTMLButtonElement>(`.cl-bar [data-a="${a}"]`); if (b) b.disabled = no; };
+  if (count) count.textContent = n ? `${n} selected` : '';
+  off('compare', n !== 2); off('stitch', n < 2);
+  const inc = main.querySelector<HTMLElement>('[data-a="incident"]');
+  if (inc) inc.title = n ? 'Tell what happened with these pictures' : 'The incidents in this collection';
 }
 
 /** The selected pictures to another collection. True: something moved. */
 async function moveTo(name: string, meta: Meta): Promise<boolean> {
   const files = meta.items.filter(i => selected.has(i.file) && !i.missing).map(i => i.file), others = (await api.info()).collections.filter(c => c.name !== name);
   if (!files.length) return false;
-  if (!others.length) { toast('There is no other collection yet. Make one with New.'); return false; }
-  const r = await dialog(`Move ${files.length} picture${files.length === 1 ? '' : 's'}`, `<label class="col"><span>To</span><select data-to>${others.map(c => `<option value="${esc(c.name)}">${esc(c.name)}${c.evidence ? ' (Evidence)' : ''}</option>`).join('')}</select></label>
+  const r = await dialog(`Move ${files.length} picture${files.length === 1 ? '' : 's'}`, `<label class="col"><span>To</span><select data-to>${others.map(c => `<option value="${esc(c.name)}">${esc(c.name)}${c.evidence ? ' (Evidence)' : ''}</option>`).join('')}<option value="">New collection…</option></select></label>
     <p class="sub" style="margin:8px 0 0">Screenshots take the next numbers there. In Evidence they become protected originals.</p>`, [['', 'Cancel'], ['ok', 'Move', 'primary']]);
   if (r?.value !== 'ok') return false;
-  const to = r.root.querySelector<HTMLSelectElement>('[data-to]')!.value;
+  let to = r.root.querySelector<HTMLSelectElement>('[data-to]')!.value;
+  if (!to) {
+    const n = await ask('New collection', 'Name, e.g. Case 123');
+    if (!n) return false;
+    if (!/[\p{L}\p{N}]/u.test(n)) { toast('Give the collection a name with letters or numbers.', true); return false; }
+    to = await api.newCollection(n, false);
+  }
   const n = await api.move(name, to, files);
   selected.clear();
   toast(n < files.length ? `${n} moved to ${to}. ${files.length - n} stayed: Evidence is never moved.` : `${n} moved to ${to}`, n < files.length);
   return true;
+}
+
+/** Evidence on or off for a collection, each asked first. */
+async function protect(name: string, meta: Meta): Promise<void> {
+  const r = await (meta.evidence
+    ? dialog('Stop protecting new pictures?', '<p style="margin:0">Pictures already here stay protected. New ones are edited in place, and clean-up may move old ones to the Recycle bin.</p>', [['', 'Cancel'], ['ok', 'Stop', 'primary']])
+    : dialog('Make this an Evidence collection?', '<p style="margin:0">Every picture here becomes a protected original with its SHA-256 recorded. Switching back later does not unprotect them.</p>', [['', 'Cancel'], ['ok', 'Make Evidence', 'primary']]));
+  if (r?.value !== 'ok') return;
+  await api.setEvidence(name, !meta.evidence);
+  if (stillShown(name)) await go('collect', name);
 }
 
 async function renameThis(name: string): Promise<void> {
@@ -505,9 +571,10 @@ async function verify(name: string): Promise<void> {
   const v = await api.verify(name);
   const ok = !v.changed.length && !v.missing.length && !v.unrecorded.length && !v.broken_at;
   const list = (t: string, xs: string[]) => (xs.length ? `<p style="margin:6px 0 0">${t}: ${xs.map(esc).join(', ')}</p>` : '');
-  const shown = dialog(ok ? 'All originals match' : 'Something changed', `<div class="row">${ok ? icons.check : icons.lock}<b>${v.checked - v.changed.length} of ${v.checked} match</b></div>
+  const lost = v.deleted ?? [];
+  const shown = dialog(!ok ? 'Something changed' : lost.length ? `All here match, ${lost.length} deleted` : 'All originals match', `<div class="row">${ok ? icons.check : icons.lock}<b>${v.checked - v.changed.length} of ${v.checked} match</b></div>
     <div class="bar" style="width:100%;margin-top:6px"><i style="width:${v.checked ? ((v.checked - v.changed.length) / v.checked) * 100 : 100}%"></i></div>
-    ${list('Changed since taken', v.changed)}${list('Missing from the folder', v.missing)}${list('No SHA-256 recorded, so not checked', v.unrecorded)}
+    ${list('Deleted by someone using SceneBrick', lost)}${list('Changed since taken', v.changed)}${list('Missing from the folder', v.missing)}${list('No SHA-256 recorded, so not checked', v.unrecorded)}
     <p style="margin:8px 0 0">History: ${v.lines} line${v.lines === 1 ? '' : 's'}, ${v.broken_at ? `changed at line ${v.broken_at}` : 'unbroken'}${v.unreadable ? `, ${v.unreadable} unreadable` : ''}.</p>
     ${v.fingerprint ? `<div class="row" style="margin-top:8px">${icons.lock}<span>Fingerprint <code title="${v.fingerprint}">${v.fingerprint.slice(0, 16)}</code></span><button class="btn ghost" data-copyfp title="Copy the whole fingerprint">${icons.copy} Copy</button></div>
     <p class="sub" style="margin:4px 0 0">It changes with each new history line. Keep it outside this PC: if no line was added and it differs later, the history was rewritten.</p>` : ''}
@@ -519,13 +586,21 @@ async function verify(name: string): Promise<void> {
 
 /** Windows' Share panel with the pictures: Nearby sharing, Phone Link, Mail. Evidence pictures are the originals, so
  *  the person confirms first. */
+const sendQuiet = () => { try { return localStorage.getItem('send.noask') === '1'; } catch { return false; } };
 async function sendToPhone(name: string, files: string[]): Promise<void> {
   const meta = await api.items(name), some = new Set(files);
-  /* an original stays one after the collection is switched back to Creative */
+  /* an original stays one after the collection is switched back */
   if (meta.evidence || meta.items.some(i => i.protected && some.has(i.file))) {
     const ok = await dialog('Send originals?', `<p style="margin:0">These are Evidence originals, not redacted copies. Export a redacted copy first if needed.</p>`,
       [['', 'Cancel'], ['ok', 'Send', 'primary']]);
     if (ok?.value !== 'ok') return;
+  }
+  else if (!sendQuiet()) {
+    const ok = await dialog('Send as they are?', `<p style="margin:0">Private info in ${files.length === 1 ? 'this picture' : 'these pictures'} is not blacked out. Export makes a copy with it blacked out.</p>
+      <label class="row" style="margin-top:10px"><input type="checkbox" name="quiet"> Don't ask again</label>`, [['', 'Cancel'], ['export', 'Export a copy'], ['ok', 'Send', 'primary']]);
+    if (ok?.value === 'export') return void exportDialog(name, meta.items.filter(i => some.has(i.file) && !i.missing));
+    if (ok?.value !== 'ok') return;
+    if (ok.root.querySelector<HTMLInputElement>('[name="quiet"]')!.checked) try { localStorage.setItem('send.noask', '1'); } catch { /* asked again next time */ }
   }
   if (files.length > 100) toast(`Sending the first 100 of ${files.length}. Select the rest and send them after.`, true);
   try { await api.share(name, files.slice(0, 100)); }
@@ -615,21 +690,38 @@ async function readAll(name: string, meta: Meta): Promise<void> {
   if (location.hash.slice(1).split('/')[0] === 'collect' && shownName === name) go('collect', name);
 }
 
+/* what the last Delete took, so Undo (or Ctrl+Z) can bring it back */
+let gone: { name: string; files: string[] } | null = null;
+async function undoDelete(): Promise<void> {
+  const g = gone;
+  gone = null;
+  if (!g) return;
+  try {
+    /* the newest of each name: an older one deleted before stays where it is */
+    const bin = (await api.recycle()).filter(x => x.collection === g.name).sort((a, b) => b.deleted - a.deleted);
+    const ids = g.files.map(f => bin.find(x => x.item.file === f)?.id).filter((x): x is string => !!x);
+    for (const id of ids) await api.restore(id);
+    toast(ids.length ? `${ids.length} back` : 'It is not in the Recycle bin any more.', !ids.length);
+  } catch (e) { toast(errText(e), true); }
+  if (stillShown(g.name)) await go('collect', g.name);
+}
+
 async function remove(name: string, meta: Meta, files: string[]): Promise<void> {
   if (meta.evidence) {
-    const r = await dialog('Delete evidence?', `<p style="margin:0">${files.length} picture${files.length === 1 ? '' : 's'} from an Evidence collection go to the Recycle bin. You can restore them for 30 days.</p>`,
+    const r = await dialog('Delete evidence?', `<p style="margin:0">${files.length} picture${files.length === 1 ? '' : 's'} from an Evidence collection go to the Recycle bin. They stay there until you delete them there, and the history keeps a line about it.</p>`,
       [['', 'Cancel'], ['ok', 'Delete', 'primary']]);
     if (r?.value !== 'ok') return;
   }
   if (busy) return;
   busy = true;
   /* the card after the last one deleted (else the one before) takes the focus once the page is rebuilt */
-  const order = meta.items.filter(matches).map(i => i.file), gone = new Set(files);
+  const order = meta.items.filter(matches).map(i => i.file), went = new Set(files);
   const last = Math.max(...files.map(f => order.indexOf(f)));
-  const next = order.slice(last + 1).find(f => !gone.has(f)) ?? order.slice(0, Math.max(0, last)).reverse().find(f => !gone.has(f));
+  const next = order.slice(last + 1).find(f => !went.has(f)) ?? order.slice(0, Math.max(0, last)).reverse().find(f => !went.has(f));
   try {
     await api.remove(name, files);
-    toast(`${files.length} moved to the Recycle bin`);
+    gone = { name, files };
+    toast(`${files.length} moved to the Recycle bin`, false, { label: 'Undo', run: () => void undoDelete() });
   } catch (e) { toast(errText(e), true); }
   finally {
     busy = false;

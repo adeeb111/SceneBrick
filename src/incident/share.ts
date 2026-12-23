@@ -11,6 +11,7 @@ import { bare, common, places } from '../core/match';
 import { svgPoint, wordsIn } from './compare';
 import { finger, wireFinger } from './incident';
 import { toPdf } from '../core/export';
+import { settings } from '../studio/studio';
 import { takenAt } from '../core/find';
 import { flatten } from '../core/pair';
 import { twoByTwo, type Word } from '../core/ocr';
@@ -39,11 +40,13 @@ export async function shareView(box: HTMLElement, coll: string, inc: Incident, c
     if (gone()) return;
     pics.push(...got.filter((p): p is Pic => !!p));
     let cur = 0, found: Hide[][] = [];
-    const look = () => { found = toHide(pics.map(p => p.words), pics.map(p => p.qr), ownTerms(inc.terms)).map((h, i) => [...h, ...pics[i].late]); };
+    /* this incident's words, and the ones from Settings */
+    const own = () => ownTerms(`${inc.terms}\n${settings.mcp_words ?? ''}`);
+    const look = () => { found = toHide(pics.map(p => p.words), pics.map(p => p.qr), own()).map((h, i) => [...h, ...pics[i].late]); };
     look();
     const open = (i: number, h: Hide) => isOpen(h, inc.shots[i].shown);
     const hides = (i: number): Hide[] => hidesOf(found[i], inc.shots[i]);
-    const secret = () => secrets(pics.map(p => p.words), found, inc.shots, ownTerms(inc.terms));
+    const secret = () => secrets(pics.map(p => p.words), found, inc.shots, own());
 
     await new Promise<void>(resolve => {
       /* left by the side bar: the review ends, and lets go of the pictures */

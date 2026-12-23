@@ -73,7 +73,7 @@ async function process(bytes: Uint8Array, r: Recipe, n: number, hid: Set<string>
   let g = c.getContext('2d')!;
   g.drawImage(bmp, 0, 0);
   if (r.redact) {
-    (await cover(c, await privateFinder(settings.ocr_lang || 'eng'))).texts.forEach(t => hid.add(t));
+    (await cover(c, await privateFinder(settings))).texts.forEach(t => hid.add(t));
   }
   if (r.look) {
     /* the same edits Edit makes, at full size; Auto looks at each picture on its own */
@@ -118,7 +118,7 @@ async function run(r: Recipe, collection: string): Promise<void> {
     try {
       const bytes = await process(await api.read(collection, it.file), r, done + 1, hid);
       if (r.output === 'collection') {
-        const sofar = r.redact ? await wordCleaner(hid) : (t: string) => t;
+        const sofar = r.redact ? await wordCleaner(hid, settings) : (t: string) => t;
         target ||= await api.newCollection(`${sofar(collection)} (${r.name})`, false);
         const label = freeLabel(sofar(it.label), used), file = (await api.saveNamed(target, label, bytes, it.created)).file, caption = sofar(it.caption);
         /* one that could not be written is tried again at the end */
@@ -130,7 +130,7 @@ async function run(r: Recipe, collection: string): Promise<void> {
   }
   if (!done) throw firstErr ?? new Error('No picture could be read.');
   /* names and captions once every picture was read: what is private in the last one may stand beside the first */
-  const clean = r.redact ? await wordCleaner(hid) : (t: string) => t;
+  const clean = r.redact ? await wordCleaner(hid, settings) : (t: string) => t;
   let left = 0;
   for (const m of made) {
     /* one deleted or renamed by the person meanwhile does not stop the rest */

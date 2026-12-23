@@ -24,7 +24,7 @@
     const file = label ? `${label}.png` : `ss${num}.png`;
     const bmp = await createImageBitmap(new Blob([png]));
     const old = c.items.find(i => i.file === file);
-    const it = { file, label: label || `ss${num}`, num, renamed: !!label, created: Date.now(), sha256: await sha(png), w: bmp.width, h: bmp.height, caption: '', cursor: num === 1 ? [200, 150] : null, text: null };
+    const it = { file, label: label || `ss${num}`, num, renamed: !!label, created: Date.now(), sha256: await sha(png), w: bmp.width, h: bmp.height, caption: '', cursor: num === 1 ? [200, 150] : null, text: null, ...(c.evidence ? { protected: true } : {}) };
     if (old) Object.assign(old, it); else c.items.push(it);
     c.files[file] = png;
     return it;
@@ -96,7 +96,7 @@
     agent_next: async () => { for (let i = 0; i < 100; i++) { const j = (window.__ask ?? []).shift(); if (j) { window.__job = j; return { id: j.id, kind: j.kind, ask: j.ask }; } await new Promise(r => setTimeout(r, 50)); } return null; },
     agent_picture: a => { const p = window.__job.pics[a.n]; if (a.id !== window.__job.id || !p) throw 'That picture is not part of the question.'; return lib[p[0]].files[p[1]].buffer.slice(0); },
     agent_done: a => { (window.__answers ??= {})[a.id] = a; },
-    lib_set_evidence: a => { lib[a.collection].evidence = a.evidence; },
+    lib_set_evidence: a => { const c = lib[a.collection]; c.evidence = a.evidence; if (a.evidence) c.items.forEach(i => { if (!i.edited) i.protected = true; }); },
     lib_rename: a => { const it = lib[a.collection].items.find(i => i.file === a.file); it.label = a.label; return it; },
     lib_move: a => { const from = lib[a.collection], to = lib[a.to]; let n = 0; for (const f of a.files) { const i = from.items.findIndex(x => x.file === f); if (i < 0 || from.items[i].protected) continue; const [it] = from.items.splice(i, 1); const own = !/^ss\d+$/.test(it.label), num = to.next++, file = own ? f : `ss${num}.png`; to.items.push({ ...it, file, label: own ? it.label : `ss${num}`, num }); to.files[file] = from.files[f]; delete from.files[f]; n++; } return n; },
     lib_rename_collection: a => { if (lib[a.to]) throw `There is a collection called ${a.to} already.`; lib[a.to] = lib[a.name]; delete lib[a.name]; if (settings.active === a.name) settings.active = a.to; return a.to; },
@@ -115,7 +115,7 @@
     lib_replace: async (body, h) => {
       const coll = decodeURIComponent(h['x-collection']), file = decodeURIComponent(h['x-file']), c = lib[coll], png = new Uint8Array(body);
       const it = c?.items.find(i => i.file === file);
-      if (!it || !/\.png$/i.test(file) || it.protected || (c.evidence && !it.edited)) { const n = await add(coll, png, ''); n.edited = true; return n; }
+      if (!it || !/\.png$/i.test(file) || it.protected || (c.evidence && !it.edited)) { const n = await add(coll, png, ''); n.edited = true; delete n.protected; return n; }
       const bmp = await createImageBitmap(new Blob([png]));
       if (it.w !== bmp.width || it.h !== bmp.height) it.cursor = null;
       Object.assign(it, { sha256: await sha(png), w: bmp.width, h: bmp.height, text: null });
@@ -134,10 +134,10 @@
       return l;
     },
     lib_scene_read: a => lib[a.collection]?.scenes[a.label] ?? null,
-    lib_delete: a => { const c = lib[a.collection]; c.items = c.items.filter(i => !a.files.includes(i.file)); },
+    lib_delete: a => { const c = lib[a.collection]; c.items.filter(i => a.files.includes(i.file)).forEach(item => (window.__bin ??= []).push({ id: `bin${Math.random()}`, collection: a.collection, item, deleted: Date.now(), evidence: !!item.protected })); c.items = c.items.filter(i => !a.files.includes(i.file)); },
     lib_recycle: () => (window.__bin ??= [{ id: 'r1', collection: 'Case 1', item: { file: 'ss9.png', label: 'ss9', num: 9, renamed: false, created: Date.now() - 86400000, sha256: '', w: 10, h: 10, caption: '', cursor: null }, deleted: Date.now() - 3600000, evidence: false }]),
     lib_recycle_read: () => lib['Case 1'].files['ss1.png'].buffer.slice(0),
-    lib_restore: a => { window.__bin = window.__bin.filter(r => r.id !== a.id); },
+    lib_restore: a => { const r = window.__bin.find(r => r.id === a.id); if (r?.item && lib[r.collection] && !lib[r.collection].items.some(i => i.file === r.item.file)) lib[r.collection].items.push(r.item); window.__bin = window.__bin.filter(r => r.id !== a.id); },
     lib_purge: a => { window.__bin = a.all ? [] : window.__bin.filter(r => !a.ids.includes(r.id)); },
     share_items: a => { window.__shared = a; },
     clip_begin: a => { window.__clip = { ext: a.ext, parts: [], done: false }; },

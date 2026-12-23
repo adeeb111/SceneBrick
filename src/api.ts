@@ -12,7 +12,7 @@ export interface McpServer { name: string; command: string; args: string[] }
 export interface PrintScreen { windows: boolean; taken: boolean; waiting?: boolean }
 export interface Item {
   file: string; label: string; num: number; renamed: boolean; created: number; sha256: string; w: number; h: number;
-  caption: string; cursor: [number, number] | null; text?: string | null; protected?: boolean; missing?: boolean; made?: boolean; kept?: boolean; shot?: ShotInfo | null; }
+  caption: string; cursor: [number, number] | null; text?: string | null; protected?: boolean; missing?: boolean; made?: boolean; edited?: boolean; kept?: boolean; shot?: ShotInfo | null; }
 /** Where a capture came from. None for a picture brought in from elsewhere. */
 export interface ShotInfo { taken: number; app: string; version: string; scale: number; how: string }
 export interface Meta { next: number; evidence: boolean; /** shared with AI apps */ ai?: boolean; created: number; items: Item[] }
@@ -28,7 +28,7 @@ export interface FrameInfo {
   /** Which capture this is; said back with ready, cancel and finish. */
   gen: number;
   index: number; x: number; y: number; w: number; h: number; scale: number; primary: boolean; windows: WinRect[];
-  cursor: [number, number] | null; mode: 'region' | 'window' | 'screen'; steps: boolean; ocr_lang: string; last: [number, number, number, number] | null;
+  cursor: [number, number] | null; mode: 'region' | 'window' | 'screen'; steps: boolean; ocr_lang: string; words?: string; last: [number, number, number, number] | null;
   /** When the key was pressed and when the pictures were taken (ms since 1970), for the speed figures in Settings. */
   pressed?: number; grabbed?: number;
 }
@@ -82,7 +82,7 @@ export const api = {
   editsWrite: (collection: string, sha: string, json: string) => invoke<void>('lib_edits_write', { collection, sha, json }),
   editsRead: (collection: string, sha: string) => invoke<string | null>('lib_edits_read', { collection, sha }),
   editsPng: (collection: string, sha: string) => invoke<ArrayBuffer>('lib_edits_png', { collection, sha }).then(b => new Uint8Array(b)),
-  verify: (collection: string) => invoke<{ checked: number; changed: string[]; missing: string[]; unrecorded: string[]; broken_at: number; unreadable: number; lines: number; fingerprint: string }>('lib_verify', { collection }),
+  verify: (collection: string) => invoke<{ checked: number; changed: string[]; missing: string[]; unrecorded: string[]; deleted?: string[]; broken_at: number; unreadable: number; lines: number; fingerprint: string }>('lib_verify', { collection }),
   history: (collection: string) => invoke<{ at: number; action: string; file: string; sha256: string; before: string }[]>('lib_history', { collection }),
   stitch: (collection: string, files: string[]) => invoke<Item>('lib_stitch', { collection, files }),
   scrollDone: (keep: boolean) => invoke<string>('scroll_done', { keep }),
@@ -194,7 +194,8 @@ export const api = {
   readStartFile: async (path: string) => bytes(await invoke('read_start_file', { path })),
 };
 
-export function toast(text: string, bad = false): void {
+/** `act`: one button on the message, such as Undo. */
+export function toast(text: string, bad = false, act?: { label: string; run: () => void }): void {
   if (!text) return;
   /* a progress line (.keep) stays while ordinary messages come and go */
   document.querySelectorAll('.toast:not(.keep)').forEach(t => t.remove());
@@ -203,9 +204,15 @@ export function toast(text: string, bad = false): void {
   /* read out by screen readers: errors at once, the rest when they are free */
   t.setAttribute('role', bad ? 'alert' : 'status');
   t.textContent = text;
+  if (act) {
+    const b = document.createElement('button');
+    b.textContent = act.label;
+    b.addEventListener('click', () => { t.remove(); act.run(); });
+    t.append(b);
+  }
   document.body.append(t);
   /* a long message needs longer to read */
-  setTimeout(() => t.remove(), text.length > 60 ? 6000 : 2600);
+  setTimeout(() => t.remove(), act ? 8000 : text.length > 60 ? 6000 : 2600);
 }
 
 export function errText(e: unknown): string {

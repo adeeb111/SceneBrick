@@ -71,9 +71,10 @@ describe('a caption', () => {
 
 describe('words beside blacked-out pictures', () => {
   it('lose what was covered in any of them', async () => {
-    const clean = await wordCleaner(['bluehorse7']);
+    const clean = await wordCleaner(['bluehorse7'], { mcp_words: 'Acme Bakery' });
     expect(clean('Sign in with bluehorse7')).not.toContain('bluehorse7');
     expect(clean('Router 10.20.30.40')).not.toContain('10.20.30.40');
+    expect(clean('Ticket for Acme Bakery')).not.toContain('Acme');
     expect(clean('Open Settings')).toBe('Open Settings');
   });
 });

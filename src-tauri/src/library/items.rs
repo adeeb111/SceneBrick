@@ -754,6 +754,8 @@ pub struct Verify {
     pub missing: Vec<String>,
     /// Originals with no SHA-256 recorded (put in the folder by hand): they can't be checked.
     pub unrecorded: Vec<String>,
+    /// Originals someone deleted on purpose, by the name they had.
+    pub deleted: Vec<String>,
     /// The first history line (1 = first) whose `prev` does not match the line before it; 0 when the chain holds.
     pub broken_at: usize,
     pub unreadable: usize,
@@ -779,6 +781,7 @@ pub(super) fn verify_dir(dir: &Path) -> Result<Verify, String> {
     let mut v = Verify::default();
     let text = history::history_text(dir);
     let hist = history::replay(&text);
+    v.deleted = hist.deleted.iter().map(|r| r.file.clone()).collect();
     let mut recs: Vec<&history::Rec> = hist.files.values().collect();
     recs.sort_by(|a, b| a.file.cmp(&b.file));
     for r in recs {

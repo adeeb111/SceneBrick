@@ -70,7 +70,7 @@ export async function batch(main: HTMLElement): Promise<void> {
           ${n ? `<ul class="bt-names">${state.inputs.slice(0, 6).map(s => `<li>${esc(s.name)}</li>`).join('')}${n > 6 ? `<li class="sub">and ${n - 6} more</li>` : ''}</ul>` : ''}
         </section>
         <section class="tile bt-steps" style="cursor:default" aria-label="Steps">
-          <b>${icons.automate} Steps</b>
+          <b>${icons.steps} Steps</b>
           ${state.steps.map(stepHtml).join('') || '<p class="sub" style="margin:0">No steps: pictures are only converted.</p>'}
           <select data-a="add" aria-label="Add a step"><option value="">+ Add a step</option>${(Object.keys(STEP_NAMES) as Step['kind'][]).map(k => `<option value="${k}">${STEP_NAMES[k]}</option>`).join('')}</select>
         </section>
@@ -135,7 +135,7 @@ export async function batch(main: HTMLElement): Promise<void> {
     draw();
     try {
       if (out.to === 'collection') target = await api.newCollection(`Batch ${new Date().toLocaleDateString()}`, false);
-      const find = steps.some(s => s.kind === 'private') ? await privateFinder(settings.ocr_lang || 'eng') : undefined;
+      const find = steps.some(s => s.kind === 'private') ? await privateFinder(settings) : undefined;
       const open = async (s: Source) => { const bytes = s.path ? await api.readStartFile(s.path) : new Uint8Array(await s.file!.arrayBuffer()); return { bytes, bmp: await createImageBitmap(new Blob([bytes as BlobPart]), { imageOrientation: 'from-image' }) }; };
       const step = (i: number, what: string) => {
         /* looked up each time: a redraw during the run makes new ones */
@@ -156,7 +156,7 @@ export async function batch(main: HTMLElement): Promise<void> {
         } catch { /* said when its turn comes below */ }
         if (i % 4 === 3) await new Promise(r => setTimeout(r, 0));
       }
-      const clean = find ? await wordCleaner(said) : undefined;
+      const clean = find ? await wordCleaner(said, settings) : undefined;
       for (const [i, s] of list.entries()) {
         if (stop) break;
         done = i;

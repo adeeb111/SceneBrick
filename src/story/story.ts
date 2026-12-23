@@ -6,7 +6,7 @@ import { icons } from '../ui/icons';
 import { esc, ask, blobUrl, dialog, accentColor, trackDialog, trapTab } from '../ui/dom';
 import { guardLeave, job, settings } from '../studio/studio';
 import { isLive, isShown, registerStory, pictureForStory, modeSwitch, wireModeSwitch, onClose } from '../studio/workspace';
-import { COLORS, drawMarks, weight, type Mark } from '../core/marks';
+import { COLORS, COLOR_NAMES, drawMarks, weight, type Mark } from '../core/marks';
 import { FULL, MAX_SCENES, newStory, sid, drawScene, toSrt, totalSeconds, sanitizeStory, type Scene, type Story, type View, type Ease, type Transition } from './model';
 import { makeVideo, makeGif, makeFrames, makeHtml, drawAt } from './video';
 import { toSheet } from '../core/export';
@@ -110,10 +110,10 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
     <div class="sy-top row">${onPic ? `<button class="btn ghost" data-a="back" title="Back" aria-label="Back"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>${modeSwitch('story')}` : ''}<b class="sy-title">${esc(st.title)}</b><button class="btn ghost" data-a="rename" title="Rename" aria-label="Rename">${icons.text}</button><span class="spacer"></span>
       <select data-a="size" aria-label="Video size"><option value="1080p" ${st.size === '1080p' ? 'selected' : ''}>1080p</option><option value="720p" ${st.size === '720p' ? 'selected' : ''}>720p</option></select>
       <select data-a="theme" aria-label="Theme"><option value="dark" ${st.theme === 'dark' ? 'selected' : ''}>Dark</option><option value="light" ${st.theme === 'light' ? 'selected' : ''}>Light</option></select>
-      <button class="btn" data-a="play">${icons.story} Play</button>
+      <button class="btn" data-a="play">${icons.play} Play</button>
       <select data-a="export" data-menu aria-label="Export"><option value="">Export…</option><option value="mp4">Video (MP4)</option><option value="gif">GIF</option><option value="board">Storyboard picture</option><option value="html">Web page</option><option value="frames">Picture frames (zip)</option><option value="srt">Subtitles (.srt)</option></select>
       <button class="btn ${st.hide === false ? '' : 'on'}" data-a="hide" aria-pressed="${st.hide !== false}" title="Black out IPs, emails, card numbers, passwords and QR codes in what you export">${icons.lock} Hide private info</button>
-      <button class="btn" data-a="voice" title="Add a voiceover (MP3, WAV, M4A)">${icons.story} ${st.voice ? 'Voice ✓' : 'Voice'}</button>
+      <button class="btn" data-a="voice" title="Add a voiceover (MP3, WAV, M4A)">${icons.voice} ${st.voice ? 'Voice ✓' : 'Voice'}</button>
       <button class="btn primary" data-a="save">${icons.save} Save</button></div>
     <div class="sy-body">
       <div class="sy-list"><div class="sy-scenes"></div>
@@ -121,8 +121,8 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
       <div class="sy-mid">
         <div class="sy-modes row">${([['from', 'Start view'], ['to', 'End view'], ['arrow', 'Arrow'], ['box', 'Box'], ['marker', 'Highlight'], ['pen', 'Path'], ['num', 'Step']] as [Mode, string][])
           .map(([m, l]) => `<button class="chip" data-m="${m}" aria-pressed="${m === 'from'}">${l}</button>`).join('')}
-          <span class="spacer"></span>${COLORS.slice(0, 4).map(c => `<button class="chip" data-c="${c}" title="Colour" aria-label="Colour ${c}" style="padding:4px 8px"><span class="sy-sw" style="display:inline-block;width:12px;height:12px;border-radius:50%;background:${c}"></span></button>`).join('')}
-          <button class="chip" data-a="undomark" title="Remove the last mark" aria-label="Remove the last mark">${icons.undo}</button><label class="row" title="Show the scene before, faintly"><input type="checkbox" data-a="onion"> Onion</label></div>
+          <span class="spacer"></span>${COLORS.slice(0, 4).map((c, i) => `<button class="chip ${i ? '' : 'on'}" data-c="${c}" aria-pressed="${!i}" title="${COLOR_NAMES[i]}" aria-label="${COLOR_NAMES[i]}" style="padding:4px 8px"><span class="sy-sw" style="display:inline-block;width:12px;height:12px;border-radius:50%;background:${c}"></span></button>`).join('')}
+          <button class="chip" data-a="undomark" title="Remove the last mark" aria-label="Remove the last mark">${icons.undo}</button><label class="row" title="Show the scene before, faintly"><input type="checkbox" data-a="onion"> Show previous scene</label></div>
         <div class="sy-stage"><canvas class="sy-cv"></canvas></div>
         <input type="range" class="sy-scrub" min="0" max="1000" value="1000" title="Preview this scene at a moment" aria-label="Preview this scene at a moment">
         <div class="sy-time"></div>
@@ -233,7 +233,7 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
   /* ---------- scene list and properties ---------- */
   /* a picture deleted or moved outside the story: said in the list, not just an empty frame */
   const itemHtml = (s: Scene, i: number, miss: boolean) => `<div class="sy-item ${i === cur ? 'on' : ''}" data-i="${i}" draggable="true" tabindex="0" role="button" aria-current="${i === cur}" aria-label="Scene ${i + 1}">
-      <canvas width="160" height="90"></canvas><span>${i + 1}. ${esc(s.kind === 'text' ? s.title || 'Text' : s.caption || (s.ref?.file === LIVE ? 'This picture' : s.ref?.file) || '')}${miss ? ' <b class="sy-miss">· Picture missing</b>' : ''}</span><em>${s.seconds}s</em></div>`;
+      <canvas width="160" height="90"></canvas><span>${i + 1}. ${esc(s.kind === 'text' ? s.title || 'Text' : s.caption || (s.ref?.file === LIVE ? 'This picture' : s.ref?.file.replace(/\.[a-z0-9]+$/i, '')) || '')}${miss ? ' <b class="sy-miss">· Picture missing</b>' : ''}</span><em>${s.seconds}s</em></div>`;
   /* each scene's list item and small picture, kept between renders: only an item whose text changed is rebuilt (its
      small picture moves into it), and a small picture is drawn again only when what it shows changed */
   type Entry = { el: HTMLElement; html: string; look: string; drawn: string; want: string; miss: boolean };
@@ -305,6 +305,8 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
   function renderProps(): void {
     renderTimeline();
     const s = st.scenes[cur];
+    /* a text card has no picture to mark or to move over */
+    main.querySelectorAll<HTMLButtonElement>('[data-m], .sy-modes [data-c], [data-a="undomark"]').forEach(b => { b.disabled = s?.kind !== 'picture'; });
     if (!s) { props.innerHTML = `<p class="sub">Total ${totalSeconds(st).toFixed(1)} s</p>`; return; }
     props.innerHTML = `<h3>Scene ${cur + 1}</h3>
       ${s.kind === 'text' ? `<label>Title<input type="text" data-p="title" value="${esc(s.title)}"></label>` : ''}
@@ -467,11 +469,15 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
   /* each Play gets its own number: a loop from an earlier Play (stopped, then started again) ends at its next frame */
   let playId = 0;
   const playBtn = main.querySelector<HTMLElement>('[data-a="play"]')!;
+  function follow(i: number): void {
+    list.querySelectorAll<HTMLElement>('.sy-item').forEach((x, k) => x.classList.toggle('on', k === i));
+    main.querySelectorAll<HTMLElement>('[data-ti]').forEach((x, k) => x.classList.toggle('on', k === i));
+  }
   async function play(): Promise<void> {
     if (playing) { playing = false; return; }
     playing = true;
     const me = ++playId;
-    playBtn.innerHTML = `${icons.story} Stop`;
+    playBtn.innerHTML = `${icons.stop} Stop`; const wasAt = scrub.value; let shown = -1;
     const r = stage.getBoundingClientRect();
     const H = Math.min(r.height, (r.width * 9) / 16), W = (H * 16) / 9;
     const start = performance.now();
@@ -484,6 +490,9 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
         if (t >= totalSeconds(st)) break;
         let acc = 0, i = 0;
         while (i < st.scenes.length - 1 && t >= acc + st.scenes[i].seconds) acc += st.scenes[i++].seconds;
+        /* the list, the timeline and the slider follow what plays */
+        scrub.value = String(Math.round(((t - acc) / st.scenes[i].seconds) * 1000));
+        if (i !== shown) follow(shown = i);
         g.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
         g.clearRect(0, 0, r.width, r.height);
         g.translate((r.width - W) / 2, (r.height - H) / 2);
@@ -495,7 +504,8 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
       /* a newer Play is running: it owns the button and the picture */
       if (me === playId) {
         playing = false;
-        playBtn.innerHTML = `${icons.story} Play`;
+        playBtn.innerHTML = `${icons.play} Play`;
+        scrub.value = wasAt; follow(cur);
         settle();
         if (!closed) void paint();
       }
@@ -511,7 +521,7 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
     const sheet = (b: ImageBitmap) => { const c = new OffscreenCanvas(b.width, b.height); c.getContext('2d')!.drawImage(b, 0, 0); return c; };
     const each = new Map(now.scenes.filter(s => read && s.kind === 'picture' && s.ref).map(s => [keyOf(s), s]));
     if (each.size) {
-      const find = await privateFinder(settings.ocr_lang || 'eng');
+      const find = await privateFinder(settings);
       let n = 0;
       for (const [k, s] of each) {
         toast(`Checking for private details ${++n} of ${each.size}…`);
@@ -522,7 +532,7 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
         if (f.length) found.set(k, f);
       }
     }
-    const clean = await wordCleaner(hid);
+    const clean = await wordCleaner(hid, settings);
     now.title = clean(now.title);
     for (const s of now.scenes) { s.title = clean(s.title); s.caption = clean(s.caption); for (const m of s.marks) if (m.text) m.text = clean(m.text); }
     const close = (p: Promise<ImageBitmap>) => void p.then(b => setTimeout(() => b.close(), 0), () => undefined);
@@ -645,12 +655,12 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
     const b = (e.target as HTMLElement).closest<HTMLElement>('button');
     if (!b) return;
     if (b.dataset.m) { mode = b.dataset.m as Mode; main.querySelectorAll<HTMLElement>('[data-m]').forEach(x => { x.classList.toggle('on', x.dataset.m === mode); x.setAttribute('aria-pressed', String(x.dataset.m === mode)); }); scrub.value = '1000'; void paint(); }
-    if (b.dataset.c) color = b.dataset.c;
+    if (b.dataset.c) { color = b.dataset.c; main.querySelectorAll<HTMLElement>('[data-c]').forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', String(x === b)); }); }
     const a = b.dataset.a;
     if (a === 'addpic') await pickPictures();
     if (a === 'addtext' && room(1)) { const t = await ask('Text card', 'Title'); if (t !== null) { st.scenes.splice(cur + (st.scenes.length ? 1 : 0), 0, { id: sid(), kind: 'text', title: t, caption: '', seconds: 3, ease: 'ease', from: { ...FULL }, to: { ...FULL }, marks: [] }); cur = Math.min(st.scenes.length - 1, cur + (st.scenes.length > 1 ? 1 : 0)); renderList(); void paint(); } }
     if (a === 'voice') {
-      if (st.voice) { const k = await dialog('Voiceover', `<p style="margin:0">${esc(st.voice.name)}</p>`, [['', 'Keep'], ['rm', 'Remove', 'danger']]); if (k?.value === 'rm') { st.voice = undefined; b.innerHTML = `${icons.story} Voice`; renderTimeline(); } return; }
+      if (st.voice) { const k = await dialog('Voiceover', `<p style="margin:0">${esc(st.voice.name)}</p>`, [['', 'Keep'], ['rm', 'Remove', 'danger']]); if (k?.value === 'rm') { st.voice = undefined; b.innerHTML = `${icons.voice} Voice`; renderTimeline(); } return; }
       const [f] = await api.pick('audio');
       if (!f) return;
       try {
@@ -658,7 +668,7 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
         const type = f.toLowerCase().endsWith('.wav') ? 'audio/wav' : f.toLowerCase().endsWith('.mp3') ? 'audio/mpeg' : f.toLowerCase().endsWith('.ogg') || f.toLowerCase().endsWith('.opus') ? 'audio/ogg' : 'audio/mp4';
         const data = await new Promise<string>(r => { const fr = new FileReader(); fr.onload = () => r(String(fr.result)); fr.readAsDataURL(new Blob([bytes as BlobPart], { type })); });
         st.voice = { name: f.split(/[\\/]/).pop()!, data };
-        b.innerHTML = `${icons.story} Voice ✓`; renderTimeline();
+        b.innerHTML = `${icons.voice} Voice ✓`; renderTimeline();
         toast('Voiceover added. Play hears it; MP4 and WebM carry it.');
       } catch (err) { toast(errText(err), true); }
     }
