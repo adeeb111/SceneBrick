@@ -258,6 +258,8 @@ export async function livedraw(m: number): Promise<void> {
   });
 
   function act(what: string): void {
+    /* the screen is about to be saved: nothing that only follows the mouse may be in it */
+    if (what === 'away') { if (!drag) { at = null; trail = []; follow(); retop(); } return; }
     if (what === 'undo') {
       const had = ink.marks;
       if (!ink.undo(Date.now())) return void api.liveAct('undo');

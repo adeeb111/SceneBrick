@@ -552,7 +552,9 @@ fn make(app: &AppHandle) -> Result<(), String> {
 
 fn fit(w: &WebviewWindow, s: &Screen) {
     let _ = w.set_position(PhysicalPosition::new(s.x, s.y));
-    let _ = w.set_size(PhysicalSize::new(s.w, s.h));
+    /* one pixel short of the monitor: a window on top that covers all of it is full screen to Windows, which then puts
+       the taskbar behind it for as long as Live Draw is open. The page scales by its width, so nothing moves */
+    let _ = w.set_size(PhysicalSize::new(s.w, s.h.saturating_sub(1).max(1)));
 }
 
 /// What `apply` does with the windows besides telling them.
@@ -946,6 +948,12 @@ fn shoot(app: &AppHandle) -> Result<String, String> {
         (s.steps.last().copied(), s.screens.clone())
     };
     let m = last.or_else(|| mouse_screen(app, &screens).map(|s| s.m)).ok_or("no monitor answered.")?;
+    /* the mouse is on the toolbar now, and Windows does not always say it left: the laser's dot, still where it was last,
+       would be in the picture. The pages forget it first, and get a moment to paint */
+    for s in &screens {
+        let _ = app.emit_to(label(s.m).as_str(), "livedraw-do", "away");
+    }
+    std::thread::sleep(Duration::from_millis(80));
     let gone = away(app, vec!["livebar".into(), "livefrom".into()]);
     let shot = grab_one(m);
     drop(gone);
