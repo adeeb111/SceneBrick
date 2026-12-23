@@ -4,8 +4,22 @@ use super::*;
 
 /// Saves a PNG into a collection as the next number. Returns the new item.
 pub fn save_png(app: &AppHandle, collection: &str, png: &[u8], at: Captured) -> Result<Item, String> {
+    let it = {
+        let _g = lock();
+        save_png_locked(app, collection, png, at, false, "taken", "")?
+    };
+    /* the small picture after the answer: at 4K it takes a tenth of a second */
+    let (app, name, file) = (app.clone(), collection.to_string(), it.file.clone());
+    std::thread::spawn(move || existing_dir(&app, &name).map(|d| thumb_if_missing(&d, &file)));
+    Ok(it)
+}
+
+/// Under the lock, so an older picture never comes back as the small one of what was blacked out meanwhile.
+fn thumb_if_missing(dir: &Path, file: &str) {
     let _g = lock();
-    save_png_locked(app, collection, png, at, false, "taken", "")
+    if sub_dir(dir, THUMBS, false).is_ok_and(|t| !t.join(format!("{file}.jpg")).exists()) && dir.join(file).is_file() {
+        let _ = make_thumb(dir, file);
+    }
 }
 
 /// A picture that was not captured here (added from the PC, or several joined): saved like a capture, and recorded in
@@ -83,7 +97,6 @@ fn save_png_locked(app: &AppHandle, collection: &str, png: &[u8], at: Captured, 
     m.next = num.saturating_add(1);
     m.items.push(item.clone());
     write_meta(&dir, &m)?;
-    let _ = make_thumb(&dir, &file);
     Ok(item)
 }
 
@@ -136,7 +149,7 @@ pub fn lib_read(app: AppHandle, collection: String, file: String, thumb: bool) -
         let dir = p.parent().unwrap_or(&p).to_path_buf();
         let t = sub_dir(&dir, THUMBS, false)?.join(format!("{file}.jpg"));
         if !t.exists() {
-            let _ = make_thumb(&dir, &file);
+            thumb_if_missing(&dir, &file);
         }
         if let Ok(b) = std::fs::read(&t) {
             return Ok(tauri::ipc::Response::new(b));

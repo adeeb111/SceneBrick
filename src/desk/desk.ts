@@ -26,9 +26,10 @@ export async function desk(): Promise<void> {
   const fail = (e: unknown) => toast(errText(e), true);
 
   let all: Ref[] = [], shown: Ref[] = [], urls: string[] = [], seq = 0;
-  async function load(): Promise<void> {
-    const { collections } = await api.info();
-    const got = await Promise.all(collections.map(async c => (await api.items(c.name)).items.filter(i => !i.missing).map(item => ({ collection: c.name, item }))));
+  const refs = async (c: string): Promise<Ref[]> => (await api.items(c)).items.filter(i => !i.missing).map(item => ({ collection: c, item }));
+  /** `only`: the collection that changed; none: any of them did. */
+  async function load(only?: string): Promise<void> {
+    const got = only ? [all.filter(r => r.collection !== only), await refs(only)] : await Promise.all((await api.info()).collections.map(c => refs(c.name)));
     all = got.flat().sort((x, y) => takenAt(y.item) - takenAt(x.item));
     await paint();
   }
@@ -103,8 +104,11 @@ export async function desk(): Promise<void> {
     if (e.key !== 'Escape') return;
     if (find.value) { find.value = ''; void paint(); } else void api.deskClose();
   });
-  await listen('library-changed', () => void load().catch(fail));
+  /* one after the other, so an older answer never takes a newer one's place */
+  let last = Promise.resolve();
+  await listen<string | null>('library-changed', e => { last = last.then(() => load(e.payload || undefined)).catch(fail); });
   await listen('pins-changed', () => void paintPins());
   find.focus();
-  await Promise.all([paintPins(), load()]).catch(fail);
+  last = last.then(() => load());
+  await Promise.all([paintPins(), last]).catch(fail);
 }

@@ -103,7 +103,12 @@ pub struct Saved {
 fn move_file(from: &PathBuf, to: &PathBuf) -> Result<(), String> {
     if std::fs::rename(from, to).is_err() {
         /* another drive: copy, then remove the temporary file */
-        std::fs::copy(from, to).map_err(|e| e.to_string())?;
+        /* under another name until all of it is there: SceneBrick can be quit while it copies */
+        let half = to.with_file_name(format!("{}.part", to.file_name().unwrap_or_default().to_string_lossy()));
+        if let Err(e) = std::fs::copy(from, &half).and_then(|_| std::fs::rename(&half, to)) {
+            let _ = std::fs::remove_file(&half);
+            return Err(e.to_string());
+        }
         let _ = std::fs::remove_file(from);
     }
     Ok(())

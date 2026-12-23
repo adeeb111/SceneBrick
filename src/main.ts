@@ -5,6 +5,9 @@ import { applyLook } from './ui/dom';
 
 applyLook();
 
+/* the browser's own reload would throw away drawings, a recording or a selection */
+if (import.meta.env.PROD) addEventListener('keydown', e => { if (e.key === 'F5' || (e.ctrlKey && e.code === 'KeyR')) e.preventDefault(); }, true);
+
 const q = new URLSearchParams(location.search);
 const view = q.get('view') ?? 'studio';
 const run = view === 'scroll' ? import('./overlay/scroll').then(m => m.scrollWindow())
