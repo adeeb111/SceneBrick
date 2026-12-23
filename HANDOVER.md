@@ -1,7 +1,6 @@
 # Handover: what is true now
 
 Last rewritten 23 December 2026. The only handover and the only list of what is next. Rewrite it at the end of your session.
-
 ## In one minute
 
 - Branch `dev-1.0`. Live release: **1.0.0** (6 December 2026), signed, on `main` and the website.
