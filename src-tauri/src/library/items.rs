@@ -135,7 +135,7 @@ pub fn lib_new_collection(app: AppHandle, name: String, evidence: bool) -> Resul
     if dir.join(META).exists() {
         return Err("A collection with that name is already there. Pick another name.".into());
     }
-    let m = Meta { next: 1, evidence, ai: false, created: now_ms(), items: vec![] };
+    let m = Meta { next: 1, evidence, ai: false, ai_since: 0, created: now_ms(), items: vec![] };
     write_meta(&dir, &m)?;
     log(&dir, evidence, "collection made (Evidence)", "", "", "")?;
     Ok(dir.file_name().unwrap_or_default().to_string_lossy().to_string())
@@ -178,6 +178,9 @@ pub fn lib_set_ai(app: AppHandle, collection: String, on: bool) -> Result<(), St
     let mut m = read_meta(&dir)?;
     if on && m.evidence {
         return Err("Evidence collections are never shared with AI apps.".into());
+    }
+    if on && (!m.ai || m.ai_since == 0) {
+        m.ai_since = now_ms();
     }
     m.ai = on;
     if !on {
