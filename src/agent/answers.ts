@@ -12,6 +12,7 @@ import { findQr } from '../core/qr';
 import { zoned } from '../core/time';
 import type { Word } from '../core/ocr';
 import { cropOf, marksOf, pictureIn, storyOf } from './make';
+import { textAt } from './wait';
 
 export interface Folder { name: string; items: Item[]; /** the incidents file, and drafts not taken in yet */ told: string | null; drafts: string[] }
 export interface Ask { hide: boolean; words: string; lang: string; folders: Folder[]; /** the texts of every shared picture, whichever the question is about */ texts: string[]; args: Record<string, unknown>; now: number; /** this PC's own, for cursors */ salt: string }
@@ -369,6 +370,7 @@ export async function answer(kind: string, q: Ask, read: Read): Promise<Answer> 
   named(q);
   const out = await (kind === 'named' ? { data: {} } : kind === 'list_pictures' ? list(q) : kind === 'find' ? find(q, read) : kind === 'get_picture' ? picture(q, read) : kind === 'compare_pictures' ? compared(q, read)
     : kind === 'read_incident' ? told(q) : kind === 'changes_since' ? changed(q) : kind === 'draft_incident' ? draft(q, read) : kind === 'look_around' ? around(q, read)
+    : kind === 'look_for' ? { data: { at: textAt(await wordsOf(await read(0), q.lang, true), str(q.args.text, 200)) } }
     : kind === 'read_table' ? table(q, read) : kind === 'mark_picture' ? marked(q, read) : kind === 'make_story' ? told_as_story(q, read) : Promise.reject(new Error(`SceneBrick has no tool called ${kind}.`)));
   return { ...out, data: { schema_version: 1, ...out.data } };
 }

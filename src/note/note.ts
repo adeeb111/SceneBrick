@@ -1,6 +1,7 @@
 // The saved note: a small window in the corner after a capture is saved while Studio is closed. A thumbnail, one line,
 // Edit and Open. It closes itself after 5 seconds (not while the mouse is on it) and is then destroyed.
 import { listen } from '@tauri-apps/api/event';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import { api } from '../api';
 import { icons } from '../ui/icons';
 import { esc } from '../ui/dom';
@@ -9,6 +10,13 @@ type Note = { text: string; collection: string; file: string; secs?: number };
 
 export async function note(): Promise<void> {
   document.body.className = 'note-win';
+  /* an AI app watches the screen: up until it is over (Rust closes it), or Stop closes it, which ends the watching */
+  const watch = new URLSearchParams(location.search).get('watch');
+  if (watch) {
+    document.body.innerHTML = `<div class="nt"><span class="nt-ic">${icons.spark}</span><p>${esc(watch)}</p><button class="nt-stop">Stop</button></div>`;
+    document.querySelector('.nt-stop')!.addEventListener('click', () => void getCurrentWindow().close());
+    return;
+  }
   let cur: Note | null = null, thumb = '';
   let timer: ReturnType<typeof setTimeout> | undefined;
   const close = () => void api.noteAct('close', cur?.collection ?? '', cur?.file ?? '');

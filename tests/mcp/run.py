@@ -52,7 +52,7 @@ err = open(os.path.join(home, 'err.txt'), 'w')
 run = os.path.join(home, 'run'); os.makedirs(run, mode=0o700); env['XDG_RUNTIME_DIR'] = run
 def access(on=True, level='P2'):
     # what Settings writes (on Windows it is sealed, so no other program can)
-    g = {'look': True, 'draft': True, 'add': True}; ids = ['list_collections', 'list_pictures', 'find', 'compare_pictures', 'get_picture', 'read_incident', 'draft_incident', 'open_diagram', 'add_picture', 'set_caption', 'changes_since', 'capture_screen', 'show_on_screen', 'clear_screen', 'read_table', 'mark_picture', 'make_story']
+    g = {'look': True, 'draft': True, 'add': True}; ids = ['list_collections', 'list_pictures', 'find', 'compare_pictures', 'get_picture', 'read_incident', 'draft_incident', 'open_diagram', 'add_picture', 'set_caption', 'changes_since', 'capture_screen', 'show_on_screen', 'clear_screen', 'wait_for_text', 'read_table', 'mark_picture', 'make_story']
     open(os.path.join(conf, 'ai-access.json'), 'wb').write(b'ADS1' + json.dumps({'on': on, 'max_level': level, 'personal': True, 'groups': g, 'tools': {i: 'featured' for i in ids}}).encode())
 def start(**more): return subprocess.Popen([EXE, '--tray'], stdin=subprocess.DEVNULL, stdout=err, stderr=err, env={**env, **more})
 def relay_says(*lines, wait=20):
@@ -78,11 +78,13 @@ ok('look and draft: adding is not offered and not done', 'find' in names and 'ad
 app.kill(); app.wait(); [os.remove(os.path.join(run, f)) for f in os.listdir(run) if f.startswith('appdoor')]
 access(); app = start(); until_open(app)
 a = relay_says(INIT, {'id': 4, 'method': 'tools/call', 'params': {'name': 'set_caption', 'arguments': {'collection': 'Lab', 'file': 'ss1.png', 'caption': 'x'}}}); ok('a caption without a yes is not written', 'error' in a[1] and json.load(open(os.path.join(shots, 'Lab', '.scenebrick.json')))['items'][0]['caption'] == '', a)
-a = relay_says(INIT, *({'id': 5 + k, 'method': 'tools/call', 'params': {'name': t, 'arguments': x}} for k, (t, x) in enumerate([('capture_screen', {}), ('show_on_screen', {'items': ['pointer 5,5']})]))); ok('no yes: no picture of the screen, nothing drawn on it', all('error' in x for x in a[1:]) and not os.path.exists(os.path.join(shots, 'Lab', 'ss6.png')), a)
+a = relay_says(INIT, *({'id': 5 + k, 'method': 'tools/call', 'params': {'name': t, 'arguments': x}} for k, (t, x) in enumerate([('capture_screen', {}), ('show_on_screen', {'items': ['pointer 5,5']}), ('wait_for_text', {'text': 'Port', 'area': [0, 0, 300, 100]})]))); ok('no yes: no picture of the screen, nothing drawn on it', all('error' in x for x in a[1:]) and not os.path.exists(os.path.join(shots, 'Lab', 'ss6.png')), a)
 app.kill(); app.wait(); [os.remove(os.path.join(run, f)) for f in os.listdir(run) if f.startswith('appdoor')]
 app = start(SCENEBRICK_TEST_YES='1'); until_open(app)
 p = subprocess.Popen([EXE, '--mcp'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, env=env, text=True, bufsize=1)
 got = queue.Queue(); threading.Thread(target=lambda: [got.put(l) for l in p.stdout] and None, daemon=True).start()
+# a receipt holds what the AI app itself asked for: the text it waited for, taken out before looking for private ones
+unsaid = lambda t: re.sub(r'\\*"text\\*":\\*"hunter22\\*"', '', t)
 n = 0; spent = {}
 def ask(method, params=None, wait=200):
     global n; n += 1
@@ -171,11 +173,31 @@ try:
     if shown:
         x = 60 + int(FONT and ImageFont.truetype(FONT, 30).getlength('user password=') or 0); e, d, _ = tool('capture_screen', area=[x, 240, 170, 60]); e2, d2, _ = tool('get_picture', file=d['file']) if not e else (e, d, None)
         ok('a password without its label is covered', not e and not e2 and d.get('covered_in_the_file', 0) >= 1 and 'hunter' not in json.dumps([d, d2]).lower() and not tool('find', query='unter')[1].get('pictures'), (str(d)[:300], str(d2)[:200]))
+    # waiting for a text: now, later, gone, private, never, stopped
+    if shown:
+        before = sorted(os.listdir(os.path.join(shots, 'Lab')))
+        def put(rows): open(os.path.join(home, 'root.png'), 'wb').write(pic(rows, 640, 480)); subprocess.run(['display', '-window', 'root', os.path.join(home, 'root.png')], env=env, timeout=20)
+        w = lambda text, s=20, **a: tool('wait_for_text', text=text, seconds=s, **{'area': [0, 0, 640, 300], **a})
+        e, d, _ = w('admin'); o = (not e and d.get('on_screen')) or {}; ok('a text that is there is found at once, and where', not e and d['there'] and d['in_time'] and abs(o['x'] - 360) < 12 and abs(o['y'] - 45) < 12, d)
+        e, d, _ = w('hunter22', 3); ok('a private text is never said to be there', not e and not d['there'] and not d['was_there'] and not d['in_time'], d)
+        e, d, _ = w('Bakery finished', 2); ok('time over is said', not e and not d['in_time'] and 'on_screen' not in d, d)
+        threading.Timer(4, put, [[['Backup', 'finished']]]).start(); e, d, _ = w('Backup finished', 40); ok('it waits until the text comes', not e and d['there'] and 2 <= d['seconds'] < 25, d)
+        threading.Timer(4, put, [[['Backup', 'over']]]).start(); e, d, _ = w('finished', 40, gone=True); ok('or until it is gone', not e and not d['there'] and d['was_there'] and d['in_time'], d)
+        def stop():
+            time.sleep(4); i = subprocess.run(['xdotool', 'search', '--name', '^SceneBrick$'], env=env, capture_output=True, text=True).stdout.split()
+            for q in i:
+                g = subprocess.run(['xdotool', 'getwindowgeometry', q], env=env, capture_output=True, text=True).stdout
+                m = re.search(r'Geometry: 360x(\d+)', g)
+                if m: subprocess.run(['import', '-window', 'root', os.environ.get('NOTE', os.path.join(home, 'note.png'))], env=env); subprocess.run(['xdotool', 'mousemove', '--window', q, '325', str(int(m[1]) // 2)], env=env); time.sleep(.3); subprocess.run(['xdotool', 'click', '1'], env=env)
+        if shutil.which('xdotool'): threading.Thread(target=stop).start(); e, d, _ = w('never here', 25); ok('Stop on the note ends it', e and 'stopped it' in str(d), d)
+        ok('nothing of it is saved', sorted(os.listdir(os.path.join(shots, 'Lab'))) == before)
+        ok('no text, no area or one off the screen is refused', w('!!')[0] and tool('wait_for_text', text='Port')[0] and w('Port', area=[90000, 0, 5, 5])[0])
     settings(active='Private'); e, d, im = tool('capture_screen'); ok('not into a collection that is not shared', e and not im and 'not shared' in str(d) and os.listdir(os.path.join(shots, 'Private')).count('ss2.png') == 0, d)
     settings(active='Proof'); e, d, im = tool('capture_screen'); ok('and never into Evidence', e and not im and not os.path.exists(os.path.join(shots, 'Proof', 'ss2.png')), d); settings()
     e, d, _ = tool('show_on_screen', items=['region 20,20,100,40 Look here', 'step 5,5 Press', 'arrow 5,5,60,60']); ok('drawing on the screen reaches Live Draw', (not e and d['shown'] == 3) or 'Live Draw' in str(d), d); drawn = d
     ok('what does not fit is refused', all(tool('show_on_screen', items=x)[0] for x in (['button 5,5 Allow'], ['region 5,5'], ['pointer 90000,5'], ['pointer 1,1'] * 21)))
     ok('and it can be cleared', not tool('clear_screen')[0])
+    seen = [unsaid(t) for t in seen]
     ok('nothing private was told in any answer', not [w for w in ('hunter22', 'acme', 'secret plan', 'proof error') if w in '\n'.join(seen).lower()], [t[:200] for t in seen if re.search('hunter22|acme|secret plan|proof error', t, re.I)])
     # (waiting for the limit of 30 calls a minute can close the hidden page: opened again first, that is not what is measured)
     tool('find', query='1998-7'); e, d, _ = tool('find', query='1999-7'); ok('2,000 more pictures are searched quickly', not e and len(d['pictures']) == 1 and spent['find'][-1] < 5, (spent['find'], str(d)[:200]))
@@ -196,7 +218,7 @@ try:
     ok('a story of nothing, of a picture not shared or under a name of its own is refused', all(tool('make_story', collection='Lab', title=t, scenes=s)[0] for t, s in (('x', ['card only words']), ('x', ['picture ../Private/ss1.png x']), ('x', ['zoom 1,1,5,5']), ('Incidents', ['picture ss1.png x']))))
     ok('none of them reaches a collection that is not shared', all(tool(t, collection=c, **a)[0] for c in ('Private', 'Proof') for t, a in (('read_table', {'file': 'ss1.png'}), ('mark_picture', {'file': 'ss1.png', 'marks': ['step 5,5']}), ('make_story', {'title': 'x', 'scenes': ['picture ss1.png x']}))))
     settings(mcp_hide=False); e, d, _ = tool('get_picture', file='ss3.png'); ok('hiding turned off by the person: only their own words go', 'hunter22' in d['text'] and 'acme' not in json.dumps(d).lower(), d)
-    rec = open(os.path.join(conf, 'ai-access.jobs'), errors='replace').read() if os.path.exists(os.path.join(conf, 'ai-access.jobs')) else ''; ok('what was added has a receipt, with nothing private in it', 'add_picture' in rec and 'hunter22' not in rec, rec[:300])
+    rec = open(os.path.join(conf, 'ai-access.jobs'), errors='replace').read() if os.path.exists(os.path.join(conf, 'ai-access.jobs')) else ''; rec = unsaid(rec); ok('what was added has a receipt, with nothing private in it', 'add_picture' in rec and 'hunter22' not in rec, rec[:300])
     app.kill(); app.wait(); time.sleep(.5); ok('SceneBrick closed: the AI app gets no more', p.poll() is not None or tool('list_collections')[0])
     ok('and the relay ends with it', p.wait(15) is not None)
 except Exception as ex:

@@ -100,8 +100,8 @@ fn card_window() -> bool {
 /// Whether the person was asked for this very picture. AppDoor also has one yes for several calls, good for ten minutes: with
 /// that an AI app could look at the screen later, unseen, so it does not count here. A call that used it was never asked
 /// about, which AppDoor's list shows; with two at once both must have been.
-fn asked_now(jobs: &Value) -> bool {
-    let mut mine = jobs.as_array().into_iter().flatten().filter(|j| j["tool"] == "capture_screen" && j["state"] == "running").peekable();
+fn asked_now(jobs: &Value, tool: &str) -> bool {
+    let mut mine = jobs.as_array().into_iter().flatten().filter(|j| j["tool"] == tool && j["state"] == "running").peekable();
     mine.peek().is_some() && mine.all(|j| j["waiting_for_yes_ms"].as_u64().unwrap_or(0) > 0)
 }
 
@@ -207,7 +207,7 @@ fn cut(at: &Place, on: Screen, size: (u32, u32)) -> [u32; 4] {
 
 /// Takes the picture, once. Only called after the person said yes to this very one.
 pub fn take(app: &AppHandle, args: &Value, jobs: fn() -> Value, go: &dyn Fn() -> Result<(), String>) -> Result<Taken, String> {
-    if !asked_now(&jobs()) {
+    if !asked_now(&jobs(), "capture_screen") {
         return Err("Each picture of the screen needs its own yes. Call capture_screen by itself, not with one yes for several calls.".into());
     }
     /* the yes card fades out first */
@@ -233,6 +233,100 @@ pub fn take(app: &AppHandle, args: &Value, jobs: fn() -> Value, go: &dyn Fn() ->
     let own = if part { (c[2], c[3]) } else { (img.width(), img.height()) };
     let (png, around) = if part { (png_of(image::imageops::crop_imm(&img, c[0], c[1], c[2], c[3]).to_image())?, Some((png_of(img)?, c))) } else { (png_of(img)?, None) };
     Ok(Taken { png, about: crate::capture::from_screen(if part { "region" } else { "screen" }, mon.scale_factor().unwrap_or(0.0)), shown: Shown { at, own, all }, around })
+}
+
+/* ---------------------------------------------------------------- waiting for a text */
+
+pub const MAX_WAIT: u64 = 240;
+/// One at a time: there is one note that says so.
+static WATCHING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// What the hidden page is asked while waiting, for the area's picture and the whole monitor's.
+pub trait Reader {
+    /// Where the text stands in the picture of the area.
+    fn find(&self, area: Vec<u8>) -> Result<Vec<[f64; 4]>, String>;
+    /// What is private in the area, found on the whole monitor.
+    fn private(&self, whole: Vec<u8>, area: [u32; 4]) -> Result<Vec<[f64; 4]>, String>;
+}
+
+fn meet(a: &[f64; 4], b: &[f64; 4]) -> bool {
+    a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3]
+}
+
+/// Whether waiting is over. A text that is to go must be missing twice in a row: a window that is just being drawn again
+/// is empty for a moment.
+#[derive(Default)]
+struct Wait {
+    was_there: bool,
+    missing: u32,
+}
+
+impl Wait {
+    fn over(&mut self, gone: bool, there: bool) -> bool {
+        self.was_there |= there;
+        self.missing = if there { 0 } else { self.missing + 1 };
+        if gone { self.missing >= 2 } else { there }
+    }
+}
+
+/// Looks at one area until a text is there (or gone), for some minutes at most, after a yes to this very one. A note with
+/// Stop is up for as long as it looks: no note, no looking. Nothing is saved, and the AI app is told only whether the text
+/// is there and where; one that is private is never said to be there.
+pub fn wait(app: &AppHandle, args: &Value, jobs: fn() -> Value, go: &dyn Fn() -> Result<(), String>, page: &dyn Reader) -> Result<Value, String> {
+    if !asked_now(&jobs(), "wait_for_text") {
+        return Err("Each wait needs its own yes. Call wait_for_text by itself, not with one yes for several calls.".into());
+    }
+    let Ok(_one) = WATCHING.try_lock() else { return Err("SceneBrick is already waiting for a text. One at a time.".into()) };
+    let text = clean(args.get("text").and_then(Value::as_str).unwrap_or(""), 200);
+    let gone = args.get("gone").and_then(Value::as_bool).unwrap_or(false);
+    let most = Duration::from_secs(args.get("seconds").and_then(Value::as_u64).unwrap_or(60).clamp(1, MAX_WAIT));
+    /* (the monitors are asked for anew each time: they are not to be handed between threads, and one can go) */
+    let at = place(args, &screens()?.1)?;
+    let note = crate::note::watching(app, &format!("{} is watching part of your screen {} \u{201c}{}\u{201d}", from(&jobs(), "wait_for_text"), if gone { "until it no longer says" } else { "for" }, clean(&text, 60)))?;
+    /* the yes card fades out first */
+    std::thread::sleep(Duration::from_millis(350));
+    let start = Instant::now();
+    let (mut last, mut wait) = (None::<image::RgbaImage>, Wait::default());
+    let (mut there, mut next) = (None::<[f64; 4]>, start);
+    loop {
+        go()?;
+        if !note.up() {
+            return Err("The person stopped it.".into());
+        }
+        if Instant::now() < next {
+            std::thread::sleep(Duration::from_millis(100));
+            continue;
+        }
+        let round = Instant::now();
+        /* never beside a yes card, and not while the person takes a screenshot */
+        if !card_open(&jobs()) && !crate::capture::is_busy(app) {
+            let (monitors, all) = screens()?;
+            let (Some(mon), Some(on)) = (monitors.get(at.monitor), all.get(at.monitor)) else { return Err("That monitor is no longer there.".into()) };
+            let now = crate::capture::grab_region(mon, at.x, at.y, at.w, at.h).ok_or("The monitor did not answer.")?;
+            /* read only when something changed */
+            if last.as_ref() != Some(&now) {
+                let img = crate::capture::grab_region(mon, 0, 0, on.w, on.h).ok_or("The monitor did not answer.")?;
+                let c = cut(&at, *on, (img.width(), img.height()));
+                let found = page.find(png_of(image::imageops::crop_imm(&img, c[0], c[1], c[2], c[3]).to_image())?)?;
+                let open = if found.is_empty() { None } else { let hidden = page.private(png_of(img)?, c)?; found.into_iter().find(|f| !hidden.iter().any(|h| meet(f, h))) };
+                let (kx, ky) = (f64::from(at.w) / f64::from(c[2]), f64::from(at.h) / f64::from(c[3]));
+                there = open.map(|[x, y, w, h]| [f64::from(at.x) + x * kx, f64::from(at.y) + y * ky, w * kx, h * ky].map(f64::round));
+                last = Some(now);
+            }
+            if wait.over(gone, there.is_some()) {
+                break;
+            }
+        }
+        if start.elapsed() >= most {
+            return Ok(json!({ "in_time": false, "there": there.is_some(), "was_there": wait.was_there, "seconds": start.elapsed().as_secs(), "hint": "The time is over. Nothing is watched any more; another wait needs another yes." }));
+        }
+        /* a screen that never stands still is read at most a third of the time */
+        next = Instant::now() + (round.elapsed() * 2).clamp(Duration::from_secs(1), Duration::from_secs(10)).min(most.saturating_sub(start.elapsed()));
+    }
+    drop(note);
+    go()?;
+    Ok(json!({ "in_time": true, "there": there.is_some(), "was_there": wait.was_there, "seconds": start.elapsed().as_secs(),
+        "on_screen": there.map(|[x, y, w, h]| json!({ "monitor": at.monitor, "x": x, "y": y, "width": w, "height": h })) }))
 }
 
 pub struct Shown {
@@ -322,8 +416,19 @@ mod tests {
     #[test]
     fn one_yes_for_several_does_not_take_a_picture() {
         let j = |ms: u64| json!({ "tool": "capture_screen", "state": "running", "waiting_for_yes_ms": ms });
-        assert!(asked_now(&json!([j(900), { "tool": "capture_screen", "state": "completed", "waiting_for_yes_ms": 0 }])));
-        assert!(!asked_now(&json!([j(0)])) && !asked_now(&json!([j(900), j(0)])) && !asked_now(&json!([])) && !asked_now(&Value::Null));
+        let now = |j: &Value| asked_now(j, "capture_screen");
+        assert!(now(&json!([j(900), { "tool": "capture_screen", "state": "completed", "waiting_for_yes_ms": 0 }])));
+        assert!(!now(&json!([j(0)])) && !now(&json!([j(900), j(0)])) && !now(&json!([])) && !now(&Value::Null));
+        assert!(!asked_now(&json!([j(900)]), "wait_for_text"), "a yes to a picture is none to watching");
+    }
+
+    #[test]
+    fn waiting_is_over_when_the_text_is_there_or_twice_not() {
+        let mut w = Wait::default();
+        assert!(!w.over(false, false) && !w.over(false, false) && w.over(false, true) && w.was_there);
+        let mut w = Wait::default();
+        assert!(!w.over(true, true) && !w.over(true, false) && !w.over(true, true) && !w.over(true, false) && w.over(true, false) && w.was_there);
+        assert!(meet(&[0.0, 0.0, 10.0, 10.0], &[9.0, 9.0, 5.0, 5.0]) && !meet(&[0.0, 0.0, 10.0, 10.0], &[10.0, 0.0, 5.0, 5.0]));
     }
 
     #[test]

@@ -23,7 +23,7 @@
 | **Export** | Documents (.docx), PDF, slides (.pptx), Markdown, long strips, contact sheets, framed pictures. PDFs show Chinese, Japanese, Korean and other scripts with Windows' own fonts. Metadata always stripped. |
 | **Automate** | Recipes over a whole collection: black out private info, shrink, number, frame, export. |
 | **Ask** | Ask what is on your screenshots, which ones you have, what changed between two, or how to do something. Each answer shows its picture. On your PC, with no AI model.
-| **AI apps (MCP)** | Off until you turn it on. An AI app on your PC sees only the collections you tick: it can search, compare, read tables, see what changed and draft incidents, and asks you before it adds a picture or a caption, makes a marked copy or a story, takes a picture of your screen or points something out on it (`scenebrick.exe --mcp`). Evidence stays hidden. Draw can use tool programs you add to make pictures and diagrams.
+| **AI apps (MCP)** | Off until you turn it on. An AI app on your PC sees only the collections you tick: it can search, compare, read tables, see what changed and draft incidents, and asks you before it adds a picture or a caption, makes a marked copy or a story, takes a picture of your screen, watches a part of it for a text or points something out on it (`scenebrick.exe --mcp`). Evidence stays hidden. Draw can use tool programs you add to make pictures and diagrams.
 
 ![Capture](site/img/capture.webp)
 

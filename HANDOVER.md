@@ -17,7 +17,7 @@ Fixed in the cloud, **none of it seen on Windows yet**; try each (the steps: `do
 | Desk into Paint | **by hand**: the simulated mouse may have been the reason; nothing was changed |
 | Scrolling capture (doc.rust-lang.org, Vec; a long table whose row lights up under the mouse) | the side menu once (small ones too, since 23 December), no text missing; is the first code block still there twice? Quick drags on the capture screen: the size asked for |
 | Live Draw | everything: it never ran on Windows. In mouse mode typing goes to the program in front at once; two monitors: Undo takes one drawing; Print Screen, then Save as while drawing; Esc works elsewhere after; the toolbar stays on top; white board, thickness. **Freeze, then Save: no hang and no toolbar in the picture** (fixed on Linux: raising the toolbar went round in circles there, `just_raised`) |
-| AI apps' new tools | `mark_picture` and `make_story`: a card each, the copy covered, the story opens from Collect; a yes for each picture, and the card is not in it; an area beside "password:" comes back covered; a drawing goes the moment a card opens, and never lies under the toolbar |
+| AI apps' new tools | `wait_for_text`: a card, the note with Stop stays up and is in no picture; `mark_picture` and `make_story`: a card each, the copy covered, the story opens from Collect; a yes for each picture, and the card is not in it; an area beside "password:" comes back covered; a drawing goes the moment a card opens, and never lies under the toolbar |
 | Unsaved work | edit a picture, end SceneBrick in Task Manager, start it: the work is offered and **opens** (until 23 December it never did) |
 | Keys | F5 does nothing in Live Draw, on the capture screen and in Studio; the first Esc and the first Enter work on the capture screen, also after a cancelled capture, after the 3-second one and after Studio's Region button; the last region is there after a restart |
 | After a capture | the "saved" note and "Capture in 1" are never in the next picture; the text's weight and place are the same while typing and in the saved picture (capture and Edit) |
@@ -50,10 +50,10 @@ Measured there on 22 December: key to capture screen 50-95 ms (was 200); 45 capt
   - **Ask** (`src/ask`): SceneBrick answers which, how many, errors that came back and what changed; MindBot the rest, from at most 40 likely
     pictures. It can't change anything, keeps no chat, runs only while its page is open. Memory keeps what the person tells it.
   - New for AI apps (`screen.rs`, `since.rs`): long lists in parts, what changed since a mark, one picture of the screen, pointing at things on it.
-    `read_table`, `mark_picture` (a copy, private details burned in), `make_story` (tutorial or demo, `src/agent/make.ts`). Not built: watching the screen or waiting for a text (Watch is parked), agents on other PCs.
+    `read_table`, `mark_picture` (a copy, private details burned in), `make_story` (tutorial or demo, `src/agent/make.ts`). `wait_for_text` (`screen::wait`): one area, 4 minutes at most, a yes each, a note with Stop all the while (closed: it ends), nothing saved. Not built: agents on other PCs.
     Rules: private details of an area are looked for on the whole screen and burned into the saved picture (`screen::cover`); answers go when
     sharing or hiding changes (`forget_answers`); what is told by number isn't taken by its name. After an update "add" falls back to "look".
-  - Tested with the real program on Linux (`tests/mcp/run.py`, 67) and in a browser (`run.py ask`, 13). Not on Windows. About 10 MB in the installed app.
+  - Tested with the real program on Linux (`tests/mcp/run.py`, 75) and in a browser (`run.py ask`, 13). Not on Windows. About 10 MB in the installed app.
   - For MindBot's own repo: pictures in AppDoor's answers and the patched signature library (done here: a new copy needs the three changes in `vendor/README.md` again); Enter doesn't send in `mindbot/ui` (done in `ask.ts`).
 - **Daily use**: after a capture, several areas, copy as a table, read a QR code, pin the text, live pin. **Pins** (`pins.rs`), **live pins** (`live.rs`:
   Windows draws part of another window, nothing is captured), **Desk** (`desk.rs`, `src/desk`, Shift+Print Screen). Live pin and Desk seen on Windows.

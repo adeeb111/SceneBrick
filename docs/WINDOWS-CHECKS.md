@@ -114,6 +114,7 @@ Check each item by hand. Note anything that fails with the steps to reproduce it
       on_screen shown with show_on_screen lands where it should. While something is drawn, make the AI app ask for another
       yes: the drawing is gone before Allow can be pressed. clear_screen and the time running out take it away too.
       read_table on a table; mark_picture and make_story: a card each, the copy has private details covered, the story opens from Collect.
+      wait_for_text on a console: a card, then a note with Stop until the text comes; Stop ends it; capture_screen meanwhile shows no note.
       Evidence never shows. `ai-access.json` can't be read as text. Memory of the tray before and after.
 - Live pin: part of a browser with a download, of a console, of a window on the other monitor, at 100% and 150%. It moves, resizes
       and fades; double-click and Esc close it; it closes with its window; the title bar alone is refused.
