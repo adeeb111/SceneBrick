@@ -240,7 +240,7 @@ pub fn pixels_only(bytes: &[u8]) -> Result<Vec<u8>, String> {
 }
 
 pub fn sha(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+    hex_sha(bytes)
 }
 
 fn make_thumb(dir: &Path, file: &str) -> Result<(), String> {

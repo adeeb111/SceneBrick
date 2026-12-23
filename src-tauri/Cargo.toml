@@ -16,12 +16,12 @@ tauri-plugin-dialog = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # screen and window capture (Windows Graphics Capture / GDI; no admin, no hooks)
-xcap = "0.7"
+xcap = "0.11"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "gif", "webp", "ico"] }
 arboard = { version = "3", default-features = false, features = ["image-data"] }
-sha2 = "0.10"
-dirs = "6"
-base64 = "0.22"
+sha2 = "0.11"
+dirs = "7"
+base64 = "0.23"
 # dragging pictures out to other apps (Outlook, Teams, a folder)
 drag = "2"
 # AI apps on this PC: the switch, the yes card, the limits and the record (MindBot's AppDoor, vendor/README.md)
@@ -29,10 +29,10 @@ appdoor = { path = "../vendor/appdoor" }
 time = { version = "0.3", features = ["local-offset"] }
 
 [target.'cfg(windows)'.dependencies]
-winreg = "0.55"
+winreg = "0.56"
 # the Windows Share panel (Send to phone)
-windows = { version = "0.61", features = ["ApplicationModel_DataTransfer", "Foundation", "Foundation_Collections", "Storage", "Storage_Streams", "Win32_Foundation", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_Shell_PropertiesSystem", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_Storage_EnhancedStorage", "Win32_Storage_FileSystem", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_System_JobObjects", "Win32_Security"] }
-windows-collections = "0.2"
+windows = { version = "0.62", features = ["ApplicationModel_DataTransfer", "Foundation", "Foundation_Collections", "Storage", "Storage_Streams", "Win32_Foundation", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_Shell_PropertiesSystem", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_Storage_EnhancedStorage", "Win32_Storage_FileSystem", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_System_JobObjects", "Win32_Security"] }
+windows-collections = "0.3"
 # the same versions Tauri uses: the hidden capture page is told to give memory back
 webview2-com = "0.39"
 windows-core = "0.62"

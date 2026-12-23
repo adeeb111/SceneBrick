@@ -261,13 +261,37 @@ async def hunt(b):
     ok('CLI: long lines go on, and a failed save keeps the text', v[0] == 1207 and w <= 4000 and h > 34 + 56 + 2 * 21, str([v[0], w, h]))
     await p.context.close()
 
+async def memory(b):
+    # Every page opened and left again and again: what it made is gone, or a long day in Studio fills the memory
+    spy = '''(() => { const U = URL, make = U.createObjectURL, drop = U.revokeObjectURL, urls = new Set(); let pics = 0; const cib = window.createImageBitmap;
+      U.createObjectURL = b => { const u = make.call(U, b); urls.add(u); return u; }; U.revokeObjectURL = u => { urls.delete(u); drop.call(U, u); };
+      window.createImageBitmap = async (...a) => { const p = await cib(...a), close = p.close.bind(p); pics++; let open = true; p.close = () => { if (open) { open = false; pics--; } close(); }; return p; };
+      window.__held = () => [urls.size, pics]; })()'''
+    pages = {'collect': 'collect', 'edit': 'edit/Case 1/ss1.png', 'draw': 'draw', 'story': 'story', 'tutorial': 'tutorial', 'batch': 'batch', 'automate': 'automate', 'settings': 'settings', 'incident': 'incident', 'ask': 'ask'}
+    async def one(name, route):
+        p, errs = await page_for(b, hash='#home', before=spy); cdp = await p.context.new_cdp_session(p); await cdp.send('Performance.enable'); seen, got = '', []
+        for i in range(12):
+            await p.evaluate("r => window.__emit('route', r)", route); await p.wait_for_timeout(700)
+            if i == 3: seen = await p.evaluate('location.hash')
+            await p.evaluate("window.__emit('route', 'home')"); await p.wait_for_timeout(300)
+            if i in (5, 11):
+                await p.wait_for_timeout(700)
+                for _ in range(3): await cdp.send('HeapProfiler.collectGarbage')
+                m = {x['name']: x['value'] for x in (await cdp.send('Performance.getMetrics'))['metrics']}
+                got.append((m['JSHeapUsedSize'] / 1e6, m['Nodes'], m['JSEventListeners'], *await p.evaluate('window.__held()')))
+        x, y = got
+        ok(f'memory: {name} leaves nothing behind', seen.startswith('#' + name) and y[1] <= x[1] + 30 and y[2] <= x[2] + 2 and y[3] <= x[3] and y[4] <= x[4] and y[0] < x[0] + 0.6 and not errs, f'{seen} {got} {errs[:1]}')
+        await p.context.close()
+    todo = list(pages.items())
+    while todo: await asyncio.gather(*(one(n, r) for n, r in todo[:4])); todo = todo[4:]
+
 async def main():
     global SRV
     srv = SRV = ensure_preview()
     async with async_playwright() as pw:
         chrome = os.environ.get('CHROME') or next((c for c in ['/usr/bin/google-chrome', r'C:\Program Files\Google\Chrome\Application\chrome.exe'] if os.path.exists(c)), None)
         b = await pw.chromium.launch(executable_path=chrome, args=['--no-sandbox', '--enable-unsafe-swiftshader'])
-        which = sys.argv[1:] or ['home', 'collect', 'export', 'edit', 'draw', 'story', 'overlay', 'automate', 'settings', 'more', 'video', 'keys', 'photo', 'adjust', 'tutorial', 'hunt', 'viewer', 'batch', 'quick', 'note', 'incident', 'ask', 'daily', 'livedraw', 'saving', 'covers', 'closing']
+        which = sys.argv[1:] or ['home', 'collect', 'export', 'edit', 'draw', 'story', 'overlay', 'automate', 'settings', 'more', 'video', 'keys', 'photo', 'adjust', 'tutorial', 'hunt', 'viewer', 'batch', 'quick', 'note', 'incident', 'ask', 'daily', 'livedraw', 'saving', 'covers', 'closing', 'memory']
         if 'home' in which:
             p, errs = await page_for(b)
             ok('home renders tiles', await p.locator('.tile').count() >= 10)
@@ -2002,6 +2026,7 @@ async def main():
             ok('video is reel shaped', bool(info) and info['h'] > 0 and abs(info['w'] / info['h'] - 9 / 16) < 0.03, json.dumps(info))
             ok('video no errors', not errs, '; '.join(errs)[:300])
         if 'hunt' in which: await hunt(b)
+        if 'memory' in which: await memory(b)
         if COVER: await take_coverage()
         await b.close()
     stop_preview(srv)

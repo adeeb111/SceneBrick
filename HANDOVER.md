@@ -21,6 +21,7 @@ Fixed in the cloud, **none of it seen on Windows yet**; try each (the steps: `do
 | Unsaved work | edit a picture, end SceneBrick in Task Manager, start it: the work is offered and **opens** (until 23 December it never did) |
 | F5 | in Live Draw, on the capture screen and in Studio: nothing happens |
 | The new logo, a bird (`assets/logo.svg`, 23 December) | in the tray, on the dark taskbar, in the setup window; the beak is orange so that it shows on black |
+| New packages (23 December) | all of the app's own are the newest, the screen library too (xcap 0.11): **capture on each monitor**, tray, hotkeys, a file dialog, Share, the setup window; time Print Screen again (was 50-95 ms) |
 | Not checked before either | Compare and Incident on real screenshots (small fonts, dark mode, long tables), 150%, after sleep, Desk into Teams or Outlook, a table into Excel, setup, `scripts/test-build.ps1` (signed) |
 
 Measured there on 22 December: key to capture screen 50-95 ms (was 200); 45 captures 363 MB RAM (was 521).
@@ -49,7 +50,7 @@ Can't be changed: Windows' own window picker names the page ("tauri.localhost") 
     Rules: private details of an area are looked for on the whole screen and burned into the saved picture (`screen::cover`); answers go when
     sharing or hiding changes (`forget_answers`); what is told by number isn't taken by its name. After an update "add" falls back to "look".
   - Tested with the real program on Linux (`tests/mcp/run.py`, 58) and in a browser (`run.py ask`, 13). Not on Windows. About 10 MB in the installed app.
-  - For MindBot's own repo: pictures in AppDoor's answers and the patched signature library (done here, `vendor/README.md`); Enter doesn't send in `mindbot/ui` (done in `ask.ts`).
+  - For MindBot's own repo: pictures in AppDoor's answers and the patched signature library (done here: a new copy needs the three changes in `vendor/README.md` again); Enter doesn't send in `mindbot/ui` (done in `ask.ts`).
 - **Daily use**: after a capture, several areas, copy as a table, read a QR code, pin the text, live pin. **Pins** (`pins.rs`), **live pins** (`live.rs`:
   Windows draws part of another window, nothing is captured), **Desk** (`desk.rs`, `src/desk`, Shift+Print Screen). Live pin and Desk seen on Windows.
 - **Rules to keep**: a black-out holds in every area that shows the place (`hiddenIn`); nothing moves while text is read; AI apps search the
@@ -76,14 +77,13 @@ Can't be changed: Windows' own window picker names the page ("tauri.localhost") 
 - No clipboard history, no meeting tools, receipts, reminders or translation (21 December). Later, not now: saved searches in Collect, screenshots on a
   board in Draw, promo graphics. By default only Print Screen keys are taken, and Ctrl+Shift+D for Live Draw (23 December).
 - 1.1 is about speed: the capture screen stays loaded, and memory may be a little higher for it.
-- SceneBrick is for capture to documentation: evidence, privacy, steps and story, diagrams. It doesn't chase photo editors. Video without sound.
-- The installer carries WebView2, so setup never goes online (about 330 MB).
+- SceneBrick is for capture to documentation, it doesn't chase photo editors. Video without sound. The installer carries WebView2 (about 330 MB): setup never goes online.
 
 **Finished, don't check again:** 0.2, the tester rounds of 2 December, the security check of 5 December, Quick view, Batch, AI apps over MCP, signing, setup window.
 
 ## Traps that cost time before
 - With Windows' own Print Screen tool on, or another screenshot program running, the key goes there. Ctrl+Shift+X then works too.
-- Windows clippy runs in a Linux session too: `rustup target add x86_64-pc-windows-msvc`, then `cargo clippy --target x86_64-pc-windows-msvc
-  --all-targets -- -D warnings`. It checks, it can't run the app.
-- A new copy of `vendor/appdoor` needs the three changes in `vendor/README.md` again.
+- Windows clippy runs in Linux too (`rustup target add x86_64-pc-windows-msvc`; `cargo clippy --target ...`): it checks, it can't run the app.
+- **Packages: always the newest stable ones**, major versions too (Adeeb, 23 December: many security fixes are never announced). Held back: Tauri 3 (alpha),
+  `windows` 0.62 (Tauri's WebView2 part needs it), `vendor/appdoor`'s own (MindBot's repo). Both audits on 23 December: no known holes.
 - The release is signed with a code from Adeeb's phone, so GitHub can't finish it: `scripts/finish-release.ps1 v<version> -Publish` on his PC.

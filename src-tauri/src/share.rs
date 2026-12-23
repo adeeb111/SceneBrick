@@ -121,7 +121,7 @@ fn show(window: &WebviewWindow, title: &str, paths: Vec<std::path::PathBuf>) -> 
     let mut items: Vec<AgileReference<IStorageItem>> = vec![];
     for p in &paths {
         let f = StorageFile::GetFileFromPathAsync(&HSTRING::from(p.as_os_str()))
-            .and_then(|op| op.get())
+            .and_then(|op| op.join())
             .map_err(|e| format!("Windows could not open {}: {e}", p.display()))?;
         let it = f.cast::<IStorageItem>().map_err(|e| e.to_string())?;
         items.push(AgileReference::new(&it).map_err(|e| e.to_string())?);
