@@ -32,7 +32,7 @@ pub(super) fn recycle_one(root: &Path, dir: &Path, collection: &str, m: &mut Met
     let item = m.items.remove(pos);
     let scene = dir.join(format!("{}.scene", item.label));
     let binned_scene = d.join(format!("{id}.scene"));
-    let scene_moved = scene.exists() && std::fs::rename(&scene, &binned_scene).is_ok();
+    let scene_moved = owns_scene(&item) && scene.exists() && std::fs::rename(&scene, &binned_scene).is_ok();
     if let Ok(td) = sub_dir(dir, THUMBS, false) {
         let _ = std::fs::remove_file(td.join(format!("{}.jpg", item.file)));
     }
@@ -81,6 +81,7 @@ pub fn lib_recycle(app: AppHandle) -> Vec<Recycled> {
     v
 }
 
+/// A small picture for the bin's page: whole screenshots would hold hundreds of megabytes there.
 #[tauri::command(async)]
 pub fn lib_recycle_read(app: AppHandle, id: String) -> Result<tauri::ipc::Response, String> {
     let r = root(&app);
@@ -88,7 +89,10 @@ pub fn lib_recycle_read(app: AppHandle, id: String) -> Result<tauri::ipc::Respon
     if !inside(&r, &p) {
         return Err("Not in the Recycle bin.".into());
     }
-    std::fs::read(p).map(tauri::ipc::Response::new).map_err(|e| e.to_string())
+    let small = decode(&std::fs::read(p).map_err(|e| e.to_string())?)?.thumbnail(480, 480).to_rgb8();
+    let mut out = vec![];
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 85).encode_image(&small).map_err(|e| e.to_string())?;
+    Ok(tauri::ipc::Response::new(out))
 }
 
 /// Puts a picture back where it was. Its number stays; the name gets " (restored)" if the old one is taken.
@@ -109,15 +113,17 @@ pub fn lib_restore(app: AppHandle, id: String) -> Result<(), String> {
     item.label = safe_label(&item.label, &item.file);
     let (stem, ext) = item.file.rsplit_once('.').map(|(a, b)| (a.to_string(), b.to_string())).unwrap_or((item.file.clone(), "png".into()));
     let label = item.label.clone();
+    /* a delete cut off halfway left it in the list: that entry is this picture, not another one */
+    m.items.retain(|i| !(i.file == item.file && i.num == item.num && i.sha256 == item.sha256 && !dir.join(&i.file).exists()));
+    let scene = bin.join(format!("{}.scene", rec.id));
     let mut k = 1;
-    while dir.join(&item.file).exists() {
+    while dir.join(&item.file).exists() || name_held(&m, "", &item.file) || (scene.exists() && dir.join(format!("{}.scene", item.label)).exists()) {
         let tag = if k == 1 { " (restored)".to_string() } else { format!(" (restored {k})") };
         item.file = format!("{stem}{tag}.{ext}");
         item.label = format!("{label}{tag}");
         k += 1;
     }
     std::fs::rename(bin.join(&rec.id), dir.join(&item.file)).map_err(|e| e.to_string())?;
-    let scene = bin.join(format!("{}.scene", rec.id));
     let scene_to = dir.join(format!("{}.scene", item.label));
     let scene_moved = scene.exists() && std::fs::rename(&scene, &scene_to).is_ok();
     /* no history line, no restore: the picture goes back into the bin */

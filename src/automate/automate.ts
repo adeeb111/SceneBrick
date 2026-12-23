@@ -4,9 +4,12 @@ import { api, toast, errText, type Item } from '../api';
 import { icons } from '../ui/icons';
 import { esc, dialog } from '../ui/dom';
 import { settings, saveSettings, go } from '../studio/studio';
-import { drawMarks, weight, type Mark } from '../core/marks';
+import { drawMarks, weight } from '../core/marks';
 import { prettyFrame, toPptx, FRAME_BGS } from '../core/extras';
-import { toDocx, toPdf, type Shot } from '../core/export';
+import { cover, privateFinder, wordCleaner } from '../core/blackout';
+import { freeLabel } from '../core/batch';
+import { fileBase } from '../core/names';
+import { headingOf, toDocx, toPdf, type Shot } from '../core/export';
 import { zipAsync } from '../core/zip';
 import { LOOKS, sanitizeList, type Look } from '../core/look/engine';
 
@@ -70,13 +73,7 @@ async function process(bytes: Uint8Array, r: Recipe, n: number, hid: Set<string>
   let g = c.getContext('2d')!;
   g.drawImage(bmp, 0, 0);
   if (r.redact) {
-    const { readWords } = await import('../core/ocr');
-    const { findPrivate } = await import('../core/private');
-    const { findQr } = await import('../core/qr');
-    const found = [...findPrivate(await readWords(c, settings.ocr_lang || 'eng', 0)), ...await findQr(c)];
-    for (const f of found) if ('text' in f && f.text) hid.add(f.text);
-    const marks: Mark[] = found.map(f => ({ t: 'redact', color: '#1d1f29', x: f.x, y: f.y, x2: f.x + f.w, y2: f.y + f.h }));
-    drawMarks(g, marks, weight(c.width, c.height), c);
+    (await cover(c, await privateFinder(settings.ocr_lang || 'eng'))).texts.forEach(t => hid.add(t));
   }
   if (r.look) {
     /* the same edits Edit makes, at full size; Auto looks at each picture on its own */
@@ -97,21 +94,6 @@ async function process(bytes: Uint8Array, r: Recipe, n: number, hid: Set<string>
   return out;
 }
 
-/** A caption without what was blacked out in the pictures, or is private itself. */
-async function clean(caption: string, hid: Set<string>): Promise<string> {
-  const [{ scrub }, { forms }] = await Promise.all([import('../core/incident'), import('../core/match')]);
-  return scrub(caption, [...hid].flatMap(forms));
-}
-
-/** A zip may not hold two files with one name: the second becomes "name (2).png". */
-function uniqueName(n: string): string {
-  let out = n, k = 1;
-  while (uniqueName.seen.has(out.toLowerCase())) out = n.replace(/(\.\w+)?$/, ` (${++k})$1`);
-  uniqueName.seen.add(out.toLowerCase());
-  return out;
-}
-uniqueName.seen = new Set<string>();
-
 let running = false;
 export async function runRecipe(r: Recipe, collection: string): Promise<void> {
   /* a second click while it runs would make every file twice */
@@ -130,22 +112,29 @@ async function run(r: Recipe, collection: string): Promise<void> {
   const hid = new Set<string>();
   /* a new collection is filled as it goes: a long run holds one picture at a time, and one that is stopped keeps its work */
   let target = '';
+  const made: { file: string; label: string; it: Item }[] = [], used = new Set<string>();
   for (const [i, it] of items.entries()) {
     toast(`${r.name}: ${i + 1} of ${items.length}…`);
     try {
       const bytes = await process(await api.read(collection, it.file), r, done + 1, hid);
-      const caption = r.redact ? await clean(it.caption, hid) : it.caption;
       if (r.output === 'collection') {
         target ||= await api.newCollection(`${collection} (${r.name})`, false);
-        const kept = await api.saveNamed(target, it.label, bytes, it.created);
-        if (caption) await api.caption(target, kept.file, caption);
-      } else shots.push({ ...it, bytes, caption });
+        const label = freeLabel(r.redact ? (await wordCleaner(hid))(it.label) : it.label, used);
+        made.push({ file: (await api.saveNamed(target, label, bytes, it.created)).file, label, it });
+      } else shots.push({ ...it, bytes });
       done++;
     } catch (err) { skipped++; firstErr ??= err; }
   }
   if (!done) throw firstErr ?? new Error('No picture could be read.');
+  /* names and captions once every picture was read: what is private in the last one may stand beside the first */
+  const clean = r.redact ? await wordCleaner(hid) : (t: string) => t;
+  for (const m of made) {
+    if (clean(m.label) !== m.label) m.file = (await api.rename(target, m.file, freeLabel(clean(m.label), used))).file;
+    if (m.it.caption) await api.caption(target, m.file, clean(m.it.caption));
+  }
+  for (const s of shots) { s.caption = clean(s.caption); s.label = clean(s.label); }
   const skip = skipped ? `. ${skipped} skipped` : '';
-  const base = `${collection} ${r.name}`.replace(/[^\w .-]+/g, '_');
+  const base = fileBase(`${collection} ${r.name}`, 'Recipe');
   if (r.output === 'collection') {
     toast(`Done: ${done} in ${target}${skip}`, !!skipped);
     /* the person may have moved to another page while it ran */
@@ -153,12 +142,10 @@ async function run(r: Recipe, collection: string): Promise<void> {
     return go('collect', target);
   }
   const o = { title: collection, template: 'howto' as const, captions: true, rings: false, numbered: true };
-  const head = (i: number, s: Shot) => { const cap = s.caption.trim().split('\n')[0]; return `Step ${i + 1}${cap ? `: ${cap}` : ''}`; };
   const [out, name] = r.output === 'docx' ? [await toDocx(shots, o), `${base}.docx`]
     : r.output === 'pdf' ? [await toPdf(shots, o, api.systemFont), `${base}.pdf`]
-    : r.output === 'pptx' ? [await toPptx(shots, collection, head), `${base}.pptx`]
-    : [await zipAsync(Object.fromEntries(shots.map(s => [uniqueName(`${s.label}.png`), s.bytes]))), `${base}.zip`];
-  uniqueName.seen.clear();
+    : r.output === 'pptx' ? [await toPptx(shots, collection, headingOf(o, shots.length)), `${base}.pptx`]
+    : [await zipAsync(Object.fromEntries(shots.map(s => [`${freeLabel(s.label, used)}.png`, s.bytes]))), `${base}.zip`];
   const p = await api.saveFile(out, name);
   if (p) toast(`Saved ${p.split(/[\\/]/).pop()}${skip}`, !!skipped);
 }

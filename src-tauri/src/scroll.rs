@@ -16,9 +16,11 @@ pub type State = Mutex<ScrollState>;
 
 fn row_hashes(img: &RgbaImage) -> Vec<u64> {
     let w = img.width() as usize * 4;
+    /* the right edge is left out: a scroll bar there moves the other way */
+    let used = w - (img.width() as usize / 10).min(40) * 4;
     img.as_raw()
         .chunks(w)
-        .map(|row| row.iter().step_by(3).fold(1469598103934665603u64, |h, b| (h ^ *b as u64).wrapping_mul(1099511628211)))
+        .map(|row| row[..used].iter().step_by(3).fold(1469598103934665603u64, |h, b| (h ^ *b as u64).wrapping_mul(1099511628211)))
         .collect()
 }
 
@@ -32,6 +34,40 @@ pub struct Joined {
     /// How many pictures added something.
     count: usize,
     cut: bool,
+}
+
+#[derive(PartialEq, Debug)]
+enum Step {
+    Added,
+    /// The page did not move.
+    Same,
+    /// It overlaps nothing that was taken.
+    Lost,
+}
+
+/// How many rows the page moved up between two grabs: where the most rows are the same. One row in ten may differ (a
+/// caret, a highlighted line), and an overlap must hold several different rows, or blank space would match anything.
+fn moved(a: &[u64], b: &[u64]) -> Option<usize> {
+    let mut best: Option<(usize, usize)> = None;
+    for by in 0..a.len().saturating_sub(23) {
+        let n = (a.len() - by).min(b.len());
+        if n < 24 || best.is_some_and(|(s, _)| s >= n) {
+            break;
+        }
+        let mut off = 0;
+        if a[by..].iter().zip(b).any(|(x, y)| {
+            off += usize::from(x != y);
+            off > n / 10
+        }) {
+            continue;
+        }
+        let kinds: std::collections::HashSet<u64> = a[by..by + n].iter().zip(b).filter(|(x, y)| x == y).map(|(x, _)| *x).take(2000).collect();
+        let score = n.saturating_sub(off * 4);
+        if kinds.len() >= 8 && best.is_none_or(|(s, _)| score > s) {
+            best = Some((score, by));
+        }
+    }
+    best.map(|(_, by)| by)
 }
 
 impl Joined {
@@ -65,6 +101,12 @@ impl Joined {
 
     /// Adds the next picture, at the narrowest one's width. False: it is the same again, the page did not move.
     fn add(&mut self, b: &RgbaImage) -> bool {
+        self.join(b, false) == Step::Added
+    }
+
+    /// `live`: the next grab of a page being scrolled. One that overlaps nothing is left out (scrolled too far, or back
+    /// up): scrolling back a little brings the overlap back. Pictures picked by hand are always added.
+    fn join(&mut self, b: &RgbaImage, live: bool) -> Step {
         if b.width() < self.w {
             self.narrow(b.width());
         }
@@ -73,23 +115,42 @@ impl Joined {
             self.push(b, 0);
         } else {
             if self.cut {
-                return false;
+                return Step::Same;
             }
             let ha = &self.prev;
             let h = ha.len().min(hb.len());
             let fixed = (0..h).take_while(|&i| ha[i] == hb[i]).count();
             if fixed >= h.saturating_sub(4) {
-                return false;
+                return Step::Same;
             }
-            let k = 24.min((h - fixed) / 3).max(4);
-            let key = &hb[fixed..fixed + k];
-            let found = (fixed + 1..ha.len().saturating_sub(k)).rev().find(|&p| &ha[p..p + k] == key && ha[p..].iter().zip(&hb[fixed..]).all(|(x, y)| x == y));
-            let from = found.map_or(fixed, |p| fixed + (ha.len() - p));
-            self.push(b, from);
+            /* a bar that stays put at the bottom (a status bar): kept once, from the last picture */
+            let foot = (0..h - fixed).take_while(|&i| ha[ha.len() - 1 - i] == hb[hb.len() - 1 - i]).count();
+            let (pa, pb) = (&ha[fixed..ha.len() - foot], &hb[fixed..hb.len() - foot]);
+            /* only a line or so differs: a blinking caret or a clock, not a page that moved */
+            if live && pa.len().max(pb.len()) <= h / 20 {
+                return Step::Same;
+            }
+            if let Some(by) = moved(pa, pb) {
+                let over = pa.len() - by;
+                if by == 0 || over >= pb.len() {
+                    return Step::Same;
+                }
+                self.data.truncate((self.rows() - foot.min(self.rows())) * self.w as usize * 4);
+                self.push(b, fixed + over);
+            } else if live {
+                return Step::Lost;
+            } else {
+                /* a short overlap, exact to the row */
+                let k = 24.min((h - fixed) / 3).max(4);
+                let key = &hb[fixed..fixed + k];
+                let found = (fixed + 1..ha.len().saturating_sub(k)).rev().find(|&p| &ha[p..p + k] == key && ha[p..].iter().zip(&hb[fixed..]).all(|(x, y)| x == y));
+                let from = found.map_or(fixed, |p| fixed + (ha.len() - p));
+                self.push(b, from);
+            }
         }
         self.prev = hb;
         self.count += 1;
-        true
+        Step::Added
     }
 
     /// The joined picture, and whether the end had to be left out.
@@ -136,7 +197,7 @@ pub fn start(app: &AppHandle, monitor: usize, x: i32, y: i32, w: u32, h: u32) ->
     let (mx, my, mh) = mon.map(|m| (m.x().unwrap_or(0), m.y().unwrap_or(0), m.height().unwrap_or(1080) as i32)).unwrap_or((0, 0, 1080));
     let below = y + h as i32 + 20;
     let wy = if y > 140 { my + 20 } else if below + 90 < mh { my + below } else { my + 20 };
-    if let Ok(win) = WebviewWindowBuilder::new(app, "scroll", WebviewUrl::App("index.html?view=scroll".into()))
+    let win = match WebviewWindowBuilder::new(app, "scroll", WebviewUrl::App("index.html?view=scroll".into()))
         .title("SceneBrick scrolling capture")
         .inner_size(330.0, 64.0)
         .decorations(false)
@@ -147,9 +208,15 @@ pub fn start(app: &AppHandle, monitor: usize, x: i32, y: i32, w: u32, h: u32) ->
         .visible(false)
         .build()
     {
-        let _ = win.set_position(tauri::PhysicalPosition::new(mx + 20, wy));
-        let _ = win.show();
-    }
+        Ok(w) => w,
+        /* without its window nobody could end it: nothing is grabbed */
+        Err(e) => {
+            app.state::<State>().lock().unwrap().active = false;
+            return Err(e.to_string());
+        }
+    };
+    let _ = win.set_position(tauri::PhysicalPosition::new(mx + 20, wy));
+    let _ = win.show();
     let a = app.clone();
     std::thread::spawn(move || {
         /* the overlays have just been closed: give the screen a moment to show the page again */
@@ -175,8 +242,15 @@ pub fn start(app: &AppHandle, monitor: usize, x: i32, y: i32, w: u32, h: u32) ->
                     if s.gen == gen && s.active {
                         let j = s.joined.get_or_insert_with(|| Joined::new(part.width()));
                         /* another width: the monitor's resolution changed under it */
-                        if part.width() == j.w && j.add(&part) {
-                            let _ = a.emit("scroll-count", j.count);
+                        if part.width() == j.w {
+                            match j.join(&part, true) {
+                                Step::Added | Step::Same => {
+                                    let _ = a.emit("scroll-count", j.count);
+                                }
+                                Step::Lost => {
+                                    let _ = a.emit("scroll-lost", ());
+                                }
+                            }
                         }
                     }
                 }
@@ -314,6 +388,43 @@ mod tests {
     /* every row its own colour, so a wrong join shows */
     fn page_long(rows: u32, from: u32) -> RgbaImage {
         RgbaImage::from_fn(40, rows, |x, y| { let v = y + from; image::Rgba([v as u8, (v >> 8) as u8, x as u8, 255]) })
+    }
+
+    /* what a person scrolls: rows of their own, a scroll bar whose thumb moves, a status bar, a caret */
+    fn screen(from: u32, bar: bool, foot: bool, caret: bool) -> RgbaImage {
+        let mut p = RgbaImage::from_fn(200, 300, |x, y| { let v = y + from; image::Rgba([v as u8, (v >> 8) as u8, x as u8, 255]) });
+        let mut fill = |x0: u32, x1: u32, y0: u32, y1: u32, c: [u8; 4]| for y in y0..y1 { for x in x0..x1 { p.put_pixel(x, y, image::Rgba(c)) } };
+        if bar { fill(185, 200, 0, 300, [200, 200, 200, 255]); fill(185, 200, from / 10, from / 10 + 40, [90, 90, 90, 255]); }
+        if foot { fill(0, 200, 276, 300, [30, 30, 60, 255]); }
+        if caret { fill(20, 22, 100, 114, [0, 0, 0, 255]); }
+        p
+    }
+
+    #[test]
+    fn a_scroll_bar_a_status_bar_and_a_caret_do_not_repeat_the_page() {
+        for (bar, foot) in [(false, false), (true, false), (false, true), (true, true)] {
+            let mut j = Joined::new(200);
+            for n in 0..10 {
+                assert_eq!(j.join(&screen(n * 120, bar, foot, n % 2 == 1), true), Step::Added, "{bar} {foot} {n}");
+            }
+            let (out, _) = j.done().unwrap();
+            assert_eq!(out.height(), 300 + 9 * 120, "{bar} {foot}");
+            /* every row of the page once and in order (the caret's own column aside) */
+            for y in 0..out.height() - 24 {
+                assert_eq!(out.get_pixel(100, y).0[..2], [y as u8, (y >> 8) as u8], "{bar} {foot} row {y}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_blinking_caret_is_not_a_page_that_moved_and_a_jump_is_not_joined() {
+        let mut j = Joined::new(200);
+        for n in 0..20 {
+            assert_eq!(j.join(&screen(0, true, false, n % 2 == 1), true), if n == 0 { Step::Added } else { Step::Same });
+        }
+        assert_eq!(j.join(&screen(900, true, false, false), true), Step::Lost);
+        assert_eq!(j.join(&screen(120, true, false, false), true), Step::Added, "back where it overlaps");
+        assert_eq!(j.done().unwrap().0.height(), 420);
     }
 
     #[test]

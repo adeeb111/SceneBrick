@@ -3,7 +3,7 @@
 Last rewritten 23 December 2026. The only handover and the only list of what is next. Rewrite it at the end of your session.
 ## In one minute
 
-- Branch `dev-1.0`. Live release: **1.0.0** (6 December 2026), signed, on `main` and the website.
+- Branch `dev-1.0`; the fixes of 23 December are on `dev-1.0-lm3sh1`, one commit ahead. Live release: **1.0.0** (6 December 2026), signed, on `main` and the website.
 - **Everything goes in 1.1** (Adeeb, 21 December), the daily-use tools below included. First in it: instant capture.
 - Tried on Windows with a test copy (22 December): tray, capture, tools, table, Esc, Collect, Settings. The version files still say 1.0.0.
 
@@ -26,10 +26,7 @@ Last rewritten 23 December 2026. The only handover and the only list of what is 
   hidden in the notes too. "Check a package" finds changed, missing and added files.
 - **Details** (Info in the viewer): when it was taken, program and version, scale, incidents. Only captures from now on have them.
 - **Collect** narrows by program and date; the viewer outlines the words searched for. **Seen before**: look-alikes, and errors that came back
-  with what helped last time. Project files carry incidents and details.
-
-- PNGs of a 4K picture in 25 ms, not 325 (`opt-level = 3`). Private text is matched in one place (`src/core/match.ts`).
-
+  with what helped last time. Project files carry incidents and details. Private text is matched in one place (`src/core/match.ts`).
 - **MindBot's SDK** (Adeeb, 21 December: wire it and build on it). Copies in `vendor/`, commit 9614ea6.
   - **AI apps** go through **AppDoor** (`door.rs`): the sealed switch (No; look and draft; also add pictures, each with a yes), its card, limits
     (30 calls a minute, 1 MB a message, so pictures sent in are at most about 650 KB) and record (kept until SceneBrick quits). SceneBrick has to be
@@ -41,7 +38,6 @@ Last rewritten 23 December 2026. The only handover and the only list of what is 
     switch, memory.** It adds about 10 MB to the installed app.
   - For MindBot's own repo: pictures in AppDoor's answers and the patched signature library (both done here, `vendor/README.md`); Enter doesn't send in `mindbot/ui` (done in `ask.ts`);
     "is port 1/1/2 up?" is sometimes read as a network port.
-
 - **Daily use** (21 December): right after a capture, more than one area (Shift+drag, joined as one picture), copy as a table (1/1/2 stays text in a
   spreadsheet), read a QR code, pin the text, live pin. **Pins** (`pins.rs`): see-through, clicks go through (Desk turns that off), move together, text,
   what was copied. **Live pins** (`live.rs`): Windows draws part of another window (a DWM thumbnail), nothing is captured; it can stop while that window
@@ -52,12 +48,17 @@ Last rewritten 23 December 2026. The only handover and the only list of what is 
 
 ## The check of 21 to 23 December
 
-- Fixed with tests: a second reviewer's 28 findings (two lists, 13 and 15) and some 60 found here. Of the 15, three were fixed already.
+- Fixed with tests: a second reviewer's 28 findings and some 60 found here.
 - New rules in the code: a first save asks Rust for its name (`new_label`), so it never lands on another file; captions off means none are handed on;
   a project carries stories, the tutorial's settings and clicks, and says what could not be read; Stitch refuses instead of leaving the end out.
-- Text the reader was unsure of is kept in copies, pins and tables, and the message says which words to check (`worthCopying`, `toCheck`).
-- Passed in the cloud (23 December): all Rust tests, Windows lint, unit tests, and every page touched (`run.py saving` is new).
-  **None of it has run on Windows yet**, the last Rust batch of the 22nd included.
+- Text the reader was unsure of is kept in copies, pins and tables, and the message says which words to check (not for a pin).
+- Six more reviews (23 December), about 45 findings fixed. Rules: private words leave titles, notes and names only after **every** picture was read
+  (`core/blackout.ts`); a cover stays on what it hides through a frame, a look and an SVG; Evidence is never turned off by a capture; only a drawing
+  owns a `.scene` (`owns_scene`); work found after a crash is put aside (`story-old1`) so new work can't replace it.
+- Scrolling capture copes with scroll bars, status bars and a caret, and says "scroll back a little" when a grab overlaps nothing. **Try it on real pages.**
+- Passed in the cloud: Rust tests, Windows lint, unit tests, every page touched (`run.py saving` and `covers` are new). **None of it has run on Windows.**
+- Open: black-outs move with the selection on the capture screen (ask Adeeb); AppDoor keeps up to 180 MB of pictures AI apps sent (MindBot's repo);
+  a password labelled in one picture and alone in the next is covered there only in Incident and for AI apps.
 - Speed on Adeeb's PC before that batch: key to capture screen about 200 ms, 100 of them handing the picture to the page. It now goes over in shared
   memory (`give`). **Not measured.** Graphics memory was 521 MB after 45 captures; with the canvas in plain memory 60 MB after 25.
 - **His PC is off limits until he says it is free.** Then: build, measure both again, dragging still smooth, Studio's window above the taskbar (`fits`),
@@ -65,7 +66,6 @@ Last rewritten 23 December 2026. The only handover and the only list of what is 
 - Known gap: renaming a picture does not update the stories that show it; the scene then says its picture is missing.
 
 ## Decided, don't ask again
-
 - No clipboard history, no meeting tools, receipts, reminders or translation (21 December). Later, not now: saved searches in Collect, screenshots on a
   board in Draw, promo graphics. By default only Print Screen keys are taken, so no other app loses a shortcut.
 - 1.1 is about speed: the capture screen stays loaded, and memory may be a little higher for it.
@@ -79,7 +79,6 @@ Last rewritten 23 December 2026. The only handover and the only list of what is 
 over MCP, signing and SceneBrick's own setup window.
 
 ## Traps that cost time before
-
 - With Windows' own Print Screen tool on, Windows can take the key. Ctrl+Shift+X then works too.
 - Windows clippy runs in a Linux session too: `rustup target add x86_64-pc-windows-msvc`, then `cargo clippy --target x86_64-pc-windows-msvc
   --all-targets -- -D warnings`. It checks, it can't run the app.

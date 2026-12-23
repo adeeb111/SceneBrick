@@ -2,12 +2,13 @@
 // highlighter, pictures (screenshots), tables, network kit pieces, Mermaid and CLI pastes, and hand-drawn looks.
 // Redraw is narrow: only the items that changed are rewritten in the SVG (the fix Topogram needed), and a pen stroke
 // in progress is one path updated on its own.
+import type { Base } from '../studio/workspace';
 import { api, toast, errText } from '../api';
 import { icons } from '../ui/icons';
 import { esc, ask, dialog } from '../ui/dom';
 import { settings, guardLeave } from '../studio/studio';
 import { isLive, isShown, registerDraw, saveFromDraw, modeSwitch, wireModeSwitch, onClose } from '../studio/workspace';
-import { emptyPage, normalizePage, sanitizePage, uid, bbOf, parseTsv, type DPage, type DBox, type Shape, type DLink } from '../core/draw/model';
+import { movePage, emptyPage, normalizePage, sanitizePage, uid, bbOf, parseTsv, type DPage, type DBox, type Shape, type DLink } from '../core/draw/model';
 import { toPrims, toSvg, boxIndex, type Prim } from '../core/draw/display';
 import { GLYPH } from '../core/draw/glyphs';
 import { deviceGroups, packsFor, deviceName } from '../core/draw/device-sets';
@@ -30,7 +31,7 @@ const COLS = ['#1F5FD6', '#16181D', '#D93B2B', '#1D9E75', '#BA7517', '#7F77DD', 
 const glyphSvg = (id: string) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="${GLYPH[id] ?? ''}"/></svg>`;
 
 /** Draw opened from Edit on one picture: the picture is the locked background, and Save saves them together. */
-export interface DrawOnPicture { base: { src: string; w: number; h: number }; name: string; back: () => void; shapes?: string | null }
+export interface DrawOnPicture { base: Base; name: string; back: () => void; shapes?: string | null }
 const BASE = 'DP:base';
 
 export async function draw(main: HTMLElement, arg: string, onPic?: DrawOnPicture): Promise<void> {
@@ -57,13 +58,14 @@ export async function draw(main: HTMLElement, arg: string, onPic?: DrawOnPicture
   }
   /* shapes kept with a saved picture come back as shapes, on the picture as it is now */
   if (onPic?.shapes) { try { page = normalizePage(sanitizePage(JSON.parse(onPic.shapes))); } catch { page = emptyPage(); } }
+  if (onPic) movePage(page, onPic.base.dx, onPic.base.dy);
   if (onPic) page.pics.push({ id: BASE, x: 0, y: 0, w: onPic.base.w, h: onPic.base.h, src: onPic.base.src, lock: true });
   /* left while it loaded: a newer page is shown now, and must not be taken over */
   if (!main.isConnected) return;
-  run(main, page, where, onPic, startText);
+  run(main, page, where, onPic, startText, arg === 'recover');
 }
 
-function run(main: HTMLElement, startPage: DPage, startWhere: { collection: string; label: string } | null, onPic?: DrawOnPicture, startText = ''): void {
+function run(main: HTMLElement, startPage: DPage, startWhere: { collection: string; label: string } | null, onPic?: DrawOnPicture, startText = '', recovered = false): void {
   let page = startPage, where = startWhere;
   let tool: Tool = 'select', shape: Shape = 'box', color = COLS[0], linkType = '', device = '';
   const sel = new Set<string>();
@@ -71,7 +73,8 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
   let gridSnap = true;
   /* undo keeps whole pages as text; pictures inside make them big, so the list is capped by size as well as count */
   const undo: string[] = [], redo: string[] = [];
-  let changes = 0, savedAt = 0;
+  /* work brought back after a crash is not saved anywhere yet */
+  let changes = 0, savedAt = recovered ? -1 : 0;
   const dirty = () => changes !== savedAt;
   /* on a picture from Edit: the changes Edit has been given */
   let handed = changes;
@@ -733,6 +736,12 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
     const b = bounds();
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${b.x} ${b.y} ${b.w} ${b.h}" width="${b.w}" height="${b.h}" font-family="Segoe UI, sans-serif"><rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" fill="#fff"/>${itemsSvg()}</svg>`;
   }
+  /** On a screenshot, an SVG holds one finished picture: as separate parts, a cover could be deleted off what it hides. */
+  async function flatSvg(): Promise<string> {
+    const b = bounds(), bytes = await png();
+    const src = await new Promise<string>(res => { const f = new FileReader(); f.onload = () => res(String(f.result)); f.readAsDataURL(new Blob([bytes as BlobPart], { type: 'image/png' })); });
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${b.w} ${b.h}" width="${b.w}" height="${b.h}"><image href="${src}" width="${b.w}" height="${b.h}"/></svg>`;
+  }
   /** The drawing as a PNG, twice as sharp as the screen; a very large drawing is made smaller to fit in a picture. */
   async function png(scale = 2): Promise<Uint8Array> {
     const b = bounds();
@@ -819,7 +828,17 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
     addEventListener('visibilitychange', onHide, { signal: life.signal });
     guardLeave(() => isLive(svg) && dirty(), () => void api.recoveryClear('draw'));
   } else registerDraw({
-    setBase: (src, w, h) => { const b = page.pics.find(x => x.id === BASE); if (b) { b.src = src; b.w = w; b.h = h; render(); } },
+    setBase: ({ src, w, h, dx, dy }) => {
+      const b = page.pics.find(x => x.id === BASE);
+      if (!b) return;
+      b.src = src; b.w = w; b.h = h;
+      if (dx || dy) {
+        movePage(page, dx, dy, BASE);
+        /* the steps to undo too, or taking one back would move a cover off what it covers */
+        for (const list of [undo, redo]) list.forEach((s, i) => { const p = normalizePage(JSON.parse(s)); movePage(p, dx, dy, BASE); list[i] = JSON.stringify(p); });
+      }
+      render();
+    },
     overlay: async () => {
       const b = page.pics.find(x => x.id === BASE);
       const items = itemsSvg(true);
@@ -851,7 +870,7 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
     try {
       if (s.dataset.a === 'look') { const p = await api.saveFile(await lookPng(v), `${name} ${v}.png`); if (p) toast('Saved'); return; }
       if (v === 'png') { const p = await api.saveFile(await png(), `${name}.png`); if (p) toast('Saved'); }
-      if (v === 'svg') { const p = await api.saveFile(new TextEncoder().encode(svgText()), `${name}.svg`); if (p) toast('Saved'); }
+      if (v === 'svg') { const p = await api.saveFile(new TextEncoder().encode(onPic ? await flatSvg() : svgText()), `${name}.svg`); if (p) toast(!onPic && page.pics.length ? 'Saved. Its pictures are whole: what a shape covers can be uncovered. Use PNG to hide something.' : 'Saved'); }
       if (v === 'copy') { await api.copy(await png()); toast('Copied'); }
     } catch (err) { toast(errText(err), true); }
   });

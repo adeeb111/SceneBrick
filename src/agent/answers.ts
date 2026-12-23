@@ -64,7 +64,7 @@ function plain(q: Ask, items: Item[]): Item[] {
   const c = (t: string, look = false) => { let r = cleaned.get(t); if (r === undefined) { r = scrub(t, secret, [], look && q.hide); cleaned.set(t, r); } return r; };
   /* a picture partly covered by hand: where a word of its text stands is not known here, so none of it is searched */
   const masks = masksOf(q);
-  return items.map(i => ({ ...i, label: c(i.label, true), caption: c(i.caption), text: i.text == null ? i.text : masks(i).length ? '' : c(i.text) }));
+  return items.map(i => ({ ...i, ...(i.shot ? { shot: { ...i.shot, app: c(i.shot.app ?? '', true), version: c(i.shot.version ?? '', true) } } : {}), label: c(i.label, true), caption: c(i.caption), text: i.text == null ? i.text : masks(i).length ? '' : c(i.text) }));
 }
 const cleaned = new Map<string, string>();
 let cleanedFor = '';
@@ -185,7 +185,9 @@ function told(q: Ask): Answer {
   /* a comparison counts only while its pictures are as they were compared */
   const fresh = i.comparisons.filter(c => at(c.a)?.sha256 === c.sa && at(c.b)?.sha256 === c.sb);
   /* what the person covered by hand is covered here too: its text is not told */
-  const masks = (file: string) => i.shots.find(s => s.file === file)?.masks ?? [];
+  /* in this incident or in any other: the picture is the same */
+  const every = masksOf(q);
+  const masks = (file: string) => { const x = at(file); return [...i.shots.find(s => s.file === file)?.masks ?? [], ...(x ? every(x) : [])]; };
   const cut = (file: string, b: Box | null | undefined, t: string) => (b && masks(file).some(m => covered(b, m) > 0.1) ? HIDDEN : clean(t));
   const told = (file: string) => { const x = at(file); return x ? fileOf(x, clean) : HIDDEN; };
   const tell = (yes: boolean) => fresh.flatMap(c => c.finds.filter(x => x.kind === 'value' && (yes ? x.state === 'yes' : x.state === 'ask')).map(x => ({ from: told(c.a), to: told(c.b), change: changeText({ label: cut(c.a, x.la, x.label), column: clean(x.column), before: cut(c.a, x.a, x.before), after: cut(c.b, x.b, x.after) }) })));

@@ -31,6 +31,13 @@ describe('Ask: what SceneBrick answers itself', () => {
     expect(await ask('what did I capture last?')).toMatch(/^ss4,/);
     expect(await ask('which errors came back?')).toMatch(/error 5005: 2 times in backup/i);
   });
+  it('counts what a question means, and knows months, years and weeks', async () => {
+    expect(await ask('how many screenshots contain error 5005?')).toMatch(/^2 pictures with “error 5005”/);
+    expect(await ask('how many pictures have store04')).toMatch(/^1 picture with “store04”/);
+    const n = async (q: string) => Number((await ask(`how many pictures ${q}`))!.split(' ')[0]);
+    expect([await n('did I take this year'), await n('in December'), await n('in the last two weeks'), await n('from the last 1 week')]).toEqual([6, 6, 6, 5]);
+    expect([await n('in November'), await n('last year'), await n('in 2025'), await n('in December 2025'), await n('about backup in 2026')]).toEqual([0, 0, 0, 0, 2]);
+  });
   it('compares two named pictures of one collection, the older first', async () => {
     expect(await ask('what changed between ss2 and ss1?')).toMatch(/^Trip\/ss2.png > Trip\/ss1.png/);
     expect(await ask('compare ss3 and ss4')).toMatch(/^Lab\/ss3.png > Lab\/ss4.png/);

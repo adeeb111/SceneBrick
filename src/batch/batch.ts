@@ -153,7 +153,7 @@ export async function batch(main: HTMLElement): Promise<void> {
         /* let the page draw and the Stop button be pressed between pictures */
         if (i % 4 === 3) { showResults(); await new Promise(r => setTimeout(r, 0)); }
       }
-    } catch (e) { toast(errText(e), true); }
+    } catch (e) { running = false; toast(errText(e), true); return draw(); }
     running = false;
     const bad = results.filter(r => r.err).length, ok = results.length - bad;
     toast(stop ? `Stopped: ${ok} done` : bad ? `${ok} done, ${bad} failed` : `${ok} done${out.to === 'collection' ? ` in ${target}` : ''}`, bad > 0);

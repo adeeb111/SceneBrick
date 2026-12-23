@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { emptyPage, sanitizePage, type DPage } from '../src/core/draw/model';
+import { emptyPage, movePage, sanitizePage, type DPage } from '../src/core/draw/model';
 import { toPrims, toSvg } from '../src/core/draw/display';
 import { drawLook, LOOKS } from '../src/core/draw/looks';
 import { fakeContext, at } from './fakecanvas';
@@ -30,6 +30,17 @@ describe('draw looks', () => {
     expect(Math.abs((Math.max(...xs) + Math.min(...xs)) / 2 - 100)).toBeLessThan(4);
     expect(Math.abs((Math.max(...ys) + Math.min(...ys)) / 2 - 50)).toBeLessThan(4);
   });
+  it('hides under a cover what the drawing hides', async () => {
+    for (const look of LOOKS) {
+      const f = withCanvas(), fills: string[] = [];
+      const g = new Proxy(f.g, { get: (t, k: string) => (k === 'fill' ? () => { fills.push(String(t.fillStyle)); } : k === 'stroke' ? () => { fills.push(`line ${t.lineWidth}`); } : t[k]), set: (t, k: string, v) => { t[k] = v; return true; } });
+      vi.stubGlobal('document', { createElement: () => ({ width: 0, height: 0, getContext: () => g }) });
+      await drawLook({ ...emptyPage(), boxes: [{ id: 'B', text: '', shape: 'box', x: 100, y: 50, w: 80, h: 20 }], ink: [{ id: 'K', kind: 'marker', col: '#16181D', pts: [[0, 0, 12], [50, 0, 12]] }] }, 300, 200, look, 1);
+      expect(fills[0], look.id).toBe(`rgb(${look.paper.join(',')})`);
+      expect(fills, look.id).toContain('line 24');
+      vi.unstubAllGlobals();
+    }
+  });
   it('leaves the notes layer out when it is hidden', async () => {
     const shown = withCanvas();
     await drawLook(page(), 300, 200, LOOKS[0], 1);
@@ -38,6 +49,15 @@ describe('draw looks', () => {
     const hidden = withCanvas();
     await drawLook(page(), 300, 200, LOOKS[0], 1, { notes: false });
     expect(hidden.calls.some(c => c.op === 'fillText' && c.args[0] === 'remember me')).toBe(false);
+  });
+});
+
+describe('a drawing on a picture whose frame changed', () => {
+  it('moves everything but the picture itself', () => {
+    const p: DPage = { ...emptyPage(), boxes: [{ id: 'B', text: '', shape: 'box', x: 10, y: 20, w: 8, h: 8 }], ink: [{ id: 'K', kind: 'pen', col: '#16181D', pts: [[1, 2, 3]] }],
+      pics: [{ id: 'base', x: 0, y: 0, w: 5, h: 5, src: '' }, { id: 'P', x: 1, y: 1, w: 5, h: 5, src: '' }] };
+    movePage(p, 100, 50, 'base');
+    expect([p.boxes[0].x, p.boxes[0].y, p.ink[0].pts[0], p.pics[0].x, p.pics[1].x]).toEqual([110, 70, [101, 52, 3], 0, 101]);
   });
 });
 

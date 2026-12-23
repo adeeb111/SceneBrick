@@ -1,5 +1,6 @@
 // Turning a collection into one file: a Word document, a PDF, a Markdown folder (zipped), one long picture or a contact
 // sheet. Pictures are re-drawn through a canvas, so the exported files carry no metadata from the originals.
+import { captionTitle, noteLines } from './names';
 import { strToU8 } from 'fflate';
 import { zipWriter } from './zip';
 import { textKit, type FontLoader } from './pdftext';
@@ -56,9 +57,6 @@ export const xmlText = (s: string) => s.replace(/[\u0000-\u0008\u000B\u000C\u000
 
 export interface Section { kind: 'h1' | 'h2' | 'p' | 'hint' | 'meta' | 'code'; text: string }
 
-/** A caption's note: every line after the first, each kept as its own line; blank lines are dropped. */
-export const noteLines = (caption: string): string[] => caption.trim().split('\n').slice(1).map(l => l.trim()).filter(Boolean);
-
 /** User text made safe for Markdown: shown as typed, never turned into headings, lists, links or HTML. */
 export function mdText(t: string): string {
   return t.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').replace(/\r\n?/g, '\n')
@@ -73,10 +71,13 @@ export function mdText(t: string): string {
 /** A note in Markdown: its lines kept apart (a backslash at the end of a line is a line break). */
 const mdNote = (lines: string[]) => lines.map(mdText).join('\\\n');
 
+/** A picture's heading as the documents write it, for slides too. */
+export const headingOf = (o: Options, n: number) => outline(o, n).heading;
+
 /** The words around the pictures for each template. `shot` is called for every picture in order. */
 function outline(o: Options, n: number): { before: Section[]; heading: (i: number, s: Shot) => string; after: Section[]; meta: boolean } {
   /* with captions off, no part of one is written, the heading included */
-  const first = (s: Shot) => (o.captions ? s.caption.trim().split('\n')[0] : '');
+  const first = (s: Shot) => (o.captions ? captionTitle(s.caption) : '');
   const step = (i: number, s: Shot) => {
     const cap = first(s);
     return o.numbered ? `Step ${i + 1}${cap ? `: ${cap}` : ''}` : (cap || s.label);

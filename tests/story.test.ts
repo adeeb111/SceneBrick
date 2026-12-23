@@ -51,7 +51,7 @@ describe('a story keeps what it holds', () => {
     const ref = (collection: string, file: string) => ({ kind: 'picture', ref: { collection, file } });
     const j = JSON.stringify({ kind: 'story', scenes: [ref('Lab', 'ss1.png'), ref('Lab', 'gone.png'), ref('Other', 'ss1.png'), { kind: 'text' }] });
     const got = JSON.parse(moveStory(j, 'Lab', 'Lab (imported)', f => (f === 'ss1.png' ? 'ss1 (imported).png' : undefined))).scenes.map((x: { ref?: unknown }) => x.ref);
-    expect(got).toEqual([{ collection: 'Lab (imported)', file: 'ss1 (imported).png' }, { collection: 'Lab (imported)', file: '' }, { collection: 'Other', file: 'ss1.png' }, undefined]);
+    expect(got).toEqual([{ collection: 'Lab (imported)', file: 'ss1 (imported).png' }, { collection: 'Lab (imported)', file: '' }, { collection: 'Lab (imported)', file: '' }, undefined]);
     /* a drawing, or a damaged file, stays as it is */
     for (const x of ['{"kind":"drawing"}', 'not json']) expect(moveStory(x, 'Lab', 'B', () => 'x')).toBe(x);
   });

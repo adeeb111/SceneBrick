@@ -39,17 +39,46 @@ export const unread = (all: Ref[]) => { const n = all.filter(r => r.item.text ==
 const newest = (l: Ref[]) => [...l].sort((a, b) => takenAt(b.item) - takenAt(a.item));
 
 const THING = '(?:screen ?shots?|pictures?|captures?|images?|shots?|pics?)';
-const LIST = new RegExp(`^(?:please |can you |could you )?(?:show|find|list|get|give|search(?: for)?|look for)(?: me)?(?: all| any| my| the| every)*(?: (.{1,40}?))? ${THING}(?: (?:that |which )?(?:about|with|of|from|in|for|taken|mention(?:ing|s)?|say(?:ing|s)?|contain(?:ing|s)?|show(?:ing|s)?|have|has)? ?(.+))?$`, 'i');
+const LIST = new RegExp(`^(?:please |can you |could you )?(?:show|find|list|get|give|search(?: for)?|look for)(?: me)?(?: all| any| my| the| every)*(?: (.{1,40}?))? ${THING}(?: (?:that |which )?(?:about|with|of|for|taken|mention(?:ing|s)?|say(?:ing|s)?|contain(?:ing|s)?|show(?:ing|s)?|have|has)? ?(.+))?$`, 'i');
 const WHICH = new RegExp(`^(?:which|what) ${THING} (?:mentions?|says?|contains?|shows?|has|have|are about|is about|are from|is from) (.+)$`, 'i');
-const COUNT = new RegExp(`^how many ${THING}\\b(?: (?:do i have|are there|have i(?: taken)?|did i take|are|is|were))?(?: ?(?:about|with|of|from|in|for|mention(?:ing)?|say(?:ing)?|show(?:ing)?)? ?(.+))?$`, 'i');
+const COUNT = new RegExp(`^how many ${THING}\\b(?: (?:do i have|are there|have i(?: taken)?|did i take|are|is|were))?(?: ?(?:that |which )?(?:about|with|of|for|taken|mention(?:ing|s)?|say(?:ing|s)?|contain(?:ing|s)?|show(?:ing|s)?|have|has)? ?(.+))?$`, 'i');
 const LAST = new RegExp(`^(?:what (?:did i|have i) (?:last |just )?(?:capture|captured|screenshot)(?: last)?|(?:show|open|find)(?: me)? (?:my |the )?(?:last|latest|newest) (?:screen ?shot|picture|capture|image|shot|pic)|what(?:'s| is| was) (?:my |the )?(?:last|latest|newest) (?:screen ?shot|picture|capture|image|shot|pic))$`, 'i');
 const AGAIN = /\b(?:errors?|problems?|messages?)\b.*\b(?:came? back|coming back|comes? back|again|repeat(?:ed|ing|s)?|more than once|(?:seen|happened) before|keeps? happening)\b/i;
 const TWO = /\b(?:compare|comparison|chang(?:e|ed|es)|differ(?:s|ent|ence|ences)?)\b/i;
 const NUMBER = /\bss\d+\b/gi, NUMBER_IN = /\bss\d+\b/i;
 
+const FEW = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
+const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+/** "last two weeks", "in December", "in December 2025", "in 2025", "this year" at the end: from when, to when, and where
+ *  the words for it start. */
+function longer(t: string, now: number): { from: number; to: number; index: number } | null {
+  const d = new Date(now), Y = d.getFullYear(), M = d.getMonth(), on = (y: number, m: number, day = 1) => new Date(y, m, day).getTime();
+  const span = new RegExp(`\\b(?:from |taken |in )?(?:the )?(?:last|past) (\\d{1,3}|${FEW.join('|')}) (week|month|year)s?\\s*$`, 'i').exec(t);
+  if (span) {
+    const n = Number(span[1]) || FEW.indexOf(span[1].toLowerCase()) + 1, u = span[2].toLowerCase();
+    return { from: u === 'week' ? on(Y, M, d.getDate() + 1 - 7 * n) : on(Y, M - n * (u === 'year' ? 12 : 1), d.getDate()), to: Infinity, index: span.index };
+  }
+  const year = /\b(?:from |in |taken )?(?:the )?(this|last|past) year\s*$/i.exec(t);
+  if (year) {
+    const w = year[1].toLowerCase();
+    return w === 'this' ? { from: on(Y, 0), to: Infinity, index: year.index } : w === 'last' ? { from: on(Y - 1, 0), to: on(Y, 0), index: year.index } : { from: on(Y - 1, M, d.getDate()), to: Infinity, index: year.index };
+  }
+  /* a month or a year only after "in", "from" or "during": "may" and "2025" can also be words on a picture */
+  const month = new RegExp(`\\b(?:from|in|during) (${MONTHS.join('|')})(?: (20\\d\\d))?\\s*$`, 'i').exec(t);
+  if (month) {
+    const m = MONTHS.indexOf(month[1].toLowerCase()), y = month[2] ? Number(month[2]) : m > M ? Y - 1 : Y;
+    return { from: on(y, m), to: on(y, m + 1), index: month.index };
+  }
+  const alone = /\b(?:from|in|during) (20\d\d)\s*$/i.exec(t);
+  return alone && { from: on(Number(alone[1]), 0), to: on(Number(alone[1]) + 1, 0), index: alone.index };
+}
+
 /** "yesterday", "last 3 days", "this week" at the end of what is looked for, as the days it means (weeks start on
  *  Monday); the rest of the words without it. */
 export function daysOf(t: string, now: number): { from: number; to: number; rest: string } {
+  t = t.replace(new RegExp(`\\b(last|past) (${FEW.join('|')}) (?=days?\\s*$)`, 'i'), (_, w: string, n: string) => `${w} ${FEW.indexOf(n.toLowerCase()) + 1} `);
+  const long = longer(t, now);
+  if (long) return { from: long.from, to: long.to, rest: t.slice(0, long.index).trim() };
   const m = /\b(?:(?:from |taken |in )?(?:the )?(?:last|past) (\d{1,4}) days?|(?:from |taken )?(today|yesterday)|(?:from |in |taken )?(?:the )?(this|last|past) (week|month))\s*$/i.exec(t);
   if (!m) return { from: 0, to: Infinity, rest: t };
   const d = new Date(now), at = (days: number, months = 0, day = d.getDate()) => new Date(d.getFullYear(), d.getMonth() + months, day + days).getTime();
@@ -64,7 +93,7 @@ export function daysOf(t: string, now: number): { from: number; to: number; rest
 
 function looked(all: Ref[], said: string, now: number): { hit: Ref[]; what: string } {
   const { from, to, rest } = daysOf(said, now), dated = from > 0;
-  let words = rest.replace(/^(?:about|with|of|from|in|for|the|a|an|my|on) (?=\S)/i, '').replace(/["“”]/g, '').trim();
+  let words = rest.replace(/^(?:about|with|of|from|in|for|on) (?=\S)/i, '').replace(/^(?:the|a|an|my) (?=\S)/i, '').replace(/["“”]/g, '').trim();
   const known = [...new Set(all.map(r => r.item.shot?.app || NO_APP))].find(a => a !== NO_APP && a.toLowerCase() === words.toLowerCase());
   const coll = known ? '' : [...new Set(all.map(r => r.collection))].find(c => c.toLowerCase() === words.toLowerCase()) ?? '';
   const f = { q: known || coll ? '' : words, app: known ?? '', days: 0 };

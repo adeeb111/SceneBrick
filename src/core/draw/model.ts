@@ -177,6 +177,13 @@ function rotOut(b: DBox): DBox {
   return out;
 }
 
+/** Everything on a page moved by the same amount, except the one item named. */
+export function movePage(p: DPage, dx: number, dy: number, except = ''): void {
+  for (const list of [p.boxes, p.texts, p.notes, p.tables, p.pics, p.frames ?? [], p.covers ?? []]) for (const x of list) if (x.id !== except) { x.x += dx; x.y += dy; }
+  for (const k of p.ink) k.pts = k.pts.map(([x, y, w]) => [x + dx, y + dy, w]);
+  if (p.legend) p.legend = { x: p.legend.x + dx, y: p.legend.y + dy };
+}
+
 /** Every page read from older files gets the newer lists too. */
 export const normalizePage = (p: Partial<DPage>): DPage => ({ ...emptyPage(), ...p });
 

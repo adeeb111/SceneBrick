@@ -172,7 +172,8 @@ export function moveStory(json: string, from: string, to: string, now: (file: st
   try { d = JSON.parse(json); } catch { return json; }
   if (d?.kind !== 'story' || !Array.isArray(d.scenes)) return json;
   for (const s of d.scenes as { ref?: { collection?: unknown; file?: unknown } }[]) {
-    if (s?.ref && s.ref.collection === from) s.ref = { collection: to, file: now(String(s.ref.file)) ?? '' };
+    /* another collection's pictures did not come along: this PC may have one of the same name, which is not it */
+    if (s?.ref) s.ref = { collection: to, file: s.ref.collection === from ? now(String(s.ref.file)) ?? '' : '' };
   }
   return JSON.stringify(d);
 }

@@ -8,7 +8,8 @@ vi.mock('../src/ui/icons', () => ({ icons: {} }));
 vi.mock('../src/ui/dom', () => ({ esc: (s: string) => s }));
 vi.mock('../src/core/marks', () => ({ drawCursorRing: () => undefined, weight: () => 1 }));
 
-const { fileBase, sceneCaption, titleWords, nearlySame } = await import('../src/tutorial/tutorial');
+const { fileBase } = await import('../src/core/names');
+const { sceneCaption, titleWords, nearlySame } = await import('../src/tutorial/tutorial');
 
 const w = (s: string, x: number, line = 0): Word => ({ s, x, y: line * 20, w: s.length * 8, h: 14, c: 90, line });
 

@@ -216,7 +216,7 @@ async def main():
     async with async_playwright() as pw:
         chrome = os.environ.get('CHROME') or next((c for c in ['/usr/bin/google-chrome', r'C:\Program Files\Google\Chrome\Application\chrome.exe'] if os.path.exists(c)), None)
         b = await pw.chromium.launch(executable_path=chrome, args=['--no-sandbox', '--enable-unsafe-swiftshader'])
-        which = sys.argv[1:] or ['home', 'collect', 'export', 'edit', 'draw', 'story', 'overlay', 'automate', 'settings', 'more', 'video', 'keys', 'photo', 'adjust', 'tutorial', 'hunt', 'viewer', 'batch', 'quick', 'note', 'incident', 'ask', 'daily', 'saving']
+        which = sys.argv[1:] or ['home', 'collect', 'export', 'edit', 'draw', 'story', 'overlay', 'automate', 'settings', 'more', 'video', 'keys', 'photo', 'adjust', 'tutorial', 'hunt', 'viewer', 'batch', 'quick', 'note', 'incident', 'ask', 'daily', 'saving', 'covers']
         if 'home' in which:
             p, errs = await page_for(b)
             ok('home renders tiles', await p.locator('.tile').count() >= 10)
@@ -263,6 +263,44 @@ async def main():
             ok('viewer stays within the search', 'ss3' in (await p.locator('.viewer b').first.text_content() or ''))
             await p.keyboard.press('Escape'); await p.wait_for_timeout(300)
             ok('collect safety no errors', not errs, '; '.join(errs)[:300])
+        if 'covers' in which:
+            # a cover drawn on a screenshot stays on what it hides: through a new frame, undo, and every way out
+            p, errs = await page_for(b, hash='#edit/Case%201/ss1.png'); await p.wait_for_timeout(1000)
+            async def mode(at, to): await p.locator(f'.{at}-top [data-mode="{to}"]').click(); await p.wait_for_timeout(1200)
+            where = """() => { const g = i => document.querySelector(`.dw-items [data-item="${i}"]`)?.getBBox(), a = g('DP:base');
+              const id = [...document.querySelectorAll('.dw-items [data-item]')].map(x => x.dataset.item).find(x => x !== 'DP:base'), c = id && g(id); return c ? [c.x - a.x, c.y - a.y, a.width, a.height, c.width, c.height] : null; }"""
+            await mode('ed', 'draw')
+            bb = await p.locator('.dw-items [data-item="DP:base"]').bounding_box()
+            await p.click('[data-t="box"]'); await p.mouse.move(bb['x'] + bb['width'] * .3, bb['y'] + bb['height'] * .3); await p.mouse.down()
+            await p.mouse.move(bb['x'] + bb['width'] * .5, bb['y'] + bb['height'] * .5, steps=5); await p.mouse.up(); await p.wait_for_timeout(300)
+            if await p.locator('.dlg').count(): await p.keyboard.press('Escape'); await p.wait_for_timeout(200)
+            w0 = await p.evaluate(where)
+            await mode('dw', 'edit'); await p.locator('[data-a="auto"]').click(); await p.wait_for_timeout(700)
+            await mode('ed', 'draw'); w1 = await p.evaluate(where)
+            dx, dy = (w1[2] - w0[2]) / 2, (w1[3] - w0[3]) / 2
+            ok('a frame moves a cover with the picture', dx > 5 and abs(w1[0] - w0[0] - dx) < 1.5 and abs(w1[1] - w0[1] - dy) < 1.5, f'{w0} {w1}')
+            await p.locator('.dw-svg').focus() if await p.locator('.dw-svg[tabindex]').count() else None
+            await p.locator('[data-a="undo"]').click(); await p.wait_for_timeout(200); gone = await p.evaluate(where)
+            await p.locator('[data-a="redo"]').click(); await p.wait_for_timeout(200); w2 = await p.evaluate(where)
+            ok('undo and redo keep it there', gone is None and w2 and abs(w2[0] - w1[0]) < 1 and abs(w2[1] - w1[1]) < 1, f'{gone} {w2}')
+            await p.select_option('.dw-top select[data-a="export"]', 'svg'); await p.wait_for_function('window.__saved?.length', timeout=15000)
+            t = await p.evaluate("new TextDecoder().decode(window.__saved.at(-1).bytes)")
+            ok('an SVG of a screenshot is one flat picture', t.count('<image') == 1 and '<rect' not in t and '<g' not in t, t[:200])
+            await mode('dw', 'edit'); n = await p.evaluate("window.__lib['Case 1'].items.length")
+            await p.locator('.ed-top [data-a="save"]').click(); await p.wait_for_function("n => window.__lib['Case 1'].items.length > n", arg=n, timeout=20000)
+            px = await p.evaluate("""async w => { const c = window.__lib['Case 1'], it = c.items.at(-1), b = await createImageBitmap(new Blob([c.files[it.file]])); const o = new OffscreenCanvas(b.width, b.height), g = o.getContext('2d'); g.drawImage(b, 0, 0);
+              const k = b.width / w[2], x0 = (w[0] + 8) * k, y0 = (w[1] + 8) * k, d = g.getImageData(x0, y0, (w[4] - 16) * k, (w[5] - 16) * k).data; let off = 0; for (let i = 0; i < d.length; i += 4) if (d[i] < 250 || d[i + 1] < 250 || d[i + 2] < 250) off++; return [off, d.length / 4]; }""", w1)
+            ok('the saved picture is covered exactly there', px[1] > 1000 and px[0] == 0, str(px))
+            ok('covers no errors', not errs, '; '.join(errs)[:300])
+            # a drawing brought back after a crash is not saved yet: leaving asks
+            p, errs = await page_for(b, hash='#home', before="""(() => { const r = window.__recovery; r['draw-old1'] = JSON.stringify({ where: null, page: { boxes: [{ id: 'B', text: 'kept', shape: 'box', x: 100, y: 100, w: 90, h: 40 }] } }); r['story-old1'] = '{}';
+              const i = window.__TAURI_INTERNALS__, o = i.invoke; i.invoke = (c, a, h) => c === 'recovery_list' ? Promise.resolve([['draw-old1', Date.now()], ['story-old1', Date.now()]]) : o(c, a, h); })()""")
+            await p.locator('.dlg [data-v="draw-old1"]').click(); await p.wait_for_timeout(1000)
+            ok('the work not opened stays put aside', sorted(await p.evaluate("Object.keys(window.__recovery)")) == ['draw', 'story-old1'])
+            back = await p.locator('.dw-items [data-item="B"]').count()
+            await p.click('.side [data-p="home"]'); await p.wait_for_timeout(400)
+            ok('a recovered drawing asks before it is left', back == 1 and await p.locator('.dlg').count() == 1, str(back))
+            ok('recovery no errors', not errs, '; '.join(errs)[:300])
         if 'saving' in which:
             # a new drawing never takes the place of another, also when only Windows sees the names as the same
             p, errs = await page_for(b, hash='#draw'); await p.wait_for_timeout(500)

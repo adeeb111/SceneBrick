@@ -188,7 +188,7 @@ fn install() -> Result<(), String> {
 /// person opens it again.
 static WAS_RUNNING: AtomicBool = AtomicBool::new(false);
 fn back_to_tray() {
-    if WAS_RUNNING.swap(false, SeqCst) {
+    if WAS_RUNNING.swap(false, SeqCst) && !app_running() && app_exe().is_file() {
         let _ = std::process::Command::new(app_exe()).arg("--tray").spawn();
     }
 }
@@ -417,7 +417,8 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             0
         }
         WM_DESTROY => {
-            if with(|u| u.stage == Stage::Done).unwrap_or(false) {
+            /* after a failed install too: the installer may have closed SceneBrick before it failed */
+            if with(|u| u.stage != Stage::Busy).unwrap_or(false) {
                 back_to_tray();
             }
             PostQuitMessage(0);
@@ -435,7 +436,10 @@ fn main() {
                 back_to_tray();
                 0
             }
-            Err(_) => 1,
+            Err(_) => {
+                back_to_tray();
+                1
+            }
         });
     }
     unsafe {

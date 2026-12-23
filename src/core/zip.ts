@@ -34,3 +34,6 @@ export async function zipAsync(files: Record<string, Uint8Array>, level: 0 | 6 =
   for (const [name, bytes] of Object.entries(files)) await w.add(name, bytes);
   return w.finish();
 }
+
+/** The most a project file may hold: what opening one allows, with room for the zip's own lists. */
+export const PROJECT_FILE = 300 * 1024 * 1024, PROJECT_MAX = 1000 * 1024 * 1024;

@@ -1,5 +1,7 @@
+import { wordCleaner } from '../src/core/blackout';
+import { captionTitle, noteLines } from '../src/core/names';
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { mdText, noteLines, toMarkdownZip, toSheet, type Shot, type Template } from '../src/core/export';
+import { headingOf, mdText, toMarkdownZip, toSheet, type Shot, type Template } from '../src/core/export';
 import { fakeContext, at, type Call } from './fakecanvas';
 
 describe('Markdown text', () => {
@@ -54,5 +56,24 @@ describe('contact sheet', () => {
     const [x2, y2] = at(bg.m, (bg.args[0] as number) + (bg.args[2] as number), (bg.args[1] as number) + (bg.args[3] as number));
     expect(x2).toBeGreaterThanOrEqual(sheet.width);
     expect(y2).toBeGreaterThanOrEqual(sheet.height);
+  });
+});
+
+describe('a caption', () => {
+  it('that is only a note is not made the heading', () => {
+    expect([captionTitle('\nPress the button'), noteLines('\nPress the button')]).toEqual(['', ['Press the button']]);
+    expect([captionTitle(' Open Settings \n\nThe gear'), noteLines(' Open Settings \n\nThe gear')]).toEqual(['Open Settings', ['The gear']]);
+    const shot = { label: 'ss3', caption: '\nPress the button' } as never;
+    expect(headingOf({ title: '', template: 'howto', captions: true, rings: false, numbered: true }, 1)(0, shot)).toBe('Step 1');
+    expect(headingOf({ title: '', template: 'case', captions: true, rings: false, numbered: true }, 1)(0, shot)).toBe('1. ss3');
+  });
+});
+
+describe('words beside blacked-out pictures', () => {
+  it('lose what was covered in any of them', async () => {
+    const clean = await wordCleaner(['bluehorse7']);
+    expect(clean('Sign in with bluehorse7')).not.toContain('bluehorse7');
+    expect(clean('Router 10.20.30.40')).not.toContain('10.20.30.40');
+    expect(clean('Open Settings')).toBe('Open Settings');
   });
 });

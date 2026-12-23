@@ -9,6 +9,8 @@ import { esc } from '../ui/dom';
 import { settings } from '../studio/studio';
 import { onClose } from '../studio/workspace';
 import { drawCursorRing, weight } from '../core/marks';
+import { cover, privateFinder, wordCleaner, type Finder } from '../core/blackout';
+import { fileBase } from '../core/names';
 import type { Shot } from '../core/export';
 import type { Word } from '../core/ocr';
 import type { Finding } from '../core/private';
@@ -273,19 +275,13 @@ export async function tutorial(main: HTMLElement, arg: string): Promise<void> {
     render();
   }
 
-  /** One step's picture as it goes out: private info blacked out, the click ringed, and a zoomed bubble of it. */
-  async function stepPicture(it: Item): Promise<Uint8Array> {
+  /** One step's picture as it goes out: private info blacked out (what it said goes into `hid`), the click ringed, and a
+   *  zoomed bubble of it. */
+  async function stepPicture(it: Item, find: Finder | null, hid: Set<string>): Promise<Uint8Array> {
     const bmp = await createImageBitmap(new Blob([await api.read(coll, it.file) as BlobPart]));
     const c = new OffscreenCanvas(bmp.width, bmp.height), g = c.getContext('2d')!;
     g.drawImage(bmp, 0, 0); bmp.close();
-    if (t.hide) {
-      const { readWords } = await import('../core/ocr');
-      const { findPrivate } = await import('../core/private');
-      const { findQr } = await import('../core/qr');
-      const found = [...findPrivate(await readWords(c, settings.ocr_lang || 'eng', 0)), ...await findQr(c)];
-      g.fillStyle = '#1d1f29';
-      for (const f of found) g.fillRect(f.x - 2, f.y - 2, f.w + 4, f.h + 4);
-    }
+    if (find) (await cover(c, find)).texts.forEach(x => hid.add(x));
     if (it.cursor) {
       const [x, y] = it.cursor, lw = weight(c.width, c.height);
       if (t.zoom) callout(g, c, x, y, lw);
@@ -304,21 +300,24 @@ export async function tutorial(main: HTMLElement, arg: string): Promise<void> {
     const bar = document.createElement('div'); bar.className = 'toast keep'; bar.setAttribute('role', 'status');
     document.body.append(bar);
     try {
-      const shots: Shot[] = [];
+      const shots: Shot[] = [], hid = new Set<string>(), find = t.hide ? await privateFinder(settings.ocr_lang || 'eng') : null;
       for (const [i, it] of steps.entries()) {
         bar.textContent = `Preparing step ${i + 1} of ${steps.length}…`;
-        const bytes = await stepPicture(it);
+        const bytes = await stepPicture(it, find, hid);
         /* the ring is already drawn, so exports get no cursor of their own */
         shots.push({ label: it.label, caption: it.caption, created: it.created, sha256: it.sha256, w: it.w, h: it.h, cursor: null, bytes });
       }
-      const base = fileBase(t.title);
-      const o = { title: t.title, template: 'howto' as const, captions: true, rings: false, numbered: true };
+      /* what is covered in a picture does not stand beside it, or beside another step, either */
+      const clean = find ? await wordCleaner(hid) : (s: string) => s;
+      for (const s of shots) { s.caption = clean(s.caption); s.label = clean(s.label); }
+      const title = clean(t.title), base = fileBase(title);
+      const o = { title, template: 'howto' as const, captions: true, rings: false, numbered: true };
       let out: Uint8Array, name: string;
       if (kind === 'pdf') { const { toPdf } = await import('../core/export'); out = await toPdf(shots, o, api.systemFont); name = `${base}.pdf`; }
       else if (kind === 'docx') { const { toDocx } = await import('../core/export'); out = await toDocx(shots, o); name = `${base}.docx`; }
       else if (kind === 'md') { const { toMarkdownZip } = await import('../core/export'); out = await toMarkdownZip(shots, o); name = `${base}.zip`; }
       else {
-        const st = await storyOf(shots, steps);
+        const st = await storyOf(title, shots, steps);
         /* scene 0 is the title card; scene i shows step i. Pictures are decoded when first drawn, and those of scenes
            already passed are let go: exports walk the scenes forward, needing a scene and the next at most. */
         const open = pics;
@@ -351,13 +350,13 @@ export async function tutorial(main: HTMLElement, arg: string): Promise<void> {
   }
 
   /** The steps as a story: a title card, then each step zooming in on its click, with its title typed in. */
-  async function storyOf(shots: Shot[], steps: Item[]) {
+  async function storyOf(name: string, shots: Shot[], steps: Item[]) {
     const { newStory, sid, FULL } = await import('../story/model');
-    const st = newStory(t.title);
+    const st = newStory(name);
     st.theme = 'light';
-    st.scenes.push({ id: sid(), kind: 'text', title: t.title, caption: `${steps.length} steps`, seconds: 2.5, ease: 'ease', from: { ...FULL }, to: { ...FULL }, marks: [] });
+    st.scenes.push({ id: sid(), kind: 'text', title: name, caption: `${steps.length} steps`, seconds: 2.5, ease: 'ease', from: { ...FULL }, to: { ...FULL }, marks: [] });
     shots.forEach((s, i) => {
-      const it = steps[i], [title, note] = split(it.caption);
+      const it = steps[i], [title, note] = split(s.caption);
       /* the camera moves from the whole screen to the area around the click */
       let to = { ...FULL };
       if (it.cursor && it.w && it.h) {
@@ -412,13 +411,6 @@ export function sceneCaption(i: number, title: string, note: string): string {
   const n = note.replace(/\s+/g, ' ').trim();
   const cut = n.length > 160 ? `${n.slice(0, 159).trimEnd()}…` : n;
   return `${i + 1}. ${title}${cut ? ` · ${cut}` : ''}`;
-}
-
-/** A tutorial title as a file name: only what Windows forbids is replaced, so titles in any language stay readable. */
-export function fileBase(title: string): string {
-  let s = title.replace(/[<>:"/\\|?*\u0000-\u001F\u007F]+/g, '_').replace(/\s+/g, ' ').trim().replace(/[. ]+$/, '').slice(0, 120).trim();
-  if (/^(con|prn|aux|nul|com\d|lpt\d)(\..*)?$/i.test(s)) s = `_${s}`;
-  return s || 'Tutorial';
 }
 
 const LABEL = /^\W*(pass(word|wd|code|phrase)?|pwd|pin|key|secret|token|psk|otp|api[-_]?key)\W*([:=].*)?$/i;
