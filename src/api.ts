@@ -131,7 +131,14 @@ export const api = {
   move: (collection: string, to: string, files: string[]) => invoke<number>('lib_move', { collection, to, files }),
   renameCollection: (name: string, to: string) => invoke<string>('lib_rename_collection', { name, to }),
   deleteCollection: (name: string) => invoke<void>('lib_delete_collection', { name }),
-  captureStart: (mode: string, delay = 0) => invoke<void>('capture_start', { mode, delay }),
+  /* the last "ss6 saved" note goes first, and is off the screen when it is grabbed: else it was in the next picture */
+  captureStart: async (mode: string, delay = 0) => {
+    if (document.querySelector('.toast')) {
+      document.querySelectorAll('.toast').forEach(t => t.remove());
+      await new Promise(ok => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(ok, 50))));
+    }
+    return invoke<void>('capture_start', { mode, delay });
+  },
   pinImage: async (id: number) => bytes(await invoke('pin_image', { id })),
   pinClose: (id: number) => invoke<void>('pin_close', { id }),
   pinInfo: (id: number) => invoke<PinInfo>('pin_info', { id }),

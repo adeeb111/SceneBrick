@@ -105,6 +105,14 @@ pub static PENDING: Mutex<Vec<String>> = Mutex::new(Vec::new());
 /* a set: stepping through a folder of thousands allows the same names again and again */
 static ALLOWED: Mutex<std::collections::BTreeSet<String>> = Mutex::new(std::collections::BTreeSet::new());
 static OPENED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Remembers a file opened here, once: opened again and again it stays one entry.
+fn opened(path: String) {
+    let mut o = OPENED.lock().unwrap();
+    if !o.contains(&path) {
+        o.push(path);
+    }
+}
 /// Folders picked in the app's own dialog as somewhere Batch may write its results.
 static OUT_DIRS: Mutex<Vec<std::path::PathBuf>> = Mutex::new(Vec::new());
 
@@ -217,7 +225,7 @@ pub async fn pick(app: AppHandle, kind: String, multiple: bool) -> Vec<String> {
             app.dialog().message("Pick a folder outside the screenshots folder: results there would mix with collections.").title("Batch").blocking_show();
             return vec![];
         }
-        OUT_DIRS.lock().unwrap().push(d.clone());
+        { let mut o = OUT_DIRS.lock().unwrap(); if !o.contains(&d) { o.push(d.clone()); } }
         return vec![d.to_string_lossy().to_string()];
     }
     let (title, name, ext): (&str, &str, &[&str]) = match kind.as_str() {
@@ -256,7 +264,7 @@ pub fn read_start_file(path: String) -> Result<tauri::ipc::Response, String> {
     if ![".scene", ".scenebrick", ".svg"].iter().any(|e| lower.ends_with(e)) {
         /* fully read once, so a damaged file is turned away here with a plain message */
         crate::library::decode(&bytes)?;
-        OPENED.lock().unwrap().push(path);
+        opened(path);
     }
     Ok(tauri::ipc::Response::new(bytes))
 }
@@ -282,7 +290,7 @@ pub async fn write_start_file(app: AppHandle, request: tauri::ipc::Request<'_>) 
         let t = crate::library::edited_beside(p);
         crate::library::write_atomic(&t, &crate::library::as_png(png)?)?;
         let s = t.to_string_lossy().to_string();
-        OPENED.lock().unwrap().push(s.clone());
+        opened(s.clone());
         /* saving again updates this copy, not a new one each time */
         EDITED.lock().unwrap().push(s.clone());
         return Ok(s);
@@ -304,7 +312,7 @@ pub async fn write_start_file(app: AppHandle, request: tauri::ipc::Request<'_>) 
     };
     crate::library::write_atomic(&target, &bytes)?;
     let s = target.to_string_lossy().to_string();
-    OPENED.lock().unwrap().push(s.clone());
+    opened(s.clone());
     Ok(s)
 }
 

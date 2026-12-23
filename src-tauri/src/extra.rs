@@ -33,6 +33,15 @@ pub fn recovery_take(app: AppHandle, key: String) -> Result<String, String> {
 
 fn take_back(d: &std::path::Path, key: &str) -> Result<String, String> {
     let kind = key.split("-old").next().unwrap_or(key).to_string();
+    if kind == key {
+        return Ok(kind);
+    }
+    /* a newer one was written meanwhile: it is set aside too, not overwritten (a rename here replaces without asking) */
+    let now = d.join(format!("{kind}.json"));
+    if now.exists() {
+        let to = (1..1000).map(|k| d.join(format!("{kind}-old{k}.json"))).find(|p| !p.exists()).ok_or("Too many kept edits.")?;
+        std::fs::rename(&now, to).map_err(|e| e.to_string())?;
+    }
     std::fs::rename(d.join(format!("{key}.json")), d.join(format!("{kind}.json"))).map_err(|e| e.to_string())?;
     Ok(kind)
 }

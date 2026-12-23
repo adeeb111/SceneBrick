@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 #[cfg(windows)]
-pub use win::{close, close_all, show};
+pub use win::{close, close_all, close_to, show};
 
 /// One monitor's picture for the freeze screen: where the monitor is (screen pixels) and its picture (RGBA).
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -36,6 +36,8 @@ pub fn show(_app: &tauri::AppHandle, _gen: u32, _panes: Vec<Pane>) {}
 #[cfg(not(windows))]
 pub fn close(_index: usize, _gen: u32) {}
 #[cfg(not(windows))]
+pub fn close_to(_index: usize, _gen: u32, _keys_to: isize) {}
+#[cfg(not(windows))]
 pub fn close_all() {}
 
 #[cfg(windows)]
@@ -46,14 +48,14 @@ mod win {
     use std::sync::{Mutex, Once, OnceLock};
     use tauri::AppHandle;
     use windows::core::{w, PCWSTR};
-    use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
+    use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM};
     use windows::Win32::Graphics::Gdi::{
         BeginPaint, EndPaint, StretchDIBits, UpdateWindow, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, PAINTSTRUCT, SRCCOPY,
     };
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, VK_ESCAPE};
     use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, LoadCursorW, PostMessageW,
+        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorPos, GetForegroundWindow, GetMessageW, LoadCursorW, PostMessageW,
         PostQuitMessage, RegisterClassExW, SetForegroundWindow, ShowWindow, TranslateMessage, CS_HREDRAW, CS_VREDRAW,
         IDC_CROSS, MSG, SW_SHOW, WM_CLOSE, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
         WM_PAINT, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
@@ -78,9 +80,10 @@ mod win {
         static PICS: RefCell<Vec<(isize, Pane, Vec<u8>)>> = const { RefCell::new(Vec::new()) };
     }
 
-    fn post_close(h: isize) {
+    /// `keys_to`: the window that gets the keys if this one has them as it closes (0: none).
+    fn post_close(h: isize, keys_to: isize) {
         unsafe {
-            let _ = PostMessageW(Some(HWND(h as *mut c_void)), WM_CLOSE, WPARAM(0), LPARAM(0));
+            let _ = PostMessageW(Some(HWND(h as *mut c_void)), WM_CLOSE, WPARAM(keys_to as usize), LPARAM(0));
         }
     }
 
@@ -92,7 +95,7 @@ mod win {
             b.gen = gen;
             b.done.clear();
             for (_, h) in b.open.drain(..) {
-                post_close(h);
+                post_close(h, 0);
             }
         }
         std::thread::spawn(move || run(gen, panes));
@@ -100,6 +103,12 @@ mod win {
 
     /// Closes one monitor's window: its overlay is showing. Said a moment late, it must not close a newer capture's.
     pub fn close(index: usize, gen: u32) {
+        close_to(index, gen, 0);
+    }
+
+    /// As `close`, and if this window has the keys it hands them to `keys_to` (the overlay): Windows lets the window in
+    /// front give them on, where the overlay asking for them itself can be refused.
+    pub fn close_to(index: usize, gen: u32, keys_to: isize) {
         let mut b = BOOK.lock().unwrap();
         if b.gen != gen {
             return;
@@ -107,7 +116,7 @@ mod win {
         b.done.push(index);
         b.open.retain(|&(i, h)| {
             if i == index {
-                post_close(h);
+                post_close(h, keys_to);
             }
             i != index
         });
@@ -118,7 +127,7 @@ mod win {
         let mut b = BOOK.lock().unwrap();
         b.gen = 0;
         for (_, h) in b.open.drain(..) {
-            post_close(h);
+            post_close(h, 0);
         }
     }
 
@@ -136,7 +145,11 @@ mod win {
             };
             RegisterClassExW(&class);
         });
-        let mut first = true;
+        /* the one under the mouse comes to the front: its overlay is the one given the keys as it closes (`close_to`) */
+        let mut at = POINT::default();
+        let _ = unsafe { GetCursorPos(&mut at) };
+        let inside = |p: &Pane| at.x >= p.x && at.y >= p.y && at.x < p.x + p.w as i32 && at.y < p.y + p.h as i32;
+        let front = panes.iter().find(|p| inside(p)).or(panes.first()).map(|p| p.index);
         for mut pane in panes {
             if BOOK.lock().map(|b| b.gen != gen || b.done.contains(&pane.index)).unwrap_or(true) {
                 continue;
@@ -168,12 +181,11 @@ mod win {
                 let _ = ShowWindow(hwnd, SW_SHOW);
                 /* painted now, not after the other monitors' pictures are ready */
                 let _ = UpdateWindow(hwnd);
-                if first {
+                if Some(index) == front {
                     /* for Esc; the key press gave SceneBrick the right to come to the front */
                     let _ = SetForegroundWindow(hwnd);
                 }
             }
-            first = false;
         }
         if PICS.with(|p| p.borrow().is_empty()) {
             return;
@@ -267,6 +279,10 @@ mod win {
                 LRESULT(0)
             }
             WM_CLOSE => {
+                let to = wp.0 as isize;
+                if to != 0 && unsafe { GetForegroundWindow() } == hwnd {
+                    let _ = unsafe { SetForegroundWindow(HWND(to as *mut c_void)) };
+                }
                 let _ = unsafe { DestroyWindow(hwnd) };
                 LRESULT(0)
             }

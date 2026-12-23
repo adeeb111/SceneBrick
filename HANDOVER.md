@@ -1,41 +1,42 @@
-# Handover: what is true now
-Last rewritten 23 December 2026. The only handover and the only list of what is next. Rewrite it at the end of your session.
+Last rewritten 23 December 2026, after the PC test. The only handover and the only list of what is next. Rewrite it at the end of your session.
 - Live release: **1.0.0** (6 December 2026), signed, on `main` and the website. The version files say 1.1.0.
 - **Everything goes in 1.1** (Adeeb, 23 December), Live Draw and the tools for AI apps too. It comes out **twice**: as the signed setup on GitHub, and as an MSIX in the **Microsoft Store**. The PC session tests, he does the last check and signs.
 - **The build to test:** the newest CI run started by hand ("Build the Windows installer") has both: `SceneBrick-setup` (unsigned) and `SceneBrick-store` (.msix, not signed: Microsoft signs it).
 - **After the test:** fixes in one build; merge dev-1.0 into `main`, tag `v1.1.0` (from his PC: a cloud session may push no tags), CI makes the draft, its notes are written, he runs `scripts/finish-release.ps1 v1.1.0 -Publish`; then `site/` goes to `gh-pages` (keep its CNAME). `scenebrick.com/privacy.html` must be up **before** the Store submission.
 - **Store** (`store/`, made like AdeeboMeter's): `pack.ps1` builds, `try.ps1` tries it, `listing/en.md` has every field, checked against Store Policies 7.19. **Adeeb:** reserve the name SceneBrick in Partner Center and compare its identity with `Package.appxmanifest` (the Name there, `AdeebKhan.SceneBrick`, is a guess after AdeeboMeter's). What a Store copy does differently is in `packaged.rs`: it can't change Windows' Print Screen setting (opens the page), a startup task, an alias for AI apps. **Never run on Windows.**
+- **For MindBot's repo** (from the AI review, 23 December): AppDoor keeps up to 180 MB of pictures sent in; an oversized message drops the session; a DNS lookup sits in `policy.rs:382`.
 - **Licences:** `node scripts/licences.mjs` writes `public/licences.txt` (Settings > Licences); a test fails when it is old. No GPL in anything shipped.
 
-## Test on Adeeb's PC: one build, 24 December
-**His PC is off limits until he says it is free.** Unsigned copy: `tauri build --no-bundle --config` with identifier `...scenebrick.test`, its `settings.json` written first with `root` in its own
-LOCALAPPDATA folder; delete both its folders after, then start the real SceneBrick once (they share the taskbar menu, autostart and Print Screen settings). Another screenshot program holds (Shift+)Print Screen there: use Ctrl+Shift+X. Fixed in the cloud, **none of it seen on Windows yet**; try each (the steps: `docs/WINDOWS-CHECKS.md`):
-| What | Expect |
-| --- | --- |
-| Recording | the Stop bar is at the top of Studio, free of Windows' sharing bar; the MP4 has its length and skips around; Save opens in the screenshots folder |
-| Pins | open exactly where they were captured, to the pixel (others: by the mouse); with click-through on, two buttons stay in the corner and the X works |
-| Compare, active against inactive window | a title bar that only went grey is one or a few cards, "only fainter or darker"; a title with another number is a plain change; no "up: up → down" |
-| Memory | open Studio, use it, close it, wait 30 s: near a fresh start (346 MB there, was 485). The browser underneath is started anew (`fresh_soon`) |
-| Print Screen again right after Esc, 20 times | no small faint copy of the screen (the overlay's fading out is turned off; a likely cause, not proven) |
-| Desk into Paint | **by hand**: the simulated mouse may have been the reason; nothing was changed |
-| Scrolling capture (doc.rust-lang.org, Vec; a long table whose row lights up under the mouse) | the side menu once (small ones too, since 23 December), no text missing; is the first code block still there twice? Quick drags on the capture screen: the size asked for |
-| Live Draw | everything: it never ran on Windows. Its pen in the tray beside the bird (not in the 23 December build). In mouse mode typing goes to the program in front at once; two monitors: Undo takes one drawing; Print Screen, then Save as while drawing; Esc works elsewhere after; the toolbar stays on top; white board, thickness. **Freeze, then Save: no hang and no toolbar in the picture** (fixed on Linux: raising the toolbar went round in circles there, `just_raised`) |
-| AI apps' new tools | `wait_for_text`: a card, the note with Stop stays up and is in no picture; `mark_picture` and `make_story`: a card each, the copy covered, the story opens from Collect; a yes for each picture, and the card is not in it; an area beside "password:" comes back covered; a drawing goes the moment a card opens, and never lies under the toolbar |
-| Unsaved work | edit a picture, end SceneBrick in Task Manager, start it: the work is offered and **opens** (until 23 December it never did) |
-| Keys | F5 does nothing in Live Draw, on the capture screen and in Studio; the first Esc and the first Enter work on the capture screen, also after a cancelled capture, after the 3-second one and after Studio's Region button; the last region is there after a restart |
-| After a capture | the "saved" note and "Capture in 1" are never in the next picture; the text's weight and place are the same while typing and in the saved picture (capture and Edit) |
-| Files | Settings > Change folder opens the folder window; an incident's "Show in folder"; a PDF with arrows, Czech and Japanese; replace a picture in Explorer: Collect shows the new one, Edit asks before saving over it; an Evidence collection called `com1.log` keeps its pictures |
-| Pins and Quit | a pin with the accent border; Quit warns while pins are open |
-| Reading text | how long it takes: dark or dim parts are read twice now; memory after 70 captures |
-| The new logo, a bird (`assets/logo.svg`, 23 December) | in the tray, on the dark taskbar, in the setup window; the beak is orange so that it shows on black |
-| New packages (23 December) | all of the app's own are the newest, the screen library too (xcap 0.11): **capture on each monitor**, tray, hotkeys, a file dialog, Share, the setup window; time Print Screen again (was 50-95 ms) |
-| Not checked before either | Compare and Incident on real screenshots (small fonts, dark mode, long tables), 150%, after sleep, Desk into Teams or Outlook, a table into Excel, setup, `scripts/test-build.ps1` (signed) |
-Measured there on 22 December: key to capture screen 50-95 ms (was 200); 45 captures 363 MB RAM (was 521). Can't be changed: Windows' own window picker names the page ("tauri.localhost") and shows its sharing bar.
+## Tested on Adeeb's PC, 23 December (1.1.0 setup from CI, 01f734a, installed over 1.0)
+One monitor, 1920x1080 at 125%. Another screenshot program held Print Screen: Ctrl+Shift+X was used. Test pictures: collection `test-23-dec`.
+- **Passed:** setup over the old copy (back in the tray after Close, new logo in setup, Studio and taskbar); recording (Stop bar at the top, 46 s MP4, Save in the
+  folder); pins to the pixel, accent border, click-through X; unsaved work offered and opens; first Esc and Enter; quick drags the size asked; scrolling capture
+  on the Vec page (side menu and first code block once); Live Draw Freeze then Save (no hang, no toolbar); Change folder; Esc then the key 20 times: no faint copy.
+- **Numbers:** key to capture screen about 107 ms (75-151; 22 Dec: 50-95, the new code doesn't explain it: compare `ov.grab` and `ov.speed` in Settings).
+  Fresh idle 53 MB RAM. Studio closed 30 s: 476 MB, 60 s: 406 MB (aim 346). After 8 captures: 585-617 MB.
+- **The build of 23 December, 13:44** (dev-1.0 with 8f3d3c1, `tauri build --no-bundle`, put over the installed exe; the CI exe kept as
+  `scenebrick-1.1.0-ci.exe.bak` beside it). Seen there: Ctrl+Shift+D opened Live Draw and it stayed (22 s), the key again kept it, its X closed it; **the pen in the
+  tray** sits among the hidden icons beside the bird and opened Live Draw 0.5 s after the click. **Still fails there:** the capture screen without keys after Esc
+  then the key at once, 2 in 10 (a click, then Esc, works): `freeze::close_to` handing the keys over did not help. Next: log what is in front when the overlay
+  shows, or have the overlay ask for the keys itself on its first pointer move; or show the overlay before the freeze window closes and give it the keys there.
+- **Fixed after the test, in that build, not seen on Windows:** a whole-screen picture for AI apps saved with its passwords (`screen::take` looks over it
+  too); "Keep in the Recycle bin" ticked with a black-out; a double finish of one capture; Undo after a crash over newer work; a restored picture sharing a
+  number; COM0, COM¹, CONIN$ names; memory after the viewer, Desk, pins and Live Draw (`fresh_soon`) and in Tutorial; Draw's AI tool lines capped at 64 MB;
+  scrolling capture by the monitor's place; Studio's last note left in the next capture started from Studio; Enter on the first card; plain page-load errors;
+  the export note through the whole check; the picker's focus; Screen video errors said; "Capture in -2"; the side bar scrolls at 1024x600.
+- **Still fails:** with the 1.1.0 CI build Ctrl+Shift+D said "Live Draw stopped: it did not open in time" (twice; at 13:07 no window); the new build opened it once: try it more. Live Draw: in mouse mode the keys stay on the toolbar; the taskbar is hidden while it is open; a stale cursor dot in a Freeze picture. Compare: a greyed title reads as text ("SceneBrick % → W-") and the "fainter" card goes.
+  With the key, a Studio note still showing is in the picture (the screen is taken at the press). Memory above the aim (above).
+- **Not reached:** AI apps' tools over `--mcp`, PDF with Czech and Japanese, a file replaced in Explorer, Evidence `com1.log`, reading-text timing, 70 captures,
+  the tray logo, Incident on real shots, a table into Excel, white board, Save as while drawing, two monitors, 150%, sleep, Teams or Outlook, signed build, MSIX. Not confirmed: Quit's pin warning (the pin was closed just before); Ask's Memory "Remember" and a 3000-character question got no answer in the test page.
+
+## Ideas from the testers, his call
+Welcome card promises Print Screen before "Use it here" and signing out; Export has no plain PNG choice; Edit/Draw/Story are both side bar and editor tabs; Tutorial has no title or way back; Home lights Live Draw, not Region; the saved note names no folder; Draw's undo is two steps for a named box and never greys;
+a missing drawing opens blank without a word; story text scenes are cut to 3 lines; `make_story` covers only the first scene's picture.
 
 ## Next
 | # | What | State |
 | --- | --- | --- |
-| 1 | The test above and the Store part of `docs/WINDOWS-CHECKS.md`, then 1.1 | **PC session** |
+| 1 | The Live Draw key, then "Not reached" above and the Store part of `docs/WINDOWS-CHECKS.md`, then 1.1 | **PC session** |
 | 2 | The rest of P0: 30 warm and 5 first captures, 200 capture and cancel rounds with memory before and after, mixed scaling, a monitor unplugged, locked screen, upgrade and going back | after 1 |
 | 3 | Left out on purpose: reading text by itself after each capture, redaction profiles, the display scale of a scrolling capture; in Live Draw: showing keys and clicks (needs a keyboard hook), a live magnifier (it works on a frozen screen), drawings that follow a window | ask him |
 | 4 | SceneBrick Watch (recording in the background) is parked until he brings it up. Then: the PC monitor link, P4 guides that share a step, P3 rules, P6 short replay last | after |
@@ -72,7 +73,7 @@ Measured there on 22 December: key to capture screen 50-95 ms (was 200); 45 capt
 - Scrolling capture: rows that are there once in both grabs say how far the page went (`went`); a menu that stays put is kept once (`stays`), and when unsure twice: text is never painted over. Compare calls a fade a fade only if every small part of it is (`faded`).
 - **Live Draw** (`livedraw.rs`, `src/livedraw`): Ctrl+Shift+D (his choice, changeable) or its own pen in the tray (23 December) draws over the live desktop; the key again gives the mouse back. Nothing runs while it is closed; it loads, unseen, while the mouse rests on the pen (`near`), so that the click is quick. The screen is only taken for Freeze and Capture. AI apps' marks look different, carry their name, go by themselves.
 - Clean-up looks through every collection's stories and drafts first (`unused`). A command also belongs in `build.rs` and a `capabilities` file: a test checks it. A list that acts at once has `data-menu`; a delete button is `data-a="del"` or `data-c="delete"` (main.ts stops its double-click).
-- Open: a side menu repeats in a scrolling capture when a whole screen is paged and none of its words are in the part both show; a finished capture is encoded and decoded twice (about 85 ms at 4K, after the screen is free again); AppDoor keeps up to 180 MB of pictures AI apps sent (MindBot's repo); a password labelled in one picture and alone in the next is covered there only in Incident and for AI apps; a renamed picture is missing in the stories that show it; a WebM recording has no length; hiding private text can still miss a word (207 of 216 found in hard test pictures, 182 before; where a place can't be read the pages say so); the live website is still the old one. The redesign is in `site/` (`index.html`, `style.css`, `site.js`, clips of the real pages in `v/`, a part "For humans and agents" with answers the real program gave and how to connect, plumage `img/p-*.webp`, film `img/launch.mp4`, font Mona Sans under OFL); Adeeb decided (23 December): publish it to gh-pages together with the 1.1 release, not before; keep the CNAME there.
+- Open: a side menu repeats in a scrolling capture when a whole screen is paged and none of its words are in the part both show; a finished capture is encoded and decoded twice (about 85 ms at 4K, after the screen is free again); a password labelled in one picture and alone in the next is covered there only in Incident and for AI apps; a renamed picture is missing in the stories that show it; a WebM recording has no length; hiding private text can still miss a word (207 of 216 found in hard test pictures, 182 before; where a place can't be read the pages say so); the live website is still the old one. The redesign is in `site/` (`index.html`, `style.css`, `site.js`, clips of the real pages in `v/`, a part "For humans and agents" with answers the real program gave and how to connect, plumage `img/p-*.webp`, film `img/launch.mp4`, font Mona Sans under OFL); Adeeb decided (23 December): publish it to gh-pages together with the 1.1 release, not before; keep the CNAME there.
 
 ## Decided, don't ask again
 - No clipboard history, no meeting tools, receipts, reminders or translation (21 December). Later, not now: saved searches in Collect, screenshots on a board in Draw, promo graphics. By default only Print Screen keys are taken, and Ctrl+Shift+D for Live Draw (23 December).
@@ -85,4 +86,4 @@ Measured there on 22 December: key to capture screen 50-95 ms (was 200); 45 capt
 - Windows clippy runs in Linux too (`rustup target add x86_64-pc-windows-msvc`; `cargo clippy --target ...`): it checks, it can't run the app.
 - **Packages: always the newest stable ones**, major versions too (Adeeb, 23 December: many security fixes are never announced). Held back: Tauri 3 (alpha),
   `windows` 0.62 (Tauri's WebView2 part needs it), `vendor/appdoor`'s own (MindBot's repo). Both audits on 23 December: no known holes.
-- The release is signed with a code from Adeeb's phone, so GitHub can't finish it: `scripts/finish-release.ps1 v<version> -Publish` on his PC.
+- The release is signed with a code from Adeeb's phone, so GitHub can't finish it: `scripts/finish-release.ps1 v<version> -Publish` on his PC. # Handover: what is true now

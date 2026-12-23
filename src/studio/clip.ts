@@ -25,7 +25,8 @@ export async function recordClip(): Promise<void> {
 async function take(): Promise<void> {
   let stream: MediaStream;
   try { stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 60, cursor: 'always' } as MediaTrackConstraints, audio: false }); }
-  catch { return; }
+  /* cancelled in Windows' picker: nothing to say; anything else is said, or the tile seemed to do nothing */
+  catch (e) { if ((e as DOMException)?.name !== 'NotAllowedError') toast(`The screen could not be recorded: ${(e as Error)?.message || e}`, true); return; }
   const src = stream.getVideoTracks()[0];
   const stopAll = () => stream.getTracks().forEach(t => t.stop());
   let pick: Awaited<ReturnType<typeof pickArea>>;

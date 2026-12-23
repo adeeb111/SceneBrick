@@ -95,10 +95,14 @@ export async function viewer(): Promise<void> {
   const step = (d: number) => { if (list.length > 1) { const i = list.indexOf(path); void show(list[(i + d + list.length) % list.length]); } };
 
   async function copy(): Promise<void> {
+    /* a picture that could not be shown has nothing to copy: said plainly, not as the browser's words */
+    if (img.hidden || !img.naturalWidth || !img.naturalHeight) { toast('Nothing to copy.', true); return; }
     try {
       const c = new OffscreenCanvas(img.naturalWidth, img.naturalHeight);
       c.getContext('2d')!.drawImage(img, 0, 0);
-      await navigator.clipboard.write([new ClipboardItem({ 'image/png': c.convertToBlob({ type: 'image/png' }) })]);
+      const blob = c.convertToBlob({ type: 'image/png' });
+      blob.catch(() => undefined);
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
       toast('Copied');
     } catch (e) { toast(errText(e), true); }
   }

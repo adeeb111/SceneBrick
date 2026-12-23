@@ -192,7 +192,8 @@ async function covers(q: Ask, pics: { png: Uint8Array; words: Word[]; item: Item
 }
 
 /** A picture small enough for one message to an AI app (1 MB with its text): as it is, else a JPEG, smaller until it fits. */
-const FITS = 700_000;
+/* base64 adds a third, and the text goes twice (as text and as structured content): 700 KB could pass 1 MB */
+const FITS = 600_000;
 async function small({ png, w, h }: { png: Uint8Array; w: number; h: number }): Promise<{ image: Uint8Array; sent: [number, number] }> {
   if (png.length <= FITS) return { image: png, sent: [w, h] };
   const b = await createImageBitmap(new Blob([png as BlobPart]));

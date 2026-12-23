@@ -95,6 +95,9 @@ fn main() {
                 /* Studio closed mid-recording: the take is kept and the next recording can start */
                 if w.label() == "studio" {
                     clip::studio_gone();
+                }
+                /* the viewer, Desk, pins, Live Draw and the rest leave memory in the browser underneath as Studio does */
+                if !w.label().starts_with("overlay-") {
                     capture::fresh_soon(w.app_handle());
                 }
             }

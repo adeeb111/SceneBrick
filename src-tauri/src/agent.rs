@@ -57,7 +57,17 @@ pub struct Engine {
 /// Asks the page one question and waits for its answer. Any failure is an error, never a half-hidden answer.
 pub fn ask(app: &AppHandle, kind: &str, ask: Value, pics: Vec<Pic>, wait: Duration, go: &dyn Fn() -> Result<(), String>) -> Done {
     let e = app.state::<Engine>();
-    let _gate = e.gate.lock().unwrap();
+    /* waiting behind another question: one given up meanwhile goes, and does not run after all */
+    let _gate = loop {
+        match e.gate.try_lock() {
+            Ok(g) => break g,
+            Err(std::sync::TryLockError::Poisoned(p)) => break p.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => {
+                go()?;
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
+    };
     open(app)?;
     let id = {
         let mut s = e.inner.lock().unwrap();
@@ -95,9 +105,10 @@ pub fn ask(app: &AppHandle, kind: &str, ask: Value, pics: Vec<Pic>, wait: Durati
     match out {
         Some(d) => d,
         None => {
-            /* a page that is stuck is not asked again */
-            close(app);
+            /* given up by the AI app or the person: the page stays, with what it has read (its answer is not taken for the
+               next question). Only a page that is stuck is not asked again */
             go()?;
+            close(app);
             Err(if alive { "That took too long. Ask about fewer or smaller pictures.".into() } else { "SceneBrick could not start its reader.".to_string() })
         }
     }
@@ -118,7 +129,7 @@ fn open(app: &AppHandle) -> Result<(), String> {
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_secs(5));
         let e = a.state::<Engine>();
-        let _gate = e.gate.lock().unwrap();
+        let _gate = e.gate.lock().unwrap_or_else(|p| p.into_inner());
         if a.get_webview_window(LABEL).is_none() {
             return;
         }

@@ -569,6 +569,9 @@ pub fn fresh_soon(app: &AppHandle) {
                 let st = b.state::<State>();
                 let mut s = st.lock().unwrap();
                 if s.busy || b.webview_windows().keys().any(|l| !l.starts_with("overlay-")) {
+                    drop(s);
+                    /* a capture or a window came at this very moment: try again later, or it was never done */
+                    fresh_soon(&b);
                     return;
                 }
                 s.waiting.clear();
@@ -840,16 +843,23 @@ pub fn capture_ready(app: AppHandle, m: usize, gen: u32) -> Option<Press> {
         s.ready.push(m);
         (s.press.take_if(|p| p.m == m), s.keys_go_to(m))
     };
+    /* the overlay that is to get the keys: the freeze window, which has them, hands them over as it closes. Windows can
+       refuse set_focus right after Esc, and the keys then went to the program behind: Esc did nothing until a click */
+    let mut keys_to = 0isize;
     if let Some(w) = app.get_webview_window(&label(m)) {
         let _ = w.show();
         if here {
             let _ = w.set_focus();
+            #[cfg(windows)]
+            if let Ok(h) = w.hwnd() {
+                keys_to = h.0 as isize;
+            }
         }
     }
     /* a moment later, so the overlay is on screen before the picture under it goes */
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(60));
-        crate::freeze::close(m, gen);
+        crate::freeze::close_to(m, gen, keys_to);
     });
     press
 }
@@ -967,8 +977,16 @@ pub async fn capture_finish(app: AppHandle, request: tauri::ipc::Request<'_>) ->
     let monitor: usize = get("x-monitor").parse().unwrap_or(0);
     let tauri::ipc::InvokeBody::Raw(png) = request.body() else { return Err("No picture.".into()) };
     let png = png.clone();
-    if !get("x-gen").parse().is_ok_and(|g| app.state::<State>().lock().unwrap().on(g)) {
-        return Err("This capture is over.".into());
+    {
+        /* checked and claimed under one lock: a second finish of the same capture (a double click) saves nothing more */
+        static FINISHED: Mutex<u32> = Mutex::new(0);
+        let st = app.state::<State>();
+        let s = st.lock().unwrap();
+        let mut done = FINISHED.lock().unwrap_or_else(|e| e.into_inner());
+        match get("x-gen").parse::<u32>() {
+            Ok(g) if s.on(g) && *done != g => *done = g,
+            _ => return Err("This capture is over.".into()),
+        }
     }
     /* several areas joined into one picture: there is no one region to repeat */
     let areas: Vec<Vec<i32>> = get("x-areas").split(';').map(|a| nums(a.to_string())).filter(|a| a.len() == 4).collect();

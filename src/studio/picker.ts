@@ -8,6 +8,7 @@ export async function pickFromCollect(one?: { coll: string; not: string }): Prom
   const info = await api.info();
   let coll = one?.coll ?? info.active;
   const urls: string[] = [];
+  const before = document.activeElement as HTMLElement | null;
   const back = document.createElement('div');
   back.className = 'dlg-back';
   back.innerHTML = `<div class="dlg" style="width:min(820px,94vw)"><h2>${one ? 'Use another picture' : 'Add pictures'}</h2>
@@ -51,6 +52,8 @@ export async function pickFromCollect(one?: { coll: string; not: string }): Prom
   });
   gone();
   back.remove();
+  /* the keyboard goes back to the button that opened it, as after any dialog */
+  if (before?.isConnected) before.focus();
   urls.forEach(URL.revokeObjectURL);
   if (v === 'cancel') return null;
   const files = v === 'all' ? items.map(i => i.file) : chosen;

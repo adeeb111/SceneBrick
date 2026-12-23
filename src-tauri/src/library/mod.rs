@@ -301,13 +301,17 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
 
 // ------------------------------------------------------------------ names
 
-const RESERVED: [&str; 4] = ["CON", "PRN", "AUX", "NUL"];
+const RESERVED: [&str; 6] = ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"];
 
 /// Windows device names (CON, COM1 … LPT9, also with an extension) can't be file names.
 fn reserved(stem: &str) -> bool {
     let s = stem.split('.').next().unwrap_or("").trim().to_uppercase();
     RESERVED.contains(&s.as_str())
-        || ((s.starts_with("COM") || s.starts_with("LPT")) && s.len() == 4 && s.as_bytes()[3].is_ascii_digit())
+        || ((s.starts_with("COM") || s.starts_with("LPT")) && {
+            /* a digit, or the superscript one to three Windows also takes */
+            let mut tail = s[3..].chars();
+            matches!((tail.next(), tail.next()), (Some('0'..='9' | '¹' | '²' | '³'), None))
+        })
 }
 
 /// A name the person typed, made safe for a file or folder: no separators, no leading dot, no reserved characters.
