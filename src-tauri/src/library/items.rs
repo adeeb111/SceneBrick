@@ -39,8 +39,30 @@ pub(super) fn name_held(m: &Meta, file: &str, new: &str) -> bool {
 
 /// Whether the `.scene` under a picture's label is that picture's own: only a drawing or story has one, and never under
 /// the names SceneBrick keeps its own notes under.
-pub(super) fn owns_scene(it: &Item) -> bool {
-    it.made && !own_name(&it.label)
+pub(super) fn owns_scene(dir: &Path, it: &Item) -> bool {
+    /* (1.0.0 let a drawing be called Incidents: what is in the file tells whose it is) */
+    it.made && (!own_name(&it.label) || std::fs::read_to_string(dir.join(format!("{}.scene", it.label))).is_ok_and(|t| !own_notes(&it.label, &t)))
+}
+
+/// Before SceneBrick's own notes are written: something else under their name is never written over. A drawing gets
+/// another name, picture and all; a damaged file is kept beside it.
+pub(super) fn make_way(dir: &Path, label: &str) -> Result<(), String> {
+    let f = dir.join(format!("{label}.scene"));
+    let old = match std::fs::read(&f) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e.to_string()),
+    };
+    if std::str::from_utf8(&old).is_ok_and(|t| own_notes(label, t)) {
+        return Ok(());
+    }
+    let mut m = read_meta(dir)?;
+    if let Some(it) = m.items.iter().find(|i| i.label.eq_ignore_ascii_case(label) && owns_scene(dir, i)).map(|i| i.file.clone()) {
+        let to = new_label(dir, &m, &format!("{label} drawing"), true)?;
+        rename_in(dir, &mut m, &it, to)?;
+        return Ok(());
+    }
+    keep_damaged(&f, &old)
 }
 
 fn save_png_locked(app: &AppHandle, collection: &str, png: &[u8], at: Captured, edited: bool, action: &str, source: &str) -> Result<Item, String> {
@@ -285,8 +307,12 @@ pub fn lib_rename(app: AppHandle, collection: String, file: String, label: Strin
     if own_name(&label) {
         return Err(format!("SceneBrick uses the name {label} itself. Pick another name."));
     }
+    rename_in(&dir, &mut m, &file, label)
+}
+
+fn rename_in(dir: &Path, m: &mut Meta, file: &str, label: String) -> Result<Item, String> {
     let new_name = format!("{label}.{}", file.rsplit_once('.').map(|(_, e)| e).unwrap_or("png"));
-    if name_held(&m, &file, &new_name) {
+    if name_held(m, file, &new_name) {
         return Err(format!("{new_name} is already a picture here. Pick another name."));
     }
     let it = m.items.iter_mut().find(|i| i.file == file).ok_or("That picture is gone.")?;
@@ -306,7 +332,7 @@ pub fn lib_rename(app: AppHandle, collection: String, file: String, label: Strin
         /* a drawing's editable file moves first; if the picture then cannot move, the drawing file moves back */
         let old_scene = dir.join(format!("{}.scene", it.label));
         let new_scene = dir.join(format!("{label}.scene"));
-        let scene = owns_scene(it) && old_scene.exists();
+        let scene = owns_scene(dir, it) && old_scene.exists();
         if scene {
             if new_scene.exists() && !label.eq_ignore_ascii_case(&it.label) {
                 return Err(format!("A drawing named {label} is already here."));
@@ -321,7 +347,7 @@ pub fn lib_rename(app: AppHandle, collection: String, file: String, label: Strin
             return Err(e.to_string());
         }
         moved.push((dir.join(&it.file), dir.join(&new_file)));
-        if let Ok(td) = sub_dir(&dir, THUMBS, false) {
+        if let Ok(td) = sub_dir(dir, THUMBS, false) {
             let (from, to) = (td.join(format!("{}.jpg", it.file)), td.join(format!("{new_file}.jpg")));
             if std::fs::rename(&from, &to).is_ok() {
                 moved.push((from, to));
@@ -339,11 +365,11 @@ pub fn lib_rename(app: AppHandle, collection: String, file: String, label: Strin
             let _ = std::fs::rename(to, from);
         }
     };
-    log(&dir, evidence, "renamed", &out.file, &out.sha256, &file).inspect_err(|_| back())?;
+    log(dir, evidence, "renamed", &out.file, &out.sha256, file).inspect_err(|_| back())?;
     /* the list could not be written: the files go back, and the history says so */
-    write_meta(&dir, &m).inspect_err(|_| {
+    write_meta(dir, m).inspect_err(|_| {
         back();
-        let _ = log(&dir, evidence, "renamed", &file, &out.sha256, &out.file);
+        let _ = log(dir, evidence, "renamed", file, &out.sha256, &out.file);
     })?;
     Ok(out)
 }
@@ -663,6 +689,9 @@ pub fn lib_scene_write(app: AppHandle, collection: String, label: String, json: 
         return Err(format!("SceneBrick uses the name {label} itself. Pick another name."));
     }
     /* a drawing file is never put beside a picture that is not a drawing: that would let it be written over */
+    if own_name(&label) {
+        make_way(&dir, &label)?;
+    }
     let m = read_meta(&dir)?;
     let label = match new.as_deref() {
         Some(how) => new_label(&dir, &m, &label, how == "next")?,

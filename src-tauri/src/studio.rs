@@ -76,6 +76,17 @@ pub fn tell(app: &AppHandle, msg: String) {
     }
 }
 
+/// The same for the keys, all in one: only the last message is seen. What was said of them before counts no more.
+pub fn tell_keys(app: &AppHandle, msgs: &[String]) {
+    let mut last = KEYS_SAID.lock().unwrap();
+    NOTICES.lock().unwrap().retain(|n| *n != *last);
+    *last = msgs.join(" ");
+    if !msgs.is_empty() {
+        tell(app, last.clone());
+    }
+}
+static KEYS_SAID: Mutex<String> = Mutex::new(String::new());
+
 #[tauri::command]
 pub fn take_notices() -> Vec<String> {
     std::mem::take(&mut *NOTICES.lock().unwrap())

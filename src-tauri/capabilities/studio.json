@@ -40,6 +40,7 @@
     "allow-recovery-write",
     "allow-recovery-list",
     "allow-recovery-read",
+    "allow-recovery-take",
     "allow-recovery-clear",
     "allow-set-autostart",
     "allow-open-in-pdfbrick",

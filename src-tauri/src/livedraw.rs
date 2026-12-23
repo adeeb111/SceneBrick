@@ -378,7 +378,7 @@ static FRONT: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::n
 fn show_now(w: &WebviewWindow, how: How) {
     use windows::Win32::Foundation::HWND;
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetForegroundWindow, GetWindowLongPtrW, GetWindowThreadProcessId, IsWindow, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_EXSTYLE, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+        GetForegroundWindow, GetWindowLongPtrW, IsWindow, IsWindowVisible, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_EXSTYLE, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE,
         SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TRANSPARENT,
     };
     let Ok(h) = w.hwnd() else { return };
@@ -390,10 +390,10 @@ fn show_now(w: &WebviewWindow, how: How) {
         }
         let front = GetForegroundWindow();
         if how == How::Focus && front != h {
-            let mut pid = 0;
-            GetWindowThreadProcessId(front, Some(&mut pid));
-            /* the person's program: it gets the keyboard back with mouse mode */
-            if pid != 0 && pid != std::process::id() {
+            /* what the person works in (Studio too): it gets the keyboard back with mouse mode. Never Live Draw's own windows
+               or the capture screen: then what is known already stays */
+            let ours = w.app_handle().webview_windows().into_iter().any(|(l, o)| ["live", "overlay-", "agent"].iter().any(|p| l.starts_with(p)) && o.hwnd().is_ok_and(|o| o.0 as isize == front.0 as isize));
+            if !front.is_invalid() && !ours && IsWindowVisible(front).as_bool() {
                 FRONT.store(front.0 as isize, Ordering::SeqCst);
             }
         }
@@ -610,6 +610,8 @@ fn shut(app: &AppHandle) {
     let was = live().end();
     WAKE.notify_all();
     drop_esc(app);
+    #[cfg(windows)]
+    FRONT.store(0, Ordering::SeqCst);
     for l in was.iter().map(|s| label(s.m)).chain(["livebar".to_string(), "livefrom".to_string()]) {
         if let Some(w) = app.get_webview_window(&l) {
             let _ = w.destroy();

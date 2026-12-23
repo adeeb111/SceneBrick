@@ -181,7 +181,8 @@ pub fn index(path: &Path) -> Res<()> {
     let io = |e: std::io::Error| e.to_string();
     let mut f = File::options().read(true).write(true).open(path).map_err(io)?;
     let end = f.metadata().map_err(io)?.len();
-    let (mut at, mut moov, mut pieces) = (0u64, None, vec![]);
+    let (mut at, mut moov, mut pieces) = (0u64, None::<(u64, Vec<u8>)>, vec![]);
+    let mut old = None;
     while at < end {
         let mut head = [0u8; 16];
         f.seek(SeekFrom::Start(at)).map_err(io)?;
@@ -204,8 +205,12 @@ pub fn index(path: &Path) -> Res<()> {
             f.read_exact(&mut body).map_err(io)?;
             if name == b"moof" {
                 pieces.push((at, body));
-            } else if moov.replace((at, body)).is_some() {
-                return Err("two lists".into());
+            } else if let Some(was) = moov.replace((at, body)) {
+                /* two are there when it stopped right after the new one was written: the old one is for pieces, the new not */
+                let half = child(&was.1, b"mvex").is_ok() && moov.as_ref().is_some_and(|m| child(&m.1, b"mvex").is_err());
+                if !half || old.replace(was.0).is_some() {
+                    return Err("two lists".into());
+                }
             }
         }
         at += size;
@@ -213,8 +218,8 @@ pub fn index(path: &Path) -> Res<()> {
     let (first, moov) = moov.ok_or("no list")?;
     let mut free = |at: u64| f.seek(SeekFrom::Start(at + 4)).and_then(|_| f.write_all(b"free")).map_err(io);
     /* stopped halfway through the marking below (a power cut): the list for all of it is there, the rest is marked now */
-    if child(&moov, b"mvex").is_err() && !pieces.is_empty() {
-        pieces.iter().try_for_each(|p| free(p.0))?;
+    if child(&moov, b"mvex").is_err() && !(pieces.is_empty() && old.is_none()) {
+        old.into_iter().chain(pieces.iter().map(|p| p.0)).try_for_each(&mut free)?;
         return f.sync_all().map_err(io);
     }
     if boxes(&moov)?.iter().filter(|b| b.0 == b"trak").count() != 1 {
@@ -314,6 +319,17 @@ mod tests {
         std::fs::write(&p, &half).unwrap();
         index(&p).unwrap();
         assert!(std::fs::read(&p).unwrap() == got);
+        /* or right after the new list was written: any of the old ones is still there */
+        let marks: Vec<usize> = got.windows(4).enumerate().filter(|(_, w)| w == b"free").map(|(i, _)| i).collect();
+        for bits in 1..1 << marks.len() {
+            let mut half = got.clone();
+            for (n, &i) in marks.iter().enumerate().filter(|(n, _)| bits >> n & 1 == 1) {
+                half[i..i + 4].copy_from_slice(if n == 0 { b"moov" } else { b"moof" });
+            }
+            std::fs::write(&p, &half).unwrap();
+            index(&p).unwrap();
+            assert!(std::fs::read(&p).unwrap() == got, "{bits:b}");
+        }
         /* a second go finds nothing to do, and one cut short stays as it was */
         assert!(index(&p).is_err());
         std::fs::write(&p, &raw[..raw.len() - 4]).unwrap();
