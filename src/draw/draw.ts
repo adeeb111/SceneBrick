@@ -774,12 +774,13 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
         while (taken.has(suggest.toLowerCase())) suggest = `Drawing ${++k}`;
         const label = (await ask('Save drawing', 'Name', suggest))?.trim();
         if (!label) return;
-        if (taken.has(label.toLowerCase())) return toast(`${label} is already in ${info.active}. Pick another name.`, true);
         to = { collection: info.active, label };
       }
       /* the drawing itself is written first: if the picture of it cannot be made, the work is still kept */
       const scene = JSON.stringify({ app: 'SceneBrick', kind: 'drawing', v: 1, page });
-      await api.sceneWrite(to.collection, to.label, scene);
+      to = { collection: to.collection, label: await api.sceneWrite(to.collection, to.label, scene, where ? undefined : 'ask') };
+      /* from here the name is this drawing's: if its picture can't be made, saving again goes to the same place */
+      where = to;
       const item = await api.saveNamed(to.collection, to.label, await png());
       if (item.label !== to.label) await api.sceneWrite(to.collection, item.label, scene);
       where = { collection: to.collection, label: item.label };

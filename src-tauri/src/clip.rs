@@ -109,7 +109,8 @@ pub async fn clip_finish(app: AppHandle, name: String) -> Result<Saved, String> 
     let ext = ext_of(&part);
     let name = crate::library::clean_file_name(&name, ext, "video");
     let pick = app.dialog().file().set_file_name(&name).add_filter(ext.to_uppercase(), &[ext]).blocking_save_file().and_then(|p| p.into_path().ok());
-    if let Some(dest) = pick {
+    /* never over a file in a collection: the take is kept in Videos instead */
+    if let Some(dest) = pick.filter(|d| !crate::library::is_kept(&app, d)) {
         /* a full or missing drive: the take is kept in Videos\SceneBrick instead */
         if move_file(&part, &dest).is_ok() {
             return Ok(Saved { path: dest.to_string_lossy().to_string(), kept: false });

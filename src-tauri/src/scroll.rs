@@ -245,10 +245,16 @@ pub fn lib_stitch(app: AppHandle, collection: String, files: Vec<String>) -> Res
         j.add(&crate::library::decode(&crate::library::read_item(&app, &collection, f)?)?.into_rgba8());
         stitch_fits(j.w, j.rows() as u32)?;
     }
-    let (out, _) = j.done().ok_or("Pick two or more pictures.")?;
+    let (out, cut) = j.done().ok_or("Pick two or more pictures.")?;
+    whole(cut)?;
     let mut png = vec![];
     image::DynamicImage::ImageRgba8(out).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).map_err(|e| e.to_string())?;
     crate::library::save_png_as(&app, &collection, &png, "joined from pictures")
+}
+
+/// A stitched picture with its end left out is not saved as if it were all there.
+fn whole(cut: bool) -> Result<(), String> {
+    if cut { Err(format!("Joined, these are taller than one picture can be ({} pixels). Pick fewer pictures.", crate::library::MAX_SIDE)) } else { Ok(()) }
 }
 
 /// Stitch's limit: a joined picture within the most pixels one picture may have.
@@ -271,6 +277,12 @@ mod tests {
     fn stitch_refuses_too_much() {
         assert!(stitch_fits(10_000, 12_000).is_ok());
         assert!(stitch_fits(16_000, 16_000).is_err());
+        /* two pictures of 9,000 rows with nothing in common are taller than one may be */
+        let mut j = Joined::new(crate::library::MAX_SIDE);
+        j.add(&RgbaImage::from_pixel(4, 9000, image::Rgba([1, 2, 3, 255])));
+        j.add(&RgbaImage::from_pixel(4, 9000, image::Rgba([9, 8, 7, 255])));
+        assert!(whole(j.done().unwrap().1).is_err());
+        assert!(whole(false).is_ok());
     }
 
     #[test]

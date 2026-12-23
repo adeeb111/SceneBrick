@@ -16,6 +16,9 @@ export interface Scene {
 }
 export interface Story { v: 1; kind: 'story'; title: string; size: '720p' | '1080p'; theme: 'light' | 'dark'; scenes: Scene[]; voice?: { name: string; data: string } }
 
+/** The most scenes and marks a scene: the same when a story is made, saved and opened. */
+export const MAX_SCENES = 5000, MAX_MARKS = 5000;
+
 export const FULL: View = { x: 0, y: 0, w: 1, h: 1 };
 export const newStory = (title = 'Story'): Story => ({ v: 1, kind: 'story', title, size: '1080p', theme: 'dark', scenes: [] });
 let n = 0;
@@ -111,7 +114,8 @@ export function drawScene(g: Ctx, s: Scene, W: number, H: number, theme: Story['
   const dx = (W - sw * k) / 2, dy = (H - capH - sh * k) / 2;
   g.save();
   g.beginPath(); g.rect(dx, dy, sw * k, sh * k); g.clip();
-  g.setTransform(k, 0, 0, k, dx - sx * k, dy - sy * k);
+  /* on top of the transform it is drawn under: a sharp screen, a slide coming in */
+  g.translate(dx - sx * k, dy - sy * k); g.scale(k, k);
   g.imageSmoothingQuality = 'high';
   g.drawImage(img, 0, 0);
   /* marks come in one after another over the middle of the scene */
@@ -161,6 +165,18 @@ export function toSrt(st: Story): string {
   return out.join('\n');
 }
 
+/** A saved story brought into another collection: its scenes point at the pictures under their names there. `now` gives a
+ *  picture's new file name; one that did not come in points at nothing, never at a picture that happens to have its name. */
+export function moveStory(json: string, from: string, to: string, now: (file: string) => string | undefined): string {
+  let d: { kind?: unknown; scenes?: unknown };
+  try { d = JSON.parse(json); } catch { return json; }
+  if (d?.kind !== 'story' || !Array.isArray(d.scenes)) return json;
+  for (const s of d.scenes as { ref?: { collection?: unknown; file?: unknown } }[]) {
+    if (s?.ref && s.ref.collection === from) s.ref = { collection: to, file: now(String(s.ref.file)) ?? '' };
+  }
+  return JSON.stringify(d);
+}
+
 /** A story read from a file or from recovery, made safe: anything missing gets a default, numbers stay in range, and
  *  the voiceover must be sound data. A damaged file then opens instead of breaking the page. */
 export function sanitizeStory(d: unknown): Story {
@@ -176,11 +192,11 @@ export function sanitizeStory(d: unknown): Story {
   const mark = (m: unknown): Mark | null => {
     const x = (m && typeof m === 'object' ? m : {}) as Record<string, unknown>;
     if (!TOOLS.includes(x.t as Mark['t'])) return null;
-    const pts = Array.isArray(x.pts) ? (x.pts as unknown[]).filter((p): p is [number, number] => Array.isArray(p) && p.length >= 2 && p.every(n => typeof n === 'number' && isFinite(n))).slice(0, 5000).map(p => [p[0], p[1]] as [number, number]) : undefined;
+    const pts = Array.isArray(x.pts) ? (x.pts as unknown[]).filter((p): p is [number, number] => Array.isArray(p) && p.length >= 2 && p.every(n => typeof n === 'number' && isFinite(n))).slice(0, 50_000).map(p => [p[0], p[1]] as [number, number]) : undefined;
     return { t: x.t as Mark['t'], color: /^#[0-9a-f]{3,8}$/i.test(str(x.color)) ? str(x.color) : '#e5484d', x: num(x.x, -1e6, 1e6, 0), y: num(x.y, -1e6, 1e6, 0), x2: num(x.x2, -1e6, 1e6, 0), y2: num(x.y2, -1e6, 1e6, 0),
       ...(typeof x.n === 'number' ? { n: num(x.n, 0, 999, 1) } : {}), ...(typeof x.text === 'string' ? { text: str(x.text, 500) } : {}), ...(typeof x.b === 'boolean' ? { b: x.b } : {}), ...(typeof x.i === 'boolean' ? { i: x.i } : {}), ...(typeof x.f === 'string' && x.f.length < 40 ? { f: x.f } : {}), ...(pts ? { pts } : {}) };
   };
-  const scenes = (Array.isArray(o.scenes) ? o.scenes : []).slice(0, 500).map((v): Scene => {
+  const scenes = (Array.isArray(o.scenes) ? o.scenes : []).slice(0, MAX_SCENES).map((v): Scene => {
     const s = (v && typeof v === 'object' ? v : {}) as Record<string, unknown>;
     const ref = s.ref as Record<string, unknown> | undefined;
     const cursor = Array.isArray(s.cursor) && s.cursor.length === 2 && s.cursor.every(n => typeof n === 'number') ? s.cursor as [number, number] : s.cursor === null ? null : undefined;
@@ -189,7 +205,7 @@ export function sanitizeStory(d: unknown): Story {
       ...(ref && typeof ref.collection === 'string' && typeof ref.file === 'string' ? { ref: { collection: ref.collection, file: ref.file } } : {}),
       title: str(s.title, 300), caption: str(s.caption), seconds: num(s.seconds, 0.5, 60, 4),
       ease: (['linear', 'ease', 'in', 'out'] as Ease[]).includes(s.ease as Ease) ? s.ease as Ease : 'ease',
-      from: view(s.from), to: view(s.to), marks: (Array.isArray(s.marks) ? s.marks : []).slice(0, 500).map(mark).filter((m): m is Mark => !!m),
+      from: view(s.from), to: view(s.to), marks: (Array.isArray(s.marks) ? s.marks : []).slice(0, MAX_MARKS).map(mark).filter((m): m is Mark => !!m),
       ...(cursor !== undefined ? { cursor } : {}),
       ...((['fade', 'cut', 'slide'] as Transition[]).includes(s.trans as Transition) ? { trans: s.trans as Transition } : {}),
     };

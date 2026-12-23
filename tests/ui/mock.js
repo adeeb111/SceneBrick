@@ -104,8 +104,17 @@
     lib_edits_read: a => (window.__edits?.[a.sha + '.json'] && window.__edits?.[a.sha + '.png'] ? window.__edits[a.sha + '.json'] : null),
     lib_edits_png: a => window.__edits[a.sha + '.png'].buffer.slice(0),
     lib_replace: async (body, h) => add(decodeURIComponent(h['x-collection']), new Uint8Array(body), ''),
-    lib_save_named: async (body, h) => { const c = lib[decodeURIComponent(h['x-collection'])]; const l = decodeURIComponent(h['x-label']); if (c?.items.some(i => i.label.toLowerCase() === l.toLowerCase()) && !c.scenes[l]) throw `${l} is already in this collection.`; return add(decodeURIComponent(h['x-collection']), new Uint8Array(body), decodeURIComponent(h['x-label'])); },
-    lib_scene_write: a => { lib[a.collection].scenes[a.label] = a.json; },
+    lib_save_named: async (body, h) => { const c = lib[decodeURIComponent(h['x-collection'])]; const l = decodeURIComponent(h['x-label']); if (/^ss\d+$/i.test(l) && !(Number(h['x-created']) > 0)) throw `${l} is a capture number. Pick another name.`; if (c?.items.some(i => i.label.toLowerCase() === l.toLowerCase()) && !c.scenes[l]) throw `${l} is already in this collection.`; const it = await add(decodeURIComponent(h['x-collection']), new Uint8Array(body), l); if (Number(h['x-created']) > 0) it.cursor = h['x-cursor'] ? h['x-cursor'].split(',').map(Number) : null; return it; },
+    lib_scene_write: a => {
+      const c = lib[a.collection], clean = s => s.replace(/[<>:"/\\|?*]/g, ' ').split(/\s+/).filter(Boolean).join(' ');
+      const has = l => c.items.some(i => i.label.toLowerCase() === l.toLowerCase()) || l in c.scenes;
+      let l = clean(a.label);
+      if (a.new && /^(ss\d+|incidents|tutorial)$/i.test(l)) throw `SceneBrick uses the name ${l} itself. Pick another name.`;
+      if (a.new === 'ask' && has(l)) throw `${l} is already here. Pick another name.`;
+      if (a.new === 'next') for (let k = 2, b = l; has(l); k++) l = `${b} ${k}`;
+      c.scenes[l] = a.json;
+      return l;
+    },
     lib_scene_read: a => lib[a.collection]?.scenes[a.label] ?? null,
     lib_delete: a => { const c = lib[a.collection]; c.items = c.items.filter(i => !a.files.includes(i.file)); },
     lib_recycle: () => (window.__bin ??= [{ id: 'r1', collection: 'Case 1', item: { file: 'ss9.png', label: 'ss9', num: 9, renamed: false, created: Date.now() - 86400000, sha256: '', w: 10, h: 10, caption: '', cursor: null }, deleted: Date.now() - 3600000, evidence: false }]),

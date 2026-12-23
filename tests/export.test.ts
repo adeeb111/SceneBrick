@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { mdText, noteLines, toSheet, type Shot } from '../src/core/export';
+import { mdText, noteLines, toMarkdownZip, toSheet, type Shot, type Template } from '../src/core/export';
 import { fakeContext, at, type Call } from './fakecanvas';
 
 describe('Markdown text', () => {
@@ -16,6 +16,21 @@ describe('Markdown text', () => {
   it('keeps a note on its own lines', () => {
     expect(noteLines('Title\nfirst line\n\n  second line ')).toEqual(['first line', 'second line']);
     expect(noteLines('Title only')).toEqual([]);
+  });
+});
+
+describe('captions off', () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+  it('writes no part of a caption, the heading included', async () => {
+    const { unzipSync, strFromU8 } = await import('fflate');
+    vi.stubGlobal('createImageBitmap', async () => ({ width: 8, height: 6, close: () => undefined }));
+    vi.stubGlobal('OffscreenCanvas', class { getContext() { return fakeContext().g; } async convertToBlob() { return new Blob([new Uint8Array([1])]); } });
+    const shot: Shot = { label: 'ss1', caption: 'Internal use only\nand this', created: 0, sha256: '', w: 8, h: 6, cursor: null, bytes: new Uint8Array([1]) };
+    const md = async (template: Template, captions: boolean, numbered: boolean) => strFromU8(unzipSync(await toMarkdownZip([shot], { title: 'T', template, captions, rings: false, numbered }))['README.md']);
+    for (const t of ['howto', 'bug', 'case', 'lesson'] as Template[]) for (const n of [true, false]) {
+      expect(await md(t, false, n)).not.toMatch(/Internal|and this/);
+      expect(await md(t, true, n)).toMatch(/Internal use only[^]*and this/);
+    }
   });
 });
 

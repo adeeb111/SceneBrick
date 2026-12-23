@@ -11,7 +11,7 @@ import { allLooks, type Adj } from '../core/look/engine';
 
 /* an edit without its id (ids are made new each time a look is used), to compare two looks' edits */
 const strip = (a: Adj) => ({ ...a, id: '' });
-import { applySteps, encode, extFor, freeLabel, outName, newStep, sanitizePresets, STEP_NAMES, type Output, type Preset, type Step, type Ratio, type Corner } from '../core/batch';
+import { applySteps, collectionLabel, encode, extFor, freeLabel, outName, newStep, sanitizePresets, STEP_NAMES, type Output, type Preset, type Step, type Ratio, type Corner } from '../core/batch';
 
 type Source = { name: string; path?: string; file?: File };
 type Result = { name: string; to: string; before: number; after: number; err?: string };
@@ -54,7 +54,7 @@ export async function batch(main: HTMLElement): Promise<void> {
 
   const preview = () => {
     const first = state.inputs[0]?.name ?? 'photo.png';
-    return outName(state.out.name, first, 1, Math.max(1, state.inputs.length), extFor(state.out.format, first));
+    return outName(state.out.name, first, 1, Math.max(1, state.inputs.length), state.out.to === 'collection' ? 'png' : extFor(state.out.format, first));
   };
 
   function draw(): void {
@@ -77,8 +77,8 @@ export async function batch(main: HTMLElement): Promise<void> {
           <b>${icons.save} Results</b>
           <div class="row"><label><input type="radio" name="to" value="folder" ${o.to === 'folder' ? 'checked' : ''}> A folder</label><label><input type="radio" name="to" value="collection" ${o.to === 'collection' ? 'checked' : ''}> A new collection</label></div>
           ${o.to === 'folder' ? `<div class="row"><button class="btn" data-a="dir">${icons.folder} ${o.dir ? 'Change' : 'Pick a folder'}</button><span class="bt-dir" title="${esc(o.dir)}">${esc(o.dir || 'None picked')}</span></div>` : ''}
-          <div class="row"><label>As <select data-o="format"><option value="same" ${o.format === 'same' ? 'selected' : ''}>Same kind</option><option value="jpeg" ${o.format === 'jpeg' ? 'selected' : ''}>JPEG</option><option value="webp" ${o.format === 'webp' ? 'selected' : ''}>WebP</option><option value="png" ${o.format === 'png' ? 'selected' : ''}>PNG</option></select></label>
-          ${o.format === 'png' ? '' : `<label>Quality <input type="range" min="0.4" max="1" step="0.05" data-o="quality" value="${o.quality}"><span>${Math.round(o.quality * 100)}</span></label>`}</div>
+          ${o.to === 'collection' ? '<p class="sub" style="margin:0">Kept as PNG.</p>' : `<div class="row"><label>As <select data-o="format"><option value="same" ${o.format === 'same' ? 'selected' : ''}>Same kind</option><option value="jpeg" ${o.format === 'jpeg' ? 'selected' : ''}>JPEG</option><option value="webp" ${o.format === 'webp' ? 'selected' : ''}>WebP</option><option value="png" ${o.format === 'png' ? 'selected' : ''}>PNG</option></select></label>
+          ${o.format === 'png' ? '' : `<label>Quality <input type="range" min="0.4" max="1" step="0.05" data-o="quality" value="${o.quality}"><span>${Math.round(o.quality * 100)}</span></label>`}</div>`}
           <label class="row">Names <input type="text" data-o="name" value="${esc(o.name)}" style="flex:1" aria-label="Name pattern"></label>
           <p class="sub" style="margin:0">{name} {n} {date} · <span class="bt-preview">${esc(preview())}</span></p>
           <p class="sub" style="margin:0">${icons.lock} Notes inside pictures (place, date, camera) are left out.</p>
@@ -144,9 +144,10 @@ export async function batch(main: HTMLElement): Promise<void> {
           const bmp = await createImageBitmap(new Blob([bytes as BlobPart]), { imageOrientation: 'from-image' });
           const c = await applySteps(bmp, steps, find);
           bmp.close();
-          const ext = extFor(out.format, s.name), name = outName(out.name, s.name, i + 1, list.length, ext);
+          /* a collection holds PNGs: made one straight away, not a JPEG first */
+          const ext = out.to === 'collection' ? 'png' : extFor(out.format, s.name), name = outName(out.name, s.name, i + 1, list.length, ext);
           const enc = await encode(c, ext, out.quality);
-          const to = out.to === 'folder' ? await api.batchWrite(out.dir, name, enc) : (await api.saveNamed(target, freeLabel(name.replace(/\.\w+$/, ''), used), enc)).label;
+          const to = out.to === 'folder' ? await api.batchWrite(out.dir, name, enc) : (await api.saveNamed(target, freeLabel(collectionLabel(name.replace(/\.\w+$/, '')), used), enc)).label;
           results.push({ name: s.name, to, before: bytes.length, after: enc.length });
         } catch (e) { results.push({ name: s.name, to: '', before: 0, after: 0, err: errText(e) }); }
         /* let the page draw and the Stop button be pressed between pictures */

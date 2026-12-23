@@ -1,16 +1,13 @@
 # Handover: what is true now
 
-Last rewritten 22 December 2026. The only handover and the only list of what is next. Rewrite it at the end of your session.
+Last rewritten 23 December 2026. The only handover and the only list of what is next. Rewrite it at the end of your session.
 
 ## In one minute
 
 - Branch `dev-1.0`. Live release: **1.0.0** (6 December 2026), signed, on `main` and the website.
-- **Everything goes in 1.1** (Adeeb, 21 December), the daily-use tools below included. First in it: instant capture (704c954, 13 December). The picture is taken at the key press, a plain window shows it at once, and the
-  capture screens stay loaded and hidden.
-- The checks on GitHub pass again (21 December), Windows lint included.
-- Capture faults fixed: Esc while a capture was being put together did not stop it; a cancelled page could come back as a blank screen;
-  a capture just after signing in was thrown away at 8 seconds (now 30, Esc works). Tried on Windows with a test copy (22 December): tray, capture, tools, table, Esc, Collect, Settings.
-- The version files still say 1.0.0.
+- **Everything goes in 1.1** (Adeeb, 21 December), the daily-use tools below included. First in it: instant capture.
+- This cloud work is on `dev-1.0-lm3sh1`, ahead of `dev-1.0`: bring it over when Adeeb says so.
+- Tried on Windows with a test copy (22 December): tray, capture, tools, table, Esc, Collect, Settings. The version files still say 1.0.0.
 
 ## Next
 
@@ -21,8 +18,6 @@ Last rewritten 22 December 2026. The only handover and the only list of what is 
 | 3 | Try Compare and Incident on real screenshots (small fonts, dark mode, long tables). Built and tested on drawn pictures only | with 1 |
 | 4 | Left out of P1 and P2 on purpose: reading text by itself after each capture (it costs CPU; Read all does it), redaction profiles, the display scale of a scrolling capture | ask him |
 | 5 | Then: capture by AI apps and the PC monitor link (after 1), P4 guides that share a step, P3 rules, P6 short replay last | after |
-
-Adeeb asked for the whole roadmap (21 December). Its numbers are targets, not results.
 
 ## New on dev-1.0, not released
 
@@ -35,8 +30,7 @@ Adeeb asked for the whole roadmap (21 December). Its numbers are targets, not re
 - **Collect** narrows by program and date; the viewer outlines the words searched for. **Seen before**: look-alikes, and errors that came back
   with what helped last time. Project files carry incidents and details.
 
-- **Speed** (4K picture): PNGs in 25 ms, not 325 (`opt-level = 3`); the clipboard is filled before the picture is saved.
-  Private text is matched in one place (`src/core/match.ts`). "Incidents" and "Tutorial" are names no picture can take.
+- PNGs of a 4K picture in 25 ms, not 325 (`opt-level = 3`). Private text is matched in one place (`src/core/match.ts`).
 
 - **MindBot's SDK** (Adeeb, 21 December: wire it and build on it). Copies in `vendor/`, commit 9614ea6.
   - **AI apps** go through **AppDoor** (`door.rs`): the sealed switch (No; look and draft; also add pictures, each with a yes), its card, limits
@@ -58,16 +52,19 @@ Adeeb asked for the whole roadmap (21 December). Its numbers are targets, not re
 - **Rules to keep**: a black-out holds in every area that shows the place (`hiddenIn`); nothing moves while text is read; AI apps search the
   cleaned text, never the original (`plain`), and get no answer from a collection unticked meanwhile; Ask hides passwords in its own lists.
 
-## The check of 21 and 22 December
+## The check of 21 to 23 December
 
-- Fixed with tests: a second reviewer's 13 findings (black-out while drawing, incidents by number, Ask's months and collections, sharing after a damaged
-  list, rename, Recycle bin, one frozen monitor, joined areas, hidden words in collection names) and some 60 found here.
-- **The last batch of Rust is not compiled or tested yet** (`capture.rs`, `door.rs`, `items.rs`, `recycle.rs`, `library/mod.rs`). TypeScript passes.
-- Speed on Adeeb's PC before the last batch: key to capture screen about 200 ms, 100 of them handing the picture to the page. The picture now goes over
-  in shared memory (`give`). **Not measured.** Every capture left some 8 MB in the graphics process (521 MB after 45); with the canvas in plain
-  memory it was 60 MB there after 25. Resting pages are told to use little (`ease`).
-- Next on Windows: build, measure both again, dragging still smooth, Studio's window above the taskbar (`fits`), uninstall and update (`hooks.nsh`, `setup`).
-- Still fails: `run.py daily`, a table's `1/1/2` cell comes out empty (2 checks) and the text on a pin (1). It was so before.
+- Fixed with tests: a second reviewer's 28 findings (two lists, 13 and 15) and some 60 found here. Of the 15, three were fixed already.
+- New rules in the code: a first save asks Rust for its name (`new_label`), so it never lands on another file; captions off means none are handed on;
+  a project carries stories, the tutorial's settings and clicks, and says what could not be read; Stitch refuses instead of leaving the end out.
+- Text the reader was unsure of is kept in copies, pins and tables, and the message says which words to check (`worthCopying`, `toCheck`).
+- Passed in the cloud (23 December): all Rust tests, Windows lint, unit tests, and every page touched (`run.py saving` is new).
+  **None of it has run on Windows yet**, the last Rust batch of the 22nd included.
+- Speed on Adeeb's PC before that batch: key to capture screen about 200 ms, 100 of them handing the picture to the page. It now goes over in shared
+  memory (`give`). **Not measured.** Graphics memory was 521 MB after 45 captures; with the canvas in plain memory 60 MB after 25.
+- **His PC is off limits until he says it is free.** Then: build, measure both again, dragging still smooth, Studio's window above the taskbar (`fits`),
+  update and uninstall. Delete the test copy's `io.github.adeeb111.scenebrick.test` folders in APPDATA and LOCALAPPDATA.
+- Known gap: renaming a picture does not update the stories that show it; the scene then says its picture is missing.
 
 ## Decided, don't ask again
 
@@ -77,7 +74,6 @@ Adeeb asked for the whole roadmap (21 December). Its numbers are targets, not re
 - SceneBrick is for capture to documentation: evidence, privacy, steps and story, diagrams. It doesn't chase photo editors.
 - Offline, no admin rights, no telemetry. Video without sound. One accent, teal. No company or product names.
 - The installer carries WebView2, so setup never goes online (about 330 MB).
-- Evidence originals never change.
 
 ## Finished, don't check again
 

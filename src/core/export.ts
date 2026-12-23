@@ -75,11 +75,13 @@ const mdNote = (lines: string[]) => lines.map(mdText).join('\\\n');
 
 /** The words around the pictures for each template. `shot` is called for every picture in order. */
 function outline(o: Options, n: number): { before: Section[]; heading: (i: number, s: Shot) => string; after: Section[]; meta: boolean } {
+  /* with captions off, no part of one is written, the heading included */
+  const first = (s: Shot) => (o.captions ? s.caption.trim().split('\n')[0] : '');
   const step = (i: number, s: Shot) => {
-    const cap = s.caption.trim().split('\n')[0];
+    const cap = first(s);
     return o.numbered ? `Step ${i + 1}${cap ? `: ${cap}` : ''}` : (cap || s.label);
   };
-  if (o.words) return { ...o.words, heading: (_, s) => s.caption.trim().split('\n')[0], meta: false };
+  if (o.words) return { ...o.words, heading: (_, s) => first(s), meta: false };
   switch (o.template) {
     case 'bug':
       return {
@@ -94,7 +96,7 @@ function outline(o: Options, n: number): { before: Section[]; heading: (i: numbe
       return {
         before: [{ kind: 'h1', text: o.title || 'Case report' }, { kind: 'h2', text: 'Summary' }, { kind: 'hint', text: 'What was seen and where.' },
           { kind: 'h2', text: `Evidence (${n} picture${n === 1 ? '' : 's'})` }],
-        heading: (i, s) => `${i + 1}. ${s.caption.trim().split('\n')[0] || s.label}`,
+        heading: (i, s) => `${i + 1}. ${first(s) || s.label}`,
         after: [{ kind: 'h2', text: 'Notes' }, { kind: 'hint', text: 'Anything else the reader needs.' }],
         meta: true,
       };

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { fitSize, cropBox, outName, extFor, sanitizePresets, freeLabel, newStep } from '../src/core/batch';
+import { fitSize, cropBox, outName, extFor, sanitizePresets, collectionLabel, freeLabel, newStep } from '../src/core/batch';
 
 describe('Batch sizes', () => {
   it('fits inside the box and never grows', () => {
@@ -45,6 +45,12 @@ describe('Batch presets from the settings file', () => {
     expect(p.out).toEqual({ to: 'folder', format: 'same', quality: 1, name: '{name}' });
     expect(sanitizePresets('nope')).toEqual([]);
     expect(sanitizePresets([null, 3, 'x'])).toEqual([]);
+  });
+});
+
+describe('a name in a collection', () => {
+  it('never takes a capture number or a name SceneBrick uses itself', () => {
+    expect(['ss1', 'SS12', 'Tutorial', 'ss1-web', 'holiday'].map(collectionLabel)).toEqual(['ss1 (batch)', 'SS12 (batch)', 'Tutorial (batch)', 'ss1-web', 'holiday']);
   });
 });
 
