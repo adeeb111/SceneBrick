@@ -4,16 +4,18 @@ import { drawCursorRing, drawMarks, weight } from '../core/marks';
 import { icons } from '../ui/icons';
 import { dialog, esc } from '../ui/dom';
 
-export type Box = [x: number, y: number, w: number, h: number];
-export interface StepLook { boxes: Box[]; click: [number, number] | null }
+import type { Box } from '../core/guide';
+
+export interface StepLook { boxes: Box[]; click: [number, number] | null; /** the part of the picture this step shows; null: all of it */ part: Box | null }
 export const touch = (a: Box, b: Box) => a[0] < b[0] + b[2] && a[0] + a[2] > b[0] && a[1] < b[1] + b[3] && a[1] + a[3] > b[1];
 
 /** Null when it was closed without Save. `find` reads the picture while the dialog is open already. */
 export async function stepDialog(title: string, bmp: ImageBitmap, look: StepLook, find: (() => Promise<Box[]>) | null): Promise<StepLook | null> {
-  let boxes = look.boxes.slice(), click = look.click, tool: 'hide' | 'click' = 'hide', drag: Box | null = null, from: [number, number] | null = null;
+  let boxes = look.boxes.slice(), click = look.click, part = look.part, tool: 'hide' | 'click' | 'part' = 'hide', drag: Box | null = null, from: [number, number] | null = null;
   const asked = dialog(title, `<div class="row tu-tools">
       <button class="btn on" data-k="hide" aria-pressed="true">${icons.redact} Black out</button>
       <button class="btn" data-k="click" aria-pressed="false">${icons.region} Show the click</button>
+      <button class="btn" data-k="part" aria-pressed="false">${icons.crop} Show a part</button>
       <span class="sub tu-say" role="status" style="margin:0"></span></div>
     <canvas class="tu-big" width="${bmp.width}" height="${bmp.height}" tabindex="0" role="application" aria-label="${esc(title)}. Enter adds a black box or shows the click, arrows move it, Ctrl+arrows size it, Delete removes it."></canvas>`, [['', 'Cancel'], ['ok', 'Save', 'primary']]);
   const root = [...document.querySelectorAll<HTMLElement>('.dlg')].at(-1)!;
@@ -23,9 +25,11 @@ export async function stepDialog(title: string, bmp: ImageBitmap, look: StepLook
   const paint = () => {
     g.drawImage(bmp, 0, 0);
     const lw = weight(bmp.width, bmp.height);
-    drawMarks(g, (drag ? [...boxes, drag] : boxes).map(([x, y, w, h]) => ({ t: 'redact' as const, color: '#1d1f29', x, y, x2: x + w, y2: y + h })), lw, bmp);
+    drawMarks(g, (drag && tool === 'hide' ? [...boxes, drag] : boxes).map(([x, y, w, h]) => ({ t: 'redact' as const, color: '#1d1f29', x, y, x2: x + w, y2: y + h })), lw, bmp);
     if (click) drawCursorRing(g as unknown as OffscreenCanvasRenderingContext2D, click[0], click[1], lw);
-    say.textContent = reading ? 'Looking for private info…' : tool === 'hide' ? 'Drag to black out. Click a black box to remove it.' : click ? 'Click the ring to remove it, or another place to move it.' : 'Click the place to show.';
+    const cutTo = tool === 'part' && drag ? drag : part;
+    if (cutTo) { g.fillStyle = 'rgba(16,18,28,0.55)'; g.beginPath(); g.rect(0, 0, bmp.width, bmp.height); g.rect(...cutTo); g.fill('evenodd'); }
+    say.textContent = tool === 'part' ? (part ? 'Only this part is shown, larger. Click to show all of it.' : 'Drag over the part to show, larger.') : reading ? 'Looking for private info…' : tool === 'hide' ? 'Drag to black out. Click a black box to remove it.' : click ? 'Click the ring to remove it, or another place to move it.' : 'Click the place to show.';
   };
   const at = (e: PointerEvent): [number, number] => { const r = cv.getBoundingClientRect(); return [Math.max(0, Math.min(bmp.width, (e.clientX - r.left) * bmp.width / r.width)), Math.max(0, Math.min(bmp.height, (e.clientY - r.top) * bmp.height / r.height))]; };
   root.querySelectorAll<HTMLElement>('[data-k]').forEach(b => b.addEventListener('click', () => {
@@ -49,7 +53,10 @@ export async function stepDialog(title: string, bmp: ImageBitmap, look: StepLook
   cv.addEventListener('keydown', e => {
     const s = (e.shiftKey ? 40 : 8), dx = e.key === 'ArrowLeft' ? -s : e.key === 'ArrowRight' ? s : 0, dy = e.key === 'ArrowUp' ? -s : e.key === 'ArrowDown' ? s : 0;
     const box = boxes.at(-1), W = bmp.width, H = bmp.height, keep = (v: number, top: number) => Math.max(0, Math.min(top, v));
-    if (e.key === 'Enter') {
+    const whole: Box = [Math.round(W * 0.2), Math.round(H * 0.2), Math.round(W * 0.6), Math.round(H * 0.6)];
+    if (tool === 'part' && (e.key === 'Enter' || e.key === 'Delete')) part = e.key === 'Enter' ? whole : null;
+    else if (tool === 'part' && (dx || dy)) { if (part) part = e.ctrlKey ? [part[0], part[1], Math.max(40, Math.min(W - part[0], part[2] + dx)), Math.max(40, Math.min(H - part[1], part[3] + dy))] : [keep(part[0] + dx, W - part[2]), keep(part[1] + dy, H - part[3]), part[2], part[3]]; }
+    else if (e.key === 'Enter') {
       if (tool === 'click') click = [Math.round(W / 2), Math.round(H / 2)];
       else boxes.push([Math.round(W * 0.4), Math.round(H * 0.45), Math.round(W * 0.2), Math.round(H * 0.1)]);
     } else if (e.key === 'Delete') { if (tool === 'click') click = null; else boxes.pop(); }
@@ -61,6 +68,7 @@ export async function stepDialog(title: string, bmp: ImageBitmap, look: StepLook
   });
   const up = () => {
     if (!from) return;
+    if (tool === 'part') { part = drag && drag[2] > 30 && drag[3] > 30 ? drag : null; from = null; drag = null; return paint(); }
     if (drag && drag[2] > 5 && drag[3] > 5) boxes.push(drag);
     else { const p = from, i = boxes.findLastIndex(b => p[0] >= b[0] && p[0] <= b[0] + b[2] && p[1] >= b[1] && p[1] <= b[1] + b[3]); if (i >= 0) boxes.splice(i, 1); }
     from = null; drag = null; paint();
@@ -74,5 +82,5 @@ export async function stepDialog(title: string, bmp: ImageBitmap, look: StepLook
   if (done) { done.disabled = true; const t = setInterval(() => { if (!reading || !open) { done.disabled = false; clearInterval(t); } }, 100); }
   const v = await asked;
   open = false;
-  return v?.value === 'ok' ? { boxes, click } : null;
+  return v?.value === 'ok' ? { boxes, click, part } : null;
 }

@@ -1,11 +1,11 @@
 // The last look before pictures leave: each one as it will go out, one after another. A drag blacks out more, a click on
 // a black box takes it away. Nothing here changes the pictures in the collection.
-import { drawMarks, weight } from '../core/marks';
+import { drawCursorRing, drawMarks, weight } from '../core/marks';
 import { icons } from '../ui/icons';
 import { dialog, esc } from '../ui/dom';
 
 export interface Box { x: number; y: number; w: number; h: number; text?: string }
-export interface Leaving { label: string; bytes: Uint8Array; boxes: Box[] }
+export interface Leaving { label: string; bytes: Uint8Array; boxes: Box[]; /** the click ring the document gets */ ring?: [number, number] | null }
 
 /** Changes `boxes` as the person decides. False: they stopped, so nothing is exported. */
 export async function lookOver(pics: Leaving[], go: string): Promise<boolean> {
@@ -20,6 +20,8 @@ export async function lookOver(pics: Leaving[], go: string): Promise<boolean> {
     if (!bmp) return;
     g.drawImage(bmp, 0, 0);
     drawMarks(g, (drag ? [...pics[at].boxes, drag] : pics[at].boxes).map(b => ({ t: 'redact' as const, color: '#1d1f29', x: b.x, y: b.y, x2: b.x + b.w, y2: b.y + b.h })), weight(cv.width, cv.height), bmp);
+    const ring = pics[at].ring;
+    if (ring) drawCursorRing(g as unknown as OffscreenCanvasRenderingContext2D, ring[0], ring[1], weight(cv.width, cv.height));
   };
   const show = async (i: number) => {
     const mine = ++turn;

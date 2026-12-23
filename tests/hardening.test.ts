@@ -112,3 +112,12 @@ describe('a project file is read with care', async () => {
     expect(wellFormed('a\uDC00b😀')).toBe('a�b😀');
   });
 });
+
+describe('a saved drawing', () => {
+  it('keeps its links, both ends of them, when it is opened again', () => {
+    const p = sanitizePage({ boxes: [{ id: 'DB:a', text: 'A', shape: 'box', x: 1, y: 1, w: 9, h: 9 }, { id: 'DB:b', text: 'B', shape: 'box', x: 90, y: 1, w: 9, h: 9 }],
+      links: [{ id: 'DL:c', a: 'DB:a', b: 'DB:b', label: 'Gi0/1', lt: 'lag' }], texts: [{ id: 'DT:t', text: 'x', x: 1, y: 1, b: 'evil' }] });
+    expect(p.links[0]).toMatchObject({ a: 'DB:a', b: 'DB:b', label: 'Gi0/1', lt: 'lag' });
+    expect(p.texts[0].b).toBeUndefined();
+  });
+});

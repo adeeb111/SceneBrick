@@ -217,7 +217,25 @@ async def fresh(b):
     now = Image.open(io.BytesIO(await shot())).convert('RGB')
     diff = lambda a, c, box: sum(abs(x - y) for q, w in zip(a.crop(box).getdata(), c.crop(box).getdata()) for x, y in zip(q, w))
     ok('a mark is moved by dragging it, the area stays', diff(was, now, (396, 330, 404, 350)) > 500 and diff(was, now, (596, 430, 604, 450)) > 500 and diff(was, now, (196, 300, 204, 310)) == 0)
-    ok('fresh no errors', not (errs or errs2 or errs3), '; '.join(errs + errs2 + errs3)[:300])
+    # the guide's click, the pictures it leaves out and the part it shows count in Export and Story too
+    p, errs4 = await page_for(b, hash='#collect', before="localStorage.setItem('export.look', '1')")
+    await p.evaluate("(() => { const i = window.__lib['Case 1'].items; window.__lib['Case 1'].scenes.Tutorial = JSON.stringify({ kind: 'tutorial', v: 1, title: 'How to order', skip: ['ss3.png'], tried: ['ss1.png'], click: { 'ss1.png': [600, 400] } }); })()")
+    await p.click('[data-a="export"]'); await p.wait_for_selector('.dlg')
+    ok("export takes the guide's title and offers to leave out what it leaves out", await p.input_value('.dlg [name="title"]') == 'How to order' and await p.is_checked('.dlg [name="used"]'))
+    await p.uncheck('.dlg [name="priv"]'); await p.click('.dlg [data-v="ok"]'); await p.wait_for_selector('.tu-big'); await p.wait_for_timeout(500)
+    ring = await p.evaluate("(() => { const c = document.querySelector('.tu-big'), d = c.getContext('2d').getImageData(540, 340, 120, 120).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (Math.max(d[i], d[i+1], d[i+2]) - Math.min(d[i], d[i+1], d[i+2]) > 60) n++; return n; })()")
+    ok('the look before an export shows the ring where the guide has it', '1 of 2' in await p.locator('.tu-dlg [data-n]').inner_text() and ring > 50, ring)
+    await p.keyboard.press('Escape'); await p.wait_for_timeout(300); await p.click('[data-a="tutorial"]'); await p.wait_for_selector('.tu-step'); await p.wait_for_timeout(500)
+    await p.locator('.tu-step [data-a="down"]').first.click(); await p.wait_for_timeout(400); a = await p.evaluate("window.__lib['Case 1'].items[0].file")
+    await p.locator('.tu-step').first.locator('[data-a="skip"]').focus(); await p.keyboard.press('Control+z'); await p.wait_for_timeout(400)
+    ok('a moved step is put back with Ctrl+Z', a == 'ss2.png' and await p.evaluate("window.__lib['Case 1'].items[0].file") == 'ss1.png', a)
+    await p.locator('.tu-step [data-a="look"]').first.click(); await p.wait_for_selector('.tu-big'); await p.wait_for_function("!document.querySelector('.tu-dlg .primary').disabled", timeout=60000)
+    await p.click('.tu-dlg [data-k="part"]'); r = await p.locator('.tu-big').bounding_box()
+    await p.mouse.move(r['x'] + 50, r['y'] + 50); await p.mouse.down(); await p.mouse.move(r['x'] + 50 + r['width'] / 2, r['y'] + 50 + r['height'] / 2, steps=4); await p.mouse.up()
+    await p.click('.tu-dlg [data-v="ok"]'); await p.wait_for_timeout(300); await p.select_option('.tu-export', 'md'); await p.wait_for_function('window.__saved.length', timeout=60000)
+    z = zipfile.ZipFile(io.BytesIO(bytes(await p.evaluate('Array.from(window.__saved.at(-1).bytes)')))); pic = Image.open(io.BytesIO(z.read(sorted(x for x in z.namelist() if x.endswith('.png'))[0])))
+    ok('a step shows only the part chosen', abs(pic.width - 640) < 8 and abs(pic.height - 400) < 8, pic.size)
+    ok('fresh no errors', not (errs or errs2 or errs3 or errs4), '; '.join(errs + errs2 + errs3 + errs4)[:300])
 
 
 async def hunt(b):
