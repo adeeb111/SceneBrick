@@ -87,8 +87,11 @@ pub fn tell_keys(app: &AppHandle, msgs: &[String]) {
 }
 static KEYS_SAID: Mutex<String> = Mutex::new(String::new());
 
+/// Asked once by each Studio page as it opens.
 #[tauri::command]
 pub fn take_notices() -> Vec<String> {
+    /* a page that was there before and is not now (it crashed, or was loaded anew) can't end its recording: it is kept */
+    crate::clip::studio_gone();
     std::mem::take(&mut *NOTICES.lock().unwrap())
 }
 
