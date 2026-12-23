@@ -39,6 +39,7 @@ const COMMANDS: &[&str] = &[
     "recovery_write",
     "recovery_list",
     "recovery_read",
+    "recovery_take",
     "recovery_clear",
     "set_autostart",
     "open_in_pdfbrick",

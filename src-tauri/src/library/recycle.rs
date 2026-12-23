@@ -32,7 +32,7 @@ pub(super) fn recycle_one(root: &Path, dir: &Path, collection: &str, m: &mut Met
     let item = m.items.remove(pos);
     let scene = dir.join(format!("{}.scene", item.label));
     let binned_scene = d.join(format!("{id}.scene"));
-    let scene_moved = owns_scene(&item) && scene.exists() && std::fs::rename(&scene, &binned_scene).is_ok();
+    let scene_moved = owns_scene(dir, &item) && scene.exists() && std::fs::rename(&scene, &binned_scene).is_ok();
     if let Ok(td) = sub_dir(dir, THUMBS, false) {
         let _ = std::fs::remove_file(td.join(format!("{}.jpg", item.file)));
     }
@@ -224,7 +224,11 @@ pub fn housekeeping(app: &AppHandle) {
         let _g = lock();
         sweep_tmp(&dir);
         let Ok(mut m) = read_meta(&dir) else { continue };
-        let old = if cut == 0 { vec![] } else { auto_clean(&m, cut, &used_in(&dir)) };
+        let mut old = auto_clean(&m, cut, "");
+        old.retain(|f| !changed_later(&dir, &m, f));
+        if !old.is_empty() {
+            unused(&r, &dir, &name, &mut old);
+        }
         if !old.is_empty() {
             let Ok(mut idx) = recycle_index(&r) else { continue };
             for f in &old {
@@ -257,10 +261,36 @@ pub(crate) fn sweep_tmp(dir: &Path) {
     }
 }
 
-/// What the collection's incidents, tutorial, stories and drawings say, all together.
-fn used_in(dir: &Path) -> String {
-    let Ok(rd) = std::fs::read_dir(dir) else { return String::new() };
-    rd.flatten().filter(|e| e.path().extension().is_some_and(|x| x.eq_ignore_ascii_case("scene"))).filter_map(|e| std::fs::read_to_string(e.path()).ok()).collect()
+/// Written again well after it was taken: edited, also by 1.0.0, which did not write that down.
+pub(super) fn changed_later(dir: &Path, m: &Meta, file: &str) -> bool {
+    let at = std::fs::metadata(dir.join(file)).and_then(|d| d.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as u64);
+    m.items.iter().any(|i| i.file == file && at > i.created.saturating_add(10_000))
+}
+
+/// Leaves only those no incident, tutorial, story, drawing or waiting draft shows. A story can show pictures of another
+/// collection: it names that one too. What can't be read may show any of them.
+pub(super) fn unused(root: &Path, dir: &Path, name: &str, old: &mut Vec<String>) {
+    let quoted = |s: &str| serde_json::to_string(s).unwrap_or_default();
+    let here = quoted(name);
+    let Ok(rd) = std::fs::read_dir(root) else { return old.clear() };
+    for d in rd.flatten().map(|e| e.path()).filter(|d| d.is_dir() && !is_link(d)) {
+        let own = d.file_name() == dir.file_name();
+        for d in [d.clone(), d.join(".drafts")] {
+            for f in std::fs::read_dir(&d).into_iter().flatten().flatten().map(|e| e.path()) {
+                if old.is_empty() {
+                    return;
+                }
+                if !f.extension().is_some_and(|x| x.eq_ignore_ascii_case("scene") || x.eq_ignore_ascii_case("json")) || f.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.')) {
+                    continue;
+                }
+                match std::fs::read_to_string(&f) {
+                    Ok(t) if own || t.contains(&here) => old.retain(|o| !t.contains(&quoted(o))),
+                    Ok(_) => {}
+                    Err(_) => old.clear(),
+                }
+            }
+        }
+    }
 }
 
 /// The pictures auto clean-up may move to the Recycle bin: old captures nobody did anything with. One with a caption, an

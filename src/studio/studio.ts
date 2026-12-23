@@ -224,7 +224,9 @@ export async function studio(): Promise<void> {
   const files = await api.startFiles().catch(() => [] as string[]);
   if (files[0]) void openFile(files[0]); else routeFrom(location.hash.slice(1));
   /* messages from while Studio was closed (a capture that could not be saved, …) */
-  for (const n of await api.takeNotices().catch(() => [] as string[])) toast(n, true);
+  /* in one: a second message takes the first one's place */
+  const notices = await api.takeNotices().catch(() => [] as string[]);
+  if (notices.length) toast(notices.join(' '), true);
   if (!settings.job) void firstRun();
   else void import('./tools').then(m => m.offerRecovery());
 }

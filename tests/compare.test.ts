@@ -143,6 +143,11 @@ describe('compare', () => {
     const text = (c: number, last: number) => { const p = blank(200, 16); for (let n = 0; n < 24; n++) grey(p, 4 + n * 8, 3, 2 + n % 3, 10, c); grey(p, 194, last, 4, 2, c); return p; };
     expect(faded(text(20, 3), text(150, 3), box, at)).toBe(true);
     expect(faded(text(20, 3), text(150, 9), box, at)).toBe(false);
+    /* gone from a panel that isn't quite even, or a black box put on white: not a fade */
+    const flat = (at: (x: number, y: number) => number): Pixels => { const w = box.x + box.w, h = box.y + box.h, data = new Uint8ClampedArray(w * h * 4); for (let i = 0; i < w * h; i++) data.fill(at(i % w, Math.floor(i / w)), i * 4, i * 4 + 4); return { data, w, h }; };
+    const near = (x: number, y: number) => 200 + (x * 7 + y * 13) % 4;
+    expect(faded(flat((x, y) => (x % 9 < 3 && y % 11 < 6 ? 60 : near(x, y))), flat(near), box, at)).toBe(false);
+    expect([faded(flat(() => 255), flat(() => 0), box, at), faded(flat(() => 200), flat(() => 230), box, at)]).toEqual([false, true]);
     /* three of the lights in a row go dark: three cards, and none over a light that stayed on */
     const leds = (off: number[]) => { const p = blank(420, 40); for (let n = 0; n < 14; n++) grey(p, 10 + n * 28, 15, 10, 10, off.includes(n) ? 200 : 60); return p; };
     expect(compare(leds([]), leds([2, 7, 12]), null, null).finds.map(f => f.a!.w)).toEqual([10, 10, 10]);

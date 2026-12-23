@@ -114,7 +114,16 @@ fn stays(a: &RgbaImage, b: &RgbaImage, by: usize, rows: (usize, usize), known: &
             on = now;
         }
         let new = rows.1.saturating_sub(by).max(rows.0)..rows.1;
-        (parts >= 5 || own * 2 > rows.1.saturating_sub(by + rows.0)) && new.into_iter().all(|y| (from..=last).all(|x| at(a, x, y) == at(b, x, y)))
+        /* the page's own column can say the same again and again (up, up, up): scrolled by whole rows it seems to stay. Then
+           what is new is what stood one step higher, which a menu's is not */
+        let (mut ink, mut again) = (0, 0);
+        for y in new.clone() {
+            if cols.iter().any(|&x| at(b, x, y) != at(b, cols[0], y)) {
+                ink += 1;
+                again += usize::from(y >= rows.0 + by && cols.iter().all(|&x| at(b, x, y) == at(b, x, y - by)));
+            }
+        }
+        (ink == 0 || again * 2 <= ink) && (parts >= 5 || own * 2 > rows.1.saturating_sub(by + rows.0)) && new.into_iter().all(|y| (from..=last).all(|x| at(a, x, y) == at(b, x, y)))
     };
     let mut out: Vec<bool> = (0..w).map(|x| still[x] == 0 && known.get(x).copied().unwrap_or(false)).collect();
     /* from one column that stays to the last one beside it, over plain ones; two or more that move end it */
@@ -707,6 +716,29 @@ mod tests {
                     assert_eq!(out.get_pixel(x, y).0[0] == 20, want.get_pixel(x, y - top).0[0] == 20, "{step}: {x},{y}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_box_over_a_column_that_repeats_is_not_a_menu() {
+        /* a table: other words in each row, and "up" in every one; a chat box with lines of its own stays over that column */
+        let table = |from: u32, chat: bool| {
+            RgbaImage::from_fn(400, 300, |x, y| {
+                let v = y + from;
+                let own = (20..180).contains(&x) && ((x + 200 * v).wrapping_mul(2654435761) >> 13) % 5 < 2;
+                let up = (300..330).contains(&x) && (x + v % 24).is_multiple_of(3);
+                let on = if chat && (290..340).contains(&x) && (40..180).contains(&y) { y % 20 < 9 && (x * y).is_multiple_of(4) } else { (6..18).contains(&(v % 24)) && (own || up) };
+                image::Rgba(if on { [20, 20, 20, 255] } else { [255; 4] })
+            })
+        };
+        let mut j = Joined::new(400);
+        for n in 0..6 {
+            j.join(&table(n * 48, true), true);
+        }
+        let out = j.done().unwrap().0;
+        let want = table(0, false);
+        for (x, y) in (180..out.height()).flat_map(|y| (290..340).map(move |x| (x, y))) {
+            assert_eq!(out.get_pixel(x, y).0, want.get_pixel(x, y % 24).0, "{x},{y}");
         }
     }
 

@@ -178,6 +178,7 @@ pub fn ask_once(app: &AppHandle) {
 }
 
 pub fn register(app: &AppHandle) {
+    let mut said: Vec<String> = vec![];
     let gs = app.global_shortcut();
     let _ = gs.unregister_all();
     let set = crate::settings::load(app);
@@ -213,7 +214,7 @@ pub fn register(app: &AppHandle) {
             .is_ok()
         });
         if !took {
-            crate::studio::tell(app, format!("{desk} is taken by another app. Pick another key for Desk in Settings."));
+            said.push(format!("{desk} is taken by another app. Pick another key for Desk in Settings."));
         }
     }
     /* Live Draw's key comes last: never the capture's or Desk's */
@@ -231,18 +232,19 @@ pub fn register(app: &AppHandle) {
             });
         if !took {
             let by = if own { "in use for captures or Desk" } else { "taken by another app" };
-            crate::studio::tell(app, format!("{draw} is {by}. Pick another key for Live Draw in Settings."));
+            said.push(format!("{draw} is {by}. Pick another key for Live Draw in Settings."));
         }
     }
     let shown: Vec<String> = used.iter().map(|k| k.replace("PrintScreen", "Print Screen")).collect();
     crate::tray::set_hotkey_label(app, &shown.join(" or "));
     if !valid {
-        crate::studio::tell(app, format!("{want} can't be used as a key. Captures use {FALLBACK} for now."));
+        said.push(format!("{want} can't be used as a key. Captures use {FALLBACK} for now."));
     } else if used.is_empty() {
-        crate::studio::tell(app, format!("{want} and {FALLBACK} are both taken. Click the tray icon to capture."));
+        said.push(format!("{want} and {FALLBACK} are both taken. Click the tray icon to capture."));
     } else if !used.contains(&want.as_str()) {
-        crate::studio::tell(app, format!("{want} is taken by another app. Captures use {FALLBACK} for now."));
+        said.push(format!("{want} is taken by another app. Captures use {FALLBACK} for now."));
     }
+    crate::studio::tell_keys(app, &said);
 }
 
 #[cfg(test)]

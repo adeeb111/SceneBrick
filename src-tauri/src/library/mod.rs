@@ -401,13 +401,20 @@ pub(super) fn sub_dir(dir: &Path, name: &str, make: bool) -> Result<PathBuf, Str
     Ok(d)
 }
 
+/// The name of a collection's folder: as given when there is one of that very name (made in Explorer it can hold double
+/// spaces or be longer than ours), else cleaned.
+fn folder_name(r: &Path, name: &str) -> String {
+    let plain = !name.is_empty() && !name.starts_with('.') && !name.ends_with(['.', ' ']) && !reserved(name) && !name.chars().any(|c| c.is_control() || "<>:\"/\\|?*".contains(c));
+    if plain && r.join(name).is_dir() { name.to_string() } else { clean_name(name) }
+}
+
 /// A collection's folder, made if it isn't there yet (for saving).
 pub fn collection_dir(app: &AppHandle, name: &str) -> Result<PathBuf, String> {
-    let n = clean_name(name);
+    let r = root(app);
+    let n = folder_name(&r, name);
     if n.is_empty() {
         return Err("Give the collection a name.".into());
     }
-    let r = root(app);
     std::fs::create_dir_all(&r).map_err(|e| e.to_string())?;
     let d = r.join(&n);
     std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
@@ -419,8 +426,8 @@ pub fn collection_dir(app: &AppHandle, name: &str) -> Result<PathBuf, String> {
 
 /// A collection's folder for reading: never made, so a stale name does not bring an empty folder back.
 pub fn existing_dir(app: &AppHandle, name: &str) -> Result<PathBuf, String> {
-    let n = clean_name(name);
     let r = root(app);
+    let n = folder_name(&r, name);
     let d = r.join(&n);
     if n.is_empty() || !d.is_dir() || !inside(&r, &d) {
         return Err(format!("The collection {name} is not there any more."));
@@ -450,7 +457,12 @@ pub fn read_item(app: &AppHandle, collection: &str, file: &str) -> Result<Vec<u8
 fn read_meta(dir: &Path) -> Result<Meta, String> {
     let main = dir.join(META);
     let mut m: Meta = match std::fs::read(&main) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Meta::default(),
+        /* gone (a sync program, a clean-up by hand): the copy still knows the mode, the captions and the numbers */
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => match std::fs::read(dir.join(format!("{META}.bak"))) {
+            Ok(b) => Meta { ai: false, ..serde_json::from_slice(&b).unwrap_or_default() },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Meta::default(),
+            Err(e) => return Err(format!("Can't read this collection's list ({e}). Close other apps using it and try again.")),
+        },
         Err(e) => return Err(format!("Can't read this collection's list ({e}). Close other apps using it and try again.")),
         Ok(bytes) => match serde_json::from_slice(&bytes) {
             Ok(m) => m,
@@ -516,7 +528,7 @@ fn read_meta(dir: &Path) -> Result<Meta, String> {
         .items
         .iter()
         .map(|i| i.num)
-        .chain(binned.iter().filter(|b| clean_name(&b.collection).eq_ignore_ascii_case(&name)).map(|b| b.item.num))
+        .chain(binned.iter().filter(|b| b.collection.eq_ignore_ascii_case(&name) || clean_name(&b.collection).eq_ignore_ascii_case(&name)).map(|b| b.item.num))
         .chain([hist.top])
         .max()
         .unwrap_or(0)
@@ -1333,9 +1345,91 @@ mod tests {
         assert!(items::name_held(&m, "ss2.png", "login.png"));
         assert!(!items::name_held(&m, "Login.png", "login.png"), "its own name in other capitals");
         assert!(!items::name_held(&m, "ss2.png", "Other.png"));
-        assert!(items::owns_scene(&it("Map.png", "Map", true)));
-        assert!(!items::owns_scene(&it("Map.jpg", "Map", false)));
-        assert!(!items::owns_scene(&it("Incidents.png", "Incidents", true)));
+        assert!(items::owns_scene(Path::new("/none"), &it("Map.png", "Map", true)));
+        assert!(!items::owns_scene(Path::new("/none"), &it("Map.jpg", "Map", false)));
+        assert!(!items::owns_scene(Path::new("/none"), &it("Incidents.png", "Incidents", true)));
+    }
+
+    #[test]
+    fn notes_never_take_the_place_of_a_drawing_or_a_damaged_file() {
+        let r = tmp("make-way");
+        let d = r.join("c");
+        let drawing = r#"{"app":"SceneBrick","kind":"drawing","v":1}"#;
+        std::fs::write(d.join("Incidents.png"), b"x").unwrap();
+        std::fs::write(d.join("Incidents.scene"), drawing).unwrap();
+        let m = Meta { next: 1, items: vec![Item { file: "Incidents.png".into(), label: "Incidents".into(), made: true, ..Default::default() }], ..Default::default() };
+        write_meta(&d, &m).unwrap();
+        items::make_way(&d, "Incidents").unwrap();
+        assert_eq!(read_meta(&d).unwrap().items[0].label, "Incidents drawing");
+        assert_eq!(std::fs::read_to_string(d.join("Incidents drawing.scene")).unwrap(), drawing);
+        assert!(d.join("Incidents drawing.png").exists() && !d.join("Incidents.scene").exists());
+        /* notes stay, half a file is kept beside */
+        let kept = || std::fs::read_dir(&d).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("Incidents.scene.bad-")).count();
+        std::fs::write(d.join("Incidents.scene"), r#"{"kind":"incidents","list":[]}"#).unwrap();
+        items::make_way(&d, "Incidents").unwrap();
+        assert_eq!(kept(), 0);
+        std::fs::write(d.join("Incidents.scene"), r#"{"kind":"incidents","li"#).unwrap();
+        items::make_way(&d, "Incidents").unwrap();
+        assert_eq!(kept(), 1);
+        let _ = std::fs::remove_dir_all(&r);
+    }
+
+    #[test]
+    fn a_list_that_is_gone_comes_back_from_its_copy() {
+        let r = tmp("gone-list");
+        let d = r.join("c");
+        std::fs::write(d.join("ss1.png"), b"x").unwrap();
+        let m = Meta { next: 2, evidence: true, ai: true, items: vec![Item { file: "ss1.png".into(), num: 1, caption: "why".into(), ..Default::default() }], ..Default::default() };
+        write_meta(&d, &m).unwrap();
+        backup_now(&d, &m);
+        std::fs::remove_file(d.join(META)).unwrap();
+        let got = read_meta(&d).unwrap();
+        assert!(got.evidence && !got.ai && got.items[0].caption == "why");
+        let _ = std::fs::remove_dir_all(&r);
+    }
+
+    #[test]
+    fn a_folder_made_in_explorer_is_found_by_its_very_name() {
+        let r = tmp("own-name");
+        std::fs::create_dir_all(r.join("Site  A")).unwrap();
+        assert_eq!(folder_name(&r, "Site  A"), "Site  A");
+        for (n, is) in [("Site  B", "Site B"), ("../c", "c"), ("..", ""), (".hidden", "hidden"), ("c", "c"), ("", "")] {
+            assert_eq!(folder_name(&r, n), is);
+        }
+        let _ = std::fs::remove_dir_all(&r);
+    }
+
+    #[test]
+    fn clean_up_leaves_what_any_collection_still_shows() {
+        let r = tmp("used");
+        let d = r.join("c");
+        std::fs::create_dir_all(r.join("other")).unwrap();
+        std::fs::create_dir_all(d.join(".drafts")).unwrap();
+        std::fs::write(r.join("other/Story.scene"), r#"{"scenes":[{"ref":{"collection":"c","file":"ss1.png"}}]}"#).unwrap();
+        std::fs::write(r.join("other/Incidents.scene"), r#"{"list":[{"shots":[{"file":"ss2.png"}]}]}"#).unwrap();
+        std::fs::write(d.join(".drafts/a1.json"), r#"{"shots":[{"file":"ss3.png"}]}"#).unwrap();
+        let mut old: Vec<String> = ["ss1.png", "ss2.png", "ss3.png", "ss4.png"].map(String::from).to_vec();
+        recycle::unused(&r, &d, "c", &mut old);
+        assert_eq!(old, ["ss2.png", "ss4.png"], "ss2 is the other collection's own");
+        /* written long after it was taken: edited, whoever noted that */
+        std::fs::write(d.join("ss2.png"), b"x").unwrap();
+        let m = |created| Meta { items: vec![Item { file: "ss2.png".into(), created, ..Default::default() }], ..Default::default() };
+        assert!(recycle::changed_later(&d, &m(1000), "ss2.png") && !recycle::changed_later(&d, &m(now_ms()), "ss2.png"));
+        let _ = std::fs::remove_dir_all(&r);
+    }
+
+    #[test]
+    fn every_command_can_be_called_by_the_page_it_is_for() {
+        let main = include_str!("../main.rs");
+        let list = &main[main.find("generate_handler![").unwrap()..];
+        let used: Vec<&str> = list[..list.find("])").unwrap()].lines().skip(1).filter_map(|l| l.trim().trim_end_matches(',').rsplit("::").next()).filter(|n| !n.is_empty()).collect();
+        assert!(used.len() > 100);
+        let build = include_str!("../../build.rs");
+        let pages: String = std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/capabilities")).unwrap().flatten().filter_map(|e| std::fs::read_to_string(e.path()).ok()).collect();
+        for n in used {
+            assert!(build.contains(&format!("\"{n}\"")), "{n} is not in build.rs");
+            assert!(pages.contains(&format!("\"allow-{}\"", n.replace('_', "-"))), "{n} is allowed to no page");
+        }
     }
 
     #[test]

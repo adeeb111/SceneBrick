@@ -335,10 +335,13 @@ export function faded(a: Pixels, b: Pixels, r: Box, by: Shift): boolean {
     for (let c = 0; c < 3; c++) { const p = a.data[i + c], q = b.data[j + c]; n++; sa += p; sb += q; aa += p * p; ab += p * q; bb += q * q; }
   }
   const va = aa / n - (sa / n) ** 2, vb = bb / n - (sb / n) ** 2, cov = ab / n - (sa / n) * (sb / n);
-  /* one flat colour: both have to be one grey step apart in every channel */
-  if (va < 4) return vb < 4;
+  /* one flat colour: a step in brightness. White that went black is something put there */
+  if (va < 4) return vb < 4 && Math.abs(sa - sb) / n < 48;
   if (cov <= 0 || vb - (cov * cov) / va >= Math.max(16, vb * 0.03)) return false;
-  const k = cov / va, m = sb / n - k * sa / n;
+  const k = cov / va;
+  /* next to nothing of it is left: that is gone, not fainter */
+  if (k < 0.12) return false;
+  const m = sb / n - k * sa / n;
   for (let y = r.y; y < r.y + r.h; y += 4) for (let x = r.x; x < r.x + r.w; x += 4) {
     let off = 0, seen = 0;
     for (let v = y; v < Math.min(y + 8, r.y + r.h); v++) for (let u = x; u < Math.min(x + 8, r.x + r.w); u++) {
