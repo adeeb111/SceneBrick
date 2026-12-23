@@ -964,7 +964,7 @@ pub async fn capture_finish(app: AppHandle, request: tauri::ipc::Request<'_>) ->
     let cursor = if cursor.len() == 2 { Some((cursor[0], cursor[1])) } else { None };
     let shot = from.map(|(s, pid, ..)| ShotInfo { version: if action == "copy" { String::new() } else { app_version(pid) }, ..s });
     /* the overlay is gone by now, so the result (or the error) is shown in Studio, never lost */
-    match deliver(&app, &action, png, Captured { cursor, shot, covers: None }) {
+    match deliver(&app, &action, png, Captured { cursor, shot }) {
         Ok(msg) => {
             if !msg.is_empty() {
                 let _ = app.emit("toast", &msg);

@@ -95,6 +95,8 @@ pub struct Ops {
     pub damaged: bool,
     /// for the receipts
     pub version: String,
+    /// calls that were running when answers were forgotten: theirs is not kept either
+    outdated: Vec<String>,
 }
 
 /* the file: each line on its own, sealed as the settings are, its length before it */
@@ -133,6 +135,8 @@ impl Ops {
     fn read(&mut self, v: &Value) {
         let t = |k: &str| v[k].as_str().unwrap_or("").to_string();
         match v["is"].as_str() {
+            /* (one line for each: a second one would never end) */
+            Some("start") if self.find(&t("id")).is_some() => {}
             Some("start") => self.all.push_back(Op { id: t("id"), session: 0, client: t("client"), far: v["controller_key"].as_str().map(|k| Far { key: k.into(), name: t("controller") }), checked: "unverified", tool: t("tool"), args: None, digest: t("digest"), key: v["key"].as_str().map(Into::into), kept: true, sensitive: v["sensitive"] == true, state: State::Running, at: v["at"].as_u64().unwrap_or(0), ended: 0, job: true, answer: None, receipt: None, stop: Arc::default(), asking: 0, yes_ms: 0, began: true }),
             Some("end") => {
                 if let Some(x) = self.all.iter_mut().find(|x| x.id == v["id"]) {
@@ -147,7 +151,8 @@ impl Ops {
     }
     fn rewrite(&self, f: &Path) -> io::Result<()> {
         let mut whole = Vec::new();
-        for x in &self.all { whole.extend(line(&self.app, &start_of(x))?); }
+        /* (only what is in the file anyway: one that waits for its yes is written when it begins, and one that is not kept, never) */
+        for x in self.all.iter().filter(|x| x.kept && (x.receipt.is_some() || x.state == State::Running)) { whole.extend(line(&self.app, &start_of(x))?); }
         /* (ends in the receipts' own order, which is their chain's) */
         for r in &self.receipts { let x = self.all.iter().find(|x| x.id == r["job_id"]); whole.extend(line(&self.app, &json!({ "is": "end", "id": r["job_id"], "state": r["outcome"], "answer": x.map(kept_answer), "receipt": r }))?); }
         let t = f.with_extension(format!("new-{}", std::process::id()));
@@ -189,6 +194,7 @@ impl Ops {
     /// How it ended. Gives the receipt, if it is one to keep. False with it when the receipt could not be written.
     pub fn end(&mut self, id: &str, state: State, by: &str, answer: Option<Result<Value, (String, String)>>) -> Option<(Value, bool)> {
         let (last, version) = (self.last.clone(), self.version.clone());
+        let old = self.outdated.iter().position(|x| x == id).map(|k| self.outdated.remove(k)).is_some();
         let x = self.change(id)?;
         let begun = x.state == State::Running;
         x.state = state; x.ended = epoch_ms(); x.answer = answer;
@@ -198,7 +204,7 @@ impl Ops {
             let mut r = json!({ "receipt_id": random_id(), "job_id": x.id, "operation_id": x.key, "tool": x.tool, "client": x.client, "origin": if x.far.is_some() { "remote" } else { "local" }, "controller": x.far.as_ref().map(|f| &f.name), "device": crate::remote::device(), "app_version": version, "inputs_sha256": x.digest, "inputs": x.args.as_ref().map(short), "result_sha256": of, "outcome": state.name(), "verification": x.checked, "approved_by": by, "started_at": x.at, "ended_at": x.ended, "previous": last });
             r["hash"] = json!(sha(r.to_string().as_bytes()));
             x.receipt = Some(r.clone());
-            let v = json!({ "is": "end", "id": x.id, "state": state.name(), "answer": kept_answer(x), "receipt": r });
+            let v = json!({ "is": "end", "id": x.id, "state": state.name(), "answer": if old { Value::Null } else { kept_answer(x) }, "receipt": r });
             let ok = self.write(&v).is_ok();
             self.last = r["hash"].as_str().unwrap_or("").into();
             self.receipts.push_back(r.clone());
@@ -206,6 +212,7 @@ impl Ops {
         }
         /* an answer already given is not held; a change's is, for the same request sent again */
         if self.find(id).is_some_and(|x| !x.job && !x.kept || x.kept && !begun && !x.job) { self.all.retain(|x| x.id != id); }
+        if old { if let Some(x) = self.change(id) { x.answer = None; } }
         self.trim();
         out
     }
@@ -218,9 +225,12 @@ impl Ops {
         let mut n: usize = self.all.iter().map(Op::size).sum();
         for x in self.all.iter_mut().filter(|x| x.state.over()) { if n <= KEEP_BYTES { break; } n -= x.size(); x.answer = None; }
     }
-    /// Answers already kept are given to nobody any more; that the thing was done, and its receipt, stay.
+    /// Answers already kept, and those of calls running now, are given to nobody any more; that the thing was done, and its receipt, stay.
     pub fn forget_answers(&mut self) {
-        for x in self.all.iter_mut().filter(|x| x.state.over()) { x.answer = None; }
+        self.outdated = self.all.iter().filter(|x| x.state == State::Running).map(|x| x.id.clone()).collect();
+        let mut any = false;
+        for x in self.all.iter_mut().filter(|x| x.state.over()) { any |= x.answer.take().is_some(); }
+        if !any { return; }
         if let Some(f) = self.file.clone().filter(|f| f.exists()) { let _ = self.rewrite(&f); }
     }
     /// Whether every receipt is as it was written, and none between them is gone.
@@ -237,3 +247,35 @@ impl Ops {
 fn start_of(x: &Op) -> Value { json!({ "is": "start", "id": x.id, "key": x.key, "tool": x.tool, "client": x.client, "controller": x.far.as_ref().map(|f| &f.name), "controller_key": x.far.as_ref().map(|f| &f.key), "digest": x.digest, "sensitive": x.sensitive, "at": x.at }) }
 /* sensitive answers never reach the disk */
 fn kept_answer(x: &Op) -> Value { match &x.answer { Some(Ok(v)) if !x.sensitive => Some(v).filter(|v| v.to_string().len() <= KEEP_ANSWER).cloned().unwrap_or(Value::Null), _ => Value::Null } }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn op(id: &str, kept: bool) -> Op { Op { id: id.into(), session: 1, client: "H".into(), far: None, checked: "unverified", tool: "t".into(), args: Some(json!({})), digest: id.into(), key: None, kept, sensitive: false, state: State::Waiting, at: 1, ended: 0, job: true, answer: None, receipt: None, stop: Arc::default(), asking: 0, yes_ms: 0, began: false } }
+    fn done() -> Option<Result<Value, (String, String)>> { Some(Ok(json!({ "structuredContent": { "result": "secret" } }))) }
+
+    #[test]
+    fn forgetting_answers_leaves_the_record_as_it_was() {
+        let d = std::env::temp_dir().join(format!("appdoor-forget-{}", random_id().unwrap()));
+        std::fs::create_dir_all(&d).unwrap();
+        let f = d.join("done");
+        let mut o = Ops::open("t", Some(f.clone())).unwrap();
+        for (id, kept) in [("done", true), ("read", false), ("runs", true), ("job", false), ("waits", true), ("refused", true)] { o.all.push_back(op(id, kept)); }
+        for id in ["done", "read"] { o.begin(id).unwrap(); o.end(id, State::Completed, "person", done()); }
+        for id in ["runs", "job"] { o.begin(id).unwrap(); }
+        o.end("refused", State::Cancelled, "nobody", None);
+        o.forget_answers();
+        /* what was running then is not kept either; what waited and began after it is */
+        o.begin("waits").unwrap();
+        for id in ["runs", "job", "waits"] { o.end(id, State::Completed, "person", done()); }
+        let has = |o: &Ops, id: &str| o.find(id).is_some_and(|x| x.answer.is_some());
+        assert_eq!(["done", "read", "runs", "job", "waits"].map(|x| has(&o, x)), [false, false, false, false, true]);
+        for _ in 0..2 {
+            let o = Ops::open("t", Some(f.clone())).unwrap();
+            let l: Vec<_> = o.all.iter().map(|x| (x.id.as_str(), x.state, x.answer.is_some())).collect();
+            assert_eq!(l, [("done", State::Completed, false), ("runs", State::Completed, false), ("waits", State::Completed, true)]);
+            assert!(o.whole() && !o.damaged && o.receipts.len() == 3);
+        }
+    }
+}

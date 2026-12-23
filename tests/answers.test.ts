@@ -38,13 +38,17 @@ describe('What an AI app is told', () => {
     expect((got.pictures as { file: string }[])[0].file).toBe('ss1.png');
   });
 
-  it('covers what was private only with the screen around it, and does not search it', async () => {
-    const with_ = (sha: string) => [{ ...item(1, 'ss1.png', 'Zebra9xQ77 stands alone'), covers: { sha, at: [[1, 1, 4, 4]] } } as unknown as Item];
-    const found = async (items: Item[], more = {}) => ((await answer('find', { ...ask(items, { query: 'zebra' }), ...more }, none)).data.pictures as unknown[]).length;
-    expect(await found([item(1, 'ss1.png', 'Zebra9xQ77 stands alone')])).toBe(1);
-    expect([await found(with_('s1')), await found(with_('old')), await found(with_('s1'), { hide: false })]).toEqual([0, 0, 1]);
-    /* edited since: none of it is shown */
-    await expect(answer('get_picture', ask(with_('old'), {}), async () => new Uint8Array())).rejects.toThrow('hidden');
+  it('gives no picture with a hand-made cover once another program changed it', async () => {
+    const inc = JSON.stringify({ kind: 'incidents', v: 1, list: [{ id: 'i1', title: 'T', made: 1, shots: [{ file: 'ss1.png', sha: 's1', num: 1, masks: [{ x: 1, y: 1, w: 4, h: 4 }] }] }] });
+    await expect(answer('get_picture', ask([item(1, 'ss1.png', 'x')], {}, inc), async () => new Uint8Array([1]))).rejects.toThrow('hidden');
+  });
+
+  it('answers to a number only, where that is how a picture is told of', async () => {
+    const items = [item(1, 'Bakery.png', 'x'), item(2, 'ss2.png', 'y')];
+    const say = (args: Record<string, unknown>) => answer('named', { ...ask(items, args), words: 'Bakery' }, none);
+    await expect(say({ file: 'Bakery.png' })).rejects.toThrow('There is no picture Bakery.png there.');
+    await expect(say({ pictures: ['ss2.png', 'Bakery.png'] })).rejects.toThrow('no picture');
+    await say({ file: '#1' }); await say({ file: 'ss2.png' });
   });
 
   it('does not let a hidden program name be found by guessing at it', async () => {
@@ -70,7 +74,7 @@ describe('What an AI app is told', () => {
     const now = { ...item(1, 'ss1.png', 'north gate'), sha256: 'edited' };
     const got = (await answer('find', ask([now], { query: 'north' }, incident([{ x: 0, y: 0, w: 2, h: 2 }])), none)).data.pictures as unknown[];
     expect(got).toEqual([]);
-    await expect(answer('get_picture', ask([now], {}, incident([{ x: 0, y: 0, w: 2, h: 2 }])), () => Promise.resolve(new Uint8Array()))).rejects.toThrow('edited after a part of it was covered');
+    await expect(answer('get_picture', ask([now], {}, incident([{ x: 0, y: 0, w: 2, h: 2 }])), () => Promise.resolve(new Uint8Array()))).rejects.toThrow('changed after a part of it was covered');
   });
 
   type Got = { pictures: { file: string }[]; more: number; next?: string };

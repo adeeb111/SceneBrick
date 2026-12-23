@@ -56,7 +56,7 @@ fn save_png_locked(app: &AppHandle, collection: &str, png: &[u8], at: Captured, 
         }
         num = num.checked_add(1).ok_or("This collection has no capture numbers left. Start a new collection.")?;
     };
-    let item = Item { file: file.clone(), label: format!("ss{num}"), num, created: now_ms(), sha256: sha(png), w, h, cursor: at.cursor, shot: at.shot, covers: at.covers, edited, protected: m.evidence && !edited, ..Default::default() };
+    let item = Item { file: file.clone(), label: format!("ss{num}"), num, created: now_ms(), sha256: sha(png), w, h, cursor: at.cursor, shot: at.shot, edited, protected: m.evidence && !edited, ..Default::default() };
     write_logged(&dir.join(&file), png, || log(&dir, m.evidence, if edited { "edited copy" } else { action }, &item.file, &item.sha256, source))?;
     m.next = num.saturating_add(1);
     m.items.push(item.clone());
@@ -601,6 +601,20 @@ pub async fn lib_save_named(app: AppHandle, request: tauri::ipc::Request<'_>) ->
     Ok(it)
 }
 
+/// What is hidden in incidents, as one number: the person's own words and the areas they covered.
+fn hidden_in(json: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let v: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
+    let mut h = std::hash::DefaultHasher::new();
+    for i in v["list"].as_array().into_iter().flatten() {
+        let masks = i["shots"].as_array().into_iter().flatten().filter(|s| s["masks"].as_array().is_some_and(|m| !m.is_empty()));
+        for s in std::iter::once(i["terms"].to_string()).chain(masks.map(|s| format!("{} {}", s["file"], s["masks"]))).filter(|s| s != "null" && s != "\"\"") {
+            s.hash(&mut h);
+        }
+    }
+    h.finish()
+}
+
 /// Whether this is what SceneBrick itself keeps under that name ("Incidents", "Tutorial").
 pub(crate) fn own_notes(label: &str, json: &str) -> bool {
     #[derive(serde::Deserialize)]
@@ -658,7 +672,13 @@ pub fn lib_scene_write(app: AppHandle, collection: String, label: String, json: 
     if !own_name(&label) && same().next().is_some() && !same().any(|i| i.made) {
         return Err(format!("{label} is a picture, not a drawing. Save the drawing under another name."));
     }
-    write_atomic(&dir.join(format!("{label}.scene")), json.as_bytes())?;
+    let f = dir.join(format!("{label}.scene"));
+    /* what the person hides in an incident holds for answers AI apps were given before, too */
+    let hides = m.ai && label.eq_ignore_ascii_case("Incidents") && std::fs::read_to_string(&f).map_or(0, |t| hidden_in(&t)) != hidden_in(&json);
+    write_atomic(&f, json.as_bytes())?;
+    if hides {
+        crate::door::forget_answers();
+    }
     Ok(label)
 }
 
