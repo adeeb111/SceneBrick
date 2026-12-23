@@ -24,6 +24,8 @@ export function applyTheme(): void {
 
 /* what takes a capture now: the key chosen, or the one used while another app has it */
 let keys: string[] = [];
+/** What the person does in Windows' settings, for a Store copy (it can't change them itself). */
+export const PS_HAND = 'Turn it off there, then sign out and in once.';
 export const captureKey = () => (keys[0] ?? (settings.hotkey || 'PrintScreen')).replace('PrintScreen', 'Print Screen');
 export const askKeys = async () => { keys = await api.captureKeys().catch(() => []); };
 
@@ -316,9 +318,9 @@ export async function keyNote(at: HTMLElement | null): Promise<void> {
   if (!at || captureKey() !== 'Print Screen') return;
   const ps = await api.printScreen().catch(() => null);
   if (!ps?.windows || !at.isConnected) return;
-  at.innerHTML = `<span class="hk-note">${icons.capture} Windows' own capture tool has Print Screen. <button class="btn">Use it here</button></span>`;
+  at.innerHTML = `<span class="hk-note">${icons.capture} Windows' own capture tool has Print Screen. ${ps.by_hand ? PS_HAND + ' ' : ''}<button class="btn">${ps.by_hand ? "Open Windows' settings" : 'Use it here'}</button></span>`;
   at.querySelector('button')!.addEventListener('click', async () => {
-    try { await api.printScreenTake(); at.innerHTML = ''; toast('Sign out and in once, then Print Screen opens SceneBrick'); } catch (e) { toast(errText(e), true); }
+    try { await api.printScreenTake(); if (ps.by_hand) return; at.innerHTML = ''; toast('Sign out and in once, then Print Screen opens SceneBrick'); } catch (e) { toast(errText(e), true); }
   });
 }
 

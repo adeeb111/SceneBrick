@@ -77,6 +77,9 @@ pub fn recovery_clear(app: AppHandle, key: String) {
 pub fn set_autostart(on: bool) -> Result<(), String> {
     #[cfg(windows)]
     {
+        if crate::packaged::yes() {
+            return crate::packaged::start_with_windows(on);
+        }
         use winreg::enums::HKEY_CURRENT_USER;
         let run = winreg::RegKey::predef(HKEY_CURRENT_USER)
             .open_subkey_with_flags("Software\\Microsoft\\Windows\\CurrentVersion\\Run", winreg::enums::KEY_SET_VALUE)
@@ -100,6 +103,9 @@ pub fn set_autostart(on: bool) -> Result<(), String> {
 pub fn autostart_on() -> Option<bool> {
     #[cfg(windows)]
     {
+        if crate::packaged::yes() {
+            return crate::packaged::starts_with_windows();
+        }
         let run = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER).open_subkey("Software\\Microsoft\\Windows\\CurrentVersion\\Run").ok()?;
         Some(run.get_value::<String, _>("SceneBrick").is_ok())
     }
@@ -137,7 +143,7 @@ pub fn open_in_pdfbrick(request: tauri::ipc::Request) -> Result<(), String> {
     let exe = pdfbrick_exe().ok_or("PDFBrick isn't installed on this PC.")?;
     let f = std::env::temp_dir().join(format!("SceneBrick {}.pdf", crate::library::now_ms()));
     std::fs::write(&f, pdf).map_err(|e| e.to_string())?;
-    std::process::Command::new(exe).arg(&f).spawn().map(|_| ()).map_err(|e| e.to_string())
+    std::process::Command::new(exe).arg(crate::packaged::real(f)).spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
 /// Opens Windows' Default apps page, where the person can make SceneBrick their picture editor (Windows does not let
@@ -146,7 +152,9 @@ pub fn open_in_pdfbrick(request: tauri::ipc::Request) -> Result<(), String> {
 pub fn open_default_apps() -> Result<(), String> {
     #[cfg(windows)]
     /* Windows 11 opens SceneBrick's own page there (its name in RegisteredApplications); older Windows shows the list */
-    return std::process::Command::new("explorer").arg("ms-settings:defaultapps?registeredAppUser=SceneBrick").spawn().map(|_| ()).map_err(|e| e.to_string());
+    return std::process::Command::new("explorer")
+        .arg(crate::packaged::app_id().map_or("ms-settings:defaultapps?registeredAppUser=SceneBrick".into(), |id| format!("ms-settings:defaultapps?registeredAUMID={id}")))
+        .spawn().map(|_| ()).map_err(|e| e.to_string());
     #[cfg(not(windows))]
     Err("This is a Windows setting.".into())
 }

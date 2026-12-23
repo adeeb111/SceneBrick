@@ -9,7 +9,7 @@ export interface Settings {
 }
 /** A tool program added in Settings (MCP): what to start, and with what. */
 export interface McpServer { name: string; command: string; args: string[] }
-export interface PrintScreen { windows: boolean; taken: boolean; waiting?: boolean }
+export interface PrintScreen { windows: boolean; taken: boolean; waiting?: boolean; by_hand?: boolean }
 export interface Item {
   file: string; label: string; num: number; renamed: boolean; created: number; sha256: string; w: number; h: number;
   caption: string; cursor: [number, number] | null; text?: string | null; protected?: boolean; missing?: boolean; made?: boolean; edited?: boolean; kept?: boolean; shot?: ShotInfo | null; }

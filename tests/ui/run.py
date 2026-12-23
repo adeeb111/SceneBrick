@@ -1932,6 +1932,15 @@ async def main():
             await p.locator('[data-a="ps-back"]').click(); await p.wait_for_timeout(300)
             await p.select_option('select[name="hotkey"]', 'PrintScreen'); await p.wait_for_timeout(400)
             ok('and one click gives it back', await p.evaluate('window.__psTaken') is False and await p.locator('[data-a="ps-take"]').count() == 1)
+            # a Store copy can't change Windows' setting: it says what to do and opens Windows' page, and never says it is done
+            await p.evaluate("window.__psHand = true"); await p.select_option('select[name="hotkey"]', 'Ctrl+Shift+S'); await p.wait_for_timeout(300)
+            await p.select_option('select[name="hotkey"]', 'PrintScreen'); await p.wait_for_timeout(400)
+            await p.locator('[data-a="ps-take"]').click(); await p.wait_for_timeout(300); note = await p.locator('.hk-note').text_content()
+            ok('a Store copy sends the person to Windows\' settings', 'Turn it off there' in note and "Open Windows' settings" in note and await p.locator('[data-a="ps-back"]').count() == 0, note)
+            await p.evaluate("window.__psHand = false; window.__psTaken = false")
+            await p.locator('[data-a="licences"]').click(); await p.wait_for_selector('.licences', timeout=5000); text = await p.locator('.licences').text_content()
+            ok('Licences lists the parts that ship, with their texts', all(t in text for t in ('ONNX Runtime Web', 'Mozilla Public License', 'exifr', 'Patrick Hand')), len(text))
+            await p.keyboard.press('Escape'); await p.wait_for_timeout(200)
             # the screenshots folder comes from the app's own folder dialog
             await p.evaluate("window.__pick = ['/home/test/New place']")
             await p.locator('[data-a="root"]').click(); await p.wait_for_timeout(500)

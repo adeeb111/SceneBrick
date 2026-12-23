@@ -15,6 +15,7 @@ mod tray;
 mod viewer;
 mod launch;
 mod note;
+mod packaged;
 mod jumplist;
 mod mcp;
 mod door;
@@ -39,11 +40,17 @@ fn main() {
     if std::env::args().nth(1).as_deref() == Some("--mcp") {
         std::process::exit(door::relay());
     }
+    if packaged::webview_missing() {
+        return;
+    }
     let ctx = tauri::generate_context!();
-    /* set before any window, so the taskbar button, the pinned icon and the jump list are one */
+    /* set before any window, so the taskbar button, the pinned icon and the jump list are one (a Store copy has its
+       package's id, and its shortcuts carry that one) */
     #[cfg(windows)]
-    unsafe {
-        let _ = windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(&windows::core::HSTRING::from(APP_ID));
+    if !packaged::yes() {
+        unsafe {
+            let _ = windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(&windows::core::HSTRING::from(APP_ID));
+        }
     }
     tauri::Builder::default()
         // A second launch (Explorer's right-click entries, Send to, the jump list, a double-clicked picture, the Start
@@ -118,7 +125,10 @@ fn main() {
             });
             // a double-clicked picture: Quick view only; a right-click entry: what it says; by hand: Studio; started with
             // Windows: the tray only
-            let args: Vec<String> = std::env::args().skip(1).collect();
+            let mut args: Vec<String> = std::env::args().skip(1).collect();
+            if packaged::at_sign_in() {
+                args.push("--tray".into());
+            }
             launch::run(&h, launch::parse(&args));
             jumplist::set(&h);
             capture::warm(&h);

@@ -178,7 +178,7 @@ fn used(x: &Value) -> Use {
 /// What an AI app runs to use SceneBrick, for Settings to show.
 #[tauri::command]
 pub fn mcp_command() -> String {
-    std::env::current_exe().map(|p| format!("\"{}\" --mcp", p.display())).unwrap_or_default()
+    crate::packaged::exe().map(|p| format!("\"{}\" --mcp", p.display())).unwrap_or_default()
 }
 
 /* ---------------------------------------------------------------- what can be asked */
@@ -683,7 +683,7 @@ fn call(app: &AppHandle, name: &str, args: &Value, go: &dyn Fn() -> Result<(), S
         }
         "open_diagram" => {
             let d = diagram_text(args.get("mermaid").and_then(Value::as_str).unwrap_or(""))?;
-            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+            let exe = crate::packaged::exe().map_err(|e| e.to_string())?;
             go()?;
             /* the running SceneBrick takes it (or this one starts it), like a right-click entry */
             std::process::Command::new(exe).arg("--diagram").arg(d).spawn().map_err(|e| e.to_string())?;
