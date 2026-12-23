@@ -22,8 +22,7 @@
     ],
     "windows": {
       "webviewInstallMode": {
-        "type": "offlineInstaller",
-        "silent": true
+        "type": "skip"
       },
       "nsis": {
         "installMode": "currentUser",

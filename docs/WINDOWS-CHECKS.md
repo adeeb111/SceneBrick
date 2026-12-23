@@ -133,7 +133,7 @@ Check each item by hand. Note anything that fails with the steps to reproduce it
       Draw's spark button lists its tools, a run brings pictures and text in, and no tool program is left running.
 
 **Install (no admin)**
-- On a PC without internet, the installer still installs when WebView2 is already there (Windows 11 always has it).
+- On a PC without internet, setup installs. On a PC without WebView2 (some Windows 10), SceneBrick says it needs it and ends; once it is there, SceneBrick opens.
 - `npm run tauri build` then `npm run setup:pack` makes `SceneBrick-<version>-setup.exe` under
       `src-tauri\target\release\bundle\setup`: SceneBrick's own setup window (`setup/`) with the installer inside.
 - Running it as a normal user asks for no admin; Install, then Open SceneBrick; it starts from the Start menu.

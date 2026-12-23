@@ -25,7 +25,7 @@ Everything else in this document is detail behind those two.
 
 | Promise | What it means in the code |
 |---|---|
-| **Offline** | There is no network code anywhere: no update check, no telemetry, no account, no server. The page's security policy only lets it talk to the app itself (`connect-src 'self' ipc:` in `tauri.conf.json`). OCR models, the cut-out model and fonts ship inside the app. The installer carries WebView2, so even setup never goes online. |
+| **Offline** | There is no network code anywhere: no update check, no telemetry, no account, no server. The page's security policy only lets it talk to the app itself (`connect-src 'self' ipc:` in `tauri.conf.json`). OCR models, the cut-out model and fonts ship inside the app. Setup never goes online either. |
 | **No admin** | Per-user install (`installMode: currentUser`). The hotkey is Windows' own `RegisterHotKey` (through Tauri's global shortcut), never a keyboard hook. "Start with Windows" and "Edit with SceneBrick" are per-user registry entries (HKCU). |
 | **Penny app** | Only the tray runs between captures. Capture overlays, pins, the scrolling-capture window and Studio are made on demand and destroyed on close, and their memory goes with them. |
 | **Evidence** | In an Evidence collection an original is never changed. Its SHA-256 is recorded. A chained history (`.history.jsonl`) logs every change. Evidence pictures are never cleaned up automatically. |
@@ -327,9 +327,9 @@ Things only *you* send, and how:
 | **Copy** | The picture goes on the clipboard. |
 | **Open in the sibling PDF app** | A temporary PDF is handed to that app on this PC. |
 
-**The installer** carries WebView2 (`webviewInstallMode` is `offlineInstaller`), so setup never downloads anything.
-That makes the 0.2 setup file about 330 MB (0.1 was about 50 MB). Windows 11 already has WebView2; the bundled one is only put in if it is
-missing.
+**The installer** never downloads anything and doesn't carry WebView2 (`webviewInstallMode` is `skip`). Windows 11 has it
+and most Windows 10 PCs do; on one without it, SceneBrick says to get it from Microsoft. Before 1.1 the installer carried
+it, which made the file about 330 MB.
 
 **One warning, not a block:** if the screenshots folder looks cloud-synced, SceneBrick says so once, because every
 screenshot would then upload through the sync app. The person decides.
@@ -527,7 +527,7 @@ Chinese, Japanese and Korean text in PDFs, with Windows' own fonts embedded (onl
 font collections read directly.
 
 ### 13.6 Installs without internet
-The installer carries WebView2 (`offlineInstaller`), so setup never goes online.
+Setup never goes online (`webviewInstallMode` is `skip`). WebView2 has to be on the PC: Windows 11 has it.
 
 ### 13.7 Review and test passes (2026-12-02)
 - **Review fixes:** Send to phone shares pixel-only copies; pictures from outside fully checked, with a 120 million
