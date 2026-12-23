@@ -530,6 +530,9 @@ pub fn warm(app: &AppHandle) {
     });
 }
 
+/// Overlays closed here to be loaded anew: a capture that began at that very moment goes on (`warm` makes them again).
+static RENEWED: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+
 /// Studio is closed: what its pages left behind in the browser underneath (about 140 MB) goes only when that browser
 /// ends, and it ends with its last page. So once nothing else is open and nobody is capturing, the hidden overlays are
 /// closed too and loaded anew, as after a start.
@@ -559,8 +562,11 @@ pub fn fresh_soon(app: &AppHandle) {
                 }
                 s.waiting.clear();
             }
-            for w in b.webview_windows().into_values() {
-                let _ = w.destroy();
+            for (l, w) in b.webview_windows() {
+                if let Some(m) = l.strip_prefix("overlay-").and_then(|n| n.parse().ok()) {
+                    RENEWED.lock().unwrap().push(m);
+                    let _ = w.destroy();
+                }
             }
             warm(&b);
         });
@@ -581,6 +587,11 @@ pub fn window_gone(app: &AppHandle, label: &str) {
             let st = app.state::<State>();
             let mut s = st.lock().unwrap();
             s.waiting.retain(|&w| w != m);
+            let mut anew = RENEWED.lock().unwrap();
+            if let Some(i) = anew.iter().position(|&r| r == m) {
+                anew.remove(i);
+                return;
+            }
             /* the overlay of a monitor that was taken away is no part of this capture */
             s.busy && s.frames.iter().any(|f| f.info.index == m)
         };
