@@ -20,6 +20,7 @@ Fixed in the cloud, **none of it seen on Windows yet**; try each (the steps: `do
 | AI apps' new tools | a yes for each picture, and the card is not in it; an area beside "password:" comes back covered; a drawing goes the moment a card opens, and never lies under the toolbar |
 | Unsaved work | edit a picture, end SceneBrick in Task Manager, start it: the work is offered and **opens** (until 23 December it never did) |
 | F5 | in Live Draw, on the capture screen and in Studio: nothing happens |
+| The new logo, a bird (`assets/logo.svg`, 23 December) | in the tray, taskbar, setup window; its navy beak is hard to see on a dark taskbar (a light edge would fix it: his choice) |
 | Not checked before either | Compare and Incident on real screenshots (small fonts, dark mode, long tables), 150%, after sleep, Desk into Teams or Outlook, a table into Excel, setup, `scripts/test-build.ps1` (signed) |
 
 Measured there on 22 December: key to capture screen 50-95 ms (was 200); 45 captures 363 MB RAM (was 521).
@@ -85,5 +86,4 @@ Can't be changed: Windows' own window picker names the page ("tauri.localhost") 
 - Windows clippy runs in a Linux session too: `rustup target add x86_64-pc-windows-msvc`, then `cargo clippy --target x86_64-pc-windows-msvc
   --all-targets -- -D warnings`. It checks, it can't run the app.
 - A new copy of `vendor/appdoor` needs the three changes in `vendor/README.md` again.
-- `tests/names.test.ts` fails on a company or product name anywhere, texts included.
 - The release is signed with a code from Adeeb's phone, so GitHub can't finish it: `scripts/finish-release.ps1 v<version> -Publish` on his PC.
