@@ -136,6 +136,57 @@ body.pin:hover .pin-bar, .pin-bar:focus-within { opacity: 1; }
   display: grid; place-items: center; }
 .pin-bar svg { width: 15px; height: 15px; }
 
+/* ---- Live Draw ---- */
+html:has(body.live) { background: transparent; }
+body.live { background: transparent; overflow: hidden; user-select: none; touch-action: none; cursor: default; }
+body.live[data-tool] { height: 100vh; cursor: crosshair; }
+body.live[data-tool="mouse"] { cursor: default; }
+body.live[data-tool="laser"] { cursor: none; }
+body.live[data-tool="text"] { cursor: text; }
+body.live[data-tool="eraser"] { cursor: cell; }
+.lv-still, .lv-ink, .lv-now { position: fixed; inset: 0; width: 100vw; height: 100vh; }
+.lv-lens, .lv-spot { position: fixed; left: 0; top: 0; pointer-events: none; border-radius: 50%; }
+.lv-lens { box-shadow: 0 6px 24px rgba(0, 0, 0, .45); }
+.lv-spot { box-shadow: 0 0 0 300vmax rgba(10, 11, 18, .62); }
+.lv-timer { position: fixed; right: 28px; bottom: 72px; padding: 8px 20px; border-radius: 14px; background: rgba(20, 22, 36, .88); color: #fff; font-size: 44px;
+  font-weight: 600; font-variant-numeric: tabular-nums; pointer-events: none; }
+.lv-timer.over { background: #c93c3c; }
+/* what an AI app points at: dashed with a light edge, never like the person's own drawings */
+.lv-guides { position: fixed; inset: 0; pointer-events: none; --gd: #0b7a75; }
+.lv-guides svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.gd-line, .gd-edge { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.gd-line { stroke: var(--gd); }
+.gd-edge { stroke: #fff; }
+.gd-dot { fill: var(--gd); stroke: none; }
+.gd-dim { fill: rgba(10, 11, 18, .55); fill-rule: evenodd; stroke: none; }
+.gd-note { position: absolute; max-width: min(320px, 60vw); padding: 6px 10px; border-radius: 8px; border: 2px dashed var(--gd); background: #fff; color: #161824; font-size: 14px;
+  white-space: pre-wrap; overflow-wrap: anywhere; }
+.gd-step { position: absolute; width: 38px; height: 38px; margin: -19px 0 0 -19px; border-radius: 50%; border: 3px dashed var(--gd); background: #fff; color: var(--gd); display: grid;
+  place-items: center; font-weight: 700; }
+/* it ends at the middle of the screen, where the window with the X starts */
+.gd-from { position: absolute; top: 12px; right: 50%; max-width: 40vw; height: 32px; display: flex; align-items: center; gap: 6px; padding: 0 12px; border-radius: 8px; background: var(--gd); color: #fff;
+  font-size: 13px; font-weight: 600; }
+.gd-from svg { position: static; width: 16px; height: 16px; flex: none; }
+.gd-from span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+body.livefrom button { position: fixed; inset: 0; border: 0; border-radius: 8px; background: #0b7a75; color: #fff; display: grid; place-items: center; cursor: pointer; }
+body.livefrom svg { width: 16px; height: 16px; }
+/* its toolbar: the window is as big as this box */
+.lb { width: max-content; background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 10px; padding: 4px; font-size: 13px; }
+.lb-row { display: flex; align-items: center; gap: 2px; }
+.lb-row + .lb-row { margin-top: 4px; padding: 4px 4px 0; border-top: 1px solid var(--line); }
+.lb-row > span:not(.sep):not(.grip) { color: var(--ink2); padding: 0 6px; }
+.lb-row.said { padding: 6px; }
+.lb button { border: 0; background: transparent; min-width: 36px; height: 36px; border-radius: 8px; display: grid; place-items: center; cursor: pointer; padding: 0; }
+.lb button.word { padding: 0 10px; }
+.lb button:hover, .lb button[aria-expanded="true"] { background: var(--panel2); }
+.lb button[aria-pressed="true"] { background: var(--accentl); color: var(--accent); }
+.lb svg { width: 20px; height: 20px; display: block; }
+.lb .sep { width: 1px; height: 24px; background: var(--line); margin: 0 4px; }
+.lb .grip { width: 24px; height: 36px; display: grid; place-items: center; cursor: move; color: var(--mute); }
+.lb .sw { width: 18px; height: 18px; border-radius: 50%; box-shadow: 0 0 0 1px var(--mute); }
+.lb [aria-pressed="true"] .sw { box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--ink); }
+.lb.small { padding: 2px; }
+
 /* ---- studio ---- */
 .studio { display: grid; grid-template-columns: 76px 1fr; height: 100vh; }
 .side { background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column; align-items: center; padding: 10px 0; gap: 4px; }

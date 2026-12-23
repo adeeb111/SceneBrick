@@ -1,0 +1,12 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "livefrom",
+  "description": "The X beside an AI app's name: it takes away what that app points at.",
+  "windows": [
+    "livefrom"
+  ],
+  "permissions": [
+    "core:default",
+    "allow-livefrom-close"
+  ]
+}

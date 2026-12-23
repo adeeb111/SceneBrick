@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-livefrom-close"
+description = "Enables the livefrom_close command without any pre-configured scope."
+commands.allow = ["livefrom_close"]
+
+[[permission]]
+identifier = "deny-livefrom-close"
+description = "Denies the livefrom_close command without any pre-configured scope."
+commands.deny = ["livefrom_close"]

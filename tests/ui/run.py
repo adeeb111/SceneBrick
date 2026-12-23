@@ -216,7 +216,7 @@ async def main():
     async with async_playwright() as pw:
         chrome = os.environ.get('CHROME') or next((c for c in ['/usr/bin/google-chrome', r'C:\Program Files\Google\Chrome\Application\chrome.exe'] if os.path.exists(c)), None)
         b = await pw.chromium.launch(executable_path=chrome, args=['--no-sandbox', '--enable-unsafe-swiftshader'])
-        which = sys.argv[1:] or ['home', 'collect', 'export', 'edit', 'draw', 'story', 'overlay', 'automate', 'settings', 'more', 'video', 'keys', 'photo', 'adjust', 'tutorial', 'hunt', 'viewer', 'batch', 'quick', 'note', 'incident', 'ask', 'daily', 'saving', 'covers', 'closing']
+        which = sys.argv[1:] or ['home', 'collect', 'export', 'edit', 'draw', 'story', 'overlay', 'automate', 'settings', 'more', 'video', 'keys', 'photo', 'adjust', 'tutorial', 'hunt', 'viewer', 'batch', 'quick', 'note', 'incident', 'ask', 'daily', 'livedraw', 'saving', 'covers', 'closing']
         if 'home' in which:
             p, errs = await page_for(b)
             ok('home renders tiles', await p.locator('.tile').count() >= 10)
@@ -521,6 +521,78 @@ async def main():
             await p.fill('.dk-find', 'zzz'); await p.wait_for_timeout(400); ok('nothing found says so', await p.locator('.dk-grid article').count() == 0 and 'Nothing with' in await p.locator('.dk-grid').inner_text())
             await p.keyboard.press('Escape'); await p.wait_for_timeout(300); ok('Esc clears the search first', await p.locator('.dk-grid article').count() == n and not await p.evaluate('window.__deskClosed'))
             await p.keyboard.press('Escape'); await p.wait_for_timeout(100); ok('then closes Desk', await p.evaluate('window.__deskClosed') is True); ok('no errors in Desk', not errs, '; '.join(errs)[:300])
+        if 'livedraw' in which:
+            # Live Draw: the page over one monitor. `at` reads one pixel of a layer: [r, g, b, a]
+            p, errs = await page_for(b, view='livedraw&m=0')
+            async def at(x, y, layer='ink'): return await p.evaluate("([x, y, l]) => Array.from(document.querySelector('.lv-' + l).getContext('2d').getImageData(x, y, 1, 1).data)", [x, y, layer])
+            async def sett(c): await p.evaluate("c => window.__TAURI_INTERNALS__.invoke('livedraw_set', { change: c })", c); await p.wait_for_timeout(120)
+            async def pull(a, z): await p.mouse.move(*a); await p.mouse.down(); await p.mouse.move((a[0] + z[0]) / 2, (a[1] + z[1]) / 2, steps=4); await p.mouse.move(*z, steps=4); await p.mouse.up(); await p.wait_for_timeout(120)
+            async def undo(): await p.keyboard.press('Control+z'); await p.wait_for_timeout(150)
+            ok('the page over the desktop is clear', (await at(300, 300))[3] == 0 and await p.evaluate("getComputedStyle(document.body).backgroundColor + getComputedStyle(document.documentElement).backgroundColor") == 'rgba(0, 0, 0, 0)' * 2)
+            await pull((100, 100), (400, 100)); a = await at(250, 100); ok('the pen draws', a == [229, 72, 77, 255], str(a))
+            await sett({'tool': 'marker', 'color': '#f2a33a'}); await pull((100, 180), (400, 180)); a = (await at(250, 185))[3]; ok('the highlighter is see-through', 80 < a < 130, str(a))
+            await sett({'tool': 'arrow', 'color': '#3e63dd'}); await pull((100, 260), (400, 300)); ok('an arrow', (await at(390, 299))[3] == 255)
+            await sett({'tool': 'box'}); await pull((500, 100), (700, 220)); ok('a box, empty inside', (await at(600, 100))[3] == 255 and (await at(600, 160))[3] == 0)
+            await sett({'tool': 'ellipse'}); await pull((750, 100), (950, 220)); ok('an ellipse', (await at(850, 100))[3] == 255 and (await at(850, 160))[3] == 0)
+            await sett({'tool': 'num', 'color': '#30a46c'}); await p.mouse.click(520, 320); await p.mouse.click(620, 320); await p.wait_for_timeout(150)
+            ok('steps count on', (await at(505, 320))[3] == 255 and (await at(605, 320))[3] == 255 and await p.evaluate('window.__live.num') == 3)
+            await undo(); ok('undo takes the last one and its number back', (await at(605, 320))[3] == 0 and await p.evaluate('window.__live.num') == 2)
+            await sett({'tool': 'text', 'color': '#e5484d'}); await p.mouse.click(700, 300); await p.wait_for_timeout(100); await p.keyboard.type('Look <b>here</b>'); ok('text is typed on the screen', await p.locator('.ov-text').count() == 1)
+            await p.keyboard.press('Escape'); await p.wait_for_timeout(150)
+            ink = await p.evaluate("() => { const d = document.querySelector('.lv-ink').getContext('2d').getImageData(700, 295, 400, 60).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i]) n++; return n; }")
+            ok('Esc puts the text down and keeps drawing', ink > 500 and await p.locator('.ov-text').count() == 0 and await p.evaluate('window.__live.draw') is True, str(ink))
+            await p.screenshot(path=TMP + 'scenebrick-ui-livedraw.png')
+            await sett({'tool': 'eraser'}); await p.mouse.click(600, 160); await p.wait_for_timeout(120); ok('inside a box the eraser takes nothing', (await at(600, 100))[3] == 255)
+            await p.mouse.click(600, 101); await p.wait_for_timeout(120); ok('on its line it takes that one', (await at(600, 100))[3] == 0 and (await at(250, 100))[3] == 255)
+            await undo(); ok('undo brings it back', (await at(600, 100))[3] == 255)
+            await p.evaluate("window.__TAURI_INTERNALS__.invoke('livedraw_act', { what: 'clear' })"); await p.wait_for_timeout(150); ok('clear takes all', (await at(250, 100))[3] == 0 and (await at(600, 100))[3] == 0)
+            await undo(); ok('and undo brings all back', (await at(250, 100))[3] == 255 and (await at(600, 100))[3] == 255)
+            # ink that goes by itself; the laser keeps nothing
+            await sett({'tool': 'pen', 'ink': 2}); await pull((100, 500), (400, 500)); ok('ink that fades is there first', (await at(250, 500))[3] == 255)
+            await p.wait_for_function("(() => { const a = document.querySelector('.lv-ink').getContext('2d').getImageData(250, 500, 1, 1).data[3]; return a > 0 && a < 255; })()", timeout=4000); ok('then it fades', True); await p.wait_for_timeout(900); ok('and is gone, the rest stays', (await at(250, 500))[3] == 0 and (await at(250, 100))[3] == 255)
+            await undo(); ok('undo goes past what is gone already', (await at(250, 100))[3] == 255 and (await p.evaluate('window.__liveActs.slice(-2).join()')) == 'undo,undo')
+            await sett({'tool': 'laser', 'ink': 0}); n = await p.evaluate('window.__liveSteps'); await p.mouse.move(200, 600); await p.mouse.move(500, 600, steps=10); await p.wait_for_timeout(60)
+            ok('the laser shows with a trail', (await at(500, 600, 'now'))[3] > 200 and (await at(460, 600, 'now'))[3] > 0); await p.wait_for_timeout(900)
+            ok('the trail fades and nothing is kept', (await at(460, 600, 'now'))[3] == 0 and (await at(500, 600))[3] == 0 and await p.evaluate('window.__liveSteps') == n)
+            # the light, the still and the lens
+            light = "(() => { const b = document.querySelector('.lv-spot').getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2, b.width]; })()"
+            await sett({'tool': 'pen', 'spot': True}); await p.mouse.move(600, 400); await p.wait_for_timeout(80); r = await p.evaluate(light)
+            ok('the light is round the pointer', abs(r[0] - 600) < 2 and abs(r[1] - 400) < 2, str(r)); await p.mouse.wheel(0, -300); await p.wait_for_timeout(150); r2 = await p.evaluate(light); ok('the wheel makes it bigger', r2[2] > r[2] * 1.2, f'{r[2]} {r2[2]}')
+            await p.screenshot(path=TMP + 'scenebrick-ui-livedraw-spot.png')
+            await p.keyboard.press('Escape'); await p.wait_for_timeout(100); ok('Esc goes to the mouse', await p.evaluate("[window.__live.draw, document.body.dataset.tool].join()") == 'false,mouse')
+            await p.evaluate("window.__emit('livedraw-at', [900, 300])"); await p.wait_for_timeout(50); ok('there the light goes where the app says the mouse is', abs((await p.evaluate(light))[0] - 900) < 2)
+            n = await p.evaluate('window.__liveSteps'); await pull((100, 700), (400, 700)); ok('mouse mode draws nothing, the drawings stay', await p.evaluate('window.__liveSteps') == n and (await at(250, 700))[3] == 0 and (await at(250, 100))[3] == 255)
+            await sett({'spot': False, 'freeze': True}); await p.wait_for_timeout(300); ok('freeze shows the still under the drawings', await p.locator('.lv-still').is_visible() and (await at(5, 5, 'still'))[:3] == [255, 233, 199])
+            await sett({'lens': True}); await p.mouse.move(500, 300); await p.wait_for_timeout(100); ok('the lens follows over the still', await p.locator('.lv-lens').is_visible()); await p.screenshot(path=TMP + 'scenebrick-ui-livedraw-lens.png')
+            await sett({'freeze': False}); ok('live again: no still, no lens', not await p.locator('.lv-still').is_visible() and not await p.locator('.lv-lens').is_visible())
+            # the countdown
+            await sett({'timer': 5}); t = await p.locator('.lv-timer').text_content(); ok('the countdown shows', t in ('5:00', '4:59'), t); await p.wait_for_timeout(2100); t = await p.locator('.lv-timer').text_content(); ok('and counts', t in ('4:58', '4:57'), t)
+            await p.evaluate("(window.__live.timer_end = Date.now() + 700, window.__guide([]))"); await p.wait_for_timeout(1000); ok('it says when it is over', await p.locator('.lv-timer.over').text_content() == 'Time is up'); await sett({'timer': 0}); ok('and can be stopped', not await p.locator('.lv-timer').is_visible())
+            # what an AI app points at: its name and texts are never markup
+            evil = '<img src=x onerror="window.__evil=1"><script>window.__evil=1</script>'
+            await p.evaluate("""e => window.__guide([{ kind: 'region', x: 480, y: 80, w: 240, h: 160, text: 'This port is down' }, { kind: 'arrow', x: 300, y: 600, w: 200, h: -120, text: e },
+              { kind: 'step', x: 900, y: 500, n: 2, text: 'Then press Apply' }, { kind: 'pointer', x: 1390, y: 850, text: 'At the very edge, with a long text that has to stay on the screen' }, { kind: 'text', x: 60, y: 420, text: 'two\\nlines' },
+              { kind: 'spotlight', x: 820, y: 80, w: 200, h: 160 }, { kind: 'spotlight', x: 480, y: 80, w: 240, h: 160 }].map(g => ({ ...g, from: 'Helper' + e })))""", evil); await p.wait_for_timeout(300)
+            who = await p.locator('.gd-from').text_content(); ok('guides show, with the name', await p.locator('.gd-note').count() == 5 and who == 'From Helper' + evil, who)
+            ok('hostile text stays text', await p.locator('.lv-guides img, .lv-guides script').count() == 0 and not await p.evaluate('window.__evil') and evil in await p.locator('.gd-note').nth(1).text_content())
+            ok('every text is whole on the screen', await p.evaluate("Array.from(document.querySelectorAll('.gd-note')).every(n => { const r = n.getBoundingClientRect(); return r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight; })"))
+            ok('guides take no click', await p.evaluate("getComputedStyle(document.querySelector('.lv-guides')).pointerEvents") == 'none'); await p.screenshot(path=TMP + 'scenebrick-ui-livedraw-guides.png')
+            await p.evaluate('window.__guide([])'); await p.wait_for_timeout(100); ok('and go without touching the drawings', await p.locator('.gd-note, .gd-from').count() == 0 and (await at(250, 100))[3] == 255)
+            ok('no errors while drawing', not errs, '; '.join(errs)[:300])
+            # its toolbar, and shrinking
+            p, errs = await page_for(b, view='livebar'); box = p.locator('.lb'); fit = await p.evaluate('window.__barFit'); bb = await box.bounding_box(); ok('the toolbar tells its size', abs(fit[0] - bb['width']) <= 1 and abs(fit[1] - bb['height']) <= 1, str(fit))
+            async def press(a): await p.locator(f'.lb [data-a="{a}"]').click(); await p.wait_for_timeout(150)
+            await press('tool:arrow'); ok('a tool is picked', await p.locator('[data-a="tool:arrow"]').get_attribute('aria-pressed') == 'true'); await press('mouse'); ok('the mouse leaves drawing', await p.evaluate('window.__live.draw') is False and await p.locator('[data-a="tool:arrow"]').get_attribute('aria-pressed') == 'false')
+            await press('panel:color'); await press('color:#3e63dd'); await press('ink:5'); ok('colour and how long ink stays', await p.evaluate("window.__live.color + window.__live.ink") == '#3e63dd5' and (await p.evaluate('window.__barFit'))[1] > fit[1]); await p.screenshot(path=TMP + 'scenebrick-ui-livebar.png', clip={'x': 0, 'y': 0, 'width': 1000, 'height': 120})
+            await press('panel:timer'); await press('timer:10'); ok('a countdown is started', await p.evaluate('window.__live.timer_end') > 0); await press('freeze'); ok('frozen: the magnifier is offered', await p.locator('[data-a="lens"]').count() == 1)
+            await press('capture'); ok('it says what was saved', 'ss4 saved' in await p.locator('.said').text_content()); await press('undo'); await press('clear'); ok('undo and clear are asked for', await p.evaluate('window.__liveActs.slice(-2).join()') == 'undo,clear')
+            g = await p.locator('.grip').bounding_box(); await p.mouse.move(g['x'] + 8, g['y'] + 8); await p.mouse.down(); await p.mouse.move(g['x'] + 60, g['y'] + 60, steps=3); await p.mouse.up(); await p.wait_for_timeout(100); s = await p.evaluate('window.__barDrag'); ok('it is dragged by its handle', s[0] == 'start' and 'move' in s and s[-1] == 'end', str(s))
+            await press('shrink'); bb = await box.bounding_box(); ok('it shrinks to one button', bb['width'] < 50 and await p.locator('.lb button').count() == 1); await p.screenshot(path=TMP + 'scenebrick-ui-livebar-small.png', clip={'x': 0, 'y': 0, 'width': 120, 'height': 60}); await press('grow'); ok('and comes back', await p.locator('.lb button').count() > 15)
+            await press('hide'); await p.evaluate("document.documentElement.dispatchEvent(new PointerEvent('pointerleave'))"); await p.wait_for_timeout(8200); ok('not used, it shrinks by itself', await p.locator('.lb.small').count() == 1); await press('grow'); await press('close'); ok('the X closes', await p.evaluate('window.__liveActs.at(-1)') == 'close')
+            ok('no errors in the toolbar', not errs, '; '.join(errs)[:300])
+            p, errs = await page_for(b, view='livefrom'); await p.locator('button').click(); await p.wait_for_timeout(100); ok('the X hides what an AI app shows', 'livefrom_close' in await p.evaluate('window.__calls') and not errs, '; '.join(errs)[:300])
+            p, errs = await page_for(b); await p.locator('.tile[data-a="live"]').click(); await p.wait_for_timeout(100); ok('Studio starts it', await p.evaluate('window.__liveOpened') is True)
+            p, errs = await page_for(b, hash='#settings'); await p.locator('select[name="draw_hotkey"]').select_option(''); await p.wait_for_timeout(200); ok('its key can be turned off', await p.evaluate('window.__savedSettings.draw_hotkey') == '' and not errs, '; '.join(errs)[:300])
         if 'ask' in which:
             # Ask: MindBot over the text on the screenshots, the picture behind each answer one press away
             p, errs = await page_for(b)

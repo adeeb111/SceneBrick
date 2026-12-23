@@ -20,6 +20,7 @@ mod mcp;
 mod door;
 mod pins;
 mod live;
+mod livedraw;
 mod desk;
 mod agent;
 
@@ -56,7 +57,7 @@ fn main() {
         .manage(scroll::State::default())
         .manage(agent::Engine::default())
         // "Open faster": closing Studio only hides it
-        .on_window_event(|w, ev| match ev {
+        .on_window_event(|w, ev| { livedraw::window_event(w, ev); match ev {
             tauri::WindowEvent::CloseRequested { api, .. } => {
                 /* Alt+F4 on a capture overlay ends the capture but keeps the overlay loaded for the next one */
                 if w.label().starts_with("overlay-") {
@@ -87,7 +88,7 @@ fn main() {
                 }
             }
             _ => {}
-        })
+        } })
         .setup(|app| {
             let h = app.handle().clone();
             tray::build(&h)?;
@@ -196,6 +197,16 @@ fn main() {
             desk::desk_open,
             desk::desk_close,
             desk::open_link,
+            livedraw::livedraw_open,
+            livedraw::livedraw_ready,
+            livedraw::livedraw_still,
+            livedraw::livedraw_set,
+            livedraw::livedraw_did,
+            livedraw::livedraw_act,
+            livedraw::livebar_ready,
+            livedraw::livebar_fit,
+            livedraw::livebar_drag,
+            livedraw::livefrom_close,
             capture::copy_bytes,
             tray::set_steps,
             tray::quit_app,

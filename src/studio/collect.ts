@@ -689,7 +689,7 @@ export async function viewer(name: string, meta: Meta, file: string, after: () =
       const { incidentsOf } = await import('../incident/incident'), { itemOf } = await import('../core/incident');
       const told = (await incidentsOf(name).catch(() => [])).filter(x => x.shots.some(s => itemOf([it], s)));
       if (list[i] !== it || !v.isConnected) return;
-      const s = it.shot, HOW: Record<string, string> = { region: 'A region', window: 'A window', screen: 'The whole screen', repeat: 'Last region again', areas: 'Several areas, joined', scroll: 'Scrolling capture' };
+      const s = it.shot, HOW: Record<string, string> = { region: 'A region', window: 'A window', screen: 'The whole screen', repeat: 'Last region again', areas: 'Several areas, joined', scroll: 'Scrolling capture', livedraw: 'Live Draw' };
       const row = (k: string, x: string) => `<tr><th>${k}</th><td>${esc(x)}</td></tr>`;
       el.innerHTML = `<table class="passport">${row('Taken', s?.taken ? zoned(s.taken) : 'Not known')}${row(s?.taken ? 'Saved' : 'Added', zoned(it.created))}${row('Program', s?.app ? `${s.app}${s.version ? ` ${s.version}` : ''}` : 'Not known')}
         ${row('Captured as', HOW[s?.how ?? ''] ?? 'Not known')}${row('Size', `${it.w} × ${it.h}${s?.scale ? `, display scale ${Math.round(s.scale * 100)}%` : ''}`)}${row('Collection', name)}${row('Text', it.text == null ? 'Not read yet' : it.text.trim() ? 'Read, searchable' : 'None found')}

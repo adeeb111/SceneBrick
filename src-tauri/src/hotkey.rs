@@ -180,7 +180,8 @@ pub fn ask_once(app: &AppHandle) {
 pub fn register(app: &AppHandle) {
     let gs = app.global_shortcut();
     let _ = gs.unregister_all();
-    let want = crate::settings::load(app).hotkey;
+    let set = crate::settings::load(app);
+    let want = set.hotkey.clone();
     let valid = want.parse::<Shortcut>().is_ok();
     let take = |key: &str| {
         key.parse::<Shortcut>().is_ok_and(|sc| {
@@ -201,7 +202,7 @@ pub fn register(app: &AppHandle) {
         used.push(FALLBACK);
     }
     /* Desk's key, unless it is the capture's: that one goes first */
-    let desk = crate::settings::load(app).desk_hotkey;
+    let desk = set.desk_hotkey.clone();
     if !desk.is_empty() && !used.iter().any(|u| u.eq_ignore_ascii_case(&desk)) {
         let took = desk.parse::<Shortcut>().is_ok_and(|sc| {
             gs.on_shortcut(sc, |app, _sc, ev| {
@@ -213,6 +214,24 @@ pub fn register(app: &AppHandle) {
         });
         if !took {
             let _ = app.emit("toast", format!("{desk} is taken by another app. Pick another key for Desk in Settings."));
+        }
+    }
+    /* Live Draw's key comes last: never the capture's or Desk's */
+    let draw = &set.draw_hotkey;
+    if !draw.is_empty() {
+        let own = draw.eq_ignore_ascii_case(&desk) || used.iter().any(|u| u.eq_ignore_ascii_case(draw));
+        let took = !own
+            && draw.parse::<Shortcut>().is_ok_and(|sc| {
+                gs.on_shortcut(sc, |app, _sc, ev| {
+                    if ev.state == ShortcutState::Pressed {
+                        crate::livedraw::key(app);
+                    }
+                })
+                .is_ok()
+            });
+        if !took {
+            let by = if own { "in use for captures or Desk" } else { "taken by another app" };
+            let _ = app.emit("toast", format!("{draw} is {by}. Pick another key for Live Draw in Settings."));
         }
     }
     let shown: Vec<String> = used.iter().map(|k| k.replace("PrintScreen", "Print Screen")).collect();

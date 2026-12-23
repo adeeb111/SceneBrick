@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-livedraw-still"
+description = "Enables the livedraw_still command without any pre-configured scope."
+commands.allow = ["livedraw_still"]
+
+[[permission]]
+identifier = "deny-livedraw-still"
+description = "Denies the livedraw_still command without any pre-configured scope."
+commands.deny = ["livedraw_still"]
