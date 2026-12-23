@@ -877,7 +877,6 @@ fn drop_esc(app: &AppHandle) {
 
 /// An AI app points at things on the screen. `from` is its name, shown with them. Everything is checked first; then it
 /// shows by itself over whatever is on the screen, takes no click and no key but Esc, and goes after its seconds.
-#[allow(dead_code)]
 pub fn guide(app: &AppHandle, from: &str, items: Vec<Guide>) -> Result<(), String> {
     let known = live().screens.clone();
     let items = check(&if known.is_empty() { screens_now() } else { known }, items)?;
