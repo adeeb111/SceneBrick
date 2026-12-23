@@ -1062,11 +1062,13 @@ pub async fn capture_finish(app: AppHandle, request: tauri::ipc::Request<'_>) ->
     let cursor = if cursor.len() == 2 { Some((cursor[0], cursor[1])) } else { None };
     let shot = from.map(|(s, pid, ..)| ShotInfo { version: if action == "copy" { String::new() } else { app_version(pid) }, ..s });
     /* the overlay is gone by now, so the result (or the error) is shown in Studio, never lost */
+    crate::note::told();
     let done = deliver(&app, &action, png, Captured { cursor, shot, gen: get("x-gen").parse().unwrap_or(0) });
     back_to_studio(&app);
     match done {
         Ok(msg) => {
-            if !msg.is_empty() {
+            /* said by the note already, which no picture shows; Studio's message would be in the next one */
+            if !msg.is_empty() && !crate::note::told() {
                 let _ = app.emit("toast", &msg);
             }
             Ok(msg)
@@ -1134,6 +1136,12 @@ impl Drop for Saving {
 }
 pub fn is_saving() -> bool {
     SAVING.load(std::sync::atomic::Ordering::SeqCst) > 0
+}
+
+/// Runs `f` with the note's "told" starting again, so `note::told` after it is about this capture only.
+fn told_fresh<T>(f: impl FnOnce() -> T) -> T {
+    crate::note::told();
+    f()
 }
 
 /// Does what the person picked with a finished picture. Returns a short line for the toast.
@@ -1271,8 +1279,12 @@ fn repeat_last_now(app: &AppHandle) -> bool {
     };
     match taken() {
         Err(why) => crate::studio::notify(app, format!("Can't take the last region: {why}")),
-        Ok((png, at)) => match deliver(app, "tray", png, at) {
-            Ok(msg) => { let _ = app.emit("toast", msg); }
+        Ok((png, at)) => match told_fresh(|| deliver(app, "tray", png, at)) {
+            Ok(msg) => {
+                if !crate::note::told() {
+                    let _ = app.emit("toast", msg);
+                }
+            }
             Err(e) => crate::studio::notify(app, format!("The screenshot was not saved: {e}")),
         },
     }

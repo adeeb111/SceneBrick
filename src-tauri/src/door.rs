@@ -725,7 +725,10 @@ mod tests {
         std::fs::create_dir_all(&d).unwrap();
         /* (a name of its own: a test never takes the running app's) */
         let mut m = abilities();
-        m["app_id"] = json!(format!("sb-test-{}", library::now_ms()));
+        /* and a number of its own: tests run side by side start in the same millisecond, and one name took the other's */
+        static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        m["app_id"] = json!(format!("sb-test-{}-{n}-{}", library::now_ms(), std::process::id()));
         Door::open(&m.to_string(), Some(d.join("ai-access.json")), |c| Ok(json!({ "ran": c.tool })), |_| Said::CantAsk).expect("the abilities are ones AppDoor takes")
     }
 
