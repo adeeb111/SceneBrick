@@ -106,7 +106,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
       <span class="spacer"></span>
       <button class="btn ghost" data-a="undo" title="Undo (Ctrl+Z)" aria-label="Undo (Ctrl+Z)">${icons.undo}</button><button class="btn ghost" data-a="redo" title="Redo (Ctrl+Y)" aria-label="Redo (Ctrl+Y)">${I.redo}</button>
       <button class="btn ghost" data-a="crop" title="Crop to selection" aria-label="Crop to selection">${I.crop}</button>
-      <select data-a="transform" title="Rotate, flip, resize"><option value="">Rotate and size</option><option value="rl">Rotate left</option><option value="rr">Rotate right</option><option value="fh">Flip across</option><option value="fv">Flip down</option><option value="resize">Resize…</option><option value="canvas">Canvas size…</option></select>
+      <select data-a="transform" data-menu title="Rotate, flip, resize"><option value="">Rotate and size</option><option value="rl">Rotate left</option><option value="rr">Rotate right</option><option value="fh">Flip across</option><option value="fv">Flip down</option><option value="resize">Resize…</option><option value="canvas">Canvas size…</option></select>
       <button class="btn auto" data-a="auto" title="One click: light and colour for a photo, a clean frame for a screenshot. Change anything after.">${AI.auto} Auto</button>
       <button class="btn" data-a="split" aria-pressed="false" title="Before and after (hold \\ to see before)">${AI.split} Before / after</button>
       <button class="btn" data-a="more">${I.more} More</button>
@@ -514,7 +514,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
   let lassoWas: Path2D | null = null;
   let movePx: { c: HTMLCanvasElement; dx: number; dy: number } | null = null;
   let dragPen: number | null = null;
-  let spacePan = false, panning = false;
+  let spacePan = false, panning = false, phDown = false;
   /* the move tool keeps the layer as it was, and adds an undo step only if something really moved */
   let moveStep: ReturnType<typeof hist.layerStep> | null = null;
   let persp: [number, number][] = [];
@@ -522,7 +522,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     if (down || panning) return;
     cv.setPointerCapture(e.pointerId);
     const p = toImg(e);
-    if (e.button !== 1 && !spacePan && tool !== 'view' && ph.down(p, e, zoom)) return;
+    if (e.button !== 1 && !spacePan && tool !== 'view' && ph.down(p, e, zoom)) { phDown = true; return; }
     down = p; last = p;
     if (e.button === 1 || spacePan || tool === 'view') { panning = true; down = { x: e.clientX, y: e.clientY }; return; }
     const col = e.button === 2 ? color2 : color;
@@ -676,6 +676,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     movePx = null; moveStep = null; preview = null; paint();
   }
   const end = (e: PointerEvent) => {
+    phDown = false;
     if (ph.up()) return;
     if (panning) { panning = false; down = null; return; }
     if (!down && !scratch && !movePx && !live) return;
@@ -783,6 +784,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
       e.stopPropagation();
       if (e.ctrlKey && e.key.toLowerCase() === 'b') { e.preventDefault(); textStyle(!bold, italic); }
       if (e.ctrlKey && e.key.toLowerCase() === 'i') { e.preventDefault(); textStyle(bold, !italic); }
+      if (e.ctrlKey && e.key.toLowerCase() === 's') { e.preventDefault(); done(true); void save(); return; }
       if (e.key === 'Enter') done(true);
       if (e.key === 'Escape') done(false);
     };
@@ -1223,6 +1225,8 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     /* on a slider, a colour or a list, undo, redo and save still work: they type nothing there */
     const through = e.ctrlKey && ['z', 'y', 's'].includes(k) && !!el.matches?.('input[type=range],input[type=color],input[type=checkbox],select');
     if ((el.closest?.('input,textarea,select,.dlg') && !through) || document.querySelector('.dlg-back')) return;
+    /* in the middle of a stroke: undo, save or another tool would leave half of it out of the picture */
+    if (down || scratch || movePx || live || phDown) { e.preventDefault(); return; }
     if (e.ctrlKey && k === 'z' && e.shiftKey) { e.preventDefault(); restore(false); return; }
     if (e.ctrlKey && k === 'z') { e.preventDefault(); restore(true); return; }
     if (e.ctrlKey && k === 'y') { e.preventDefault(); restore(false); return; }

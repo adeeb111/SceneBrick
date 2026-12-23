@@ -5,29 +5,40 @@ import { dialog, esc, when } from '../ui/dom';
 import { go } from './studio';
 
 /** Pasted terminal text drawn as a neat, readable picture (dark or light), saved into the active collection. */
-export async function cliToPicture(): Promise<void> {
-  const r = await dialog('CLI to picture', `<textarea rows="14" style="width:100%;font:12px Consolas,monospace" placeholder="Paste the command output here"></textarea>
+export async function cliToPicture(before = ''): Promise<void> {
+  const r = await dialog('CLI to picture', `<textarea rows="14" style="width:100%;font:12px Consolas,monospace" placeholder="Paste the command output here">${esc(before)}</textarea>
     <label class="row"><input type="radio" name="look" value="dark" checked> Dark</label><label class="row"><input type="radio" name="look" value="light"> Light</label>`, [['', 'Cancel'], ['ok', 'Make picture', 'primary']]);
   if (r?.value !== 'ok') return;
-  const text = r.root.querySelector('textarea')!.value.replace(/\t/g, '    ').replace(/\s+$/, '');
+  const typed = r.root.querySelector('textarea')!.value, text = typed.replace(/\t/g, '    ').replace(/\s+$/, '');
   if (!text) return;
   const dark = r.root.querySelector<HTMLInputElement>('[name="look"]:checked')!.value === 'dark';
-  /* a picture can be at most 16000 px tall: about 740 lines */
-  const all = text.split('\n'), lines = all.slice(0, 740);
-  if (all.length > lines.length) toast(`Only the first ${lines.length} of ${all.length} lines fit in one picture`, true);
-  const fs = 15, lh = 21, pad = 28, bar = 34;
+  const fs = 15, lh = 21, pad = 28, bar = 34, widest = 4000;
   const probe = new OffscreenCanvas(10, 10).getContext('2d')!;
   probe.font = `${fs}px Consolas, "Cascadia Mono", monospace`;
-  const w = Math.min(4000, Math.ceil(Math.max(...lines.map(l => probe.measureText(l).width))) + pad * 2);
+  /* a line wider than the picture goes on in the next one, as in a terminal */
+  const fits = Math.floor((widest - pad * 2) / probe.measureText('M').width);
+  const all = text.split('\n').flatMap(l => {
+    const prompt = /^[\w@.:-]*[#>$]\s/.test(l), out: { l: string; prompt: boolean }[] = [], c = [...l];
+    do {
+      let n = Math.min(fits, c.length);
+      while (n > 1 && probe.measureText(c.slice(0, n).join('')).width > widest - pad * 2) n = Math.floor(n * 0.9);
+      out.push({ l: c.splice(0, n).join(''), prompt });
+    } while (c.length);
+    return out;
+  });
+  /* a picture can be at most 16000 px tall: about 740 lines */
+  const lines = all.slice(0, 740);
+  if (all.length > lines.length) toast(`Only the first ${lines.length} of ${all.length} lines fit in one picture`, true);
+  const w = Math.min(widest, Math.ceil(Math.max(...lines.map(({ l }) => probe.measureText(l).width))) + pad * 2);
   const h = bar + pad * 2 + lines.length * lh;
   const c = new OffscreenCanvas(w, h), g = c.getContext('2d')!;
   g.fillStyle = dark ? '#16181f' : '#fbfbfd'; g.beginPath(); g.roundRect(0, 0, w, h, 12); g.fill();
   g.fillStyle = dark ? '#22252f' : '#eceef3'; g.beginPath(); g.roundRect(0, 0, w, bar, [12, 12, 0, 0]); g.fill();
   ['#ec6a5e', '#f4bf4f', '#61c554'].forEach((col, i) => { g.fillStyle = col; g.beginPath(); g.arc(18 + i * 18, bar / 2, 5.5, 0, Math.PI * 2); g.fill(); });
   g.font = probe.font; g.textBaseline = 'top';
-  lines.forEach((l, i) => {
+  lines.forEach(({ l, prompt }, i) => {
     /* prompts stand out a little; everything else is plain */
-    g.fillStyle = /^[\w@.:-]*[#>$]\s/.test(l) ? (dark ? '#4fd1c5' : '#0b7a75') : (dark ? '#e7e9f0' : '#1d1f29');
+    g.fillStyle = prompt ? (dark ? '#4fd1c5' : '#0b7a75') : (dark ? '#e7e9f0' : '#1d1f29');
     g.fillText(l, pad, bar + pad + i * lh);
   });
   try {
@@ -36,7 +47,11 @@ export async function cliToPicture(): Promise<void> {
     const it = await api.saveNamed(info.active, `CLI ${new Date().toTimeString().slice(0, 8).replace(/:/g, '-')}`, png);
     await api.copy(png);
     toast(`${it.label} saved and copied`);
-  } catch (e) { toast(errText(e), true); }
+  } catch (e) {
+    toast(errText(e), true);
+    /* not saved: what was pasted is still there */
+    return cliToPicture(typed);
+  }
 }
 
 /** A .scenebrick project file from another PC becomes a new collection here. */

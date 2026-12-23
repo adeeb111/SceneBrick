@@ -5,7 +5,7 @@ import { icons } from '../ui/icons';
 import { prettyFrame, toPptx, manifest, FRAME_BGS } from '../core/extras';
 import { zipAsync } from '../core/zip';
 import { blackout, privateFinder, wordCleaner } from '../core/blackout';
-import { fileBase } from '../core/names';
+import { cleanName, fileBase } from '../core/names';
 import { exportProgress, headingOf, TEMPLATES, toDocx, toPdf, toMarkdownZip, toStrip, toSheet, type Options, type Section, type Shot, type Template } from '../core/export';
 import { settings, working } from './studio';
 
@@ -15,10 +15,17 @@ const FORMATS: [string, string][] = [
   ['manifest', 'Evidence manifest (SHA-256)'],
 ];
 
-let busy = false;
+let busy = false, asking = false;
 
 export async function exportDialog(collection: string, items: Item[]): Promise<void> {
   if (busy) return toast('An export is still running');
+  /* a double-click opens it once */
+  if (asking) return;
+  asking = true;
+  try { await exportAsked(collection, items); } finally { asking = false; }
+}
+
+async function exportAsked(collection: string, items: Item[]): Promise<void> {
   const evidence = (await api.items(collection).catch(() => null))?.evidence || items.some(i => i.protected);
   const asked = dialog(`Export ${items.length} picture${items.length === 1 ? '' : 's'}`, `
     <label class="sub" style="margin:0">Format</label>
@@ -42,7 +49,9 @@ export async function exportDialog(collection: string, items: Item[]): Promise<v
   /* the Evidence report is a page: only Word, PDF and Markdown have pages to add it to */
   const box = [...document.querySelectorAll<HTMLElement>('.dlg')].at(-1);
   const fmtSel = box?.querySelector<HTMLSelectElement>('[name="fmt"]'), rep = box?.querySelector<HTMLInputElement>('[name="report"]');
-  const paged = () => { if (fmtSel && rep) rep.disabled = !['docx', 'pdf', 'md'].includes(fmtSel.value); };
+  const priv = box?.querySelector<HTMLInputElement>('[name="priv"]');
+  /* a manifest names each original as it is: nothing in it is blacked out, so the box says so */
+  const paged = () => { if (fmtSel && rep && priv) { rep.disabled = !['docx', 'pdf', 'md'].includes(fmtSel.value); priv.disabled = fmtSel.value === 'manifest'; } };
   fmtSel?.addEventListener('change', paged); paged();
   const r = await asked;
   if (r?.value !== 'ok') return;
@@ -131,28 +140,28 @@ async function evidenceReport(collection: string, items: Item[], blacked: number
   const when = (ms: number) => (ms ? new Date(ms).toLocaleString() : '');
   const out: Section[] = [{ kind: 'h2', text: 'Evidence report' }];
   const v = await api.verify(collection).catch(() => null);
-  const files = new Set(items.map(i => i.file));
+  const files = new Set(items.map(i => i.file)), name = (f: string) => cleanName(f, clean);
   if (!v) out.push({ kind: 'p', text: 'The originals could not be checked.' });
   else {
     const changed = v.changed.filter(f => files.has(f)), missing = v.missing.filter(f => files.has(f)), unrecorded = v.unrecorded.filter(f => files.has(f));
     /* a picture that may be edited has the SHA-256 of its last save, not of when it was taken */
     const kept = items.every(i => i.protected), mark = kept ? 'the SHA-256 recorded when it was taken' : 'its recorded SHA-256 (from when it was taken or last edited)';
     out.push({ kind: 'p', text: changed.length || missing.length
-      ? `Checked ${when(Date.now())}: ${changed.length} changed and ${missing.length} missing since their SHA-256 was recorded (${[...changed, ...missing].map(clean).join(', ')}).`
+      ? `Checked ${when(Date.now())}: ${changed.length} changed and ${missing.length} missing since their SHA-256 was recorded (${[...changed, ...missing].map(name).join(', ')}).`
       : unrecorded.length ? `Checked ${when(Date.now())}: the others match ${mark}.`
         : `Checked ${when(Date.now())}: ${kept ? 'every original' : 'every picture'} matches ${mark}.` });
-    if (unrecorded.length) out.push({ kind: 'p', text: `No SHA-256 was recorded for ${unrecorded.map(clean).join(', ')}: these cannot be checked.` });
+    if (unrecorded.length) out.push({ kind: 'p', text: `No SHA-256 was recorded for ${unrecorded.map(name).join(', ')}: these cannot be checked.` });
     if (v.broken_at) out.push({ kind: 'p', text: `The history was changed at line ${v.broken_at}.` });
     if (v.unreadable) out.push({ kind: 'p', text: `${v.unreadable} history line${v.unreadable === 1 ? '' : 's'} could not be read.` });
     if (v.fingerprint) out.push({ kind: 'meta', text: `History fingerprint ${v.fingerprint}` });
   }
   if (blacked) out.push({ kind: 'p', text: `Private details are blacked out in ${blacked} picture${blacked === 1 ? '' : 's'} of this document. The originals are not changed.` });
   out.push({ kind: 'h2', text: 'Originals' });
-  for (const it of items) out.push({ kind: 'p', text: `${clean(it.label)} · ${clean(it.file)} · taken ${when(it.created)} · SHA-256 ${it.sha256 || 'not recorded'}` });
+  for (const it of items) out.push({ kind: 'p', text: `${clean(it.label)} · ${name(it.file)} · taken ${when(it.created)} · SHA-256 ${it.sha256 || 'not recorded'}` });
   const hist = (await api.history(collection).catch(() => [])).filter(h => files.has(h.file));
   if (hist.length) {
     out.push({ kind: 'h2', text: 'History' });
-    for (const h of hist.slice(-200)) out.push({ kind: 'meta', text: `${when(h.at)} · ${h.action} · ${clean(h.file)}` });
+    for (const h of hist.slice(-200)) out.push({ kind: 'meta', text: `${when(h.at)} · ${h.action} · ${name(h.file)}` });
   }
   out.push({ kind: 'h2', text: 'Check an original yourself' });
   out.push({ kind: 'p', text: 'The pictures in this document are copies. To check an original from the SceneBrick folder, run this in PowerShell and compare the result with its SHA-256 above:' });

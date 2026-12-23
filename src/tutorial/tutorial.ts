@@ -33,12 +33,23 @@ export async function tutorial(main: HTMLElement, arg: string): Promise<void> {
   const split = (c: string) => { const [a, ...b] = c.split('\n'); return [a ?? '', b.join('\n').trim()]; };
   const included = () => items.filter(i => !t.skip.includes(i.file));
 
+  /** Draws the page again. What is being typed is kept and saved (typing fires no change until the box is left), and the
+   *  keyboard stays where it was. */
   const render = () => {
+    const on = document.activeElement as HTMLInputElement | null, f = on?.closest<HTMLElement>('.tu-step')?.dataset.f;
+    const box = on && main.contains(on) && on.matches('.tu-title,.tu-step [data-k]') ? { at: f === undefined ? '.tu-title' : `.tu-step[data-f="${CSS.escape(f)}"] [data-k="${on.dataset.k}"]`, v: on.value, a: on.selectionStart, b: on.selectionEnd } : null;
+    if (box && f !== undefined) void saveCaption(f);
+    else if (box && (box.v.trim() || coll) !== t.title) { t.title = box.v.trim() || coll; void saveT(); }
+    draw();
+    const el = box && main.querySelector<HTMLInputElement>(box.at);
+    if (el) { el.value = box.v; el.focus(); el.setSelectionRange(box.a, box.b); }
+  };
+  const draw = () => {
     const use = included(), n = use.length;
     main.innerHTML = `<div class="page tu">
       <div class="row tu-head"><input class="tu-title" type="text" value="${esc(t.title)}" aria-label="Tutorial title">
         <span class="spacer"></span>
-        <select class="tu-export" aria-label="Export"><option value="">${'Export…'}</option><option value="pdf">PDF</option><option value="docx">Document (.docx)</option><option value="mp4">Video</option><option value="html">Web page</option><option value="md">Markdown</option></select></div>
+        <select class="tu-export" data-menu aria-label="Export"><option value="">${'Export…'}</option><option value="pdf">PDF</option><option value="docx">Document (.docx)</option><option value="mp4">Video</option><option value="html">Web page</option><option value="md">Markdown</option></select></div>
       <div class="row tu-sub"><span>${n} of ${items.length} steps</span><div class="bar" style="width:120px"><i style="width:${items.length ? (n / items.length) * 100 : 0}%"></i></div>
         <span class="spacer"></span>
         <button class="btn" data-a="titles" title="Read the words under each click and suggest a title">${icons.ocr} Suggest titles</button>
@@ -138,12 +149,6 @@ export async function tutorial(main: HTMLElement, arg: string): Promise<void> {
     return api.caption(coll, file, it.caption).catch(e => toast(errText(e), true));
   };
 
-  /** A title or note being typed is kept before the page is drawn again (typing fires no change until it is left). */
-  const keepTyping = async () => {
-    const el = document.activeElement as HTMLElement | null, li = el?.closest<HTMLElement>('.tu-step');
-    if (li && el!.matches('[data-k]') && main.contains(li)) await saveCaption(li.dataset.f!);
-  };
-
   main.addEventListener('change', e => {
     const el = e.target as HTMLElement;
     if (el.classList.contains('tu-title')) { t.title = (el as HTMLInputElement).value.trim() || coll; void saveT(); return; }
@@ -157,16 +162,21 @@ export async function tutorial(main: HTMLElement, arg: string): Promise<void> {
     }
     if (el.classList.contains('tu-export')) { const v = (el as HTMLSelectElement).value; (el as HTMLSelectElement).value = ''; if (v) void exportAs(v); }
   });
+  let moving = false;
   main.addEventListener('click', async e => {
     const b = (e.target as HTMLElement).closest<HTMLElement>('button[data-a]');
     if (!b) return;
     const a = b.dataset.a, li = b.closest<HTMLElement>('.tu-step');
-    if ((a === 'up' || a === 'down') && li) {
+    if ((a === 'up' || a === 'down') && li && !moving) {
       const i = items.findIndex(x => x.file === li.dataset.f), j = i + (a === 'up' ? -1 : 1);
+      if (!items[i] || !items[j]) return;
+      /* the second click of a double-click waits for nothing: one move at a time */
+      moving = true;
       [items[i], items[j]] = [items[j], items[i]];
       /* repeats compare neighbours: after a move they are found again */
       same.clear();
       await api.reorder(coll, items.map(x => x.file)).catch(err => toast(errText(err), true));
+      moving = false;
       render();
       main.querySelector<HTMLElement>(`.tu-step[data-f="${CSS.escape(items[j].file)}"] [data-a="${a}"]:not(:disabled)`)?.focus();
     }
@@ -234,7 +244,6 @@ export async function tutorial(main: HTMLElement, arg: string): Promise<void> {
     void saveT();
     if (!main.isConnected) return;
     toast(got ? `${got} title${got === 1 ? '' : 's'} suggested. Change any you like.` : 'No words found under the clicks.');
-    await keepTyping();
     render();
   }
 
@@ -274,7 +283,6 @@ export async function tutorial(main: HTMLElement, arg: string): Promise<void> {
     }
     if (!main.isConnected) return;
     toast(same.size ? `${same.size} step${same.size === 1 ? ' looks' : 's look'} the same as the one before` : 'No repeats found.');
-    await keepTyping();
     render();
   }
 

@@ -48,6 +48,9 @@ describe('What an AI app is told', () => {
     const say = (args: Record<string, unknown>) => answer('named', { ...ask(items, args), words: 'Bakery' }, none);
     await expect(say({ file: 'Bakery.png' })).rejects.toThrow('There is no picture Bakery.png there.');
     await expect(say({ pictures: ['ss2.png', 'Bakery.png'] })).rejects.toThrow('no picture');
+    const ip = (args: Record<string, unknown>) => answer('named', ask([item(3, '192.168.10.1.png', 'x')], args), none);
+    await expect(ip({ file: '192.168.10.1.png' })).rejects.toThrow('no picture');
+    await ip({ file: '#3' });
     await say({ file: '#1' }); await say({ file: 'ss2.png' });
   });
 

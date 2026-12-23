@@ -93,8 +93,8 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
       <button class="btn ghost" data-a="grid" title="Snap to grid" aria-label="Snap to grid">${icons.grid}</button>
       <button class="btn ghost" data-a="redo" title="Redo (Ctrl+Y)" aria-label="Redo (Ctrl+Y)">${icons.undo.replace('<svg', '<svg style="transform:scaleX(-1)"')}</button>
       <button class="btn ghost" data-a="notes" title="Show or hide the notes layer">${icons.doc} Notes</button>
-      <select data-a="look" title="Export in a hand-drawn look" aria-label="Export in a hand-drawn look"><option value="">Look…</option>${LOOKS.map(l => `<option value="${l.id}">${l.name}</option>`).join('')}</select>
-      <select data-a="export" aria-label="Export"><option value="">Export…</option><option value="png">Picture (PNG)</option><option value="svg">SVG</option><option value="copy">Copy picture</option></select>
+      <select data-a="look" data-menu title="Export in a hand-drawn look" aria-label="Export in a hand-drawn look"><option value="">Look…</option>${LOOKS.map(l => `<option value="${l.id}">${l.name}</option>`).join('')}</select>
+      <select data-a="export" data-menu aria-label="Export"><option value="">Export…</option><option value="png">Picture (PNG)</option><option value="svg">SVG</option><option value="copy">Copy picture</option></select>
       <button class="btn primary" data-a="save">${icons.save} Save</button>
     </div>
     <div class="dw-body">

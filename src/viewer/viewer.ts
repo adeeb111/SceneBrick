@@ -162,6 +162,8 @@ export async function viewer(): Promise<void> {
       return;
     }
     const k = e.key.toLowerCase();
+    /* Space presses the button it is on */
+    if (k === ' ' && (e.target as HTMLElement).closest?.('button')) return;
     if (k === 'arrowright' || k === 'pagedown' || k === ' ') { e.preventDefault(); step(1); }
     else if (k === 'arrowleft' || k === 'pageup') { e.preventDefault(); step(-1); }
     else if (k === 'home' && list.length) void show(list[0]);
