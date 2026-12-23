@@ -34,6 +34,10 @@ $man = (Get-Content -Raw -Encoding UTF8 "store\Package.appxmanifest").Replace("_
 $cfg = Join-Path $root "store\obj\priconfig.xml"
 & "$bin\makepri.exe" createconfig /cf $cfg /dq en-US /pv 10.0.0 /o | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "makepri createconfig failed" }
+# one package, so one index: makepri would put the 200% icons in a file of their own that only a bundle reads
+$x = [xml](Get-Content -Raw $cfg)
+$x.SelectNodes("//*[local-name()='packaging']") | ForEach-Object { [void]$_.ParentNode.RemoveChild($_) }
+$x.Save($cfg)
 & "$bin\makepri.exe" new /pr $stage /cf $cfg /mn (Join-Path $stage "AppxManifest.xml") /of (Join-Path $stage "resources.pri") /o
 if ($LASTEXITCODE -ne 0) { throw "makepri new failed" }
 $msix = Join-Path $out "SceneBrick-$v-x64.msix"
