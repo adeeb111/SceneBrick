@@ -1014,7 +1014,7 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
     if (a === 'fit') fitAll();
     if (a === 'notes') { notesOn(!showNotes); render(); toast(showNotes ? 'Notes layer shown' : 'Notes layer hidden'); }
   });
-  /* unsaved work is kept every 30 seconds, only when something changed since the last time */
+  /* unsaved work is kept every 3 seconds, only when something changed since the last time */
   let kept = 0;
   const keepNow = () => { if (!dirty() || kept === changes) return; kept = changes; void api.recoveryWrite('draw', JSON.stringify({ where, page, at: Date.now() })).catch(() => { kept = -1; }); };
   if (onPic) wireModeSwitch(main.querySelector<HTMLElement>('.dw-top')!);
@@ -1027,7 +1027,7 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
   }
   /* on a picture from Edit, the picture's own recovery and leave check cover both sides */
   if (!onPic) {
-    const keep = setInterval(() => { if (!isLive(svg)) return clearInterval(keep); keepNow(); }, 30_000);
+    const keep = setInterval(() => { if (!isLive(svg)) return clearInterval(keep); keepNow(); }, 3000);
     life.signal.addEventListener('abort', () => clearInterval(keep));
     const onHide = () => { if (!isLive(svg)) return removeEventListener('visibilitychange', onHide); if (document.hidden) keepNow(); };
     addEventListener('visibilitychange', onHide, { signal: life.signal });

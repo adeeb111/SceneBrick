@@ -25,8 +25,11 @@ export async function livebar(): Promise<void> {
   document.body.append(root);
   let view: LiveView | null = null, panel = '', small = false, hide = kept('live.hide') === '1', said = '', idle = 0, over = false;
 
+  /* where a button was pressed: until the mouse moves on there are no tips. One left open when the toolbar hides for a
+     picture would be in the picture, and on Linux it kept the program busy for good */
+  let pressed: { x: number; y: number } | null = null;
   const b = (a: string, icon: string, tip: string, on?: boolean, more = '') =>
-    `<button data-a="${a}" title="${esc(tip)}" aria-label="${esc(tip)}"${on === undefined ? '' : ` aria-pressed="${on}"`}${more}>${icon}</button>`;
+    `<button data-a="${a}"${pressed ? '' : ` title="${esc(tip)}"`} aria-label="${esc(tip)}"${on === undefined ? '' : ` aria-pressed="${on}"`}${more}>${icon}</button>`;
   const panels: Record<string, (v: LiveView) => string> = {
     color: v => `<div class="lb-row" role="group" aria-label="Colour">${COLORS.map((c, i) => b(`color:${c}`, `<i class="sw" style="background:${c}"></i>`, NAMES[i], v.color === c)).join('')}<span class="sep"></span>${WIDTHS.map(([w, l]) => b(`width:${w}`, `<i class="sw" style="width:${6 + w * 6}px;height:${6 + w * 6}px;background:currentColor"></i>`, l, v.width === w)).join('')}<span class="sep"></span><span>Ink stays</span>${INK.map(([s, l]) => b(`ink:${s}`, l, s ? `Drawings go after ${s} seconds` : 'Drawings stay', v.ink === s, ' class="word"')).join('')}</div>`,
     timer: v => `<div class="lb-row"><span>Countdown, minutes</span>${MINUTES.map(n => b(`timer:${n}`, String(n), `${n} ${n === 1 ? 'minute' : 'minutes'}`, undefined, ' class="word"')).join('')}${v.timer_end ? b('timer:0', 'Stop', 'Stop the countdown', undefined, ' class="word"') : ''}</div>`,
@@ -82,12 +85,15 @@ export async function livebar(): Promise<void> {
   let from: { x: number; y: number; moved: boolean } | null = null, dragged = false;
   root.addEventListener('pointerdown', e => {
     dragged = false;
+    pressed = { x: e.screenX, y: e.screenY };
+    root.querySelectorAll('[title]').forEach(t => t.removeAttribute('title'));
     if (e.button !== 0 || !(small || (e.target as HTMLElement).closest('.grip'))) return;
     from = { x: e.screenX, y: e.screenY, moved: false };
     root.setPointerCapture(e.pointerId);
     void api.barDrag('start');
   });
   root.addEventListener('pointermove', e => {
+    if (!from && pressed && Math.hypot(e.screenX - pressed.x, e.screenY - pressed.y) > 12) { pressed = null; draw(); }
     if (!from) return;
     from.moved ||= Math.hypot(e.screenX - from.x, e.screenY - from.y) > 4;
     if (from.moved) void api.barDrag('move');

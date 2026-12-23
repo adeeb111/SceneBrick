@@ -165,7 +165,10 @@ async def tidy(b):
     was = await p.evaluate("window.__lib['Case 1'].items.length")
     await p.locator('.dlg [data-v="copy"]').click(); await p.wait_for_timeout(700)
     ok('a copy leaves the screenshot', await p.evaluate("window.__lib['Case 1'].items.length") == was + 1 and not await p.evaluate("window.__calls.includes('lib_replace')") and await p.locator('.ed-name').inner_text() == 'ss1 edited')
-    await mark(); await p.keyboard.press('Control+s'); await p.wait_for_timeout(700)
+    await mark(); await p.keyboard.press('Control+s')
+    for _ in range(30):
+        await p.wait_for_timeout(100)
+        if await p.evaluate("window.__calls.includes('lib_replace')"): break
     got = [await p.locator('.dlg').count(), await p.evaluate("window.__calls.filter(c => c === 'lib_replace').length")]
     ok('later saves go to the copy without asking', got == [0, 1], str(got))
     ok('tidy: no errors', not errs + errs2, '; '.join(errs + errs2)[:300])
@@ -411,6 +414,25 @@ async def fresh_eight(b):
     await p.click('.ed-tools [data-t="text"]'); await p.mouse.click(X, Y); await p.wait_for_timeout(100); await p.keyboard.type('Helo'); await p.keyboard.press('Enter'); await p.click('.ed-tools [data-t="move"]'); await p.mouse.dblclick(X + 10, Y + 8); await p.wait_for_timeout(150)
     ok('fresh: a double-click opens the text', await p.locator('.ed-text').is_visible() and await p.input_value('.ed-text') == 'Helo'); await p.keyboard.press('Escape')
     await p.click('.ed-top [data-a="save"]'); await p.wait_for_selector('.dlg'); ok('fresh: saving a copy is the first choice', 'copy' == await p.evaluate("document.activeElement.dataset.v"), await p.evaluate("document.activeElement.outerHTML.slice(0, 80)")); ok('fresh edit no errors', not errs, '; '.join(errs)[:300]); await p.context.close()
+    # Saving over: the screenshot goes into the Recycle bin, its marks can still be moved, and a black-out keeps no copy of what it covers
+    async def over(key):
+        p, errs = await page_for(b, hash='#edit/Case%201/ss1.png', before="window.__set = { replace_ok: false }"); v = await p.locator('.ed-cv').bounding_box(); X, Y = v['x'] + v['width'] / 2, v['y'] + v['height'] / 2
+        await p.keyboard.press(key); await drag(p, (X - 60, Y - 40), (X + 60, Y + 40)); await p.click('.ed-top [data-a="save"]'); await p.wait_for_selector('.dlg'); return p, errs, X, Y
+    p, errs, X, Y = await over('b'); ticked = await p.is_checked('[data-keep]'); await p.click('.dlg [data-v="over"]'); await p.wait_for_timeout(900)
+    e = await p.evaluate("Object.entries(window.__edits ?? {}).filter(([k]) => k.endsWith('.json')).map(([, v]) => JSON.parse(v).marks)")
+    ok('fresh: saving over keeps the screenshot in the Recycle bin, once', ticked and await p.evaluate('window.__kept') == ['ss1.png'], f"{ticked} {await p.evaluate('window.__kept')}"); ok('fresh: and its marks beside it', len(e) == 1 and [m['t'] for m in e[0]] == ['box'], str(e)[:200])
+    await p.click('.side [data-p="collect"]'); await p.wait_for_selector('.card'); await p.locator('.card', has_text='ss1').first.focus(); await p.keyboard.press('Shift+F10'); await p.locator('[role="menuitem"]', has_text='Edit').first.click(); await p.wait_for_selector('.ed-cv'); await p.wait_for_timeout(600)
+    ok('fresh: opened again it says so', 'still be moved' in await p.evaluate('document.body.innerText'))
+    red = "(() => { const c = document.querySelector('.ed-cv'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let x = 1e9, n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] > 200 && d[i + 1] < 90 && d[i + 2] < 100) { n++; x = Math.min(x, (i / 4) % c.width); } return [n, x]; })()"
+    was = await p.evaluate(red); await p.click('.ed-tools [data-t="move"]'); await drag(p, (X - 60, Y), (X - 20, Y + 10)); now = await p.evaluate(red)
+    ok('fresh: a mark of a saved picture can be moved, and leaves nothing behind', was[0] > 50 and abs(now[0] - was[0]) < was[0] * .2 and now[1] - was[1] > 25, f'{was} {now}'); ok('fresh over no errors', not errs, '; '.join(errs)[:300]); await p.context.close()
+    p, errs, X, Y = await over('x'); ok('fresh: a black-out keeps no copy of what it covers', not await p.is_checked('[data-keep]')); await p.click('.dlg [data-v="over"]'); await p.wait_for_timeout(700)
+    ok('fresh: nor marks or a picture beside it', not await p.evaluate('window.__kept') and not await p.evaluate("Object.keys(window.__edits ?? {}).length")); await p.context.close()
+    # Capture: the marks go beside the picture, with black-outs and strokes already in it
+    p, errs = await page_for(b, view='overlay&m=0'); await drag(p, (300, 200), (900, 600)); await p.wait_for_timeout(200)
+    await p.keyboard.press('x'); await drag(p, (500, 300), (600, 360)); await p.keyboard.press('b'); await drag(p, (650, 300), (750, 380)); await p.keyboard.press('Escape'); await p.keyboard.press('Enter'); await p.wait_for_timeout(700)
+    m = await p.evaluate("(() => { const b = window.__beside; if (!b) return null; const at = (x, y) => { const i = (y * b.w + x) * 4; return [...b.px.slice(i, i + 3)]; }, k = b.w / 600; return { t: b.json.marks.map(m => [m.t, Math.round(m.x / k), Math.round(m.y / k)]), w: b.w, h: Math.round(b.h / k), cover: at(Math.round(250 * k), Math.round(130 * k)), edge: at(Math.round(350 * k), Math.round(140 * k)) }; })()")
+    ok('fresh: the marks of a capture are kept beside it', bool(m) and m['t'] == [['box', 350, 100]] and m['h'] == 400 and max(m['cover']) < 60 and not (m['edge'][0] > 200 and m['edge'][1] < 90), str(m)); ok('fresh marks no errors', not errs, '; '.join(errs)[:300]); await p.context.close()
     # Draw: D puts the cursor in the icon search, Enter takes the first; a new line keeps the last style
     p, errs = await page_for(b, hash='#draw'); await p.locator('.dw-svg').click(position={'x': 500, 'y': 400}); await p.keyboard.press('d'); await p.keyboard.type('fire'); await p.keyboard.press('Enter'); await p.wait_for_timeout(100)
     ok('fresh: the icon search takes the first one', 'ire' in (await p.get_attribute('.dw-pop [data-dev].on', 'title') or '') and not await p.locator('.dw-svg [data-id]').count(), await p.get_attribute('.dw-pop [data-dev].on', 'title') or 'none'); ok('fresh draw no errors', not errs, '; '.join(errs)[:300]); await p.context.close()

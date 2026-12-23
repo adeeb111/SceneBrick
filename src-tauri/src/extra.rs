@@ -7,7 +7,7 @@ fn recovery_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
     Ok(d)
 }
 
-/// Unsaved work, written every half minute by Edit, Draw and Story. `key` names the piece of work.
+/// Unsaved work, written a few seconds after a change by Edit, Draw and Story. `key` names the piece of work.
 #[tauri::command(async)]
 pub fn recovery_write(app: AppHandle, key: String, json: String) -> Result<(), String> {
     let name = crate::library::clean_name(&key);

@@ -381,6 +381,10 @@ enum How {
 fn show(app: &AppHandle, label: &str, how: How) {
     let (a, l) = (app.clone(), label.to_string());
     let _ = app.run_on_main_thread(move || {
+        /* a picture is being taken: what was asked for before it, or meanwhile, must not put a window back into it */
+        if how != How::Hide && AWAY.lock().unwrap_or_else(|e| e.into_inner()).contains(&l) {
+            return;
+        }
         if let Some(w) = a.get_webview_window(&l) {
             show_now(&w, how);
         }
@@ -433,6 +437,17 @@ fn show_now(w: &WebviewWindow, how: How) {
         }
     }
 }
+/// When a window was last raised by hiding and showing it.
+#[cfg(not(windows))]
+static RAISED: Mutex<Option<Instant>> = Mutex::new(None);
+/// Raising hands the focus back to the drawing, which asks for the toolbar on top again: answering that would never end.
+/// On Windows raising leaves the focus alone.
+fn just_raised() -> bool {
+    #[cfg(not(windows))]
+    return RAISED.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|t| t.elapsed() < Duration::from_millis(700));
+    #[cfg(windows)]
+    false
+}
 #[cfg(not(windows))]
 fn show_now(w: &WebviewWindow, how: How) {
     if how == How::Hide {
@@ -441,6 +456,7 @@ fn show_now(w: &WebviewWindow, how: How) {
     }
     if how == How::Raise {
         /* here a window comes up only when it shows anew */
+        *RAISED.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
         let _ = w.hide();
     }
     let _ = w.show();
@@ -726,7 +742,7 @@ pub fn window_event(w: &tauri::Window, ev: &tauri::WindowEvent) {
             let (a, guides) = (app.clone(), l == "livefrom");
             std::thread::spawn(move || if guides { guide_clear(&a) } else { close(&a) });
         }
-        tauri::WindowEvent::Focused(true) if page => raise_bar(app),
+        tauri::WindowEvent::Focused(true) if page && !just_raised() => raise_bar(app),
         tauri::WindowEvent::Destroyed if l != "livefrom" && live().open() => {
             let a = app.clone();
             std::thread::spawn(move || close(&a));
@@ -799,15 +815,40 @@ impl Drop for Busy {
     }
 }
 
+/// The windows that stay away while a picture is taken.
+static AWAY: Mutex<Vec<String>> = Mutex::new(vec![]);
+struct Away;
+/// Takes these windows off the screen, and comes back once they are: the main thread can be busy painting a still. They
+/// stay away until the result is dropped, whatever asks for them; the caller shows them again after that.
+fn away(app: &AppHandle, all: Vec<String>) -> Away {
+    *AWAY.lock().unwrap_or_else(|e| e.into_inner()) = all.clone();
+    let gone = Away;
+    for l in &all {
+        show(app, l, How::Hide);
+    }
+    let (done, wait) = std::sync::mpsc::channel();
+    let _ = app.run_on_main_thread(move || {
+        let _ = done.send(());
+    });
+    let _ = wait.recv_timeout(Duration::from_secs(3));
+    /* and the screen has drawn itself without them */
+    std::thread::sleep(Duration::from_millis(150));
+    gone
+}
+impl Drop for Away {
+    fn drop(&mut self) {
+        AWAY.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    }
+}
+
 /// The still is without the drawings (they are drawn over it), so every window goes for a moment.
 fn freeze(app: &AppHandle, gen: u32) -> Result<(), String> {
     let Some(_busy) = busy() else { return Ok(()) };
     let all: Vec<String> = live().screens.iter().map(|s| label(s.m)).chain(["livebar".into(), "livefrom".into()]).collect();
-    for l in &all {
-        show(app, l, How::Hide);
-    }
-    std::thread::sleep(Duration::from_millis(150));
-    let shots = capture::grab_monitors()?;
+    let gone = away(app, all);
+    let shots = capture::grab_monitors();
+    drop(gone);
+    let shots = shots?;
     let mut s = live();
     if s.gen != gen || !s.view.person || !s.view.draw {
         return Ok(());
@@ -826,9 +867,9 @@ fn shoot(app: &AppHandle) -> Result<String, String> {
         (s.steps.last().copied(), s.screens.clone())
     };
     let m = last.or_else(|| mouse_screen(app, &screens).map(|s| s.m)).ok_or("no monitor answered.")?;
-    show(app, "livebar", How::Hide);
-    std::thread::sleep(Duration::from_millis(150));
+    let gone = away(app, vec!["livebar".into(), "livefrom".into()]);
     let shot = grab_one(m);
+    drop(gone);
     raise_bar(app);
     let shot = shot?;
     let mut png = vec![];

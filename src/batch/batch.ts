@@ -2,7 +2,7 @@
 // JPEG or WebP into a folder or a new collection. One picture at a time, so a run of thousands holds one picture in
 // memory; it can be stopped between pictures. Originals are only read. Results never write over a file and carry
 // pixels only. Step lists can be kept as presets.
-import { privateFinder, wordCleaner, type Finder } from '../core/blackout';
+import { lookToo, privateFinder, wordCleaner, type Finder } from '../core/blackout';
 import { api, toast, errText, type Item } from '../api';
 import { pickFromCollect } from '../studio/picker';
 import { icons } from '../ui/icons';
@@ -139,11 +139,12 @@ export async function batch(main: HTMLElement): Promise<void> {
     done = 0; total = list.length;
     /* what was covered so far: it does not stand in a result's name either */
     const said = new Set<string>();
-    let hidden = 0;
+    let hidden = 0, finder: Finder | undefined;
     draw();
     try {
       if (out.to === 'collection') target = await api.newCollection(`Batch ${new Date().toLocaleDateString()}`, false);
       const find = steps.some(s => s.kind === 'private') ? await privateFinder(settings) : undefined;
+      finder = find;
       const open = async (s: Source) => { const bytes = s.at ? await api.read(s.at.collection, s.at.file) : s.path ? await api.readStartFile(s.path) : new Uint8Array(await s.file!.arrayBuffer()); return { bytes, bmp: await createImageBitmap(new Blob([bytes as BlobPart]), { imageOrientation: 'from-image' }) }; };
       const step = (i: number, what: string) => {
         /* looked up each time: a redraw during the run makes new ones */
@@ -186,7 +187,7 @@ export async function batch(main: HTMLElement): Promise<void> {
     running = false;
     const bad = results.filter(r => r.err).length, ok = results.length - bad;
     const asked = steps.some(s => s.kind === 'private');
-    toast(`${stop ? `Stopped: ${ok} done` : bad ? `${ok} done, ${bad} failed` : `${ok} done${out.to === 'collection' ? ` in ${target}` : ''}`}${asked ? `, ${hidden} private detail${hidden === 1 ? '' : 's'} blacked out. It can miss some: look them over` : ''}`, bad > 0);
+    toast(`${stop ? `Stopped: ${ok} done` : bad ? `${ok} done, ${bad} failed` : `${ok} done${out.to === 'collection' ? ` in ${target}` : ''}`}${asked ? `, ${hidden} private detail${hidden === 1 ? '' : 's'} blacked out. ${lookToo(finder)}` : ''}`, bad > 0);
     draw();
   }
 

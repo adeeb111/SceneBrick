@@ -6,7 +6,7 @@ import { esc, dialog } from '../ui/dom';
 import { settings, saveSettings, go, job } from '../studio/studio';
 import { drawMarks, weight } from '../core/marks';
 import { prettyFrame, toPptx, FRAME_BGS } from '../core/extras';
-import { cover, privateFinder, wordCleaner } from '../core/blackout';
+import { cover, lookToo, privateFinder, wordCleaner, type Finder } from '../core/blackout';
 import { freeLabel } from '../core/batch';
 import { fileBase } from '../core/names';
 import { headingOf, toDocx, toPdf, type Shot } from '../core/export';
@@ -70,13 +70,13 @@ async function editRecipe(r: Recipe): Promise<Recipe | null> {
 }
 
 /** One picture through the recipe's steps. The original is never changed. */
-async function process(bytes: Uint8Array, r: Recipe, n: number, hid: Set<string>): Promise<Uint8Array> {
+async function process(bytes: Uint8Array, r: Recipe, n: number, hid: Set<string>, finder?: Finder): Promise<Uint8Array> {
   let bmp = await createImageBitmap(new Blob([bytes as BlobPart]));
   let c = new OffscreenCanvas(bmp.width, bmp.height);
   let g = c.getContext('2d')!;
   g.drawImage(bmp, 0, 0);
-  if (r.redact) {
-    (await cover(c, await privateFinder(settings))).texts.forEach(t => hid.add(t));
+  if (finder) {
+    (await cover(c, finder)).texts.forEach(t => hid.add(t));
   }
   if (r.look) {
     /* the same edits Edit makes, at full size; Auto looks at each picture on its own */
@@ -117,7 +117,7 @@ async function run(r: Recipe, collection: string): Promise<void> {
   const shots: Shot[] = [];
   /* a picture that cannot be read is skipped, and counted, instead of losing the whole run */
   let skipped = 0, firstErr: unknown = null, done = 0;
-  const hid = new Set<string>();
+  const hid = new Set<string>(), finder = r.redact ? await privateFinder(settings) : undefined;
   /* a new collection is filled as it goes: a long run holds one picture at a time, and one that is stopped keeps its work */
   let target = '';
   const made: { file: string; label: string; caption: string; it: Item }[] = [], used = new Set<string>();
@@ -125,7 +125,7 @@ async function run(r: Recipe, collection: string): Promise<void> {
     if (stop) break;
     toast(`${r.name}: ${i + 1} of ${items.length}…`, false, { label: 'Stop', run: () => { stop = true; toast('Stopping…'); } });
     try {
-      const bytes = await process(await api.read(collection, it.file), r, done + 1, hid);
+      const bytes = await process(await api.read(collection, it.file), r, done + 1, hid, finder);
       if (r.output === 'collection') {
         const sofar = r.redact ? await wordCleaner(hid, settings) : (t: string) => t;
         target ||= await api.newCollection(`${sofar(collection)} (${r.name})`, false);
@@ -152,7 +152,7 @@ async function run(r: Recipe, collection: string): Promise<void> {
     } catch { left++; }
   }
   for (const s of shots) { s.caption = clean(s.caption); s.label = clean(s.label); }
-  const seen = r.redact ? `. ${hid.size ? '' : 'Nothing private found. '}Hiding can miss some: look it over` : '';
+  const seen = r.redact ? `. ${hid.size ? '' : 'Nothing private found. '}${lookToo(finder)}` : '';
   const skip = (skipped ? `. ${skipped} skipped` : '') + (left ? `. ${left} changed meanwhile: look at ${left === 1 ? 'its' : 'their'} name and caption` : ''), title = clean(collection);
   const base = fileBase(`${title} ${r.name}`, 'Recipe');
   if (r.output === 'collection') {

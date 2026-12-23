@@ -120,6 +120,11 @@ export function classify(raw: string): Kind | null {
   /* long runs of letters and digits mixed (keys, hashes, JWTs) */
   if (s.length >= 20 && /^[A-Za-z0-9+/=_.-]+$/.test(s) && /\d/.test(s) && /[A-Za-z]/.test(s) && !looksLikePath(s)) return 'token';
   if (/^[0-9a-f]{24,}$/i.test(s)) return 'token';
+  /* the same with a letter or two read as a sign ("ghp_5CL7QEr9Zz)3eGa7", "ed)JmN…"), or its known start: letters, digits
+     and capitals change places all along, as no word or name does */
+  const clear = s.replace(/[()[\]{}?,;|¥€§~=—_]/g, '');
+  if (s.length >= 18 && s.length - clear.length <= 4 && /^[A-Za-z0-9.:!-]+$/.test(clear) && !looksLikePath(s) && !DATED.test(s)
+    && (clear.match(/[a-z](?=[A-Z0-9])|[0-9](?=[A-Za-z])|[A-Z](?=[0-9])/g)?.length ?? 0) >= (/^(gh[pousr]|sk|pk|xox|AKIA|eyJ)/.test(s) ? 3 : 6)) return 'token';
   /* serial numbers: 8+ characters, letters and digits, mostly upper case; not a code or a ticket (ORD-5031, PROJ-1234) */
   /* a date read with a letter in it ("2026-12-O1") is still a date */
   const day = /^\d{4}-\d\d-\d\d$/.test(s.replace(/O/g, '0').replace(/[IL]/g, '1').replace(/S/g, '5'));
@@ -329,7 +334,7 @@ export function findPrivate(words: Word[]): Finding[] {
     }
     const k = classify(w.s) ?? hosts.get(w) ?? (prevWord && prevWord.line === w.line && SERIAL.test(unwrap(prevWord.s).replace(/:$/, '')) && CODE.test(unwrap(w.s)) ? 'serial' : null);
     if (k) { out.push({ kind: k, text: w.s, words: [w], ...box([w]) }); used.add(w); continue; }
-    /* an email read as two words: "buyer7" "@contoso.example" */
+    /* an email read as two words: "buyer7" "@example.com" */
     const nx = words[i + 1];
     if (nx && nx.line === w.line && !used.has(nx) && nx.x - w.x - w.w < w.h * 0.6 && (nx.s.startsWith('@') || w.s.endsWith('@')) && /@[\w-]+(\.[a-z]{2,})+/i.test(w.s + nx.s)) { out.push({ kind: 'email', text: w.s + nx.s, words: [w, nx], ...box([w, nx]) }); used.add(w); used.add(nx); continue; }
     /* an IBAN in groups of four: "DE89 3704 0044 0532 0130 00", the whole run */
@@ -354,6 +359,14 @@ export function findPrivate(words: Word[]): Finding[] {
       const kind: Kind | null = sin(joined) ? 'secret' : /^\d{13,19}$/.test(digits) && luhn(digits) ? 'card' : PHONE.test(joined) && digits.replace(/^\+/, '').length >= 10 && digits.replace(/^\+/, '').length <= 15 ? 'phone' : null;
       if (kind) { out.push({ kind, text: joined, words: ws, ...box(ws) }); ws.forEach(x => used.add(x)); break; }
     }
+  }
+  /* text that could not be read: covered when the guess looks private (an email's @, a long number, a key), or when it
+     stands in a column under or over something that is */
+  const open = words.filter(w => w.unsure && !used.has(w)), found = [...out];
+  for (const w of open) {
+    const t = w.s.replace(/\s/g, ''), key = t.length >= 14 && /\d/.test(t) && /\p{Lu}/u.test(t) && /\p{Ll}/u.test(t);
+    const col = found.some(f => { const a = f.words[0]; return Math.abs(a.x - w.x) < a.h * 0.7 && Math.abs(a.y - w.y) < a.h * 4 && a.line !== w.line && w.w > a.w * 0.4; });
+    if (/[\w.-]@[\w-]/.test(t) || (t.match(/\d/g)?.length ?? 0) >= 7 || key || col) { out.push({ kind: /@/.test(t) ? 'email' : 'secret', text: w.s, words: [w], ...box([w]) }); used.add(w); }
   }
   return out;
 }

@@ -6,7 +6,7 @@ import { accentColor, announce } from '../ui/dom';
 import { listen } from '@tauri-apps/api/event';
 import { api, toast, errText, type FrameInfo } from '../api';
 import { icons } from '../ui/icons';
-import { COLORS, COLOR_NAMES, lineHigh, MARKER, textDrop, shifted, markBox, cut, drawMarks, fitText, pngNow, pngOf, readyPng, weight, type Mark, type Tool } from '../core/marks';
+import { COLORS, COLOR_NAMES, lineHigh, movable, MARKER, textDrop, shifted, markBox, cut, drawMarks, fitText, pngNow, pngOf, readyPng, weight, type Mark, type Tool } from '../core/marks';
 import { hiddenIn, join, type Area } from '../core/areas';
 
 type Rect = { x: number; y: number; w: number; h: number };
@@ -471,6 +471,16 @@ async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuff
     if (!sel || finishing) return;
     finishing = true;
     try {
+      /* arrows, boxes and text stay movable in Edit: the picture without them is kept beside the saved one */
+      const free = !parts.length && ['save', 'tray', 'edit'].includes(a) ? movable(marks, weight(sel.w, sel.h)) : [], r = sel;
+      const under = free.length ? cut(pic, r, marks.filter(q => !free.includes(q))) : null;
+      if (under) {
+        /* before the capture ends: this page is loaded anew then. As plain pixels, so nobody waits for a second PNG */
+        const px = under.getContext('2d')!.getImageData(0, 0, under.width, under.height);
+        under.width = under.height = 0;
+        /* the picture is saved in any case; its marks only can't be moved then */
+        await api.captureMarks(info.gen, free.map(q => shifted(q, -r.x, -r.y)), px).catch(() => undefined);
+      }
       const png = await pngNow(result()).catch(() => pngOf(result()));
       const cur = !parts.length && info.pointing !== false && info.cursor && info.cursor[0] >= sel.x && info.cursor[1] >= sel.y && info.cursor[0] < sel.x + sel.w && info.cursor[1] < sel.y + sel.h
         ? `${Math.round(info.cursor[0] - sel.x)},${Math.round(info.cursor[1] - sel.y)}` : '';
@@ -511,7 +521,7 @@ async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuff
         await navigator.clipboard.writeText(text);
         return toast(`${text.split(/\s+/).length} words copied${toCheck(words)}`);
       }
-      const find = await (await import('../core/blackout')).privateFinder({ ocr_lang: info.ocr_lang, mcp_words: info.words });
+      const { privateFinder, lookToo } = await import('../core/blackout'), find = await privateFinder({ ocr_lang: info.ocr_lang, mcp_words: info.words });
       let n = 0;
       /* each area on its own, so every black-out lands on the area it was found in */
       for (const { r, marks: to } of [...parts, { r: r0, marks: m0 }]) {
@@ -526,9 +536,9 @@ async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuff
         }
         n += found.length;
       }
-      if (!n) return toast('Nothing private found. It can miss some, so look too.');
+      if (!n) return toast(`Nothing private found. ${lookToo(find)}`);
       draw();
-      toast(`${n} blacked out. It can miss some, so look too. Ctrl+Z takes one back.`);
+      toast(`${n} blacked out. ${lookToo(find)} Ctrl+Z takes one back.`);
     } catch (e) { toast(errText(e), true); }
     finally { reading = false; }
   }
