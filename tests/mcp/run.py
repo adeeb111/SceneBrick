@@ -52,7 +52,7 @@ err = open(os.path.join(home, 'err.txt'), 'w')
 run = os.path.join(home, 'run'); os.makedirs(run, mode=0o700); env['XDG_RUNTIME_DIR'] = run
 def access(on=True, level='P2'):
     # what Settings writes (on Windows it is sealed, so no other program can)
-    g = {'look': True, 'draft': True, 'add': True}; ids = ['list_collections', 'list_pictures', 'find', 'compare_pictures', 'get_picture', 'read_incident', 'draft_incident', 'open_diagram', 'add_picture', 'set_caption', 'changes_since', 'capture_screen', 'show_on_screen', 'clear_screen']
+    g = {'look': True, 'draft': True, 'add': True}; ids = ['list_collections', 'list_pictures', 'find', 'compare_pictures', 'get_picture', 'read_incident', 'draft_incident', 'open_diagram', 'add_picture', 'set_caption', 'changes_since', 'capture_screen', 'show_on_screen', 'clear_screen', 'read_table', 'mark_picture', 'make_story']
     open(os.path.join(conf, 'ai-access.json'), 'wb').write(b'ADS1' + json.dumps({'on': on, 'max_level': level, 'personal': True, 'groups': g, 'tools': {i: 'featured' for i in ids}}).encode())
 def start(**more): return subprocess.Popen([EXE, '--tray'], stdin=subprocess.DEVNULL, stdout=err, stderr=err, env={**env, **more})
 def relay_says(*lines, wait=20):
@@ -180,6 +180,21 @@ try:
     # (waiting for the limit of 30 calls a minute can close the hidden page: opened again first, that is not what is measured)
     tool('find', query='1998-7'); e, d, _ = tool('find', query='1999-7'); ok('2,000 more pictures are searched quickly', not e and len(d['pictures']) == 1 and spent['find'][-1] < 5, (spent['find'], str(d)[:200]))
     ok('bad input is an answer, not a crash', all(tool(t, **a)[0] for t, a in [('compare_pictures', {'before': 'ss1.png', 'after': 'ss1.png'}), ('get_picture', {'file': '../Private/ss1.png'}), ('get_picture', {'file': 'ss1.png', 'area': [5000, 5000, 10, 10]}), ('draft_incident', {'title': '', 'pictures': ['ss1.png']})]))
+    # a table as rows, a marked copy, a story
+    e, d, _ = tool('read_table', file='ss2.png'); ok('a table comes as rows', not e and d['rows'] == [['Port', 'Admin', 'Oper'], ['1/1/1', 'Up', 'Up'], ['1/1/2', 'Up', 'Down']], d)
+    ok('no table is said, not guessed', tool('read_table', file='ss4.png')[0])
+    was = open(os.path.join(shots, 'Lab', 'ss3.png'), 'rb').read()
+    e, d, _ = tool('mark_picture', collection='Lab', file='ss3.png', marks=['box 55,100,280,60 Look here', 'arrow 700,400,360,140', 'step 600,60 First', 'spotlight 40,90,500,90', 'cover 60,170,240,60'], caption='Marked'); new = Image.open(os.path.join(shots, 'Lab', d['saved'])).convert('RGB') if not e else None
+    ok('a marked copy is a new capture, its password covered in the file, the original as it was', new and new.size == (1280, 640) and new.getpixel((300, 58))[0] < 40 and new.getpixel((55, 130)) == (229, 72, 77) and d['hidden_areas'] >= 3 and open(os.path.join(shots, 'Lab', 'ss3.png'), 'rb').read() == was, d)
+    if new: new.save(os.environ.get('MARKED', os.path.join(home, 'marked.png')))
+    ok('marks that do not fit save nothing', all(tool('mark_picture', collection='Lab', file='ss1.png', **a)[0] for a in ({}, {'marks': ['button 1,1,5,5']}, {'marks': ['box 1,1']}, {'marks': ['box 5000,1,5,5']})) and not tool('list_pictures', query='Marked by')[1]['pictures'])
+    lines = ['card How the port went down', 'picture ss1.png All ports are up', 'picture ss2.png Port 1/1/2 is down', 'zoom 600,170,200,60', 'box 640,170,140,60 Down', 'step 600,60 Look here']
+    e, d, _ = tool('make_story', collection='Lab', title='Port down', scenes=lines); f = os.path.join(shots, 'Lab', 'Port down.scene'); st = json.load(open(f)) if not e and os.path.exists(f) else {}
+    ok('a story is made, its pictures those of the collection', len(st.get('scenes', [])) == 3 and st['scenes'][1]['ref'] == {'collection': 'Lab', 'file': 'ss1.png'} and st['scenes'][2]['to']['w'] < 1 and [k['t'] for k in st['scenes'][2]['marks']] == ['box', 'text', 'num', 'text'] and 'story' not in d and os.path.exists(os.path.join(shots, 'Lab', 'Port down.png')), d)
+    e, d, _ = tool('make_story', collection='Lab', title='Port down', scenes=['picture ss3.png Password']); ok('the same title does not write over it', not e and d['saved'] == 'Port down 2.png' and len(json.load(open(f))['scenes']) == 3, d)
+    if not e: q = Image.open(os.path.join(shots, 'Lab', 'Port down 2.png')).convert('RGB'); ok('and its picture has the password covered', sum(x == (0x1d, 0x1f, 0x29) for x in q.getdata()) > 1000)
+    ok('a story of nothing, of a picture not shared or under a name of its own is refused', all(tool('make_story', collection='Lab', title=t, scenes=s)[0] for t, s in (('x', ['card only words']), ('x', ['picture ../Private/ss1.png x']), ('x', ['zoom 1,1,5,5']), ('Incidents', ['picture ss1.png x']))))
+    ok('none of them reaches a collection that is not shared', all(tool(t, collection=c, **a)[0] for c in ('Private', 'Proof') for t, a in (('read_table', {'file': 'ss1.png'}), ('mark_picture', {'file': 'ss1.png', 'marks': ['step 5,5']}), ('make_story', {'title': 'x', 'scenes': ['picture ss1.png x']}))))
     settings(mcp_hide=False); e, d, _ = tool('get_picture', file='ss3.png'); ok('hiding turned off by the person: only their own words go', 'hunter22' in d['text'] and 'acme' not in json.dumps(d).lower(), d)
     rec = open(os.path.join(conf, 'ai-access.jobs'), errors='replace').read() if os.path.exists(os.path.join(conf, 'ai-access.jobs')) else ''; ok('what was added has a receipt, with nothing private in it', 'add_picture' in rec and 'hunter22' not in rec, rec[:300])
     app.kill(); app.wait(); time.sleep(.5); ok('SceneBrick closed: the AI app gets no more', p.poll() is not None or tool('list_collections')[0])

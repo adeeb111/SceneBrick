@@ -23,7 +23,7 @@ Look up the part you need. `docs/THEORY-OF-EVERYTHING.md` explains each one in p
   - Evidence history chain.
   - Recycle bin.
   - Kept edits (`.edits/`).
-- `src/agent/answers.ts`: what AI apps are told; `src-tauri/src/agent.rs`: the hidden page it runs in, and its gate.
+- `src/agent/answers.ts`: what AI apps are told; `make.ts`: the marks and stories they write as lines; `src-tauri/src/agent.rs`: the hidden page it runs in, and its gate.
   - `tests/mcp/run.py` asks the real program as an AI app would.
 - `src-tauri/src/door.rs`: what AI apps may ask and how it is done, behind AppDoor (`vendor/appdoor`); `--mcp` is its relay.
 - `src-tauri/src/screen.rs`: an AI app's one picture of the screen, and what it draws there; `since.rs`: what changed since it last asked.

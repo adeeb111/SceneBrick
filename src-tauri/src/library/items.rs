@@ -661,6 +661,33 @@ pub async fn lib_save_named(app: AppHandle, request: tauri::ipc::Request<'_>) ->
     Ok(it)
 }
 
+/// A story an AI app made: its scenes and its picture under a free name, never over anything that is there.
+pub fn save_story(app: &AppHandle, collection: &str, title: &str, json: &str, poster: &[u8]) -> Result<Item, String> {
+    let label = lib_scene_write(app.clone(), collection.into(), title.into(), json.into(), Some("next".into()))?;
+    let _g = lock();
+    let dir = collection_dir(app, collection)?;
+    let save = || {
+        let mut m = read_meta(&dir)?;
+        let (label, num) = named_number(&label, false, m.next.max(1))?;
+        let file = format!("{label}.png");
+        if dir.join(&file).exists() || m.items.iter().any(|i| i.file.eq_ignore_ascii_case(&file)) {
+            return Err(format!("A file named {file} is already here. Pick another name."));
+        }
+        let (w, h) = dims(poster)?;
+        let it = Item { file: file.clone(), label, num, renamed: true, created: now_ms(), sha256: sha(poster), w, h, made: true, ..Default::default() };
+        write_logged(&dir.join(&file), poster, || log(&dir, m.evidence, "a story, made by an AI app", &it.file, &it.sha256, ""))?;
+        m.next = m.next.max(num.saturating_add(1));
+        m.place(it.clone());
+        write_meta(&dir, &m)?;
+        let _ = make_thumb(&dir, &file);
+        Ok(it)
+    };
+    /* scenes with no picture would never be seen */
+    save().inspect_err(|_| {
+        let _ = std::fs::remove_file(dir.join(format!("{label}.scene")));
+    })
+}
+
 /// What is hidden in incidents, as one number: the person's own words and the areas they covered.
 fn hidden_in(json: &str) -> u64 {
     use std::hash::{Hash, Hasher};

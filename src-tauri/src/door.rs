@@ -200,11 +200,15 @@ fn ability(level: &str, id: &str, seconds: u64, what: &str, required: &[&str], i
         "id": id, "capability_version": "1.0.0", "group": group, "what": what, "level": level, "data_class": "personal",
         "reviewed_for_agents": true, "default_visibility": "featured",
         "execution": { "access": access, "lifecycle": "on_demand", "interface": "headless", "isolation": "embedded", "connectivity": "offline", "approval": approval, "recovery": if level == "P2" { "transactional" } else { "retry_safe" } },
-        "cost": "light", "timeout_ms": seconds * 1000, "cancellable": true, "idempotent": !matches!(id, "add_picture" | "capture_screen" | "open_diagram"),
+        "cost": "light", "timeout_ms": seconds * 1000, "cancellable": true, "idempotent": !matches!(id, "add_picture" | "capture_screen" | "open_diagram" | "mark_picture" | "make_story"),
         "inputs": { "type": "object", "additionalProperties": false, "required": required, "properties": inputs },
         "side_effects": [effect]
     })
 }
+
+/// How marks and scenes are written: src/agent/make.ts reads them.
+const MARKS: &str = "One line each: kind, numbers in the picture's pixels with commas and no spaces, then text if any. box, circle, highlight, magnify, spotlight (dims the rest) or cover (black) x,y,width,height; arrow x,y,tipx,tipy; step x,y (numbered in order, or step x,y,number); text x,y. Example: box 120,80,300,40 Press this";
+const STORY: &str = "One line each, in order. picture FILE caption: a scene with that picture. card words: a scene with only words. After a picture, what belongs to it: zoom x,y,width,height (moves in there), and marks as in mark_picture (box, circle, highlight, magnify, cover, arrow, step, text). Example: picture ss1.png Open Settings, then: zoom 120,80,300,40, then: box 120,80,300,40";
 
 /// Few abilities, each for one thing an AI app wants to know. Answers are text first: a picture only when it is asked for.
 fn abilities() -> Value {
@@ -236,6 +240,8 @@ fn abilities() -> Value {
             ability("P0", "compare_pictures", 180, "What changed between two screenshots of the same thing, as text: which row and column, the value before and after, whether it is certain, and where. Use this instead of looking at both pictures.", &["before", "after"], json!({ "collection": coll, "before": file, "after": file })),
             ability("P0", "get_picture", 120, "One picture (at most 2048 pixels a side) with the text read from it. Private details are covered. Use area to see only a part.", &["file"], json!({ "collection": coll, "file": file,
                 "area": { "type": "array", "items": { "type": "number" }, "minItems": 4, "maxItems": 4, "description": "x, y, width, height in the picture's pixels." } })),
+            ability("P0", "read_table", 120, "A table in a picture, as rows of cells, ready to count or to put in a sheet. Private details are hidden, and what was not read clearly is named.", &["file"], json!({ "collection": coll, "file": file,
+                "area": { "type": "array", "items": { "type": "number" }, "minItems": 4, "maxItems": 4, "description": "x, y, width, height in the picture's pixels: where the table is, when there is more than one." } })),
             ability("P0", "read_incident", 60, "Without id: the incidents. With id: its pictures in order, the changes a person confirmed, notes, result, and the guess at the cause (kept apart).", &[], json!({ "collection": one, "id": { "type": "string" }, "cursor": cursor })),
             ability("P1", "draft_incident", 280, "Writes an incident from pictures of one collection, for the person to check in SceneBrick. Put only what the pictures show in observed, and any cause in guess. You can't confirm changes, close it or share it. The same draft twice is made once.", &["title", "pictures"], json!({
                 "collection": coll,
@@ -248,6 +254,15 @@ fn abilities() -> Value {
                 "collection": into,
                 "data": { "type": "string", "maxLength": MAX_ADD, "writeOnly": true, "description": "The picture's file (PNG, JPG, WebP, BMP or GIF), base64: about 650 KB at most." },
                 "caption": { "type": "string", "maxLength": 2000 } })),
+            ability("P2", "mark_picture", 170, "Saves a copy of a picture with marks drawn on it, as the next capture; the picture itself stays as it is. Private details are covered in the copy. To point at something on the screen now, use show_on_screen.", &["collection", "file"], json!({
+                "collection": into, "file": file,
+                "marks": { "type": "array", "maxItems": 40, "items": { "type": "string", "maxLength": 260 }, "description": MARKS },
+                "area": { "type": "array", "items": { "type": "number" }, "minItems": 4, "maxItems": 4, "description": "x, y, width, height in the picture's pixels: keep only this part." },
+                "caption": { "type": "string", "maxLength": 2000 } })),
+            ability("P2", "make_story", 170, "Makes a story from pictures: a tutorial, a demo or a record of what was done. The person opens it in SceneBrick, changes it, and saves it as a video, a GIF or a web page themselves. To record your own work, take a picture with capture_screen after each step first.", &["collection", "title", "scenes"], json!({
+                "collection": into,
+                "title": { "type": "string", "maxLength": 120 },
+                "scenes": { "type": "array", "minItems": 1, "maxItems": 100, "items": { "type": "string", "maxLength": 600 }, "description": STORY } })),
             ability("P2", "set_caption", 20, "Sets the caption line under a picture.", &["collection", "file", "caption"], json!({ "collection": into, "file": file, "caption": { "type": "string", "maxLength": 2000 } })),
             /* (the first sentence is the yes card's headline: it is for the person) */
             ability("P2", "capture_screen", 170, "Takes one picture of your screen, saves it and shows it to the AI app. The person says yes to each one; a yes for several calls does not count. It goes into the collection new captures go into, if that one is shared, and its text comes back, private details covered (with area, in the saved picture itself); get_picture with its file shows it, without another yes. on_screen in the answer turns places in the picture into show_on_screen's. To see what is different from a saved picture, capture the same area and use compare_pictures on the two files.", &[], json!({
@@ -367,6 +382,13 @@ fn shared_item(m: &library::Meta, file: &str) -> Result<library::Item, String> {
     seen(m).into_iter().find(|i| i.file == file || num == Some(i.num)).ok_or_else(|| format!("There is no picture {file} there."))
 }
 
+/// The picture a scene's line begins with: "ss1.png What it shows". A file's name may hold spaces, so the longest that fits.
+fn named_first(m: &library::Meta, t: &str) -> Result<library::Item, String> {
+    let fits = |f: &str| t.strip_prefix(f).is_some_and(|r| r.is_empty() || r.starts_with(char::is_whitespace));
+    let long = seen(m).into_iter().filter(|i| fits(&i.file)).max_by_key(|i| i.file.len());
+    long.map_or_else(|| shared_item(m, t.split_whitespace().next().unwrap_or("")), Ok)
+}
+
 /// One collection as the page gets it: the pictures allowed, its incidents and drafts.
 fn folder(app: &AppHandle, name: &str, items: &[library::Item]) -> Value {
     let told = library::lib_scene_read(app.clone(), name.into(), "Incidents".into()).ok().flatten();
@@ -408,6 +430,12 @@ fn picture(app: &AppHandle, go: &dyn Fn() -> Result<(), String>, args: &Value, c
     let mime = if data.starts_with("/9j/") { "image/jpeg" } else { "image/png" };
     about["picture"] = json!({ "data": data, "mime": mime });
     Ok(about)
+}
+
+/// Studio shows what was added.
+fn changed(app: &AppHandle, coll: &str) {
+    use tauri::Emitter;
+    let _ = app.emit("library-changed", coll);
 }
 
 fn call(app: &AppHandle, name: &str, args: &Value, go: &dyn Fn() -> Result<(), String>) -> Result<Value, String> {
@@ -462,6 +490,57 @@ fn call(app: &AppHandle, name: &str, args: &Value, go: &dyn Fn() -> Result<(), S
             let it = shared_item(&m, arg(args, "file").ok_or("Say which picture (file).")?)?;
             picture(app, go, args, &coll, it)
         }
+        "read_table" => {
+            let (coll, m) = shared(app, args)?;
+            let it = shared_item(&m, arg(args, "file").ok_or("Say which picture (file).")?)?;
+            let pics = vec![pic(&coll, &it.file, false)];
+            Ok(work(app, go, name, args, vec![folder(app, &coll, &[it])], pics)?.0)
+        }
+        "mark_picture" => {
+            let (coll, m) = shared(app, args)?;
+            let it = shared_item(&m, arg(args, "file").ok_or("Say which picture (file).")?)?;
+            let (from, pics) = (it.sha256.clone(), vec![pic(&coll, &it.file, false)]);
+            let (mut v, image) = work(app, go, name, args, vec![folder(app, &coll, &[it])], pics)?;
+            let png = b64.decode(image.ok_or("That picture could not be made ready.")?).map_err(|e| e.to_string())?;
+            go()?;
+            let new = library::save_png_from(app, &coll, &png, "a marked copy, made by an AI app", &from)?;
+            library::lib_caption(app.clone(), coll.clone(), new.file.clone(), arg(args, "caption").unwrap_or("Marked by an AI app").to_string())?;
+            changed(app, &coll);
+            v["saved"] = json!(new.file);
+            v["label"] = json!(new.label);
+            v["collection"] = json!(told_name(&name_rules(app), &coll, m.created));
+            Ok(v)
+        }
+        "make_story" => {
+            let (coll, m) = shared(app, args)?;
+            /* only those its lines name */
+            let mut items: Vec<library::Item> = vec![];
+            for l in args.get("scenes").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str) {
+                if let Some(t) = l.trim_start().strip_prefix("picture ") {
+                    let it = named_first(&m, t.trim_start())?;
+                    if !items.iter().any(|i| i.file == it.file) {
+                        items.push(it);
+                    }
+                }
+            }
+            let pics = items.iter().map(|i| pic(&coll, &i.file, false)).collect();
+            let (mut v, image) = work(app, go, name, args, vec![folder(app, &coll, &items)], pics)?;
+            let png = b64.decode(image.ok_or("The story could not be made ready.")?).map_err(|e| e.to_string())?;
+            let mut story = v.as_object_mut().and_then(|o| o.remove("story")).ok_or("The story could not be made ready.")?;
+            /* the page knows the collection only by the name it is told by */
+            for s in story["scenes"].as_array_mut().into_iter().flatten() {
+                if s["ref"].is_object() {
+                    s["ref"]["collection"] = json!(coll);
+                }
+            }
+            go()?;
+            let it = library::save_story(app, &coll, arg(args, "title").unwrap_or("Story"), &story.to_string(), &png)?;
+            changed(app, &coll);
+            v["saved"] = json!(it.file);
+            v["collection"] = json!(told_name(&name_rules(app), &coll, m.created));
+            v["next"] = json!("The person opens it in Collect: Story. Only they can save it as a video, a GIF or a web page.");
+            Ok(v)
+        }
         "changes_since" => {
             let list: Vec<(String, u64, Vec<library::Item>)> = all_shared(app, args)?.iter().map(|(c, m)| (c.clone(), m.ai_since, seen(m))).collect();
             let folders: Vec<Value> = list.iter().map(|(c, _, items)| folder(app, c, items)).collect();
@@ -494,10 +573,7 @@ fn call(app: &AppHandle, name: &str, args: &Value, go: &dyn Fn() -> Result<(), S
             go()?;
             let it = library::save_png(app, &coll, &png, at)?;
             library::lib_caption(app.clone(), coll.clone(), it.file.clone(), "Captured for an AI app".into())?;
-            {
-                use tauri::Emitter;
-                let _ = app.emit("library-changed", &coll);
-            }
+            changed(app, &coll);
             let m = library::lib_items(app.clone(), coll.clone())?;
             may_see(&m)?;
             let it = shared_item(&m, &it.file)?;
@@ -617,10 +693,10 @@ mod tests {
         assert!(!crate::settings::Settings::default().mcp_client);
         d.set(&change_for("look").unwrap()).unwrap();
         assert_eq!(mode_of(&d.settings()), "look");
-        assert_eq!(now(&d), ["list_collections", "list_pictures", "find", "changes_since", "compare_pictures", "get_picture", "read_incident", "draft_incident", "open_diagram"]);
+        assert_eq!(now(&d), ["list_collections", "list_pictures", "find", "changes_since", "compare_pictures", "get_picture", "read_table", "read_incident", "draft_incident", "open_diagram"]);
         d.set(&change_for("add").unwrap()).unwrap();
         assert_eq!(mode_of(&d.settings()), "add");
-        assert_eq!(now(&d).len(), 14);
+        assert_eq!(now(&d).len(), 17);
         d.set(&change_for("look").unwrap()).unwrap();
         assert!(!now(&d).iter().any(|t| t.ends_with("_screen")), "going back closes the screen again");
         assert_eq!(d.settings()["remote"]["on"], false, "agents on other PCs stay off");
@@ -725,7 +801,7 @@ mod tests {
     #[test]
     fn what_adds_to_the_pictures_asks_first() {
         for c in abilities()["capabilities"].as_array().unwrap() {
-            let writes = ["add_picture", "set_caption", "capture_screen", "show_on_screen"].contains(&c["id"].as_str().unwrap());
+            let writes = ["add_picture", "mark_picture", "make_story", "set_caption", "capture_screen", "show_on_screen"].contains(&c["id"].as_str().unwrap());
             assert_eq!(c["execution"]["approval"] == "yes_card", writes, "{}", c["id"]);
             assert_eq!(c["execution"]["connectivity"], "offline");
         }
@@ -752,6 +828,8 @@ mod tests {
         let m = library::Meta { ai: true, items, ..Default::default() };
         assert_eq!(seen(&m).iter().map(|i| i.file.as_str()).collect::<Vec<_>>(), ["a.png"]);
         assert!(shared_item(&m, "b.png").is_err());
+        assert!(named_first(&m, "b.png Evidence").is_err() && named_first(&m, "a.pngx y").is_err());
+        assert_eq!(named_first(&m, "a.png What it shows").unwrap().file, "a.png");
         assert!(crate::settings::Settings::default().mcp_hide, "private details are hidden until the person says otherwise");
     }
 
