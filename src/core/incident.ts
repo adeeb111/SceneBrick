@@ -101,6 +101,8 @@ export function toHide(words: Word[][], extra: (Box & { text?: string })[][], ow
     const at = ws.map(w => { const from = s.length; s += `${w.s} `; return [from, s.length - 1] as const; });
     for (const [list, by] of [[own, 'own'], [known, 'found']] as const) for (const [from, to] of places(s, list)) {
       const hit = ws.filter((_, n) => at[n][0] < to && at[n][1] > from);
+      /* a first name goes with the name after it: half a name hidden still tells who */
+      if (by === 'found' && hit.length === 1 && /^\p{Lu}\p{Ll}{2,}$/u.test(hit[0].s)) { const next = ws[ws.indexOf(hit[0]) + 1]; if (next?.line === hit[0].line && /^\p{Lu}\p{Ll}{2,}$/u.test(next.s) && next.x - hit[0].x - hit[0].w < hit[0].h * 1.2) hit.push(next); }
       /* one box a line */
       for (const line of new Set(hit.map(w => w.line))) {
         const l = hit.filter(w => w.line === line);
@@ -227,7 +229,7 @@ export function reportPages(r: Report): { before: Section[]; after: Section[]; c
       ...(r.changes.length ? [h('What changed'), ...r.changes.flatMap(c => p(`${[c.label, c.column].filter(Boolean).join(', ') || 'Text'}: was ${c.before || '(nothing)'}, now ${c.after || '(nothing)'} (pictures ${c.from} and ${c.to}${c.edited ? ', corrected by hand' : ''})`))] : []),
       ...r.fields.flatMap(([l, v]) => [h(l), ...p(v)]), ...(r.guess ? [h('Possible cause'), { kind: 'hint' as const, text: 'A guess, not something the pictures show.' }, ...p(r.guess)] : []), h('Pictures')],
     after: [h('Checking this package'), ...p("manifest.json lists each file's SHA-256. A match shows the file is the one that was sent. It does not prove what the picture shows, or when.")],
-    captions: r.pictures.map((x, i) => `${i + 1}. ${role(x.role)}, ${zoned(x.taken)}\n${[x.note, x.hidden ? `${x.hidden} area${x.hidden === 1 ? '' : 's'} hidden` : ''].filter(Boolean).join('\n')}`),
+    captions: r.pictures.map((x, i) => `${i + 1}. ${role(x.role)}, ${x.at ? `happened ${x.at}, picture taken ` : ''}${zoned(x.taken)}\n${[x.note, x.hidden ? `${x.hidden} area${x.hidden === 1 ? '' : 's'} hidden` : ''].filter(Boolean).join('\n')}`),
   };
 }
 

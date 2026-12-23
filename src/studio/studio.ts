@@ -310,13 +310,24 @@ async function newest(main: HTMLElement, names: string[]): Promise<void> {
   }
 }
 
+/** Says where the pages name the key that Windows' own tool still has it, with the way to take it. */
+export async function keyNote(at: HTMLElement | null): Promise<void> {
+  if (!at || captureKey() !== 'Print Screen') return;
+  const ps = await api.printScreen().catch(() => null);
+  if (!ps?.windows || !at.isConnected) return;
+  at.innerHTML = `<span class="hk-note">${icons.capture} Windows' own capture tool has Print Screen. <button class="btn">Use it here</button></span>`;
+  at.querySelector('button')!.addEventListener('click', async () => {
+    try { await api.printScreenTake(); at.innerHTML = ''; toast('Sign out and in once, then Print Screen opens SceneBrick'); } catch (e) { toast(errText(e), true); }
+  });
+}
+
 /* set while Steps is being turned on or off */
 let stepping = false;
 function home(main: HTMLElement): void {
   const tile = (a: string, ic: string, title: string, sub: string, cls = '') =>
     `<button class="tile ${cls}" data-a="${a}">${ic}<b>${esc(title)}</b><span>${esc(sub)}</span></button>`;
   main.innerHTML = `<div class="page"><h1>SceneBrick</h1><p class="sub">Capture. Create. Animate.</p>
-    <h3 class="group">Capture</h3>
+    <div class="ps-note"></div><h3 class="group">Capture</h3>
     <div class="tiles eight">
       ${tile('live', icons.pen, 'Live Draw', settings.draw_hotkey ? `Draw on the screen: ${settings.draw_hotkey}` : 'Draw on the screen', 'lead')}
       ${tile('region', icons.region, 'Region', captureKey())}
@@ -336,6 +347,7 @@ function home(main: HTMLElement): void {
       ${tile('cli', icons.terminal, 'CLI to picture', 'Paste terminal output')}
       ${tile('project', icons.folder, 'Open project', '.scenebrick file')}
     </div><h3 class="group">Recent</h3><div class="shots" hidden></div><div class="row recent"></div></div>`;
+  void keyNote(main.querySelector('.ps-note'));
   void api.info().then(info => {
     const el = main.querySelector('.recent');
     if (el) el.innerHTML = [...info.collections].sort((a, b) => Number(!!b.count) - Number(!!a.count)).slice(0, 8).map(c => `<button class="chip" data-a="recent" data-c="${esc(c.name)}">${c.evidence ? icons.lock.replace('<svg', '<svg width="12" height="12"') : ''} ${esc(c.name)} · ${c.count}</button>`).join('') || '<span class="sub">Nothing yet.</span>';

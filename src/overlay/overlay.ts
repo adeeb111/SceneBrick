@@ -379,6 +379,7 @@ async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuff
 
   /** Keeps this area and lets the person pick another. */
   function nextArea(): void {
+    steps = [];
     if (!sel || reading || finishing) return;
     commitText();
     parts.push({ r: sel, marks: marks.splice(0) });
@@ -389,6 +390,7 @@ async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuff
   }
   /** Back to the area picked before; what is picked now is dropped. */
   function lastArea(): void {
+    steps = [];
     if (reading || finishing) return;
     /* a new drag had only replaced this one: that is what comes back */
     if (replaced) { bringBack(); return; }
@@ -399,6 +401,7 @@ async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuff
     showTools(); draw();
   }
   function bringBack(): void {
+    steps = [];
     if (!replaced) return;
     sel = replaced.sel; marks.splice(0, marks.length, ...replaced.marks); replaced = null; stage = 'edit'; hint.hidden = true;
     showTools(); draw();
@@ -414,7 +417,20 @@ async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuff
   let reading = false;
   let scrollWarned = false;
   /* what undo took, to bring back; good only while the marks are as undo left them */
-  const taken: { m: Mark; last?: Mark; sel: Rect | null }[] = [];
+  type Step = { m: Mark; n: number; dx: number; dy: number; at?: number };
+  const taken: { m: Mark; last?: Mark; sel: Rect | null; step?: Step }[] = [];
+  /* marks moved or deleted, with how many marks there were then: undo takes them back in their turn */
+  let steps: Step[] = [], touched: Mark | null = null;
+  /** Takes back the last move or deletion, if nothing was drawn after it. */
+  function stepBack(): boolean {
+    steps = steps.filter(s => s.n <= marks.length);
+    const s = steps[steps.length - 1];
+    if (!s || s.n !== marks.length) return false;
+    steps.pop();
+    if (s.at !== undefined) marks.splice(s.at, 0, s.m); else Object.assign(s.m, shifted(s.m, -s.dx, -s.dy));
+    taken.push({ m: s.m, last: marks[marks.length - 1], sel, step: s });
+    return true;
+  }
   async function act(a: string): Promise<void> {
     /* on its way out: the picture and what is said about it must stay the same */
     if (finishing && a !== 'cancel') return;
@@ -425,7 +441,8 @@ async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuff
     if (a === 'undo') {
       while (priv.length && !priv[priv.length - 1].to.includes(priv[priv.length - 1].m)) priv.pop();
       const p = priv[priv.length - 1];
-      if (marks.length) { const m = marks.pop()!; taken.push({ m, last: marks[marks.length - 1], sel }); }
+      if (stepBack()) { /* done */ }
+      else if (marks.length) { const m = marks.pop()!; taken.push({ m, last: marks[marks.length - 1], sel }); }
       /* a black-out that Find private info put in an area picked before */
       else if (p) { p.to.splice(p.to.indexOf(p.m), 1); priv.pop(); }
       else if (replaced) bringBack();
@@ -435,7 +452,11 @@ async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuff
     }
     if (a === 'redo') {
       const t = taken.pop();
-      if (t && t.sel === sel && t.last === marks[marks.length - 1]) { marks.push(t.m); draw(); } else taken.length = 0;
+      if (t && t.sel === sel && t.last === marks[marks.length - 1]) {
+        if (!t.step) marks.push(t.m);
+        else { if (t.step.at !== undefined) marks.splice(t.step.at, 1); else Object.assign(t.m, shifted(t.m, t.step.dx, t.step.dy)); steps.push(t.step); }
+        draw();
+      } else taken.length = 0;
       return;
     }
     if (a === 'more-area') { nextArea(); return; }
@@ -696,7 +717,8 @@ async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuff
     }
     /* pressed, not moved: the text opens again */
     if (d.carry?.t === 'text' && tool === 'text' && !d.moved) return textAt({ x: d.carry.x, y: d.carry.y }, d.carry);
-    if (d.mark && (d.moved || d.mark.t === 'pen')) marks.push(d.mark);
+    if (d.carry && d.was) { touched = d.carry; if (d.moved) { taken.length = 0; steps.push({ m: d.carry, n: marks.length, dx: d.carry.x - d.was.x, dy: d.carry.y - d.was.y }); } }
+    if (d.mark && (d.moved || d.mark.t === 'pen')) { marks.push(d.mark); touched = d.mark.t === 'redact' ? null : d.mark; }
     draw();
   }
 
@@ -785,6 +807,8 @@ async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuff
     if (e.ctrlKey && key === 'c') { e.preventDefault(); void act('copy'); return; }
     if (e.ctrlKey && key === 's') { e.preventDefault(); void act('saveas'); return; }
     if (e.key === 'Enter') { e.preventDefault(); void act('tray'); return; }
+    /* the mark clicked, moved or drawn last */
+    if (e.key === 'Delete' && !drag) { const i = touched ? marks.indexOf(touched) : -1; if (i >= 0) { e.preventDefault(); marks.splice(i, 1); taken.length = 0; steps.push({ m: touched!, n: marks.length, dx: 0, dy: 0, at: i }); touched = null; draw(); } return; }
     const map: Record<string, Tool | 'ruler'> = { z: 'magnify', a: 'arrow', b: 'box', o: 'ellipse', n: 'num', t: 'text', h: 'marker', x: 'redact', p: 'pen', m: 'ruler' };
     if (!e.ctrlKey && map[key]) { /* its key again keeps it: typing T for a second note must not turn it off. Esc or its button does */
       if (onButton) (e.target as HTMLElement).blur();

@@ -235,7 +235,7 @@ async def fresh(b):
     await p.click('.tu-dlg [data-v="ok"]'); await p.wait_for_timeout(300); await p.select_option('.tu-export', 'md'); await p.wait_for_function('window.__saved.length', timeout=60000)
     z = zipfile.ZipFile(io.BytesIO(bytes(await p.evaluate('Array.from(window.__saved.at(-1).bytes)')))); pic = Image.open(io.BytesIO(z.read(sorted(x for x in z.namelist() if x.endswith('.png'))[0])))
     ok('a step shows only the part chosen', abs(pic.width - 640) < 8 and abs(pic.height - 400) < 8, pic.size)
-    await fresh_draw(b); await fresh_four(b); await fresh_five(b); await fresh_six(b); await fresh_seven(b)
+    await fresh_draw(b); await fresh_four(b); await fresh_five(b); await fresh_six(b); await fresh_seven(b); await fresh_eight(b)
     # Edit: Enter ends a mark, Crop waits for the drag
     p, errs5 = await page_for(b, hash='#edit/Case%201/ss1.png'); await p.wait_for_timeout(900)
     c = await p.locator('.ed canvas').first.bounding_box(); X, Y = c['x'] + c['width'] / 2, c['y'] + c['height'] / 2
@@ -308,7 +308,7 @@ async def fresh_five(b):
     none = [await look(280, 280), await look(480, 280)]
     await p.keyboard.press('n'); await p.mouse.click(300, 300); await p.wait_for_timeout(80); put = await look(280, 280); await pull((300, 300), (500, 300)); moved = [await look(280, 280), await look(480, 280)]
     ok('fresh: a number pressed with its tool on moves', put > none[0] + 50 and moved[0] <= none[0] + 5 and moved[1] > none[1] + 50, f'{none} {put} {moved}')
-    await p.keyboard.press('Control+z'); await p.wait_for_timeout(80); gone = await look(480, 280); await p.keyboard.press('Control+y'); await p.wait_for_timeout(80); ok('fresh: Ctrl+Y brings a mark back in a capture', gone <= none[1] + 5 and await look(480, 280) > none[1] + 50)
+    await p.keyboard.press('Control+z'); await p.keyboard.press('Control+z'); await p.wait_for_timeout(80); gone = max(await look(480, 280), await look(280, 280) - none[0] + none[1]); await p.keyboard.press('Control+y'); await p.keyboard.press('Control+y'); await p.wait_for_timeout(80); ok('fresh: Ctrl+Y brings a mark back in a capture', gone <= none[1] + 5 and await look(480, 280) > none[1] + 50)
     pix = lambda: p.evaluate("(() => { const c = document.querySelector('canvas'), k = c.width / c.clientWidth; return [...c.getContext('2d').getImageData(600*k, 450*k, 1, 1).data]; })()")
     a = await pix(); await p.keyboard.press('h'); await pull((550, 450), (700, 450)); ok('fresh: a straight highlight shows', await pix() != a, str(a))
     await p.locator('[data-menu="color"]').click(); ok('fresh: colours and sizes together', await p.locator('.ov-colors [data-color]').count() == 6 and await p.locator('.ov-colors [data-size]').count() == 3); await p.click('[data-size="0"]')
@@ -392,6 +392,38 @@ async def fresh_six(b):
     await p.evaluate("t => { const d = new DataTransfer(); d.setData('text/plain', t); (document.activeElement ?? document.body).dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); }", f'Step\tWhat happened\n1\t{long}\n2\tDone'); await p.wait_for_timeout(300)
     if await p.locator('.dlg').count(): await p.click('.dlg .primary'); await p.wait_for_timeout(300)
     t = ' '.join(await p.evaluate("[...document.querySelectorAll('.dw-items text')].map(t => t.textContent)")); ok('fresh: a pasted table shows all its words', long in t, t); await p.context.close()
+
+
+async def fresh_eight(b):
+    """Round 7: an IT engineer, a support lead, a designer and a developer."""
+    async def drag(p, a, z): await p.mouse.move(*a); await p.mouse.down(); await p.mouse.move(*z, steps=6); await p.mouse.up(); await p.wait_for_timeout(150)
+    # Capture: a move is a step for undo, and Delete takes away the mark used last
+    p, errs = await page_for(b, view='overlay&m=0'); await drag(p, (300, 200), (900, 600)); await p.wait_for_timeout(200)
+    ink = lambda x, y: p.evaluate("([x, y]) => { const c = document.querySelector('.ov-canvas'), k = c.width / innerWidth, d = c.getContext('2d').getImageData((x - 20) * k, (y - 20) * k, 40 * k, 40 * k).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] > 180 && d[i + 1] < 110 && d[i + 2] < 110) n++; return n; }", [x, y])
+    await p.keyboard.press('n'); await p.mouse.click(400, 300); await p.keyboard.press('b'); await drag(p, (600, 300), (700, 380)); await p.keyboard.press('Escape'); await p.wait_for_timeout(100)
+    await drag(p, (400, 300), (450, 500)); moved = await ink(450, 500); await p.keyboard.press('Control+z'); await p.wait_for_timeout(150)
+    ok('fresh: undo takes back the move, not the box', moved > 50 and await ink(450, 500) == 0 and await ink(400, 300) > 50 and await ink(600, 340) > 5, f'{moved} {await ink(450, 500)} {await ink(400, 300)} {await ink(600, 340)}')
+    await p.mouse.click(400, 300); await p.keyboard.press('Delete'); await p.wait_for_timeout(150); gone = await ink(400, 300); await p.keyboard.press('Control+z'); await p.wait_for_timeout(150)
+    ok('fresh: Delete takes the mark clicked, undo brings it back', gone == 0 and await ink(400, 300) > 50 and await ink(600, 340) > 5, f'{gone}'); ok('fresh capture no errors', not errs, '; '.join(errs)[:300]); await p.context.close()
+    # Edit: a tool from the list shows on its button; text opens with a double-click; a copy is the first choice
+    p, errs = await page_for(b, hash='#edit/Case%201/ss1.png', before="window.__set = { replace_ok: false }"); v = await p.locator('.ed-cv').bounding_box(); X, Y = v['x'] + v['width'] / 2, v['y'] + v['height'] / 2
+    await p.click('.ed-tools [data-a="more"]'); await p.click('[data-t="spot"]'); ok('fresh: the tool chosen from the list is seen', 'Spotlight' in await p.get_attribute('.ed-tools > [data-a="more"]', 'title') and 'on' in await p.get_attribute('.ed-tools > [data-a="more"]', 'class'))
+    await p.click('.ed-tools [data-t="text"]'); await p.mouse.click(X, Y); await p.wait_for_timeout(100); await p.keyboard.type('Helo'); await p.keyboard.press('Enter'); await p.click('.ed-tools [data-t="move"]'); await p.mouse.dblclick(X + 10, Y + 8); await p.wait_for_timeout(150)
+    ok('fresh: a double-click opens the text', await p.locator('.ed-text').is_visible() and await p.input_value('.ed-text') == 'Helo'); await p.keyboard.press('Escape')
+    await p.click('.ed-top [data-a="save"]'); await p.wait_for_selector('.dlg'); ok('fresh: saving a copy is the first choice', 'copy' == await p.evaluate("document.activeElement.dataset.v"), await p.evaluate("document.activeElement.outerHTML.slice(0, 80)")); ok('fresh edit no errors', not errs, '; '.join(errs)[:300]); await p.context.close()
+    # Draw: D puts the cursor in the icon search, Enter takes the first; a new line keeps the last style
+    p, errs = await page_for(b, hash='#draw'); await p.locator('.dw-svg').click(position={'x': 500, 'y': 400}); await p.keyboard.press('d'); await p.keyboard.type('fire'); await p.keyboard.press('Enter'); await p.wait_for_timeout(100)
+    ok('fresh: the icon search takes the first one', 'ire' in (await p.get_attribute('.dw-pop [data-dev].on', 'title') or '') and not await p.locator('.dw-svg [data-id]').count(), await p.get_attribute('.dw-pop [data-dev].on', 'title') or 'none'); ok('fresh draw no errors', not errs, '; '.join(errs)[:300]); await p.context.close()
+    # Story: nothing to play or export yet; the bar follows the scene
+    p, errs = await page_for(b, hash='#story'); ok('fresh: an empty story has nothing to play', await p.is_disabled('.sy-top [data-a="play"]') and await p.is_disabled('.sy-top [data-a="export"]'))
+    await p.locator('[data-a="addpic"]').click(); await p.wait_for_selector('.dlg'); await p.click('.dlg [data-v="all"]'); await p.wait_for_timeout(600); await p.locator('.sy-item').nth(1).click(); await p.click('[data-s="up"]'); await p.wait_for_timeout(200)
+    at, n = int(await p.input_value('.sy-scrub')), await p.locator('.sy-item').count(); ok('fresh: the bar stands in the scene that was moved', 0 < at < 1000 / n and await p.is_enabled('.sy-top [data-a="play"]'), f'{at} of {n}'); ok('fresh story bar no errors', not errs, '; '.join(errs)[:300]); await p.context.close()
+    # Collect: an empty collection offers a screenshot and says who has the key; the side bar goes back to the one looked at
+    p, errs = await page_for(b, hash='#collect'); await p.evaluate("window.__lib['Empty'] = { ...window.__lib['Case 1'], items: [] }"); await p.evaluate("location.hash = '#home'"); await p.click('.side [data-p="home"]'); await p.wait_for_timeout(200)
+    ok('fresh: Home says who has the key', 'Print Screen' in await p.inner_text('.ps-note'), await p.inner_text('.ps-note'))
+    await p.click('.ps-note button'); await p.wait_for_timeout(200); ok('fresh: and takes it', await p.evaluate("!!window.__psTaken") and not await p.locator('.ps-note button').count())
+    await p.click('.side [data-p="collect"]'); await p.wait_for_selector('.cards'); await p.fill('input[type="search"]', 'orders'); await p.wait_for_timeout(300)
+    left = await p.evaluate("window.__lib['Case 1'].items.filter(i => i.text == null).length"); ok('fresh: a search says what was not read', (left == 0) == await p.locator('.nohit').is_hidden(), f'{left}'); ok('fresh collect no errors', not errs, '; '.join(errs)[:300]); await p.context.close()
 
 
 async def fresh_seven(b):

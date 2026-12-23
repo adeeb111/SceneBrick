@@ -112,7 +112,7 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
   const picAt = (i: number) => pic(st.scenes[i]);
 
   main.innerHTML = `<div class="sy">
-    <div class="sy-top row">${onPic ? `<button class="btn ghost" data-a="back" title="Back" aria-label="Back"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>${modeSwitch('story')}` : ''}<b class="sy-title">${esc(st.title)}</b><button class="btn ghost" data-a="rename" title="Rename" aria-label="Rename">${icons.text}</button><span class="spacer"></span>
+    <div class="sy-top row">${onPic ? `<button class="btn ghost" data-a="back" title="Back" aria-label="Back"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>${modeSwitch('story')}` : ''}<b class="sy-title">${esc(st.title)}</b><button class="btn ghost" data-a="rename" title="Rename" aria-label="Rename">${icons.rename}</button><span class="spacer"></span>
       <button class="btn ghost" data-a="undo" title="Undo (Ctrl+Z)" aria-label="Undo (Ctrl+Z)">${icons.undo}</button><button class="btn ghost" data-a="redo" title="Redo (Ctrl+Y)" aria-label="Redo (Ctrl+Y)">${icons.redo}</button>
       <select data-a="size" aria-label="Video size"><option value="1080p" ${st.size === '1080p' ? 'selected' : ''}>1080p</option><option value="720p" ${st.size === '720p' ? 'selected' : ''}>720p</option></select>
       <select data-a="theme" aria-label="Theme"><option value="dark" ${st.theme === 'dark' ? 'selected' : ''}>Dark</option><option value="light" ${st.theme === 'light' ? 'selected' : ''}>Light</option></select>
@@ -127,7 +127,7 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
       <div class="sy-mid">
         <div class="sy-modes row">${([['from', 'Start view'], ['to', 'End view'], ['arrow', 'Arrow', icons.arrow], ['box', 'Box', icons.box], ['marker', 'Highlight', icons.marker], ['pen', 'Path', icons.pen], ['num', 'Step', icons.num]] as [Mode, string, string?][])
           .map(([m, l, ic]) => `<button class="chip" data-m="${m}" aria-pressed="${m === 'from'}"${ic ? ` title="${l}" aria-label="${l}"` : ''}>${ic ?? l}</button>`).join('')}
-          <span class="spacer"></span>${COLORS.map((c, i) => `<button class="chip ${i ? '' : 'on'}" data-c="${c}" aria-pressed="${!i}" title="${COLOR_NAMES[i]}" aria-label="${COLOR_NAMES[i]}" style="padding:4px 8px"><span class="sy-sw" style="display:inline-block;width:12px;height:12px;border-radius:50%;background:${c}"></span></button>`).join('')}
+          <span class="spacer"></span><span class="sy-cols row">${COLORS.map((c, i) => `<button class="chip ${i ? '' : 'on'}" data-c="${c}" aria-pressed="${!i}" title="${COLOR_NAMES[i]}" aria-label="${COLOR_NAMES[i]}" style="padding:4px 8px"><span class="sy-sw" style="display:inline-block;width:12px;height:12px;border-radius:50%;background:${c}"></span></button>`).join('')}</span>
           <button class="chip" data-a="undomark" title="Remove the last mark" aria-label="Remove the last mark">${icons.undo}</button><label class="row" title="Show the scene before, faintly"><input type="checkbox" data-a="onion"> Show previous scene</label></div>
         <div class="sy-stage"><canvas class="sy-cv" tabindex="0" role="application" aria-label="Scene. Enter adds the chosen mark, arrows move it or the view, Ctrl+arrows size it, Delete removes the last mark."></canvas></div>
         <input type="range" class="sy-scrub" min="0" max="1000" value="0" title="Drag to look through the story" aria-label="Look through the story">
@@ -144,7 +144,7 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
   function setMoment(t: number): void {
     moment = t;
     const before = st.scenes.slice(0, cur).reduce((a, s) => a + s.seconds, 0), total = Math.max(0.1, totalSeconds(st));
-    scrub.value = String(Math.round(((before + t * (st.scenes[cur]?.seconds ?? 0)) / total) * 1000));
+    scrub.value = String(Math.round(((before + Math.min(t, 0.98) * (st.scenes[cur]?.seconds ?? 0)) / total) * 1000));
   }
   const props = main.querySelector<HTMLElement>('.sy-props')!;
   const list = main.querySelector<HTMLElement>('.sy-scenes')!;
@@ -175,7 +175,7 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
     g.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
     g.clearRect(0, 0, r.width, r.height);
     const s = st.scenes[cur];
-    if (!s) { g.fillStyle = '#8a8fa3'; g.font = '15px "Segoe UI"'; g.textAlign = 'center'; g.fillText('Add pictures or a text card to start.', r.width / 2, r.height / 2); return; }
+    if (!s) { g.fillStyle = getComputedStyle(cv).color; g.font = '15px "Segoe UI"'; g.textAlign = 'center'; g.fillText('Add pictures or text to start.', r.width / 2, r.height / 2); return; }
     const t = moment;
     const img = await pic(s);
     /* the story closed while the picture was read: its pictures are freed */
@@ -319,7 +319,7 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
     if (playing && !st.scenes.length) { playing = false; playBtn.innerHTML = `${icons.play} Play`; }
     if (!st.scenes.length) {
       entries = new Map();
-      list.innerHTML = '<p class="sub" style="padding:10px">No scenes yet. Add pictures, or drop them here.</p>';
+      list.innerHTML = '<p class="sub" style="padding:10px">No scenes yet.</p>';
       return renderProps();
     }
     const next = new Map<string, Entry>(), els: HTMLElement[] = [];
@@ -388,6 +388,7 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
   }
   function propsNow(): void {
     renderTimeline();
+    main.querySelectorAll<HTMLButtonElement>('.sy-top [data-a="play"], .sy-top [data-a="export"], .sy-top [data-a="save"]').forEach(b => { b.disabled = !st.scenes.length && (b.dataset.a !== 'save' || !where); });
     const s = st.scenes[cur];
     /* a text card has no picture to mark or to move over */
     main.querySelectorAll<HTMLButtonElement>('[data-m], .sy-modes [data-c], [data-a="undomark"]').forEach(b => { b.disabled = s?.kind !== 'picture'; });
@@ -429,6 +430,7 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
     if (a === 'dup' && room(1)) { st.scenes.splice(cur + 1, 0, { ...JSON.parse(JSON.stringify(s)), id: sid() }); cur++; }
     if (a === 'resetview') { s.from = { ...FULL }; s.to = { ...FULL }; }
     if (a === 'del') { st.scenes.splice(cur, 1); cur = Math.max(0, cur - 1); }
+    if (a !== 'resetview') setMoment(1);
     renderList(); void paint();
   });
   main.querySelector('.sy-time')!.addEventListener('click', e => {
@@ -467,7 +469,7 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
     const from = dragI; dragI = -1;
     if (hasFiles(e) || from < 0 || to < 0 || from === to) return;
     e.preventDefault();
-    const [s] = st.scenes.splice(from, 1); st.scenes.splice(to, 0, s); cur = to; renderList(); void paint();
+    const [s] = st.scenes.splice(from, 1); st.scenes.splice(to, 0, s); cur = to; setMoment(1); renderList(); void paint();
   });
 
   /* pictures dropped from Explorer join the story's collection (or the active one) and become scenes at the end */
@@ -481,7 +483,7 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
     const got = await importDropped(files, coll);
     if (!got.length) return;
     for (const it of got.slice(0, room(got.length))) st.scenes.push({ id: sid(), kind: 'picture', ref: { collection: coll, file: it.file }, title: '', caption: '', seconds: 4, ease: 'ease', from: { ...FULL }, to: { ...FULL }, marks: [] });
-    cur = Math.max(0, st.scenes.length - got.length);
+    cur = Math.max(0, st.scenes.length - got.length); setMoment(1);
     renderList(); void paint();
     /* when some files were left out, their message stays instead */
     if (got.length === files.length) toast(`${got.length} scene${got.length === 1 ? '' : 's'} added`);
@@ -504,7 +506,7 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
     for (const it of items.slice(0, room(items.length))) {
       st.scenes.push({ id: sid(), kind: 'picture', ref: { collection: coll, file: it.file }, title: '', caption: it.caption.split('\n')[0] ?? '', seconds: 4, ease: 'ease', from: { ...FULL }, to: { ...FULL }, marks: [], cursor: clickIn(guide, it) ?? undefined });
     }
-    cur = Math.max(0, st.scenes.length - items.length);
+    cur = Math.max(0, st.scenes.length - items.length); setMoment(1);
     renderList(); void paint();
   }
 

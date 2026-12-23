@@ -3,7 +3,7 @@
 import { api, toast, errText, type Item, type LibInfo, type Meta } from '../api';
 import { icons } from '../ui/icons';
 import { el, esc, when, dialog, ask, blobUrl, trackDialog, trapTab } from '../ui/dom';
-import { settings, saveSettings, go, toggleSteps, captureKey } from './studio';
+import { settings, saveSettings, go, toggleSteps, captureKey, keyNote } from './studio';
 import { onClose } from './workspace';
 import { exportDialog } from './exporter';
 import { drawCursorRing, weight } from '../core/marks';
@@ -18,7 +18,7 @@ let query = '';
 let app = '', days = 0;
 const matches = (it: Item) => found(it, { q: query, app, days });
 const selected = new Set<string>();
-let shownName = '';
+let shownName = '', activeThen = '';
 /* one keyboard handler for the page: each refresh replaces it instead of adding another */
 let pageKeys: ((e: KeyboardEvent) => void) | null = null;
 /* set while a delete or a join runs, so a second press does not do it twice */
@@ -35,7 +35,10 @@ export async function collect(main: HTMLElement, arg: string): Promise<void> {
   dropThumbs();
   if (!hooked) { hooked = true; onClose(() => { hooked = false; dropThumbs(); if (pageKeys) { removeEventListener('keydown', pageKeys); pageKeys = null; } }); }
   const info = await api.info();
-  const name = arg || info.active;
+  /* back to the one looked at last, unless new pictures came into the active one meanwhile */
+  const now = `${info.active}/${info.collections.find(c => c.name === info.active)?.count}`;
+  const name = arg || (now === activeThen && info.collections.some(c => c.name === shownName) ? shownName : info.active);
+  activeThen = now;
   const aiOn = await api.aiMode().then(m => m !== 'off', () => false);
   const meta = await api.items(name);
   /* a selection belongs to one collection: ss1 here is not ss1 there */
@@ -78,22 +81,24 @@ export async function collect(main: HTMLElement, arg: string): Promise<void> {
     <div class="row" style="margin-top:12px"><input type="search" class="find" aria-label="Search" placeholder="Search names, captions, programs and the text in pictures" style="flex:1;max-width:460px" value="${esc(query)}">
       ${apps.length > 1 ? `<select data-k="app" aria-label="Program"><option value="">Any program</option>${apps.map(a => `<option value="${esc(a)}" ${a === app ? 'selected' : ''}>${a === NO_APP ? 'Not known' : esc(a)}</option>`).join('')}</select>` : ''}
       <select data-k="days" aria-label="When">${[[0, 'Any time'], [1, 'Today'], [7, 'Last 7 days'], [30, 'Last 30 days'], [365, 'Last year']].map(([d, l]) => `<option value="${d}" ${d === days ? 'selected' : ''}>${l}</option>`).join('')}</select>
-      <button class="btn ghost" data-a="seen" ${meta.items.length ? '' : 'disabled'} title="Pictures that look alike, and errors that came back">${icons.repeat} Seen before</button>
+      <button class="btn ghost" data-a="seen" ${meta.items.length ? '' : 'disabled'} title="Pictures that look alike, and errors that came back">${icons.seen} Seen before</button>
       <button class="btn ghost" data-a="readall" title="Read the text in every picture so search finds it">${icons.ocr} Read all</button></div>
     <p class="sub other" style="margin:10px 0 0" hidden></p>
     <div class="surface ${settings.scatter ? 'scatter' : ''}">
-      ${meta.items.length ? `<div class="cards">${meta.items.map(card(meta)).join('')}</div><p class="sub nohit" ${meta.items.some(matches) ? 'hidden' : ''}>${noHit(meta)}</p>`
-        : `<div class="empty">${icons.collect}<p>No pictures yet. Press ${esc(captureKey())}, drag over what you want, press Enter.</p></div>`}
+      ${meta.items.length ? `<div class="cards">${meta.items.map(card(meta)).join('')}</div><p class="sub nohit" ${meta.items.some(matches) && !unreadNow(meta) ? 'hidden' : ''}>${noHit(meta)}</p>`
+        : `<div class="empty">${icons.collect}<p>No pictures yet. Press ${esc(captureKey())}, drag over what you want, press Enter.</p><button class="btn primary" data-a="shoot">${icons.region} Take a screenshot</button><div class="ps-note"></div></div>`}
     </div></div>`;
   wire(main, name, meta);
+  void keyNote(main.querySelector('.ps-note'));
   updateSel(main);
   loadThumbs(main, name, meta.items);
 }
 
 /** Nothing found: pictures whose text was not read yet may still hold the words. */
+const unreadNow = (meta: Meta) => (query.trim() ? meta.items.filter(i => i.text == null && !i.missing).length : 0);
 function noHit(meta: Meta): string {
-  const n = query.trim() ? meta.items.filter(i => i.text == null && !i.missing).length : 0;
-  return n ? `Nothing found. The text in ${n} picture${n === 1 ? ' is' : 's is'} not read yet. <button class="btn" data-a="readall">${icons.ocr} Read ${n === 1 ? 'it' : 'them'}</button>` : 'No picture here matches.';
+  const n = unreadNow(meta);
+  return n ? `${meta.items.some(matches) ? '' : 'Nothing found. '}The text in ${n} picture${n === 1 ? ' is' : 's is'} not read yet. <button class="btn" data-a="readall">${icons.ocr} Read ${n === 1 ? 'it' : 'them'}</button>` : 'No picture here matches.';
 }
 
 function cloudWarning(info: LibInfo): string {
@@ -159,7 +164,7 @@ function wire(main: HTMLElement, name: string, meta: Meta): void {
     const shown = new Set(meta.items.filter(matches).map(i => i.file));
     main.querySelectorAll<HTMLElement>('.card').forEach(c => { c.hidden = !shown.has(c.dataset.f!); });
     const none = main.querySelector<HTMLElement>('.nohit');
-    if (none) { none.innerHTML = noHit(meta); none.hidden = shown.size > 0; }
+    if (none) { none.innerHTML = noHit(meta); none.hidden = shown.size > 0 && !unreadNow(meta); }
     void elsewhere();
     let dropped = false;
     for (const f of [...selected]) if (!shown.has(f)) { selected.delete(f); dropped = true; }
@@ -266,6 +271,7 @@ function wire(main: HTMLElement, name: string, meta: Meta): void {
         await api.setActive(made);
         return go('collect', made);
       }
+      if (a === 'shoot') return void api.captureStart('region');
       if (a === 'active') { await api.setActive(name); toast(`New captures go into ${name}`); return rerender(); }
       if (a === 'steps') {
         if (busy) return;

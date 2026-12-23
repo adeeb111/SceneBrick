@@ -28,7 +28,7 @@ describe('text reading', () => {
   afterEach(() => { vi.useRealTimers(); });
   it('reads a run of pictures with one worker, never uses more than two, and shuts them down when idle', async () => {
     vi.useFakeTimers();
-    HTMLCanvasElement.prototype.getContext = (() => ({ drawImage: () => undefined })) as never;
+    HTMLCanvasElement.prototype.getContext = (() => ({ drawImage: () => undefined, getImageData: () => ({ data: new Uint8ClampedArray(4) }) })) as never;
     const { readWords, readScale, twoByTwo } = await import('../src/core/ocr');
     /* small text is read bigger, a very big picture not */
     expect([readScale(400, 300), readScale(1920, 1080), readScale(8000, 4000)]).toEqual([2, 2, 1]);

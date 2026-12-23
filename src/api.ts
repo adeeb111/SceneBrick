@@ -165,6 +165,8 @@ export const api = {
   viewTrash: (path: string) => invoke<void>('view_trash', { path }),
   /** Writes one Batch result into a folder picked with pick('output'); never over a file. Returns the name used. */
   batchWrite: (dir: string, name: string, bytes: Uint8Array) => invoke<string>('batch_write', bytes, { headers: { 'x-dir': encodeURIComponent(dir), 'x-name': encodeURIComponent(name) } }),
+  /** Shows the file saved last in its folder. */
+  showSaved: () => invoke<void>('show_saved'),
   saveFile: (bytes: Uint8Array, name: string) => invoke<string>('save_file', bytes, { headers: { 'x-name': encodeURIComponent(name) } }),
   readAudio: async (path: string) => bytes(await invoke('read_audio', { path })),
   /** An Open dialog run by SceneBrick itself: only files picked here (or opened with Windows) can be read. */

@@ -113,6 +113,7 @@ const COMMANDS: &[&str] = &[
     "view_trash",
     "batch_write",
     "save_file",
+    "show_saved",
     "write_start_file",
     "read_audio",
     "pick",

@@ -2,7 +2,7 @@
 // flattener writes the same primitives as vector PDF, so what you see is what gets saved.
 import { styled, bow, usedTypes } from './linktypes';
 import { bbOf, type DPage, type DBox, type DLink, type DTable } from './model';
-import { elbowRoute, straightRoute, type Pt, type Route } from './geometry';
+import { elbowRoute, sideAt, straightRoute, type Lane, type Pt, type Route } from './geometry';
 import { GLYPH, GFILL, GHOLE, GTOP } from './glyphs';
 import './device-sets'; /* the Developer pack's icons join GLYPH */
 
@@ -43,7 +43,30 @@ export function linkRoute(p: DPage, l: DLink, ix?: Map<string, DBox>): Route | n
     const obstacles = [...p.boxes.filter(b => b.id !== A.id && b.id !== B.id).map(bbOf),
       ...p.tables.map(t => rect(t.x, t.y, t.cols.reduce((a, c) => a + c, 0), tableH(t))),
       ...p.pics.map(i => rect(i.x, i.y, i.w, i.h)), ...(p.frames ?? []).map(f => rect(f.x, f.y, f.w, f.h))];
-    return elbowRoute(A, B, l, obstacles);
+    const alone = (x: DLink, a: DBox, b: DBox) => elbowRoute(a, b, x, x === l ? obstacles : []);
+    const box = (id: string) => (ix ? ix.get(id) : p.boxes.find(b => b.id === id));
+    /* lines that would leave a box at one spot are spread over that side, in the order of where they go */
+    const laneAt = (me: DBox, mine: Route, first: boolean): Lane | null => {
+      if (first ? l.ja : l.jb) return null;
+      const others = p.links.filter(x => x !== l && x.curve === 'elbow' && !x.radio && x.a !== x.b && (x.a === me.id ? !x.ja : x.b === me.id && !x.jb));
+      if (!others.length || others.length > 16) return null;
+      const k = sideAt(me, first ? mine.pts[0] : mine.pts[mine.pts.length - 1]), up = k === 'r' || k === 'l';
+      const at = (x: DLink, o: DBox) => ({ x, v: up ? o.y : o.x });
+      const all = [at(l, first ? B : A)];
+      for (const x of others) {
+        const a = box(x.a), b = box(x.b);
+        if (!a || !b) continue;
+        const r = alone(x, a, b), mineFirst = x.a === me.id;
+        if (sideAt(me, mineFirst ? r.pts[0] : r.pts[r.pts.length - 1]) === k) all.push(at(x, mineFirst ? b : a));
+      }
+      if (all.length < 2) return null;
+      all.sort((m, n) => m.v - n.v || (m.x.id < n.x.id ? -1 : 1));
+      return { k, off: ((all.findIndex(q => q.x === l) + 1) / (all.length + 1)) * 2 - 1 };
+    };
+    const base = alone(l, A, B), la = laneAt(A, base, true), lb = laneAt(B, base, false);
+    if (!la && !lb) return base;
+    const flat = [la, lb].find(x => x && (x.k === 't' || x.k === 'b'));
+    return { ...elbowRoute(A, B, l, obstacles, la, lb), left: !!flat && flat.off < 0 };
   }
   return straightRoute(A, B, l);
 }
@@ -202,7 +225,10 @@ export function toPrims(p: DPage, opts: { notes?: boolean; drawing?: boolean } =
     } else if (l.label) {
       // where the line runs up and down, its words stand beside it
       const down = pts.some((q, i) => i > 0 && Math.abs(q.x - pts[i - 1].x) < Math.abs(q.y - pts[i - 1].y) && Math.abs((q.x + pts[i - 1].x) / 2 - mid.x) < 1 && Math.abs((q.y + pts[i - 1].y) / 2 - mid.y) < 1);
-      words('m', l.label, mid.x + (down ? 6 : 0), mid.y + (down ? 3 : -5), down ? 'start' : 'middle');
+      /* a step too small to stand beside: above it all */
+      const jog = down && pts.length > 2 && Math.max(...pts.map(q => q.y)) - Math.min(...pts.map(q => q.y)) < 20;
+      if (jog) words('m', l.label, mid.x, Math.min(...pts.map(q => q.y)) - 5, 'middle');
+      else words('m', l.label, mid.x + (down ? (r.left ? -6 : 6) : 0), mid.y + (down ? 3 : -5), down ? (r.left ? 'end' : 'start') : 'middle');
     }
     // the words at an end stand beside the line, a little way out of the box (further where its name is in the way)
     for (const [part, s, q, next, box] of [['a', l.la, pts[0], pts[1], ix.get(l.a)], ['b', l.lb, pts[pts.length - 1], pts[pts.length - 2], ix.get(l.b)]] as const) {

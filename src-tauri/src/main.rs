@@ -236,6 +236,7 @@ fn main() {
             viewer::view_trash,
             studio::batch_write,
             studio::save_file,
+            studio::show_saved,
             studio::write_start_file,
             studio::read_audio,
             studio::pick,

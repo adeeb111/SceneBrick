@@ -206,7 +206,7 @@ async function small({ png, w, h }: { png: Uint8Array; w: number; h: number }): 
 async function picture(q: Ask, read: Read): Promise<Answer> {
   const f = q.folders[0], i = f.items[0], png = await bytes(q, read, 0, i);
   if (masksOf(q)(i).some(m => m.x === 0 && m.y === 0 && m.w >= i.w && m.h >= i.h)) throw new Error(MOVED);
-  const words = await wordsOf(png, q.lang);
+  const words = await wordsOf(png, q.lang, true);
   const { hides, secret } = await covers(q, [{ png, words, item: i }]);
   const a = Array.isArray(q.args.area) && q.args.area.length === 4 && q.args.area.every(n => typeof n === 'number' && Number.isFinite(n)) ? q.args.area as number[] : null;
   const part = a ? { x: a[0], y: a[1], w: a[2], h: a[3] } : undefined;
@@ -222,7 +222,7 @@ async function picture(q: Ask, read: Read): Promise<Answer> {
  *  burns it into the picture before it is saved. */
 async function around(q: Ask, read: Read): Promise<Answer> {
   const png = await read(0), [x, y, w, h] = q.args.area as number[];
-  const { hides } = await covers(q, [{ png, words: await wordsOf(png, q.lang), item: { file: '', sha256: '' } as Item }]);
+  const { hides } = await covers(q, [{ png, words: await wordsOf(png, q.lang, true), item: { file: '', sha256: '' } as Item }]);
   const at = hides[0].map(b => ({ l: Math.max(b.x, x), t: Math.max(b.y, y), r: Math.min(b.x + b.w, x + w), b: Math.min(b.y + b.h, y + h) })).filter(b => b.r > b.l && b.b > b.t);
   return { data: { covers: at.map(b => [b.l - x, b.t - y, b.r - b.l, b.b - b.t]) } };
 }

@@ -11,7 +11,7 @@ export interface Own { ocr_lang?: string; mcp_words?: string }
 export async function privateFinder(s: Own): Promise<Finder> {
   const [{ readWords }, { toHide, ownTerms }, { findQr }] = await Promise.all([import('./ocr'), import('./incident'), import('./qr')]);
   const own = ownTerms(s.mcp_words ?? '');
-  return async c => toHide([await readWords(c, s.ocr_lang || 'eng', 0)], [await findQr(c)], own)[0].map(h => ({ x: h.x, y: h.y, w: h.w, h: h.h, text: h.key ? h.says : h.text }));
+  return async c => toHide([await readWords(c, s.ocr_lang || 'eng', 0, true)], [await findQr(c)], own)[0].map(h => ({ x: h.x, y: h.y, w: h.w, h: h.h, text: h.key ? h.says : h.text }));
 }
 
 /** Covers them on this canvas. `texts` is what they said. */

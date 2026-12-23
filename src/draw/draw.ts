@@ -483,9 +483,10 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
   });
   /* by keyboard: the shape a line starts from */
   let linkFrom = '';
+  let lastCurve: DLink['curve'];
   function connect(a: string, b: string): void {
     snap();
-    const l: DLink = { id: uid('DL:'), a, b, arrow: lastArrow, ...(linkType ? { lt: linkType } : { color }) };
+    const l: DLink = { id: uid('DL:'), a, b, arrow: lastArrow, ...(lastCurve ? { curve: lastCurve } : {}), ...(linkType ? { lt: linkType } : { color }) };
     page.links.push(l); sel.clear(); sel.add(l.id); render();
     announce(`Line from ${page.boxes.find(q => q.id === a)?.text || 'a shape'} to ${page.boxes.find(q => q.id === b)?.text || 'a shape'}`);
   }
@@ -677,7 +678,7 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
     if (t.dataset.p === 'lt') links.forEach(l => { l.lt = t.value || undefined; });
     if (t.dataset.p === 'arrow') { lastArrow = t.value as DLink['arrow']; links.forEach(l => (l.arrow = lastArrow)); }
     if (t.dataset.p === 'size') { const v = Number(t.value); for (const x of words()) if (page.texts.includes(x as DText)) (x as DText).size = v; else (x as DNote).fs = v; }
-    if (t.dataset.p === 'curve') links.forEach(l => (l.curve = t.value as DLink['curve']));
+    if (t.dataset.p === 'curve') links.forEach(l => (l.curve = lastCurve = t.value as DLink['curve']));
     render();
     /* chosen with the mouse: the keys are the drawing's again */
     if (byMouse) svg.focus({ preventScroll: true });
@@ -738,6 +739,12 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
     const q = t.value.trim().toLowerCase();
     pop.querySelectorAll<HTMLElement>('[data-dev]').forEach(b => { b.hidden = !b.title.toLowerCase().includes(q); });
     pop.querySelectorAll<HTMLElement>('.dw-icons').forEach(g => { (g.previousElementSibling as HTMLElement).hidden = !g.querySelector('[data-dev]:not([hidden])'); });
+  });
+  pop.addEventListener('keydown', e => {
+    if ((e.target as HTMLElement).dataset.find === undefined) return;
+    /* Enter takes the first one found; Esc gives the keys back to the drawing */
+    if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); const first = pop.querySelector<HTMLElement>('[data-dev]:not([hidden])'); if (!first) return void toast('No icon with that name.', true); first.click(); svg.focus({ preventScroll: true }); }
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); svg.focus({ preventScroll: true }); }
   });
   pop.addEventListener('click', e => {
     const b = (e.target as HTMLElement).closest<HTMLElement>('button');
@@ -1153,7 +1160,7 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
     /* with one shape picked, typing writes in it; Esc first, and the letters pick tools again */
     if (tool === 'select' && sel.size === 1 && e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey && !(e.target as HTMLElement).closest('button') && page.boxes.some(b => sel.has(b.id))) { e.preventDefault(); void editText([...sel][0], undefined, e.key); return; }
     const map: Record<string, Tool> = { v: 'select', r: 'box', t: 'text', c: 'link', d: 'device', p: 'pen', h: 'hl', e: 'erase', n: 'note' };
-    if (!e.ctrlKey && map[k]) setTool(map[k]);
+    if (!e.ctrlKey && map[k]) { setTool(map[k]); if (map[k] === 'device') { e.preventDefault(); pop.querySelector<HTMLElement>('[data-find]')?.focus(); } }
   };
   const onUp = (e: KeyboardEvent) => { if (e.key === ' ' && spaceDown) { spaceDown = false; svg.style.cursor = tool === 'select' ? 'default' : 'crosshair'; } };
   const toScreen = (p: { x: number; y: number }) => { const m = svg.getScreenCTM()!; return new DOMPoint(p.x, p.y).matrixTransform(m); };
