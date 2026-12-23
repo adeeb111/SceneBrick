@@ -4,10 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SceneBrick: Capture. Create. Animate.</title>
-<meta name="description" content="A free screenshot studio for Windows. Take any part of the screen, draw on it, hide private details and turn it into a guide, a diagram or a video. Offline, no account, no admin.">
+<meta name="description" content="A free screenshot studio for humans and agents, on Windows. Take any part of the screen, draw on it, hide private details and turn it into a guide, a diagram or a video. Offline, no account, no admin.">
 <meta name="theme-color" content="#04101f">
 <meta property="og:title" content="SceneBrick: Capture. Create. Animate.">
-<meta property="og:description" content="A free screenshot studio for Windows. Offline, no account, no admin.">
+<meta property="og:description" content="A free screenshot studio for humans and agents, on Windows. Offline, no account, no admin.">
 <meta property="og:image" content="img/launch.webp">
 <link rel="icon" type="image/svg+xml" href="img/logo.svg">
 <link rel="preload" href="mona.woff2" as="font" type="font/woff2" crossorigin>
@@ -18,7 +18,7 @@
 <a class="skip" href="#main">Skip to the page</a>
 <header class="nav">
   <a class="brand" href="#top"><img src="img/logo.svg" alt="" width="36" height="36">SceneBrick</a>
-  <nav aria-label="Page"><a href="#capture">Capture</a><a href="#create">Create</a><a href="#animate">Animate</a><a href="#privacy">Privacy</a></nav>
+  <nav aria-label="Page"><a href="#capture">Capture</a><a href="#create">Create</a><a href="#animate">Animate</a><a href="#agents">Agents</a><a href="#privacy">Privacy</a></nav>
   <a class="btn light sm" href="https://github.com/adeeb111/SceneBrick/releases/latest">Download</a>
 </header>
 
@@ -29,16 +29,16 @@
   <div class="over">
     <h1>Capture.<br>Create.<br>Animate.</h1>
     <div class="intro">
-      <p>A screenshot studio for Windows. Take any part of your screen, then turn it into a clear picture, a guide or a film.</p>
+      <p>The screenshot studio for humans and agents. Take any part of your screen, then turn it into a clear picture, a guide or a film.</p>
       <div class="ctas"><a class="btn light" href="https://github.com/adeeb111/SceneBrick/releases/latest">Download for Windows</a><a class="btn ghost" href="#film">Watch the film</a></div>
-      <p class="fine">Free. Works offline. No account.</p>
+      <p class="fine">Free for Windows. Works offline. No account.</p>
     </div>
   </div>
   <p class="try-hint">Drag anywhere to capture</p>
 </section>
 
 <section class="film" id="film">
-  <div class="vid"><video id="fv" src="img/launch.mp4" poster="img/launch.webp" muted loop playsinline preload="metadata" width="1920" height="1080" aria-label="A short film: one key takes the screen, private details are blacked out, a drawing and a video are made from it"></video></div>
+  <div class="vid"><video id="fv" src="img/launch.mp4" poster="img/launch.webp" muted loop playsinline preload="metadata" width="1920" height="1080" aria-label="A short film: one key takes the screen, private details are blacked out, a drawing and a video are made, and an AI app points out what to press"></video></div>
 </section>
 
 <section class="cap" id="capture">
@@ -81,6 +81,56 @@
   <div class="stage back"><img src="img/guide.webp" width="1420" height="610" loading="lazy" alt="Tutorial with three steps: Click Change booking, Pick 12:30 and Save, Theo is on the 12:30"></div>
 </section>
 
+<section class="agents" id="agents">
+  <div class="head"><h2>For humans and&nbsp;agents.</h2><p>One studio, two ways in. You use a key and a mouse. An AI app on your PC uses SceneBrick's tools, over MCP.</p></div>
+  <table class="ways">
+    <thead><tr><th scope="col">You</th><th scope="col">Your agent</th></tr></thead>
+    <tbody>
+      <tr><td>Press Print Screen</td><td><code>capture_screen</code></td></tr>
+      <tr><td>Draw on the live screen</td><td><code>show_on_screen</code></td></tr>
+      <tr><td>Search the text in your pictures</td><td><code>find</code></td></tr>
+      <tr><td>Compare two screenshots</td><td><code>compare_pictures</code></td></tr>
+      <tr><td>Write up what happened</td><td><code>draft_incident</code></td></tr>
+    </tbody>
+  </table>
+  <div class="demo">
+    <div class="tabs" role="tablist" aria-label="What an agent can do">
+      <button type="button" role="tab" id="t1" aria-controls="g1" aria-selected="true">Point things out</button><button type="button" role="tab" id="t2" aria-controls="g2" aria-selected="false">Tell what changed</button><button type="button" role="tab" id="t3" aria-controls="g3" aria-selected="false">Read a picture</button>
+    </div>
+    <div class="panel" role="tabpanel" id="g1" aria-labelledby="t1">
+      <div class="talk"><p class="q">Theo's payment failed. What do I press?</p>
+        <p class="call"><code>show_on_screen</code><span>asks you first</span></p>
+        <pre>region 1238,288,84,46 This payment failed
+step 1030,120 Press Change booking
+step 700,592 Then pick the 12:30</pre>
+        <p class="note">It points. It can't click. The marks carry its name and go by themselves.</p></div>
+      <div class="clip"><video src="v/agent.mp4" poster="v/agent.webp" muted loop playsinline preload="none" width="1600" height="900" aria-label="An AI app marks the failed payment on the live screen and shows two steps; the person presses the button"></video></div>
+    </div>
+    <div class="panel" role="tabpanel" id="g2" aria-labelledby="t2">
+      <div class="talk"><p class="q">What changed on Theo's booking?</p>
+        <p class="call"><code>compare_pictures</code><span>looks only</span></p>
+        <pre>Theo Park, Sailing
+  Gull Rock, 10:05 → Gull Rock, 12:30
+Theo Park, Status
+  Failed → Paid</pre>
+        <p class="note">Two exact changes in words, not two big pictures to guess from. It can leave you a draft report to check.</p></div>
+      <img src="img/agent-compare.webp" width="1600" height="900" loading="lazy" alt="The same bookings before and after, with the changed sailing and status marked">
+    </div>
+    <div class="panel" role="tabpanel" id="g3" aria-labelledby="t3">
+      <div class="talk"><p class="q">Which booking has a problem?</p>
+        <p class="call"><code>get_picture</code><span>looks only</span></p>
+        <pre>file          ss2.png
+program       Islet 4.1
+hidden_areas  3</pre>
+        <p class="note">This is the picture the agent got. Email, phone and card were covered before it left SceneBrick. It can miss some, so share only what you have looked at.</p></div>
+      <img src="img/agent-read.webp" width="1600" height="900" loading="lazy" alt="The booking screen as the agent gets it, with email, phone and card number blacked out">
+    </div>
+  </div>
+  <div class="charge"><h3>You stay in charge</h3>
+    <ul><li>Off until you turn it on</li><li>Sees only the collections you tick, never Evidence</li><li>Every picture of your screen needs your yes</li><li>It can't share and it can't delete</li></ul>
+    <div class="cmd"><p>Settings gives you the command for your AI app:</p><code>scenebrick.exe --mcp</code></div></div>
+</section>
+
 <section class="more">
   <h2>And the rest of the studio</h2>
   <dl>
@@ -95,7 +145,6 @@
     <div><dt>Automate</dt><dd>Your usual steps in one click</dd></div>
     <div><dt>Incident</dt><dd>What happened, with pictures, ready to send</dd></div>
     <div><dt>Evidence</dt><dd>Originals that never change, with a SHA-256 for each</dd></div>
-    <div><dt>AI apps</dt><dd>On your PC only, off until you turn it on</dd></div>
   </dl>
 </section>
 

@@ -135,6 +135,16 @@
   });
   pic.onload = paint; pic.src = 'img/try.webp'; document.fonts.load('600 20px Mona').then(() => pic.complete && paint());
 
+  /* what an agent can do: one at a time */
+  const tabs = $$('.tabs [role="tab"]'), choose = (t, focus) => tabs.forEach(x => {
+    const on = x === t; x.setAttribute('aria-selected', String(on)); x.tabIndex = on ? 0 : -1; $(`#${x.getAttribute('aria-controls')}`).hidden = !on; if (on && focus) x.focus();
+  });
+  tabs.forEach((t, i) => {
+    t.addEventListener('click', () => choose(t));
+    t.addEventListener('keydown', e => { const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (d) choose(tabs[(i + d + tabs.length) % tabs.length], true); });
+  });
+  choose(tabs[0]);
+
   /* Live Draw, on this page */
   const NS = 'http://www.w3.org/2000/svg', sheet = document.createElementNS(NS, 'svg'), penbar = $('#penbar'), pen = $('#pen');
   sheet.id = 'sheet'; sheet.setAttribute('aria-hidden', 'true'); document.body.append(sheet);
