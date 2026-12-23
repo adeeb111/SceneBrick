@@ -2,6 +2,7 @@
 // masks, cutouts, clone and heal and adjustments. Pixels live in layer canvases; marks (arrows, boxes, steps) stay
 // editable on their own layer. In an Evidence collection, saving writes a new picture and keeps the original.
 import { api, toast, errText, type Item } from '../api';
+import { shaOf } from '../core/pair';
 import { icons } from '../ui/icons';
 import { announce, ask, esc, dialog, accentColor, quietFocus } from '../ui/dom';
 import { COLORS, COLOR_NAMES, FONTS, lineHigh, MARKER, textDrop, drawMarks, fitText, markBox, markHandles, pullMark, shifted, weight, type Mark } from '../core/marks';
@@ -17,7 +18,7 @@ import { takeDropped } from '../studio/drop';
 
 type T = 'view' | 'persp' | 'select' | 'lasso' | 'magic' | 'pen' | 'move' | 'pencil' | 'brush' | 'eraser' | 'fill' | 'line' | 'arrow' | 'box' | 'ellipse' | 'text' | 'marker' | 'num' | 'redact' | 'spot' | 'pick' | 'clone' | 'heal' | 'maskpaint';
 interface Layer { id: number; name: string; c: HTMLCanvasElement; visible: boolean; opacity: number; blend: GlobalCompositeOperation; mask: HTMLCanvasElement | null; marks: Mark[] }
-interface Src { collection: string; file: string; item?: Item; evidence: boolean; name: string; path?: string; recovered?: boolean }
+interface Src { collection: string; file: string; item?: Item; evidence: boolean; name: string; path?: string; recovered?: boolean; /** what the file was when it was opened or saved here */ sha?: string }
 
 export async function editor(main: HTMLElement, arg: string): Promise<void> {
   /* arg: "<collection>/<file>" from Collect, "file:<path>" from Open with, "dropped:<n>" for a picture dropped on
@@ -48,7 +49,9 @@ export async function editor(main: HTMLElement, arg: string): Promise<void> {
     const item = meta.items.find(x => x.file === file);
     src = { collection, file, item, evidence: meta.evidence || !!item?.protected, name: item?.label ?? file };
     /* edits kept from the last save of this exact picture come back: the picture before them, and the edit list */
-    const json = item?.sha256 ? await api.editsRead(collection, item.sha256).catch(() => null) : null;
+    const own = await api.read(collection, file), now = await shaOf(own);
+    src.sha = now;
+    const json = item?.sha256 && item.sha256 === now ? await api.editsRead(collection, item.sha256).catch(() => null) : null;
     if (json && item) {
       try {
         const k = JSON.parse(json) as { photo?: { list?: unknown; masks?: Record<string, string> }; overlay?: string; shapes?: string };
@@ -58,7 +61,7 @@ export async function editor(main: HTMLElement, arg: string): Promise<void> {
         kept = k.photo; keptOverlay = k.overlay; keptShapes = typeof k.shapes === 'string' ? k.shapes : undefined;
       } catch { bmp = null; kept = undefined; keptOverlay = undefined; keptShapes = undefined; }
     }
-    bmp ??= await createImageBitmap(new Blob([await api.read(collection, file) as BlobPart]));
+    bmp ??= await createImageBitmap(new Blob([own as BlobPart]));
   } else {
     src = { collection: '', file: '', evidence: false, name: 'Untitled' };
   }
@@ -1344,8 +1347,11 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
   let saving: Promise<void> | null = null;
   /* counts saves that finished: a recovery copy being made while one did is not written (the save cleared it) */
   let savedSeq = 0;
+  /* what the running save writes, and the one asked for since: something drawn meanwhile is saved after it */
+  let writes = 0, next: Promise<void> | null = null;
   function save(): Promise<void> {
-    saving ??= saveNow().finally(() => { saving = null; savedSeq++; });
+    if (saving && (next || hist.changes !== writes)) return next ??= saving.then(() => { next = null; return save(); });
+    if (!saving) { writes = hist.changes; saving = saveNow().finally(() => { saving = null; savedSeq++; }); }
     return saving;
   }
   /* asked already for this picture: later saves go where that one went */
@@ -1373,12 +1379,18 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
           copy = r.value === 'copy';
           mine = true;
         }
-        const it = copy ? await saveCopy(src.collection, `${src.name} edited`, png) : await api.replace(src.collection, src.file, png);
+        const it = copy ? await saveCopy(src.collection, `${src.name} edited`, png) 
+          : await api.replace(src.collection, src.file, png, src.evidence ? '' : src.sha).catch(async e => {
+            if (errText(e) !== 'changed outside') throw e;
+            const r = await dialog(`${src.name} was changed by another program`, '<p style="margin:0">Saving over it would lose that change.</p>', [['', 'Cancel'], ['over', 'Save over'], ['copy', 'Save a copy', 'primary']]);
+            return r?.value === 'copy' ? saveCopy(src.collection, `${src.name} edited`, png) : r?.value === 'over' ? api.replace(src.collection, src.file, png) : null;
+          });
+        if (!it) return;
         await keepEdits(src.collection, it.sha256);
         if (src.evidence) toast(`Saved as ${it.label}. The original is unchanged.`);
         else toast(`${it.label} saved`);
         /* later saves go to what this one wrote: the edited copy in Evidence, x.png for a picture that was not a PNG */
-        src.file = it.file; src.item = it; src.name = it.label; infoCheck();
+        src.file = it.file; src.item = it; src.sha = it.sha256; src.name = it.label; infoCheck();
         const shown = main.querySelector<HTMLElement>('.ed-name');
         if (shown) shown.textContent = shown.title = it.label;
       } else if (src.path) {

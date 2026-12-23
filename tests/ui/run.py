@@ -424,6 +424,21 @@ async def fresh_eight(b):
     await p.click('.ps-note button'); await p.wait_for_timeout(200); ok('fresh: and takes it', await p.evaluate("!!window.__psTaken") and not await p.locator('.ps-note button').count())
     await p.click('.side [data-p="collect"]'); await p.wait_for_selector('.cards'); await p.fill('input[type="search"]', 'orders'); await p.wait_for_timeout(300)
     left = await p.evaluate("window.__lib['Case 1'].items.filter(i => i.text == null).length"); ok('fresh: a search says what was not read', (left == 0) == await p.locator('.nohit').is_hidden(), f'{left}'); ok('fresh collect no errors', not errs, '; '.join(errs)[:300]); await p.context.close()
+    # Files changed by other programs: a newer file is not written over unasked, a damaged one leads back to Collect
+    p, errs = await page_for(b, hash='#edit/Case%201/ss1.png'); v = await p.locator('.ed-cv').bounding_box(); await p.evaluate("window.__outside = true")
+    await p.click('.ed-tools [data-t="box"]'); await drag(p, (v['x'] + 200, v['y'] + 150), (v['x'] + 320, v['y'] + 240)); n = await p.evaluate("window.__lib['Case 1'].items.length"); await p.keyboard.press('Control+s'); await p.wait_for_selector('.dlg')
+    said = await p.inner_text('.dlg'); await p.click('.dlg [data-v="copy"]'); await p.wait_for_timeout(700); ok('fresh: a file changed meanwhile is not written over', 'another program' in said and await p.evaluate("window.__lib['Case 1'].items.length") == n + 1, said); ok('fresh outside no errors', not errs, '; '.join(errs)[:300]); await p.context.close()
+    p, errs = await page_for(b, hash='#collect', before="window.__delay = {}"); await p.evaluate("(() => { const i = window.__TAURI_INTERNALS__, was = i.invoke; i.invoke = (c, a, o) => c === 'lib_read' && !a.thumb ? Promise.resolve(new ArrayBuffer(0)) : was(c, a, o); })()")
+    await p.locator('.card').first.hover(); await p.locator('.card [data-c="edit"]').first.click(); await p.wait_for_timeout(700)
+    ok('fresh: a damaged picture says so and stays in Collect', 'damaged' in await p.inner_text('.toast') and await p.locator('.cards').count() > 0, await p.inner_text('.toast')); await p.context.close()
+    # Ctrl+S while the last save still runs: what was drawn since is saved too, not dropped
+    p, errs = await page_for(b, hash='#edit/Case%201/ss1.png', before="window.__set = { replace_ok: true }; window.__delay = { lib_replace: 900 }"); v = await p.locator('.ed-cv').bounding_box()
+    for k in (0, 1):
+        await p.click('.ed-tools [data-t="box"]'); await drag(p, (v['x'] + 120 + 150 * k, v['y'] + 100), (v['x'] + 200 + 150 * k, v['y'] + 180)); await p.keyboard.press('Control+s'); await p.wait_for_timeout(200)
+    await p.wait_for_timeout(2600); n = await p.evaluate("window.__calls.filter(c => c === 'lib_replace').length"); ok('fresh: a save asked for during a save is done', n == 2, str(n)); ok('fresh save no errors', not errs, '; '.join(errs)[:300]); await p.context.close()
+    # Recycle bin: a whole collection comes back at once
+    p, errs = await page_for(b, hash='#recycle'); await p.evaluate("(() => { const r = window.__bin[0]; window.__bin = [1, 2, 3].map(n => ({ ...r, id: 'x' + n, item: { ...r.item, file: `ss4${n}.png`, label: `ss4${n}`, num: 40 + n } })); })()"); await p.click('.side [data-p="home"]'); await p.wait_for_timeout(200); await p.evaluate("location.hash = '#recycle'"); await p.click('.side [data-p="collect"]'); await p.wait_for_selector('.cards'); await p.click('[data-a="recycle"]'); await p.wait_for_selector('[data-all]')
+    await p.click('[data-all]'); await p.wait_for_timeout(500); ok('fresh: a collection is restored in one go', await p.evaluate("window.__bin.length") == 0 and await p.evaluate("window.__lib['Case 1'].items.filter(i => i.num > 40).length") == 3); ok('fresh bin no errors', not errs, '; '.join(errs)[:300]); await p.context.close()
 
 
 async def fresh_seven(b):

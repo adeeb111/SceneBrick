@@ -117,9 +117,11 @@ const cardSprite = () => `<svg class="cic" aria-hidden="true" width="0" height="
   return `<symbol id="cic-${k}"${svg.slice(4, svg.indexOf('>'))}>${svg.slice(svg.indexOf('>') + 1, svg.lastIndexOf('</svg>'))}</symbol>`;
 }).join('')}</svg>`;
 
+/* what the last Verify found changed, until the program closes */
+const bad = new Set<string>();
 const card = (meta: Meta) => (it: Item) => `<div class="card ${selected.has(it.file) ? 'sel' : ''} ${it.missing ? 'missing' : ''}" ${matches(it) ? '' : 'hidden'} draggable="true" tabindex="0" role="button" aria-pressed="${selected.has(it.file)}" aria-label="${esc(it.label)}" data-f="${esc(it.file)}">
   <div class="ph"></div><span class="tick">${ic.check}</span>
-  <div class="strip">${it.protected || (meta.evidence && !it.edited) ? `<span class="lock" title="Evidence original: never changed">${ic.lock}</span>` : meta.evidence ? `<span class="lock" title="Edited copy, not an original">${ic.edit}</span>` : ''}<span class="lbl" title="${esc(it.label)}">${esc(it.label)}</span><span class="dt">${it.missing ? 'Missing' : esc(when(takenAt(it)))}</span></div>
+  <div class="strip">${bad.has(`${it.sha256} ${it.file}`) ? '<span class="lock" style="color:var(--danger)">Changed</span>' : (it.protected || (meta.evidence && !it.edited)) && !it.sha256 ? '<b class="lock" style="color:var(--danger)" title="Not recorded: put into the folder by hand, without a SHA-256">?</b>' : it.protected || (meta.evidence && !it.edited) ? `<span class="lock" title="Evidence original: never changed">${ic.lock}</span>` : meta.evidence ? `<span class="lock" title="Edited copy, not an original">${ic.edit}</span>` : ''}<span class="lbl" title="${esc(it.label)}">${esc(it.label)}</span><span class="dt">${it.missing ? 'Missing' : esc(when(takenAt(it)))}</span></div>
   <div class="acts"><button tabindex="-1" data-c="dragout" title="Drag out to another app or a folder" aria-label="Drag out: ${esc(it.label)}">${ic.out}</button><button tabindex="-1" data-c="copy" title="Copy" aria-label="Copy: ${esc(it.label)}">${ic.copy}</button><button tabindex="-1" data-c="edit" title="Edit" aria-label="Edit: ${esc(it.label)}">${ic.edit}</button><button tabindex="-1" data-c="more" title="More" aria-label="More: ${esc(it.label)}" aria-haspopup="menu">${ic.more}</button></div></div>`;
 
 function loadThumbs(main: HTMLElement, name: string, items: Item[]): void {
@@ -137,7 +139,7 @@ function loadThumbs(main: HTMLElement, name: string, items: Item[]): void {
         const u = blobUrl(bytes, 'image/jpeg');
         urls.push(u);
         (c.querySelector('.ph') as HTMLElement).style.backgroundImage = `url("${u}")`;
-      } catch { /* a picture removed outside the app: the card stays blank */ }
+      } catch (e) { if (errText(e) === 'damaged') c.querySelector('.ph')!.innerHTML = '<span class="sub" style="display:grid;place-items:center;height:100%;margin:0">Damaged file</span>'; /* one removed outside the app stays blank */ }
     }
     lanes--;
   };
@@ -598,6 +600,9 @@ async function deleteThis(name: string, meta: Meta): Promise<void> {
 async function verify(name: string): Promise<void> {
   toast('Checking…');
   const [v, meta, hist] = await Promise.all([api.verify(name), api.items(name), api.history(name).catch(() => [])]), copies = meta.items.filter(i => i.edited && !i.missing).length;
+  const shas = new Map(meta.items.map(i => [i.file, i.sha256]));
+  const had = bad.size;
+  meta.items.forEach(i => bad.delete(`${i.sha256} ${i.file}`)); v.changed.forEach(f => bad.add(`${shas.get(f)} ${f}`));
   const ok = !v.changed.length && !v.missing.length && !v.unrecorded.length && !v.broken_at;
   const list = (t: string, xs: string[]) => (xs.length ? `<p style="margin:6px 0 0">${t}: ${xs.map(esc).join(', ')}</p>` : '');
   const lost = v.deleted ?? [];
@@ -614,6 +619,8 @@ async function verify(name: string): Promise<void> {
     [['ok', 'OK', 'primary']]);
   document.querySelector('.dlg [data-copyfp]')?.addEventListener('click', () => void navigator.clipboard.writeText(v.fingerprint).then(() => toast('Fingerprint copied'), err => toast(errText(err), true)));
   await shown;
+  /* the cards show it at once */
+  if (location.hash.startsWith('#collect') && (v.changed.length || had)) void go('collect', name);
 }
 
 /** Windows' Share panel with the pictures: Nearby sharing, Phone Link, Mail. Evidence pictures are the originals, so

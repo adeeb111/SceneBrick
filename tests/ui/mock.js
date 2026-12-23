@@ -116,6 +116,7 @@
     lib_replace: async (body, h) => {
       const coll = decodeURIComponent(h['x-collection']), file = decodeURIComponent(h['x-file']), c = lib[coll], png = new Uint8Array(body);
       const it = c?.items.find(i => i.file === file);
+      if (h['x-was'] && window.__outside) throw 'changed outside';
       if (!it || !/\.png$/i.test(file) || it.protected || (c.evidence && !it.edited)) { const n = await add(coll, png, ''); n.edited = true; delete n.protected; return n; }
       const bmp = await createImageBitmap(new Blob([png]));
       if (it.w !== bmp.width || it.h !== bmp.height) it.cursor = null;

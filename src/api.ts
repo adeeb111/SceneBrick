@@ -15,7 +15,7 @@ export interface Item {
   caption: string; cursor: [number, number] | null; text?: string | null; protected?: boolean; missing?: boolean; made?: boolean; edited?: boolean; kept?: boolean; shot?: ShotInfo | null; }
 /** Where a capture came from. None for a picture brought in from elsewhere. */
 export interface ShotInfo { taken: number; app: string; version: string; scale: number; how: string }
-export interface Meta { next: number; evidence: boolean; /** shared with AI apps */ ai?: boolean; created: number; /** new pictures go first */ newest?: boolean; items: Item[] }
+export interface Meta { next: number; evidence: boolean; /** shared with AI apps */ ai?: boolean; created: number; /** new pictures go first */ newest?: boolean; items: Item[]; /** pictures taken out of the folder by hand since the last look */ gone?: string[] }
 export interface CollectionInfo { name: string; count: number; bytes: number; evidence: boolean; ai?: boolean; created: number }
 /** What AI apps may do: nothing, look and draft, or add pictures too (each with a yes). */
 export type AiMode = 'off' | 'look' | 'add';
@@ -62,7 +62,11 @@ export const api = {
   settings: () => invoke<Settings>('get_settings'),
   setSettings: (settings: Settings) => kept(invoke<void>('set_settings', { settings })),
   info: () => invoke<LibInfo>('lib_info'),
-  items: (collection: string) => invoke<Meta>('lib_items', { collection }),
+  items: async (collection: string) => {
+    const m = await invoke<Meta>('lib_items', { collection });
+    if (m.gone?.length) toast(`Not in the folder of ${collection} any more: ${m.gone.slice(0, 4).join(', ')}${m.gone.length > 4 ? ` and ${m.gone.length - 4} more` : ''}`, true);
+    return m;
+  },
   read: async (collection: string, file: string, thumb = false) => bytes(await invoke('lib_read', { collection, file, thumb })),
   newCollection: (name: string, evidence: boolean) => invoke<string>('lib_new_collection', { name, evidence }),
   setActive: (name: string) => invoke<void>('lib_set_active', { name }),
@@ -97,8 +101,9 @@ export const api = {
   openDefaultApps: () => invoke<void>('open_default_apps'),
   writeStartFile: (path: string, bytes: Uint8Array) => invoke<string>('write_start_file', bytes, { headers: { 'x-path': encodeURIComponent(path) } }),
   reorder: (collection: string, files: string[], /** a chosen order: whether new pictures go first from now on */ newest?: boolean) => invoke<void>('lib_reorder', { collection, files, newest }),
-  replace: (collection: string, file: string, png: Uint8Array) =>
-    invoke<Item>('lib_replace', png, { headers: { 'x-collection': encodeURIComponent(collection), 'x-file': encodeURIComponent(file) } }),
+  /** `was`: the SHA-256 it had when opened; a file changed since is refused with "changed outside". */
+  replace: (collection: string, file: string, png: Uint8Array, was = '') =>
+    invoke<Item>('lib_replace', png, { headers: { 'x-collection': encodeURIComponent(collection), 'x-file': encodeURIComponent(file), 'x-was': was } }),
   saveNamed: (collection: string, label: string, png: Uint8Array, created = 0) => invoke<Item>('lib_save_named', png, { headers: { 'x-collection': encodeURIComponent(collection), 'x-label': encodeURIComponent(label), 'x-created': String(created) } }),
   /** `fresh`: a first save, which never lands on anything there: 'ask' refuses a taken name, 'next' takes the next free one. Returns the name used. */
   sceneWrite: (collection: string, label: string, json: string, fresh?: 'ask' | 'next') => kept(invoke<string>('lib_scene_write', { collection, label, json, new: fresh ?? null })),
@@ -218,5 +223,6 @@ export function toast(text: string, bad = false, act?: { label: string; run: () 
 }
 
 export function errText(e: unknown): string {
-  return typeof e === 'string' ? e : e instanceof Error ? e.message : String(e);
+  const t = typeof e === 'string' ? e : e instanceof Error ? e.message : String(e);
+  return /ImageBitmap|source image could not be decoded/i.test(t) ? 'That file is damaged or not a picture.' : t;
 }
