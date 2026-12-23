@@ -81,7 +81,8 @@ fn went(a: &[Vec<u64>], b: &[Vec<u64>]) -> Went {
 }
 
 /// The columns that stay put while the page beside them went down by `by` rows (a fixed menu). `known`: found so before.
-/// `rows`: without the bars at the top and the bottom.
+/// `rows`: without the bars at the top and the bottom. Unsure is no: a menu that is there twice loses nothing, text painted
+/// over is gone.
 fn stays(a: &RgbaImage, b: &RgbaImage, by: usize, rows: (usize, usize), known: &[bool]) -> Vec<bool> {
     let w = b.width() as usize;
     let line = |p: &RgbaImage, y: usize| -> std::ops::Range<usize> { let n = p.width() as usize * 4; y * n..(y + 1) * n };
@@ -100,6 +101,21 @@ fn stays(a: &RgbaImage, b: &RgbaImage, by: usize, rows: (usize, usize), known: &
             differ(&mut along, y + by, y);
         }
     }
+    let at = |p: &RgbaImage, x: usize, y: usize| p.get_pixel(x as u32, y as u32).0;
+    /* a menu has lines of its own down the page. The row lit up under the mouse stays put as well, over the page's plain
+       columns, but that is one band (and once more where it was): it says nothing about the text there */
+    let menu = |from: usize, last: usize| {
+        let cols: Vec<usize> = (from..=last).filter(|&x| still[x] == 0).collect();
+        let (mut parts, mut own, mut on) = (0, 0, false);
+        for y in rows.0..rows.1.saturating_sub(by) {
+            let now = cols.iter().any(|&x| at(a, x, y + by) != at(b, x, y));
+            parts += usize::from(now && !on);
+            own += usize::from(now);
+            on = now;
+        }
+        let new = rows.1.saturating_sub(by).max(rows.0)..rows.1;
+        (parts >= 5 || own * 2 > rows.1.saturating_sub(by + rows.0)) && new.into_iter().all(|y| (from..=last).all(|x| at(a, x, y) == at(b, x, y)))
+    };
     let mut out: Vec<bool> = (0..w).map(|x| still[x] == 0 && known.get(x).copied().unwrap_or(false)).collect();
     /* from one column that stays to the last one beside it, over plain ones; two or more that move end it */
     let (mut x, mut moving) = (0, 0);
@@ -112,7 +128,7 @@ fn stays(a: &RgbaImage, b: &RgbaImage, by: usize, rows: (usize, usize), known: &
         } else {
             moving += usize::from(x == w || still[x] > 0);
             if x == w || moving > 2 {
-                if n >= 12 { out[from..=last].fill(true); }
+                if n >= 12 && menu(from, last) { out[from..=last].fill(true); }
                 (n, moving) = (0, 0);
             }
         }
@@ -663,6 +679,35 @@ mod tests {
         for _ in 0..10 { assert_eq!(j.join(&busy(60, true, true, None), true), Step::Lost); }
         assert!(!j.gap);
         assert_eq!(j.rows(), 500);
+    }
+
+    /* a log with plain columns between its words, and the row under the mouse lit up */
+    #[test]
+    fn the_row_under_the_mouse_is_not_a_menu() {
+        let log = |from: u32, lit: bool| {
+            RgbaImage::from_fn(400, 300, |x, y| {
+                let v = y + from;
+                let line = v % 24;
+                /* words of another shape in each row; the last word is the same in every row */
+                let word = (6..18).contains(&line) && ((20..180).contains(&x) && ((x + 200 * v).wrapping_mul(2654435761) >> 13) % 5 < 2 || (300..330).contains(&x) && (x + line) % 3 == 0);
+                if word { image::Rgba([20, 20, 20, 255]) } else if lit && (120..144).contains(&y) { image::Rgba([225, 235, 250, 255]) } else { image::Rgba([255, 255, 255, 255]) }
+            })
+        };
+        for step in [48, 60, 130] {
+            let mut j = Joined::new(400);
+            for n in 0..6 {
+                assert_eq!(j.join(&log(n * step, true), true), Step::Added, "{step} {n}");
+            }
+            let out = j.done().unwrap().0;
+            assert_eq!(out.height(), 300 + 5 * step);
+            /* every word is there, against the page itself, 300 rows at a time */
+            for top in (0..out.height()).step_by(300) {
+                let want = log(top, false);
+                for (x, y) in (top..out.height().min(top + 300)).flat_map(|y| (0..350).map(move |x| (x, y))) {
+                    assert_eq!(out.get_pixel(x, y).0[0] == 20, want.get_pixel(x, y - top).0[0] == 20, "{step}: {x},{y}");
+                }
+            }
+        }
     }
 
     #[test]
