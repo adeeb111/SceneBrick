@@ -9,25 +9,25 @@ Last rewritten 23 December 2026, after the PC test. The only handover and the on
 
 ## Tested on Adeeb's PC, 23 December (1.1.0 setup from CI, 01f734a, installed over 1.0)
 One monitor, 1920x1080 at 125%. Another screenshot program held Print Screen: Ctrl+Shift+X was used. Test pictures: collection `test-23-dec`.
-- **Passed:** setup over the old copy (back in the tray after Close, new logo in setup, Studio and taskbar); recording (Stop bar at the top, 46 s MP4, Save in the
+- **Passed:** setup over the old copy, the bird in the tray (back in the tray after Close, new logo in setup, Studio and taskbar); recording (Stop bar at the top, 46 s MP4, Save in the
   folder); pins to the pixel, accent border, click-through X; unsaved work offered and opens; first Esc and Enter; quick drags the size asked; scrolling capture
   on the Vec page (side menu and first code block once); Live Draw Freeze then Save (no hang, no toolbar); Change folder; Esc then the key 20 times: no faint copy.
 - **Numbers:** key to capture screen about 107 ms (75-151; 22 Dec: 50-95, the new code doesn't explain it: compare `ov.grab` and `ov.speed` in Settings).
   Fresh idle 53 MB RAM. Studio closed 30 s: 476 MB, 60 s: 406 MB (aim 346). After 8 captures: 585-617 MB.
-- **The build of 23 December, 13:44** (dev-1.0 with 8f3d3c1, `tauri build --no-bundle`, put over the installed exe; the CI exe kept as
-  `scenebrick-1.1.0-ci.exe.bak` beside it). Seen there: Ctrl+Shift+D opened Live Draw and it stayed (22 s), the key again kept it, its X closed it; **the pen in the
-  tray** sits among the hidden icons beside the bird and opened Live Draw 0.5 s after the click. **Still fails there:** the capture screen without keys after Esc
-  then the key at once, 2 in 10 (a click, then Esc, works): `freeze::close_to` handing the keys over did not help. Next: log what is in front when the overlay
-  shows, or have the overlay ask for the keys itself on its first pointer move; or show the overlay before the freeze window closes and give it the keys there.
+- **The build installed now** (23 December, 14:02: dev-1.0 with the Live Draw pen, `tauri build --no-bundle` over the installed exe; the CI exe is kept as
+  `scenebrick-1.1.0-ci.exe.bak` beside it). Retested there: **the capture screen without keys is fixed**: Esc then the key at once 0 of 20, a plain capture 0 of 10
+  (was 2 of 10: the window had the keys, its page did not; WebView2 `MoveFocus` in `keys_to_page`). Ctrl+Shift+D 3 of 3, its X closes it; in mouse mode the
+  program in front has the keys. The pen in the tray (hidden icons, beside the bird) opens Live Draw in 0.5 s. Key to capture screen 96 ms (72-153). Studio
+  opened and closed: 299 MB at 30 s, 61 MB at 60 s. 70 captures: 208 MB, 70 MB 30 s later. `--mcp` answers, no tools and "turned off" until Settings says so.
 - **Fixed after the test, in that build, not seen on Windows:** a whole-screen picture for AI apps saved with its passwords (`screen::take` looks over it
   too); "Keep in the Recycle bin" ticked with a black-out; a double finish of one capture; Undo after a crash over newer work; a restored picture sharing a
   number; COM0, COM¹, CONIN$ names; memory after the viewer, Desk, pins and Live Draw (`fresh_soon`) and in Tutorial; Draw's AI tool lines capped at 64 MB;
   scrolling capture by the monitor's place; Studio's last note left in the next capture started from Studio; Enter on the first card; plain page-load errors;
   the export note through the whole check; the picker's focus; Screen video errors said; "Capture in -2"; the side bar scrolls at 1024x600.
-- **Still fails:** with the 1.1.0 CI build Ctrl+Shift+D said "Live Draw stopped: it did not open in time" (twice; at 13:07 no window); the new build opened it once: try it more. Live Draw: in mouse mode the keys stay on the toolbar; the taskbar is hidden while it is open; a stale cursor dot in a Freeze picture. Compare: a greyed title reads as text ("SceneBrick % → W-") and the "fainter" card goes.
-  With the key, a Studio note still showing is in the picture (the screen is taken at the press). Memory above the aim (above).
-- **Not reached:** AI apps' tools over `--mcp`, PDF with Czech and Japanese, a file replaced in Explorer, Evidence `com1.log`, reading-text timing, 70 captures,
-  the tray logo, Incident on real shots, a table into Excel, white board, Save as while drawing, two monitors, 150%, sleep, Teams or Outlook, signed build, MSIX. Not confirmed: Quit's pin warning (the pin was closed just before); Ask's Memory "Remember" and a 3000-character question got no answer in the test page.
+- **Still fails:** the taskbar is hidden while Live Draw is open (a window the size of the monitor counts as full screen: one pixel shorter would do); a stale cursor dot in a Freeze picture. Compare: a greyed title reads as text ("SceneBrick % → W-") and the "fainter" card goes.
+  With the key, a Studio note still showing is in the picture (the screen is taken at the press). The door tests clash when run together (`cargo test door::` fails, one at a time they pass; older than this).
+- **Not reached:** AI apps' tools with AI apps on, PDF with Czech and Japanese, a file replaced in Explorer, Evidence `com1.log`, reading-text timing,
+  Incident on real shots, a table into Excel, white board, Save as while drawing, two monitors, 150%, sleep, Teams or Outlook, signed build, MSIX. Not confirmed: Quit's pin warning (the pin was closed just before); Ask's Memory "Remember" and a 3000-character question got no answer in the test page.
 
 ## Ideas from the testers, his call
 Welcome card promises Print Screen before "Use it here" and signing out; Export has no plain PNG choice; Edit/Draw/Story are both side bar and editor tabs; Tutorial has no title or way back; Home lights Live Draw, not Region; the saved note names no folder; Draw's undo is two steps for a named box and never greys;
