@@ -157,7 +157,11 @@ try:
         subprocess.run(['display', '-window', 'root', os.path.join(home, 'root.png')], env=env, timeout=20)
     e, d, _ = tool('capture_screen', area=[0, 0, 640, 300]); im = tool('get_picture', file=d['file'])[2] if not e else None; i = Image.open(io.BytesIO(base64.b64decode(im['data']))).convert('RGB') if im else None; at = d.get('on_screen', {}) if not e else {}
     ok('with a yes, one picture of the screen, saved and given', not e and i and i.size == (640, 300) and d['file'] == 'ss7.png' and d['caption'] == 'Captured for an AI app' and os.path.exists(os.path.join(shots, 'Lab', 'ss7.png')), (str(d)[:300], i and i.size))
-    if shown: ok('with the password in it covered', d['hidden_areas'] >= 1 and 'hunter22' not in json.dumps(d) and 'Admin' in d['text'], d)
+    if shown:
+        # covered in the saved file itself: a solid block of the cover's colour, where the password stood
+        px = Image.open(os.path.join(shots, 'Lab', 'ss7.png')).convert('RGB'); dark = sum(q == (0x1d, 0x1f, 0x29) for q in px.getdata())
+        ok('with the password in it covered, in the file too', d.get('covered_in_the_file', 0) >= 1 and dark > 400 and 'hunter22' not in json.dumps(d) and 'Admin' in d['text'], (dark, d))
+        px.save(os.environ.get('SHOT', os.path.join(home, 'covered.png')))
     ok('and it says where on the screen it is', [at.get(k) for k in ('monitor', 'x', 'y', 'width', 'height', 'scale', 'saved_scale')] == [0, 0, 0, 640, 300, 1, 1] and at['monitors'][0]['primary'] in (True, False), at)
     e, d, _ = tool('capture_screen', area=[0, 0, 640, 300]); e2, d2, _ = tool('compare_pictures', before='ss7.png', after=d['file']) if not e else (e, d, None); ok('two pictures of the screen are compared like any others', not e2 and d2['same'] is True, d2)
     e, _, _ = tool('appdoor_control', action='ask', calls=[{'tool': 'capture_screen', 'arguments': {'area': [0, 0, 50, 50]}}] * 2); e2, d, im = tool('capture_screen', area=[0, 0, 50, 50])

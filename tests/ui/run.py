@@ -477,7 +477,10 @@ async def main():
             p, errs = await page_for(b, hash='#collect'); await p.wait_for_timeout(500)
             await p.evaluate("window.__lib['Case 1'].items[0].caption = 'Internal use only'"); await p.evaluate("location.hash = '#home'"); await p.wait_for_timeout(300); await p.evaluate("location.hash = '#collect'"); await p.wait_for_timeout(600)
             for fmt in ['md', 'docx', 'pptx', 'manifest']:
-                n = await p.evaluate('window.__saved.length'); await p.locator('[data-a="export"]').click(); await p.select_option('select[name="fmt"]', fmt); await p.uncheck('.dlg [name="cap"]'); await p.uncheck('.dlg [name="priv"]')
+                n = await p.evaluate('window.__saved.length'); await p.locator('[data-a="export"]').click(); await p.select_option('select[name="fmt"]', fmt); await p.uncheck('.dlg [name="cap"]')
+                # a manifest blacks nothing out: its box is off, not ticked for nothing
+                if fmt == 'manifest': ok('manifest: the black-out box is off', await p.locator('.dlg [name="priv"]').is_disabled())
+                else: await p.uncheck('.dlg [name="priv"]')
                 await p.locator('.dlg button[data-v="ok"]').click(); await p.wait_for_function(f'window.__saved.length > {n}', timeout=30000)
                 raw = bytes(await p.evaluate("Array.from(window.__saved.at(-1).bytes)"))
                 if raw[:2] == b'PK': z = zipfile.ZipFile(io.BytesIO(raw)); raw = b''.join(z.read(x) for x in z.namelist() if not x.endswith('.png'))
