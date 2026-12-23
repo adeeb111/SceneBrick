@@ -47,9 +47,7 @@ fn put(app: &AppHandle, note: Note, always: bool) {
         return;
     }
     let (w, h) = (360.0, 92.0);
-    let mon = app.primary_monitor().ok().flatten();
-    let scale = mon.as_ref().map(|m| m.scale_factor()).unwrap_or(1.0);
-    let (sw, sh) = mon.as_ref().map(|m| (m.size().width as f64 / scale, m.size().height as f64 / scale)).unwrap_or((1600.0, 900.0));
+    let (sw, sh) = corner(app);
     /* above the taskbar, in the corner where Windows shows its own notes */
     let _ = WebviewWindowBuilder::new(app, "note", WebviewUrl::App("index.html?view=note".into()))
         .title("SceneBrick")
@@ -64,6 +62,54 @@ fn put(app: &AppHandle, note: Note, always: bool) {
         .focused(false)
         .shadow(true)
         .build();
+}
+
+/// The note that an AI app watches the screen: up for as long as it does, whatever is chosen about notes. Its Stop closes
+/// it, and whoever watches stops when it is gone.
+pub struct Watching(AppHandle);
+
+const WATCH: &str = "watchnote";
+
+pub fn watching(app: &AppHandle, text: &str) -> Result<Watching, String> {
+    let (w, h) = (360.0, 92.0);
+    let (sw, sh) = corner(app);
+    /* above the place of the saved note, so neither hides the other */
+    WebviewWindowBuilder::new(app, WATCH, WebviewUrl::App(format!("index.html?view=note&watch={}", crate::library::pct_encode(text)).into()))
+        .title("SceneBrick")
+        .inner_size(w, h)
+        .position(sw - w - 16.0, sh - 2.0 * h - 72.0)
+        .decorations(false)
+        .resizable(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        /* what is watched is never the note, which holds the text itself */
+        .content_protected(true)
+        .focused(false)
+        .shadow(true)
+        .build()
+        .map_err(|e| format!("SceneBrick could not say that it watches, so it does not: {e}"))?;
+    Ok(Watching(app.clone()))
+}
+
+impl Watching {
+    pub fn up(&self) -> bool {
+        self.0.get_webview_window(WATCH).is_some()
+    }
+}
+
+impl Drop for Watching {
+    fn drop(&mut self) {
+        if let Some(w) = self.0.get_webview_window(WATCH) {
+            let _ = w.destroy();
+        }
+    }
+}
+
+/// The main monitor's size, in the units windows are placed in.
+fn corner(app: &AppHandle) -> (f64, f64) {
+    let mon = app.primary_monitor().ok().flatten();
+    let scale = mon.as_ref().map(|m| m.scale_factor()).unwrap_or(1.0);
+    mon.as_ref().map(|m| (m.size().width as f64 / scale, m.size().height as f64 / scale)).unwrap_or((1600.0, 900.0))
 }
 
 #[tauri::command]

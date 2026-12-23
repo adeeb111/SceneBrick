@@ -194,6 +194,8 @@ fn ability(level: &str, id: &str, seconds: u64, what: &str, required: &[&str], i
     let effect = match id {
         "set_caption" => "changes_something",
         "show_on_screen" | "clear_screen" => "what_your_screen_shows_for_a_moment",
+        /* (read as "Changes nothing you have") */
+        "wait_for_text" => "nothing_you_have",
         _ => effect,
     };
     json!({
@@ -268,6 +270,12 @@ fn abilities() -> Value {
             ability("P2", "capture_screen", 170, "Takes one picture of your screen, saves it and shows it to the AI app. The person says yes to each one; a yes for several calls does not count. It goes into the collection new captures go into, if that one is shared, and its text comes back, private details covered (with area, in the saved picture itself); get_picture with its file shows it, without another yes. on_screen in the answer turns places in the picture into show_on_screen's. To see what is different from a saved picture, capture the same area and use compare_pictures on the two files.", &[], json!({
                 "monitor": monitor,
                 "area": { "type": "array", "items": { "type": "number" }, "minItems": 4, "maxItems": 4, "description": "x, y, width, height in the monitor's pixels. Leave out for all of it." } })),
+            ability("P2", "wait_for_text", 300, "Watches one part of your screen until a text is there, for a few minutes at most. You see a note with Stop all the while; nothing is saved. The AI app is told only whether the text is there and where, so it can go on when something is finished. The person says yes to each one. Private details are never said to be there. Whole words count, not case. To see what the screen says then, use capture_screen.", &["text", "area"], json!({
+                "text": { "type": "string", "minLength": 2, "maxLength": 200, "description": "What to wait for, as it stands on the screen: Backup finished" },
+                "area": { "type": "array", "items": { "type": "number" }, "minItems": 4, "maxItems": 4, "description": "x, y, width, height in the monitor's pixels (on_screen of capture_screen helps). As small as it can be: it is read quicker." },
+                "monitor": monitor,
+                "gone": { "type": "boolean", "description": "Wait until the text is no longer there (Loading) instead." },
+                "seconds": { "type": "integer", "minimum": 1, "maximum": screen::MAX_WAIT, "description": "How long at most (60)." } })),
             ability("P2", "show_on_screen", 20, "Points things out on your screen for a moment. Drawn over whatever is there, with the AI app's name; clicks nothing. Everything in one call, as each call asks the person. Places are the monitor's pixels: take them from capture_screen (on_screen).", &["items"], json!({
                 "items": { "type": "array", "minItems": 1, "maxItems": screen::MAX_ITEMS, "items": { "type": "string", "maxLength": 240 }, "description": "One line each: kind, numbers with commas and no spaces, then text (needed only for text). pointer x,y; region x,y,width,height; spotlight x,y,width,height (dims the rest); arrow x,y,tipx,tipy; text x,y; step x,y (numbered in order, or step x,y,number). Example: region 120,80,300,40 Press this" },
                 "monitor": monitor,
@@ -432,6 +440,31 @@ fn picture(app: &AppHandle, go: &dyn Fn() -> Result<(), String>, args: &Value, c
     Ok(about)
 }
 
+/// The hidden page, for as long as an AI app waits for a text.
+struct Page<'a> {
+    app: &'a AppHandle,
+    go: &'a dyn Fn() -> Result<(), String>,
+    args: &'a Value,
+}
+
+impl Page<'_> {
+    fn ask(&self, kind: &str, args: &Value, png: Vec<u8>, answer: &str) -> Result<Vec<[f64; 4]>, String> {
+        /* the shared collections without their pictures: their incidents say which words are hidden */
+        let folders = all_shared(self.app, &json!({}))?.iter().map(|(c, _)| folder(self.app, c, &[])).collect();
+        let (v, _) = work(self.app, self.go, kind, args, folders, vec![Pic { collection: String::new(), file: String::new(), thumb: false, bytes: Some(png) }])?;
+        serde_json::from_value(v[answer].clone()).map_err(|_| "The screen could not be read.".into())
+    }
+}
+
+impl screen::Reader for Page<'_> {
+    fn find(&self, area: Vec<u8>) -> Result<Vec<[f64; 4]>, String> {
+        self.ask("look_for", &json!({ "text": self.args["text"] }), area, "at")
+    }
+    fn private(&self, whole: Vec<u8>, area: [u32; 4]) -> Result<Vec<[f64; 4]>, String> {
+        self.ask("look_around", &json!({ "area": area }), whole, "covers")
+    }
+}
+
 /// Studio shows what was added.
 fn changed(app: &AppHandle, coll: &str) {
     use tauri::Emitter;
@@ -591,6 +624,7 @@ fn call(app: &AppHandle, name: &str, args: &Value, go: &dyn Fn() -> Result<(), S
             about["next"] = json!("To see it, use get_picture with this file. Often the text here is enough.");
             Ok(about)
         }
+        "wait_for_text" => screen::wait(app, args, jobs, go, &Page { app, go, args }),
         "show_on_screen" => screen::show(app, args, jobs, go),
         "clear_screen" => {
             livedraw::guide_clear(app);
@@ -696,7 +730,7 @@ mod tests {
         assert_eq!(now(&d), ["list_collections", "list_pictures", "find", "changes_since", "compare_pictures", "get_picture", "read_table", "read_incident", "draft_incident", "open_diagram"]);
         d.set(&change_for("add").unwrap()).unwrap();
         assert_eq!(mode_of(&d.settings()), "add");
-        assert_eq!(now(&d).len(), 17);
+        assert_eq!(now(&d).len(), 18);
         d.set(&change_for("look").unwrap()).unwrap();
         assert!(!now(&d).iter().any(|t| t.ends_with("_screen")), "going back closes the screen again");
         assert_eq!(d.settings()["remote"]["on"], false, "agents on other PCs stay off");
@@ -801,7 +835,7 @@ mod tests {
     #[test]
     fn what_adds_to_the_pictures_asks_first() {
         for c in abilities()["capabilities"].as_array().unwrap() {
-            let writes = ["add_picture", "mark_picture", "make_story", "set_caption", "capture_screen", "show_on_screen"].contains(&c["id"].as_str().unwrap());
+            let writes = ["add_picture", "mark_picture", "make_story", "set_caption", "capture_screen", "show_on_screen", "wait_for_text"].contains(&c["id"].as_str().unwrap());
             assert_eq!(c["execution"]["approval"] == "yes_card", writes, "{}", c["id"]);
             assert_eq!(c["execution"]["connectivity"], "offline");
         }

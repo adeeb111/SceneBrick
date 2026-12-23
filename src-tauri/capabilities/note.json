@@ -1,9 +1,10 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "note",
-  "description": "The saved note: its text and thumbnail, Edit or Open, then it closes.",
+  "description": "The saved note: its text and thumbnail, Edit or Open, then it closes. watchnote: an AI app watches the screen, with Stop.",
   "windows": [
-    "note"
+    "note",
+    "watchnote"
   ],
   "permissions": [
     "core:default",

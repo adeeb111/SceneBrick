@@ -1823,6 +1823,8 @@ async def main():
             ok('a note about several pictures has no Edit', await p.locator('.nt [data-a="edit"]').count() == 0 and await p.locator('.nt [data-a="show"]').count() == 1)
             await p.evaluate("document.body.style.height = document.querySelector('.nt').style.height = '50px'"); await p.mouse.move(1390, 850); await p.mouse.move(1399, 859); await p.wait_for_timeout(5600)
             ok('the note closes itself', (await p.evaluate('window.__noteAct') or {}).get('action') == 'close')
+            p, errs3 = await page_for(b, view='note', hash='&watch=AI%20app%3A%20%3Cb%3EHelper%3C%2Fb%3E%20is%20watching%20part%20of%20your%20screen%20for%20%E2%80%9CBackup%20finished%E2%80%9D', before="window.__note = { text: 'x', collection: 'Case 1', file: '' }"); await p.set_viewport_size({'width': 360, 'height': 92}); await p.wait_for_timeout(300)
+            r = await p.evaluate("[document.querySelector('.nt-stop').getBoundingClientRect().right, document.querySelector('.nt p').scrollHeight - document.querySelector('.nt p').clientHeight]"); ok('a note that an AI app watches says who and what, with Stop', '<b>Helper</b> is watching' in await p.locator('.nt p').text_content() and await p.locator('.nt-stop').is_visible() and r[0] <= 352 and r[1] <= 0, r); await p.screenshot(path=os.path.join(os.environ.get('SHOTS', '/tmp'), 'watchnote.png')); errs2 += errs3
             ok('note no errors', not errs and not errs2, '; '.join(errs + errs2)[:300])
             # a card's grip drags the picture (or every selected one) out of the app
             p, errs = await page_for(b, hash='#collect'); await p.wait_for_timeout(500)
