@@ -52,6 +52,12 @@ npm run tauri dev
 
 Check each item by hand. Note anything that fails with the steps to reproduce it.
 
+**The tray**
+- Two icons: the bird takes a screenshot, the pen starts Live Draw (in mouse mode it gives the pen back). Right-click on
+  either opens Studio. Their tips name the keys; both stay sharp on a light and a dark taskbar and go away with Quit.
+- The pen is quick: rest the mouse on it, click, draw. Time it, and Ctrl+Shift+D too (that one loads after the key). Moving
+  away without a click ends its WebView processes; passing over it starts none; a double-click still leaves the pen.
+
 **Capture**
 - Print Screen opens the overlay on every monitor, at once, with no blank flash.
 - With two monitors at different scales (100% and 150%), the region you drag is the region you get.

@@ -243,6 +243,7 @@ pub fn register(app: &AppHandle) {
     }
     /* Live Draw's key comes last: never the capture's or Desk's */
     let draw = &set.draw_hotkey;
+    let mut draw_works = false;
     if !draw.is_empty() {
         let own = draw.eq_ignore_ascii_case(&desk) || used.iter().any(|u| u.eq_ignore_ascii_case(draw));
         let took = !own
@@ -254,6 +255,7 @@ pub fn register(app: &AppHandle) {
                 })
                 .is_ok()
             });
+        draw_works = took;
         if !took {
             let by = if own { "in use for captures or Desk" } else { "taken by another app" };
             said.push(format!("{draw} is {by}. Pick another key for Live Draw in Settings."));
@@ -262,10 +264,11 @@ pub fn register(app: &AppHandle) {
     *IN_USE.lock().unwrap() = used.iter().map(|k| k.to_string()).collect();
     let shown: Vec<String> = used.iter().map(|k| k.replace("PrintScreen", "Print Screen")).collect();
     crate::tray::set_hotkey_label(app, &shown.join(" or "));
+    crate::tray::set_draw_label(app, if draw_works { draw } else { "" });
     if !valid {
         said.push(format!("{want} can't be used as a key. Captures use {FALLBACK} for now."));
     } else if used.is_empty() {
-        said.push(format!("{want} and {FALLBACK} are both taken. Click the tray icon to capture."));
+        said.push(format!("{want} and {FALLBACK} are both taken. Click the bird in the tray to capture."));
     } else if !used.contains(&want.as_str()) {
         said.push(format!("{want} is taken by another app. Captures use {FALLBACK} for now."));
     }

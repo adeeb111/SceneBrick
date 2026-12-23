@@ -93,7 +93,7 @@ SceneBrick is a classic desktop program (Rust, Win32 and WebView2). It needs ful
 
 ## Notes for certification
 SceneBrick needs no account and no internet. It starts in the notification area and opens Studio when started from the Start menu.
-To test: press Ctrl+Shift+X, drag over part of the screen, press Enter. The picture appears in Studio > Collect. If Windows' own capture tool has Print Screen, SceneBrick says so and opens Windows' settings page; it does not change the setting itself.
+To test: press Ctrl+Shift+X or click the bird in the notification area, drag over part of the screen, press Enter. The picture appears in Studio > Collect. If Windows' own capture tool has Print Screen, SceneBrick says so and opens Windows' settings page; it does not change the setting itself.
 Start with Windows is off until the person turns it on in SceneBrick's Settings (a startup task).
 AI: the program contains no generative AI model and sends nothing to one. Two small models run on the PC: text recognition, and separating a subject from its background. An optional setting, off by default, lets other programs on the PC that support MCP (over standard input and output) see collections the person ticks. The person can also add tool programs of their own to Draw.
 Uninstalling removes the program. The person's pictures stay in the folder they chose.
