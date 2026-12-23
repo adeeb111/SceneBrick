@@ -1,6 +1,6 @@
 // Studio: the full workspace behind the tray. A narrow icon bar on the left, one page at a time on the right.
 import { listen } from '@tauri-apps/api/event';
-import { api, toast, errText, type Settings } from '../api';
+import { api, toast, errText, written, type Settings } from '../api';
 import { icons } from '../ui/icons';
 import { el, esc, dialog, applyLook, closeDialogs } from '../ui/dom';
 import { endSession, closePage } from './workspace';
@@ -41,6 +41,18 @@ export function saveSettings(patch: Partial<Settings>): Promise<void> {
 /* A page with unsaved work registers a check; leaving it then asks first. */
 let leaveCheck: (() => boolean) | null = null, onLeave: (() => void) | null = null;
 export function guardLeave(check: (() => boolean) | null, left?: () => void): void { leaveCheck = check; onLeave = left ?? null; }
+
+/* exports and recipes that are running: closing Studio would end them */
+let jobs = 0;
+export function working(): () => void { jobs++; return () => { jobs--; }; }
+export async function job<T>(run: () => Promise<T>): Promise<T> { const over = working(); try { return await run(); } finally { over(); } }
+
+/** Leaves the page as going to another one does, and waits until what was typed is on the disk. */
+async function letGo(): Promise<void> {
+  (document.activeElement as HTMLElement | null)?.blur?.();
+  closeDialogs(); endSession(); closePage();
+  await written();
+}
 
 /** Turns Steps mode on or off. Turned off after a few steps, it offers the tutorial made from them: true when the
  *  person took it (the page is now the tutorial). */
@@ -134,7 +146,8 @@ export async function render(keepScroll = false): Promise<void> {
 }
 
 export async function studio(): Promise<void> {
-  settings = await api.settings();
+  /* another program can hold the settings file for a moment */
+  settings = await api.settings().catch(() => new Promise<Settings>((ok, no) => setTimeout(() => api.settings().then(ok, no), 1000)));
   applyTheme();
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
   const root = document.getElementById('app')!;
@@ -155,11 +168,18 @@ export async function studio(): Promise<void> {
   await listen('parked', () => { if (current !== 'home' && !leaveCheck?.()) void go('home'); });
   /* the window's X: asks first when there is unsaved work */
   await listen('closing', async () => {
-    if (!leaveCheck?.()) return void api.studioClose(true);
+    if (document.querySelector('.dlg [data-closing]')) return void api.studioClose(false);
+    /* a text box still being typed in counts from here on */
+    (document.activeElement as HTMLElement | null)?.blur?.();
+    if (!leaveCheck?.() && !jobs) { await letGo(); return void api.studioClose(true); }
     void api.studioClose(false);
-    if (document.querySelector('.dlg [data-closing]')) return;
+    if (!leaveCheck?.()) {
+      const r = await dialog('Still working', '<p style="margin:0" data-closing>An export or a recipe is still running. Closing Studio stops it.</p>', [['', 'Stay'], ['leave', 'Close', 'primary']]);
+      if (r?.value === 'leave') { await letGo(); void api.studioClose(true); }
+      return;
+    }
     const r = await dialog('Close without saving?', '<p style="margin:0" data-closing>Changes since the last save will be lost.</p>', [['', 'Stay'], ['leave', 'Close', 'primary']]);
-    if (r?.value === 'leave') { onLeave?.(); void api.studioClose(true); }
+    if (r?.value === 'leave') { onLeave?.(); await letGo(); void api.studioClose(true); }
   });
   await listen('open-files', async () => { const f = await api.startFiles().catch(() => [] as string[]); if (f[0]) void openFile(f[0]); });
   /* a picture dropped where no page takes it goes into the active collection; nothing dropped ever opens as a page */
@@ -187,7 +207,11 @@ export async function studio(): Promise<void> {
     toast(left ? `${got.length} added to ${coll}, ${left} could not be added` : `${got.length} added to ${coll}`, left > 0);
     if (current === 'collect' || current === 'home') void render();
   });
-  await listen('library-changed', () => { if (current === 'collect' || current === 'home') void render(); });
+  /* minimized: the page is drawn again once, when it is looked at */
+  let stale = false;
+  const refresh = () => { if (document.hidden) { stale = true; return; } stale = false; if (current === 'collect' || current === 'home') void render(); };
+  document.addEventListener('visibilitychange', () => { if (stale && !document.hidden) refresh(); });
+  await listen('library-changed', refresh);
   await listen<boolean>('steps-changed', e => {
     settings.steps = e.payload;
     /* turned off outside Studio: the next offer counts only from the next time it is turned on here */
@@ -293,9 +317,9 @@ function home(main: HTMLElement): void {
 }
 
 async function quit(): Promise<void> {
-  const r = await dialog('Quit SceneBrick?', `${leaveCheck?.() ? '<p style="margin:0 0 8px"><b>Changes since the last save will be lost.</b></p>' : ''}<p style="margin:0">The tray icon closes too, so Print Screen stops taking screenshots until you open SceneBrick again.</p>`,
+  const r = await dialog('Quit SceneBrick?', `${leaveCheck?.() ? '<p style="margin:0 0 8px"><b>Changes since the last save will be lost.</b></p>' : jobs ? '<p style="margin:0 0 8px"><b>An export or a recipe is still running. Quitting stops it.</b></p>' : ''}<p style="margin:0">The tray icon closes too, so Print Screen stops taking screenshots until you open SceneBrick again.</p>`,
     [['', 'Cancel'], ['ok', 'Quit', 'primary']]);
-  if (r?.value === 'ok') await api.quit();
+  if (r?.value === 'ok') { await letGo(); await api.quit(); }
 }
 
 const JOBS: [string, string][] = [['network', 'Network'], ['it', 'IT and office'], ['developer', 'Developer'], ['teacher', 'Teacher'], ['creator', 'Designer or creator'], ['everyday', 'Everyday']];

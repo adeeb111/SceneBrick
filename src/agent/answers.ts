@@ -24,10 +24,17 @@ const str = (v: unknown, most = 4000) => (typeof v === 'string' ? v.trim().slice
 const fileOf = (i: Pick<Item, 'file' | 'num'>, clean: (t: string) => string) => (clean(i.file) === i.file ? i.file : i.num ? `#${i.num}` : HIDDEN);
 /** Which picture an AI app means. */
 const isIt = (i: Item, name: unknown) => i.file === name || (i.num > 0 && `#${i.num}` === name);
-/** What the person covered by hand in any incident that shows a picture as it is now. Read once for a whole list. */
+/** What the person covered by hand in any incident that shows a picture. One that was edited since is covered whole: it
+ *  may have been cropped, and what was hidden can stand anywhere now. Looked over again in Review and share, it counts as
+ *  it is. Read once for a whole list. */
 function masksOf(q: Ask): (i: Item) => Box[] {
   const all = new Map<string, Box[]>(), key = (file: string, sha: string) => `${file}\n${sha}`;
-  for (const f of q.folders) for (const n of incidents(f)) for (const s of n.shots) if (s.masks.length) all.set(key(s.file, s.sha), [...all.get(key(s.file, s.sha)) ?? [], ...s.masks]);
+  const add = (file: string, sha: string, m: Box[]) => all.set(key(file, sha), [...all.get(key(file, sha)) ?? [], ...m]);
+  for (const f of q.folders) for (const n of incidents(f)) for (const s of n.shots) if (s.masks.length) {
+    add(s.file, s.sha, s.masks);
+    const now = itemOf(f.items, s);
+    if (now && now.sha256 !== s.sha) add(now.file, now.sha256, [{ x: 0, y: 0, w: now.w, h: now.h }]);
+  }
   return i => all.get(key(i.file, i.sha256)) ?? [];
 }
 const box = (b?: Box | null) => (b ? [b.x, b.y, b.w, b.h].map(Math.round) : null);
@@ -145,6 +152,7 @@ async function small(png: Uint8Array): Promise<Uint8Array> {
 
 async function picture(q: Ask, read: Read): Promise<Answer> {
   const f = q.folders[0], i = f.items[0], png = await read(0);
+  if (masksOf(q)(i).some(m => m.x === 0 && m.y === 0 && m.w >= i.w && m.h >= i.h)) throw new Error('This picture is hidden: it was edited after a part of it was covered by hand. The person can look it over again in SceneBrick (the incident, Review and share).');
   const words = await wordsOf(png, i.sha256, q.lang);
   const { hides, secret } = await covers(q, [{ png, words, item: i }]);
   const a = Array.isArray(q.args.area) && q.args.area.length === 4 && q.args.area.every(n => typeof n === 'number' && Number.isFinite(n)) ? q.args.area as number[] : null;

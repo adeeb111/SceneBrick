@@ -2,6 +2,7 @@
 // JPEG or WebP into a folder or a new collection. One picture at a time, so a run of thousands holds one picture in
 // memory; it can be stopped between pictures. Originals are only read. Results never write over a file and carry
 // pixels only. Step lists can be kept as presets.
+import { privateFinder, wordCleaner } from '../core/blackout';
 import { api, toast, errText } from '../api';
 import { icons } from '../ui/icons';
 import { esc, size, ask } from '../ui/dom';
@@ -47,7 +48,7 @@ export async function batch(main: HTMLElement): Promise<void> {
         : s.kind === 'rotate' ? sel('turn', [['0', 'No turn'], ['90', 'Right'], ['180', 'Upside down'], ['270', 'Left']], String(s.turn)) + sel('flip', [['', 'No flip'], ['h', 'Mirror'], ['v', 'Flip over']], s.flip)
           : s.kind === 'look' ? lookSel(s) + '<span class="sub" style="margin:0">Made in Edit. Auto is set for each picture; a frame makes it larger.</span>'
           : s.kind === 'watermark' ? `<input type="text" data-k="text" value="${esc(s.text)}" maxlength="80" aria-label="Watermark text" style="width:180px">${sel('pos', [['br', 'Bottom right'], ['bl', 'Bottom left'], ['tr', 'Top right'], ['tl', 'Top left'], ['c', 'Middle']], s.pos)}<label>Strength <input type="range" min="0.1" max="1" step="0.05" data-k="opacity" value="${s.opacity}"></label>`
-            : '<span class="sub" style="margin:0">IPs, emails, tokens and keys: read with OCR. Slower.</span>';
+            : '<span class="sub" style="margin:0">IPs, emails, tokens and keys: read with OCR, slower. Always done first, wherever it stands here.</span>';
     return `<div class="bt-step" data-i="${i}"><b>${STEP_NAMES[s.kind]}</b><div class="row">${body}</div>
       <div class="row bt-move"><button class="btn ghost" data-a="up" title="Earlier" aria-label="Earlier" ${i ? '' : 'disabled'}>↑</button><button class="btn ghost" data-a="down" title="Later" aria-label="Later" ${i < state.steps.length - 1 ? '' : 'disabled'}>↓</button><button class="btn ghost" data-a="del" title="Remove" aria-label="Remove">${icons.trash}</button></div></div>`;
   };
@@ -128,10 +129,13 @@ export async function batch(main: HTMLElement): Promise<void> {
     let target = '';
     const used = new Set<string>();
     done = 0; total = list.length;
+    /* what was covered so far: it does not stand in a result's name either */
+    const said = new Set<string>();
+    let hidden = 0;
     draw();
     try {
       if (out.to === 'collection') target = await api.newCollection(`Batch ${new Date().toLocaleDateString()}`, false);
-      const find = steps.some(s => s.kind === 'private') ? await finder() : undefined;
+      const find = steps.some(s => s.kind === 'private') ? await privateFinder(settings.ocr_lang || 'eng') : undefined;
       for (const [i, s] of list.entries()) {
         if (stop) break;
         done = i;
@@ -142,10 +146,10 @@ export async function batch(main: HTMLElement): Promise<void> {
         try {
           const bytes = s.path ? await api.readStartFile(s.path) : new Uint8Array(await s.file!.arrayBuffer());
           const bmp = await createImageBitmap(new Blob([bytes as BlobPart]), { imageOrientation: 'from-image' });
-          const c = await applySteps(bmp, steps, find);
+          const c = await applySteps(bmp, steps, find && (async cv => { const got = await find(cv); hidden += got.length; got.forEach(f => f.text && said.add(f.text)); return got; }));
           bmp.close();
           /* a collection holds PNGs: made one straight away, not a JPEG first */
-          const ext = out.to === 'collection' ? 'png' : extFor(out.format, s.name), name = outName(out.name, s.name, i + 1, list.length, ext);
+          const ext = out.to === 'collection' ? 'png' : extFor(out.format, s.name), own = find ? `${(await wordCleaner(said))(s.name.replace(/\.[^.]+$/, ''))}.${ext}` : s.name, name = outName(out.name, own, i + 1, list.length, ext);
           const enc = await encode(c, ext, out.quality);
           const to = out.to === 'folder' ? await api.batchWrite(out.dir, name, enc) : (await api.saveNamed(target, freeLabel(collectionLabel(name.replace(/\.\w+$/, '')), used), enc)).label;
           results.push({ name: s.name, to, before: bytes.length, after: enc.length });
@@ -156,16 +160,9 @@ export async function batch(main: HTMLElement): Promise<void> {
     } catch (e) { running = false; toast(errText(e), true); return draw(); }
     running = false;
     const bad = results.filter(r => r.err).length, ok = results.length - bad;
-    toast(stop ? `Stopped: ${ok} done` : bad ? `${ok} done, ${bad} failed` : `${ok} done${out.to === 'collection' ? ` in ${target}` : ''}`, bad > 0);
+    const asked = steps.some(s => s.kind === 'private');
+    toast(`${stop ? `Stopped: ${ok} done` : bad ? `${ok} done, ${bad} failed` : `${ok} done${out.to === 'collection' ? ` in ${target}` : ''}`}${asked ? `, ${hidden} private detail${hidden === 1 ? '' : 's'} blacked out` : ''}`, bad > 0);
     draw();
-  }
-
-  /* the private-info finder, loaded only when a run asks for it */
-  async function finder() {
-    const { readWords } = await import('../core/ocr');
-    const { findPrivate } = await import('../core/private');
-    const { findQr } = await import('../core/qr');
-    return async (c: OffscreenCanvas) => [...findPrivate(await readWords(c, settings.ocr_lang || 'eng', 0)), ...await findQr(c)];
   }
 
   main.addEventListener('click', async e => {

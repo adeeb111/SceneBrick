@@ -6,7 +6,7 @@
 import { api, toast, errText, type Item } from '../api';
 import { icons } from '../ui/icons';
 import { esc } from '../ui/dom';
-import { settings } from '../studio/studio';
+import { job, settings } from '../studio/studio';
 import { onClose } from '../studio/workspace';
 import { drawCursorRing, weight } from '../core/marks';
 import { cover, privateFinder, wordCleaner, type Finder } from '../core/blackout';
@@ -241,11 +241,12 @@ export async function tutorial(main: HTMLElement, arg: string): Promise<void> {
   /** Steps whose picture is the same as the step used before it (nothing changed on screen) are marked. One run at a
    *  time, as with titles. */
   let repeating: Promise<void> | null = null;
-  function findRepeats(): Promise<void> {
-    repeating ??= compareSteps().finally(() => { repeating = null; });
+  function findRepeats(only?: Set<string>): Promise<void> {
+    repeating ??= compareSteps(only).finally(() => { repeating = null; });
     return repeating;
   }
-  async function compareSteps(): Promise<void> {
+  /** `only`: just these steps and the ones beside them, or a long tutorial would read every picture as it opens. */
+  async function compareSteps(only?: Set<string>): Promise<void> {
     same.clear();
     const use = included();
     if (!use.length) return toast('No steps here yet.');
@@ -262,6 +263,8 @@ export async function tutorial(main: HTMLElement, arg: string): Promise<void> {
     let prev: { file: string; g: Gray } | null = null;
     for (const [i, it] of use.entries()) {
       if (!main.isConnected) return;
+      const near = (k: number) => !!use[k] && only!.has(use[k].file);
+      if (only && !near(i) && !near(i - 1) && !near(i + 1)) { prev = null; continue; }
       toast(`Comparing ${i + 1} of ${use.length}…`);
       try {
         const g = await grey(it);
@@ -291,7 +294,8 @@ export async function tutorial(main: HTMLElement, arg: string): Promise<void> {
   }
 
   let exporting = false;
-  async function exportAs(kind: string): Promise<void> {
+  const exportAs = (kind: string) => job(() => makeFile(kind));
+  async function makeFile(kind: string): Promise<void> {
     const steps = included();
     if (!steps.length) return toast('Use at least one step.');
     if (exporting) return toast('An export is still running');
@@ -377,7 +381,7 @@ export async function tutorial(main: HTMLElement, arg: string): Promise<void> {
   const fresh = items.filter(i => i.cursor && !split(i.caption)[0] && !(t.tried ?? []).includes(i.file));
   if (fresh.length) {
     t.tried = (t.tried ?? []).filter(f => items.some(i => i.file === f));
-    void suggestTitles().then(async () => { if (main.isConnected) await findRepeats(); });
+    void suggestTitles().then(async () => { if (main.isConnected) await findRepeats(new Set(fresh.map(i => i.file))); });
   }
 }
 

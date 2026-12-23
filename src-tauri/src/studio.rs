@@ -282,20 +282,22 @@ pub async fn write_start_file(app: AppHandle, request: tauri::ipc::Request<'_>) 
     Ok(s)
 }
 
-/// The page has answered the last "closing".
-static ANSWERED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// How often X was pressed, and the last press the page has answered.
+static ASKED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static ANSWERED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 /// The window's X: the page closes it, or asks first when there is unsaved work. A page that does not answer (it hangs,
 /// or never loaded) does not keep the window open.
 pub fn ask_close(app: &AppHandle) {
     use std::sync::atomic::Ordering;
-    ANSWERED.store(false, Ordering::SeqCst);
+    let mine = ASKED.fetch_add(1, Ordering::SeqCst) + 1;
     let _ = app.emit_to("studio", "closing", ());
     let a = app.clone();
     std::thread::spawn(move || {
         /* long enough for a page that is only busy: its unsaved work would be lost */
         std::thread::sleep(std::time::Duration::from_secs(8));
-        if !ANSWERED.load(Ordering::SeqCst) {
+        /* pressed again meanwhile: that press has its own 8 seconds */
+        if ASKED.load(Ordering::SeqCst) == mine && ANSWERED.load(Ordering::SeqCst) != mine {
             if let Some(w) = a.get_webview_window("studio") {
                 let _ = w.destroy();
             }
@@ -305,7 +307,8 @@ pub fn ask_close(app: &AppHandle) {
 
 #[tauri::command]
 pub fn studio_close(app: AppHandle, now: bool) {
-    ANSWERED.store(true, std::sync::atomic::Ordering::SeqCst);
+    use std::sync::atomic::Ordering::SeqCst;
+    ANSWERED.store(ASKED.load(SeqCst), SeqCst);
     if let Some(w) = app.get_webview_window("studio").filter(|_| now) {
         let _ = w.destroy();
     }

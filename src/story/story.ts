@@ -4,7 +4,7 @@
 import { api, toast, errText, type Item } from '../api';
 import { icons } from '../ui/icons';
 import { esc, ask, blobUrl, dialog, accentColor } from '../ui/dom';
-import { guardLeave } from '../studio/studio';
+import { guardLeave, job } from '../studio/studio';
 import { isLive, isShown, registerStory, pictureForStory, modeSwitch, wireModeSwitch, onClose } from '../studio/workspace';
 import { COLORS, drawMarks, weight, type Mark } from '../core/marks';
 import { FULL, MAX_SCENES, newStory, sid, drawScene, toSrt, totalSeconds, sanitizeStory, type Scene, type Story, type View, type Ease, type Transition } from './model';
@@ -71,7 +71,8 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
   const pic = async (s: Scene | undefined): Promise<ImageBitmap | null> => {
     if (!s?.ref || (closed && !exporting)) return null;
     const key = keyOf(s);
-    if (livePic && key === liveKey) return livePic;
+    /* an export runs on a copy made before this picture was saved: it still asks for it by its old name */
+    if (livePic && (key === liveKey || s.ref.file === LIVE)) return livePic;
     let p = cache.get(key);
     if (p) cache.delete(key);
     else p = decode(s.ref);
@@ -488,7 +489,8 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
   }
 
   /* ---------- export and save ---------- */
-  async function exportAs(kind: string): Promise<void> {
+  const exportAs = (kind: string) => job(() => makeFile(kind));
+  async function makeFile(kind: string): Promise<void> {
     if (!st.scenes.length) return toast('Add a scene first.');
     const name = where?.label ?? st.title;
     if (kind === 'srt' && !toSrt(st).trim()) return toast('No captions to export.');

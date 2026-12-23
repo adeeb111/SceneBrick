@@ -7,7 +7,7 @@ import { zipAsync } from '../core/zip';
 import { blackout, privateFinder, wordCleaner } from '../core/blackout';
 import { fileBase } from '../core/names';
 import { exportProgress, headingOf, TEMPLATES, toDocx, toPdf, toMarkdownZip, toStrip, toSheet, type Options, type Section, type Shot, type Template } from '../core/export';
-import { settings } from './studio';
+import { settings, working } from './studio';
 
 const FORMATS: [string, string][] = [
   ['docx', 'Document (.docx)'], ['pdf', 'PDF'], ['md', 'Markdown (zip)'], ['vstrip', 'One long picture, top to bottom'],
@@ -53,6 +53,7 @@ export async function exportDialog(collection: string, items: Item[]): Promise<v
     captions: q<HTMLInputElement>('cap').checked, rings: q<HTMLInputElement>('ring').checked, numbered: q<HTMLInputElement>('num').checked,
   };
   busy = true;
+  const over = working();
   toast('Exporting…');
   let last = 0;
   exportProgress((d, t) => { const now = Date.now(); if (t > 3 && now - last > 700) { last = now; toast(`Exporting ${d} of ${t}…`); } });
@@ -60,7 +61,14 @@ export async function exportDialog(collection: string, items: Item[]): Promise<v
     const shots: Shot[] = [];
     const small = q<HTMLSelectElement>('q').value === 'small' && (fmt === 'pdf' || fmt === 'docx');
     /* captions off: they are not even handed on, so no format can write one */
-    for (const it of items) shots.push({ ...it, caption: o.captions ? it.caption : '', bytes: await api.read(collection, it.file) });
+    let size = 0;
+    for (const it of items) {
+      const bytes = await api.read(collection, it.file);
+      size += bytes.length;
+      /* all of them are held until the file is made */
+      if (size > 1000 * 1024 * 1024) return toast('These pictures are too big for one export (about 1 GB). Select fewer and export in parts.', true);
+      shots.push({ ...it, caption: o.captions ? it.caption : '', bytes });
+    }
     /* private details are blacked out in what leaves, never in the originals */
     let hidden = 0, pics = 0, clean = (t: string) => t;
     if (q<HTMLInputElement>('priv').checked && fmt !== 'manifest') {
@@ -82,10 +90,10 @@ export async function exportDialog(collection: string, items: Item[]): Promise<v
     /* only now: text is read at its full size */
     if (small) for (const s of shots) await shrink(s);
     if (q<HTMLInputElement>('report').checked && (fmt === 'docx' || fmt === 'pdf' || fmt === 'md')) o.report = await evidenceReport(collection, items, pics, clean);
-    const base = fileBase(o.title || collection, 'Export');
+    const title = o.title || clean(collection), base = fileBase(title, 'Export');
     let out: Uint8Array, name: string;
     if (fmt === 'pptx') {
-      out = await toPptx(shots, o.title || collection, headingOf(o, shots.length), o.rings);
+      out = await toPptx(shots, title, headingOf(o, shots.length), o.rings);
       name = `${base}.pptx`;
     } else if (fmt === 'manifest') {
       const [m, bad] = await manifest(collection, (await api.items(collection)).evidence, shots, items);
@@ -114,7 +122,7 @@ export async function exportDialog(collection: string, items: Item[]): Promise<v
     const path = await api.saveFile(out, name);
     if (path) toast(`Saved ${path.split(/[\\/]/).pop()}${hidden ? ` · ${hidden} private detail${hidden === 1 ? '' : 's'} blacked out in ${pics} picture${pics === 1 ? '' : 's'}` : ''}`);
   } catch (e) { toast(errText(e), true); }
-  finally { busy = false; exportProgress(null); }
+  finally { busy = false; over(); exportProgress(null); }
 }
 
 /** The last page of an Evidence export: what was checked, each original's SHA-256, what happened to them, and how a
@@ -127,10 +135,12 @@ async function evidenceReport(collection: string, items: Item[], blacked: number
   if (!v) out.push({ kind: 'p', text: 'The originals could not be checked.' });
   else {
     const changed = v.changed.filter(f => files.has(f)), missing = v.missing.filter(f => files.has(f)), unrecorded = v.unrecorded.filter(f => files.has(f));
+    /* a picture that may be edited has the SHA-256 of its last save, not of when it was taken */
+    const kept = items.every(i => i.protected), mark = kept ? 'the SHA-256 recorded when it was taken' : 'its recorded SHA-256 (from when it was taken or last edited)';
     out.push({ kind: 'p', text: changed.length || missing.length
-      ? `Checked ${when(Date.now())}: ${changed.length} changed and ${missing.length} missing since they were taken (${[...changed, ...missing].map(clean).join(', ')}).`
-      : unrecorded.length ? `Checked ${when(Date.now())}: the others match the SHA-256 recorded when they were taken.`
-        : `Checked ${when(Date.now())}: every original matches the SHA-256 recorded when it was taken.` });
+      ? `Checked ${when(Date.now())}: ${changed.length} changed and ${missing.length} missing since their SHA-256 was recorded (${[...changed, ...missing].map(clean).join(', ')}).`
+      : unrecorded.length ? `Checked ${when(Date.now())}: the others match ${mark}.`
+        : `Checked ${when(Date.now())}: ${kept ? 'every original' : 'every picture'} matches ${mark}.` });
     if (unrecorded.length) out.push({ kind: 'p', text: `No SHA-256 was recorded for ${unrecorded.map(clean).join(', ')}: these cannot be checked.` });
     if (v.broken_at) out.push({ kind: 'p', text: `The history was changed at line ${v.broken_at}.` });
     if (v.unreadable) out.push({ kind: 'p', text: `${v.unreadable} history line${v.unreadable === 1 ? '' : 's'} could not be read.` });

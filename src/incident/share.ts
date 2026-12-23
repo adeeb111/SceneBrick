@@ -163,6 +163,8 @@ export async function shareView(box: HTMLElement, coll: string, inc: Incident, c
             /* a double click must not tick the next picture, which was never looked at */
             if (e.detail > 1 || performance.now() - since < 250) return;
             pics[cur].ok = true;
+            /* the covers were seen on the picture as it is now: they count for AI apps too */
+            if (inc.shots[cur].sha !== pics[cur].it.sha256) { inc.shots[cur].sha = pics[cur].it.sha256; void save(); }
             const next = pics.findIndex(p => !p.ok);
             if (next >= 0) { cur = next; return render(); }
             await make();

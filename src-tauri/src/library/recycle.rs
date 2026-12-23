@@ -109,7 +109,7 @@ pub fn lib_restore(app: AppHandle, id: String) -> Result<(), String> {
     check_file(&rec.item.file)?;
     let dir = collection_dir(&app, &rec.collection)?;
     let mut m = read_meta(&dir)?;
-    let mut item = rec.item.clone();
+    let mut item = Item { kept: true, ..rec.item.clone() };
     item.label = safe_label(&item.label, &item.file);
     let (stem, ext) = item.file.rsplit_once('.').map(|(a, b)| (a.to_string(), b.to_string())).unwrap_or((item.file.clone(), "png".into()));
     let label = item.label.clone();
@@ -224,7 +224,7 @@ pub fn housekeeping(app: &AppHandle) {
         let _g = lock();
         sweep_tmp(&dir);
         let Ok(mut m) = read_meta(&dir) else { continue };
-        let old = auto_clean(&m, cut);
+        let old = if cut == 0 { vec![] } else { auto_clean(&m, cut, &used_in(&dir)) };
         if !old.is_empty() {
             let Ok(mut idx) = recycle_index(&r) else { continue };
             for f in &old {
@@ -257,15 +257,23 @@ pub(crate) fn sweep_tmp(dir: &Path) {
     }
 }
 
-/// The pictures auto clean-up may move to the Recycle bin: old, unnamed captures only. Never anything in an Evidence
+/// What the collection's incidents, tutorial, stories and drawings say, all together.
+fn used_in(dir: &Path) -> String {
+    let Ok(rd) = std::fs::read_dir(dir) else { return String::new() };
+    rd.flatten().filter(|e| e.path().extension().is_some_and(|x| x.eq_ignore_ascii_case("scene"))).filter_map(|e| std::fs::read_to_string(e.path()).ok()).collect()
+}
+
+/// The pictures auto clean-up may move to the Recycle bin: old captures nobody did anything with. One with a caption, an
+/// edit, a place in an incident, tutorial or story (`used`), or taken back from the bin stays. Never anything in an Evidence
 /// collection, never a protected original, never a picture someone named. `cut` 0 means clean-up is off.
-pub(crate) fn auto_clean(m: &Meta, cut: u64) -> Vec<String> {
+pub(crate) fn auto_clean(m: &Meta, cut: u64, used: &str) -> Vec<String> {
     if m.evidence {
         return vec![];
     }
     m.items
         .iter()
-        .filter(|i| i.num > 0 && !i.renamed && !i.protected && !i.sha256.is_empty() && i.created > 0 && i.created < cut)
+        .filter(|i| i.num > 0 && !i.renamed && !i.protected && !i.kept && i.caption.trim().is_empty() && !i.sha256.is_empty() && i.created > 0 && i.created < cut)
+        .filter(|i| !used.contains(&format!("\"{}\"", i.file)))
         .map(|i| i.file.clone())
         .collect()
 }

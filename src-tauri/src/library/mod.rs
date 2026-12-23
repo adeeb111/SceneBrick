@@ -95,6 +95,8 @@ pub struct Item {
     pub made: bool,
     /// A protected picture whose file is no longer in the folder (deleted outside SceneBrick). It stays listed.
     pub missing: bool,
+    /// Edited or taken back from the Recycle bin: automatic clean-up leaves it.
+    pub kept: bool,
     pub shot: Option<ShotInfo>,
 }
 
@@ -623,6 +625,15 @@ fn write_meta(dir: &Path, m: &Meta) -> Result<(), String> {
     write_atomic(&main, &new)
 }
 
+/// The list's backup made the same as the list, when the one before must not be readable any more.
+fn backup_now(dir: &Path, m: &Meta) {
+    let bak = dir.join(format!("{META}.bak"));
+    let put = serde_json::to_vec_pretty(m).map_err(|e| e.to_string()).and_then(|b| write_atomic(&bak, &b));
+    if put.is_err() {
+        let _ = std::fs::remove_file(&bak);
+    }
+}
+
 fn is_picture(f: &str) -> bool {
     let l = f.to_lowercase();
     [".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp"].iter().any(|e| l.ends_with(e))
@@ -735,10 +746,14 @@ mod tests {
         assert!(super::items::may_overwrite(&evidence, &it(false, true)));
         assert!(!super::items::may_overwrite(&evidence, &it(true, true)));
         let with = |m: &super::Meta, i| super::Meta { items: vec![i], ..m.clone() };
-        assert_eq!(super::recycle::auto_clean(&with(&plain, it(false, false)), 10), ["ss1.png"]);
-        assert!(super::recycle::auto_clean(&with(&plain, it(false, false)), 0).is_empty());
-        assert!(super::recycle::auto_clean(&with(&plain, it(true, false)), 10).is_empty());
-        assert!(super::recycle::auto_clean(&with(&evidence, it(false, false)), 10).is_empty());
+        assert_eq!(super::recycle::auto_clean(&with(&plain, it(false, false)), 10, ""), ["ss1.png"]);
+        assert!(super::recycle::auto_clean(&with(&plain, it(false, false)), 10, "{\"file\":\"ss1.png\"}").is_empty(), "an incident shows it");
+        assert_eq!(super::recycle::auto_clean(&with(&plain, it(false, false)), 10, "\"ss11.png\""), ["ss1.png"]);
+        assert!(super::recycle::auto_clean(&with(&plain, super::Item { kept: true, ..it(false, false) }), 10, "").is_empty());
+        assert!(super::recycle::auto_clean(&with(&plain, super::Item { caption: "why".into(), ..it(false, false) }), 10, "").is_empty());
+        assert!(super::recycle::auto_clean(&with(&plain, it(false, false)), 0, "").is_empty());
+        assert!(super::recycle::auto_clean(&with(&plain, it(true, false)), 10, "").is_empty());
+        assert!(super::recycle::auto_clean(&with(&evidence, it(false, false)), 10, "").is_empty());
     }
 
     #[test]

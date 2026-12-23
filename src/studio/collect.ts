@@ -165,8 +165,9 @@ function wire(main: HTMLElement, name: string, meta: Meta): void {
   find.addEventListener('input', () => { query = find.value; clearTimeout(typed); typed = setTimeout(() => { if (main.isConnected) applyFind(); }, 120); });
   main.querySelector('[data-k="app"]')?.addEventListener('change', e => { app = (e.target as HTMLSelectElement).value; applyFind(); });
   main.querySelector('[data-k="days"]')!.addEventListener('change', e => { days = Number((e.target as HTMLSelectElement).value); applyFind(); });
-  /* nothing the viewer changes (only captions, saved as typed) is on a card: the page is not rebuilt when it closes */
-  const afterViewer = async () => { if (stillShown(name) && main.isConnected) applyFind(); };
+  /* nothing the viewer changes (only captions, saved as typed) is on a card: the page is not rebuilt when it closes. One
+     made meanwhile (a new capture) has the captions from before */
+  const afterViewer = async () => { if (stillShown(name)) { if (main.isConnected) applyFind(); else await go('collect', name); } };
   main.querySelector<HTMLSelectElement>('.pick')!.addEventListener('change', e => go('collect', (e.target as HTMLSelectElement).value));
   /* the pictures an action is for: the selected ones, else the ones the search shows; a missing original is left out */
   const chosen = () => meta.items.filter(i => !i.missing && (selected.size ? selected.has(i.file) : matches(i)));
@@ -233,8 +234,8 @@ function wire(main: HTMLElement, name: string, meta: Meta): void {
       }
       if (a === 'readall') return void readAll(name, meta);
       if (a === 'tutorial') return go('tutorial', name);
-      if (a === 'stitch') { if (busy) return; busy = true; try { toast('Joining…'); const files = meta.items.filter(i => selected.has(i.file)).map(i => i.file); const it = await api.stitch(name, files); toast(`Joined into ${it.label}`); selected.clear(); return rerender(); } finally { busy = false; } }
-      if (a === 'pack') return await packProject(name, meta);
+      if (a === 'stitch') { if (busy) return; busy = true; try { toast('Joining…'); const some = meta.items.filter(i => selected.has(i.file)), slim = Math.min(...some.map(i => i.w)); const it = await api.stitch(name, some.map(i => i.file)); toast(`Joined into ${it.label}${some.some(i => i.w > slim) ? `, cut to the narrowest one's width (${slim} px)` : ''}`); selected.clear(); return rerender(); } finally { busy = false; } }
+      if (a === 'pack') return await packProject(name);
       if (a === 'phone') return void sendToPhone(name, chosen().map(i => i.file));
       if (a === 'add') {
         const paths = await api.pick('picture', true);
@@ -352,7 +353,8 @@ function wire(main: HTMLElement, name: string, meta: Meta): void {
     if (!out) return;
     const f = out.f;
     release();
-    const files = selected.has(f) ? meta.items.filter(i => selected.has(i.file) && !i.missing).map(i => i.file).slice(0, 100) : [f];
+    const all = selected.has(f) ? meta.items.filter(i => selected.has(i.file) && !i.missing).map(i => i.file) : [f], files = all.slice(0, 100);
+    if (all.length > 100) toast(`Dragging the first 100 of ${all.length}: more is too much at once.`, true);
     ownDrag(true);
     void api.dragItems(name, files).catch(e => { ownDrag(false); toast(errText(e), true); });
   };
@@ -473,12 +475,14 @@ async function verify(name: string): Promise<void> {
 /** Windows' Share panel with the pictures: Nearby sharing, Phone Link, Mail. Evidence pictures are the originals, so
  *  the person confirms first. */
 async function sendToPhone(name: string, files: string[]): Promise<void> {
-  const meta = await api.items(name);
-  if (meta.evidence) {
+  const meta = await api.items(name), some = new Set(files);
+  /* an original stays one after the collection is switched back to Creative */
+  if (meta.evidence || meta.items.some(i => i.protected && some.has(i.file))) {
     const ok = await dialog('Send originals?', `<p style="margin:0">These are Evidence originals, not redacted copies. Export a redacted copy first if needed.</p>`,
       [['', 'Cancel'], ['ok', 'Send', 'primary']]);
     if (ok?.value !== 'ok') return;
   }
+  if (files.length > 100) toast(`Sending the first 100 of ${files.length}. Select the rest and send them after.`, true);
   try { await api.share(name, files.slice(0, 100)); }
   catch (err) { toast(errText(err), true); }
 }
@@ -491,7 +495,9 @@ function scenesOutside(json: string | null, name: string): number {
 
 /** The whole collection in one file (pictures, captions, drawings and stories) to open on another PC. It carries the
  *  originals and anything hidden in drawings, so the person is told before it is made. */
-async function packProject(name: string, meta: Meta): Promise<void> {
+async function packProject(name: string): Promise<void> {
+  /* as it is on the disk now, not as it was when the page was drawn */
+  const meta = await api.items(name);
   const ok = await dialog('Save as a project file', `<p style="margin:0">The file holds every original picture${meta.evidence ? ' (unredacted, with their SHA-256 and history)' : ''}, captions, drawings, stories and incidents. Share it only with people who may see all of it.</p>`,
     [['', 'Cancel'], ['ok', 'Save', 'primary']]);
   if (ok?.value !== 'ok') return;

@@ -56,4 +56,11 @@ describe('What an AI app is told', () => {
     expect(hidden).not.toContain('north77');
     expect(hidden).toContain('south88');
   });
+
+  it('hides a picture that was edited after a part of it was covered, until it is looked over again', async () => {
+    const now = { ...item(1, 'ss1.png', 'north gate'), sha256: 'edited' };
+    const got = (await answer('find', ask([now], { query: 'north' }, incident([{ x: 0, y: 0, w: 2, h: 2 }])), none)).data.pictures as unknown[];
+    expect(got).toEqual([]);
+    await expect(answer('get_picture', ask([now], {}, incident([{ x: 0, y: 0, w: 2, h: 2 }])), () => Promise.resolve(new Uint8Array()))).rejects.toThrow('edited after a part of it was covered');
+  });
 });

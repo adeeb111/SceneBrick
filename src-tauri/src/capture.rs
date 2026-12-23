@@ -439,9 +439,60 @@ fn place(app: &AppHandle, geo: &[Place]) {
             .shadow(false)
             .visible(false)
             .focused(true)
-            .build();
+            .build()
+            .map(|w| watch_page(&w, *index));
     }
     put(app, &missing);
+}
+
+/// A capture page whose browser dies or hangs can't end its capture: nothing would answer Esc or the key.
+#[cfg(windows)]
+fn watch_page(w: &tauri::WebviewWindow, m: usize) {
+    use webview2_com::{Microsoft::Web::WebView2::Win32::*, ProcessFailedEventHandler};
+    let app = w.app_handle().clone();
+    let _ = w.with_webview(move |v| unsafe {
+        let Ok(page) = v.controller().CoreWebView2() else { return };
+        let on = ProcessFailedEventHandler::create(Box::new(move |_, args| {
+            let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
+            if let Some(a) = args {
+                let _ = a.ProcessFailedKind(&mut kind);
+            }
+            let hung = kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE;
+            if hung || kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED || kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED {
+                let a = app.clone();
+                /* not from inside its own event */
+                std::thread::spawn(move || page_failed(&a, m, hung));
+            }
+            Ok(())
+        }));
+        let mut token = Default::default();
+        let _ = page.add_ProcessFailed(&on, &mut token);
+    });
+}
+#[cfg(not(windows))]
+fn watch_page(_w: &tauri::WebviewWindow, _m: usize) {}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn page_failed(app: &AppHandle, m: usize, hung: bool) {
+    /* before it is shown, the watchdog looks after it: a page may only be slow then */
+    let shown = {
+        let st = app.state::<State>();
+        let s = st.lock().unwrap();
+        s.busy && s.ready.contains(&m) && s.frames.iter().any(|f| f.info.index == m)
+    };
+    if hung && !shown {
+        return;
+    }
+    if shown {
+        close_overlays(app);
+    }
+    if let Some(w) = app.get_webview_window(&label(m)) {
+        let _ = w.destroy();
+    }
+    warm(app);
+    if shown {
+        crate::studio::notify(app, "The capture screen stopped working. Press Print Screen to try again.".into());
+    }
 }
 
 /// Loads the overlays ahead, soon after SceneBrick starts, so the first capture is as quick as the rest.
@@ -840,8 +891,25 @@ pub async fn capture_finish(app: AppHandle, request: tauri::ipc::Request<'_>) ->
     }
 }
 
+/// Captures being copied or saved right now: Quit waits for them.
+static SAVING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+pub struct Saving;
+pub fn saving() -> Saving {
+    SAVING.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    Saving
+}
+impl Drop for Saving {
+    fn drop(&mut self) {
+        SAVING.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+pub fn is_saving() -> bool {
+    SAVING.load(std::sync::atomic::Ordering::SeqCst) > 0
+}
+
 /// Does what the person picked with a finished picture. Returns a short line for the toast.
 pub fn deliver(app: &AppHandle, action: &str, png: Vec<u8>, at: Captured) -> Result<String, String> {
+    let _saving = saving();
     let collection = library::active_name(app);
     match action {
         "copy" => {

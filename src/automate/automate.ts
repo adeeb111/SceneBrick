@@ -3,7 +3,7 @@
 import { api, toast, errText, type Item } from '../api';
 import { icons } from '../ui/icons';
 import { esc, dialog } from '../ui/dom';
-import { settings, saveSettings, go } from '../studio/studio';
+import { settings, saveSettings, go, job } from '../studio/studio';
 import { drawMarks, weight } from '../core/marks';
 import { prettyFrame, toPptx, FRAME_BGS } from '../core/extras';
 import { cover, privateFinder, wordCleaner } from '../core/blackout';
@@ -99,7 +99,7 @@ export async function runRecipe(r: Recipe, collection: string): Promise<void> {
   /* a second click while it runs would make every file twice */
   if (running) return toast('A recipe is already running.');
   running = true;
-  try { await run(r, collection); } finally { running = false; }
+  try { await job(() => run(r, collection)); } finally { running = false; }
 }
 
 async function run(r: Recipe, collection: string): Promise<void> {
@@ -112,15 +112,18 @@ async function run(r: Recipe, collection: string): Promise<void> {
   const hid = new Set<string>();
   /* a new collection is filled as it goes: a long run holds one picture at a time, and one that is stopped keeps its work */
   let target = '';
-  const made: { file: string; label: string; it: Item }[] = [], used = new Set<string>();
+  const made: { file: string; label: string; caption: string; it: Item }[] = [], used = new Set<string>();
   for (const [i, it] of items.entries()) {
     toast(`${r.name}: ${i + 1} of ${items.length}…`);
     try {
       const bytes = await process(await api.read(collection, it.file), r, done + 1, hid);
       if (r.output === 'collection') {
-        target ||= await api.newCollection(`${collection} (${r.name})`, false);
-        const label = freeLabel(r.redact ? (await wordCleaner(hid))(it.label) : it.label, used);
-        made.push({ file: (await api.saveNamed(target, label, bytes, it.created)).file, label, it });
+        const sofar = r.redact ? await wordCleaner(hid) : (t: string) => t;
+        target ||= await api.newCollection(`${sofar(collection)} (${r.name})`, false);
+        const label = freeLabel(sofar(it.label), used), file = (await api.saveNamed(target, label, bytes, it.created)).file, caption = sofar(it.caption);
+        /* one that could not be written is tried again at the end */
+        const wrote = caption ? await api.caption(target, file, caption).then(() => caption, () => '') : '';
+        made.push({ file, label, caption: wrote, it });
       } else shots.push({ ...it, bytes });
       done++;
     } catch (err) { skipped++; firstErr ??= err; }
@@ -128,23 +131,28 @@ async function run(r: Recipe, collection: string): Promise<void> {
   if (!done) throw firstErr ?? new Error('No picture could be read.');
   /* names and captions once every picture was read: what is private in the last one may stand beside the first */
   const clean = r.redact ? await wordCleaner(hid) : (t: string) => t;
+  let left = 0;
   for (const m of made) {
-    if (clean(m.label) !== m.label) m.file = (await api.rename(target, m.file, freeLabel(clean(m.label), used))).file;
-    if (m.it.caption) await api.caption(target, m.file, clean(m.it.caption));
+    /* one deleted or renamed by the person meanwhile does not stop the rest */
+    try {
+      if (clean(m.label) !== m.label) m.file = (await api.rename(target, m.file, freeLabel(clean(m.label), used))).file;
+      const caption = clean(m.it.caption);
+      if (caption !== m.caption) await api.caption(target, m.file, caption);
+    } catch { left++; }
   }
   for (const s of shots) { s.caption = clean(s.caption); s.label = clean(s.label); }
-  const skip = skipped ? `. ${skipped} skipped` : '';
-  const base = fileBase(`${collection} ${r.name}`, 'Recipe');
+  const skip = (skipped ? `. ${skipped} skipped` : '') + (left ? `. ${left} changed meanwhile: look at ${left === 1 ? 'its' : 'their'} name and caption` : ''), title = clean(collection);
+  const base = fileBase(`${title} ${r.name}`, 'Recipe');
   if (r.output === 'collection') {
-    toast(`Done: ${done} in ${target}${skip}`, !!skipped);
+    toast(`Done: ${done} in ${target}${skip}`, !!skip);
     /* the person may have moved to another page while it ran */
     if (location.hash.slice(1).split('/')[0] !== 'automate') return;
     return go('collect', target);
   }
-  const o = { title: collection, template: 'howto' as const, captions: true, rings: false, numbered: true };
+  const o = { title, template: 'howto' as const, captions: true, rings: false, numbered: true };
   const [out, name] = r.output === 'docx' ? [await toDocx(shots, o), `${base}.docx`]
     : r.output === 'pdf' ? [await toPdf(shots, o, api.systemFont), `${base}.pdf`]
-    : r.output === 'pptx' ? [await toPptx(shots, collection, headingOf(o, shots.length)), `${base}.pptx`]
+    : r.output === 'pptx' ? [await toPptx(shots, title, headingOf(o, shots.length)), `${base}.pptx`]
     : [await zipAsync(Object.fromEntries(shots.map(s => [`${freeLabel(s.label, used)}.png`, s.bytes]))), `${base}.zip`];
   const p = await api.saveFile(out, name);
   if (p) toast(`Saved ${p.split(/[\\/]/).pop()}${skip}`, !!skipped);

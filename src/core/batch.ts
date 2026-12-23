@@ -78,11 +78,13 @@ export function extFor(format: Format, name: string): 'png' | 'jpg' | 'webp' {
 type Canvas = OffscreenCanvas;
 const make = (w: number, h: number) => new OffscreenCanvas(w, h);
 
-/** Runs the steps on one picture. `find` returns the private areas to cover (OCR), only asked for when needed. */
+/** Runs the steps on one picture. Blacking out goes first wherever it stands in the list: text that is turned or made
+ *  small is not read. `find` returns the private areas to cover (OCR), only asked for when needed. */
 export async function applySteps(src: ImageBitmap | Canvas, steps: Step[], find?: (c: Canvas) => Promise<{ x: number; y: number; w: number; h: number }[]>): Promise<Canvas> {
   let c = make(src.width, src.height);
   c.getContext('2d')!.drawImage(src, 0, 0);
-  for (const s of steps) {
+  const first = steps.find(s => s.kind === 'private');
+  for (const s of first ? [first, ...steps.filter(x => x.kind !== 'private')] : steps) {
     if (s.kind === 'resize') {
       const z = fitSize(c.width, c.height, s.w, s.h);
       if (z.w === c.width && z.h === c.height) continue;

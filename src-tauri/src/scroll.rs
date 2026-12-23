@@ -14,14 +14,37 @@ pub struct ScrollState {
 }
 pub type State = Mutex<ScrollState>;
 
-fn row_hashes(img: &RgbaImage) -> Vec<u64> {
-    let w = img.width() as usize * 4;
-    /* the right edge is left out: a scroll bar there moves the other way */
-    let used = w - (img.width() as usize / 10).min(40) * 4;
+/// The page's own columns: the right edge is left out, as a scroll bar there moves the other way.
+fn page_width(w: u32) -> usize {
+    w as usize - (w as usize / 10).min(40)
+}
+
+/// A hash of each row, of the columns `from..to`.
+fn row_hashes(img: &RgbaImage, from: usize, to: usize) -> Vec<u64> {
     img.as_raw()
-        .chunks(w)
-        .map(|row| row[..used].iter().step_by(3).fold(1469598103934665603u64, |h, b| (h ^ *b as u64).wrapping_mul(1099511628211)))
+        .chunks(img.width() as usize * 4)
+        .map(|row| row[from * 4..to * 4].iter().step_by(3).fold(1469598103934665603u64, |h, b| (h ^ *b as u64).wrapping_mul(1099511628211)))
         .collect()
+}
+
+/// The page in strips beside each other: a menu that stays put, or a picture that loads late, spoils only its own strips.
+const STRIPS: usize = 8;
+fn strips(img: &RgbaImage) -> Vec<Vec<u64>> {
+    let w = page_width(img.width());
+    (0..STRIPS).filter(|i| w * (i + 1) / STRIPS > w * i / STRIPS).map(|i| row_hashes(img, w * i / STRIPS, w * (i + 1) / STRIPS)).collect()
+}
+
+/// How far the page moved when its rows as a whole match nowhere: what most of the strips that moved agree on. 0: it did
+/// not move, something on it changed.
+fn moved_strips(a: &[Vec<u64>], b: &[Vec<u64>], rows: (usize, usize)) -> Option<usize> {
+    let cut = |v: &Vec<u64>| v.get(rows.0..v.len().saturating_sub(rows.1)).unwrap_or_default().to_vec();
+    let by: Vec<usize> = a.iter().zip(b).filter_map(|(x, y)| moved(&cut(x), &cut(y))).collect();
+    let votes = |v: usize| by.iter().filter(|&&x| x == v).count();
+    let best = by.iter().copied().filter(|&v| v > 0).max_by_key(|&v| votes(v));
+    match best {
+        Some(v) if votes(v) >= 2 && votes(v) * 2 > by.iter().filter(|&&x| x > 0).count() => Some(v),
+        _ => (votes(0) * 2 > a.len()).then_some(0),
+    }
 }
 
 /// Pictures joined top to bottom where each one's top overlaps the one before. A header that stays put (a sticky bar)
@@ -31,6 +54,13 @@ pub struct Joined {
     data: Vec<u8>,
     /// The rows of the last picture that was added.
     prev: Vec<u64>,
+    /// The same rows in strips (a page being scrolled), or whole with the right edge (pictures picked by hand).
+    prev_strips: Vec<Vec<u64>>,
+    prev_whole: Vec<u64>,
+    /// The last grab that overlapped nothing, and how often it came again: the page stands still there.
+    lost: Option<(Vec<u64>, u32)>,
+    /// A part was added that overlaps nothing.
+    gap: bool,
     /// How many pictures added something.
     count: usize,
     cut: bool,
@@ -72,7 +102,7 @@ fn moved(a: &[u64], b: &[u64]) -> Option<usize> {
 
 impl Joined {
     fn new(w: u32) -> Self {
-        Joined { w: w.max(1), data: vec![], prev: vec![], count: 0, cut: false }
+        Joined { w: w.max(1), data: vec![], prev: vec![], prev_strips: vec![], prev_whole: vec![], lost: None, gap: false, count: 0, cut: false }
     }
 
     fn rows(&self) -> usize {
@@ -105,12 +135,16 @@ impl Joined {
     }
 
     /// `live`: the next grab of a page being scrolled. One that overlaps nothing is left out (scrolled too far, or back
-    /// up): scrolling back a little brings the overlap back. Pictures picked by hand are always added.
+    /// up): scrolling back a little brings the overlap back. When the page then stands still for some three seconds it is
+    /// added all the same: a part that may repeat is better than one that is missing. Pictures picked by hand are always
+    /// added, unless one is the same picture again.
     fn join(&mut self, b: &RgbaImage, live: bool) -> Step {
         if b.width() < self.w {
             self.narrow(b.width());
         }
-        let hb = row_hashes(b);
+        let hb = row_hashes(b, 0, page_width(b.width()));
+        let sb = if live { strips(b) } else { vec![] };
+        let whole = if live { vec![] } else { row_hashes(b, 0, b.width() as usize) };
         if self.count == 0 {
             self.push(b, 0);
         } else {
@@ -120,7 +154,8 @@ impl Joined {
             let ha = &self.prev;
             let h = ha.len().min(hb.len());
             let fixed = (0..h).take_while(|&i| ha[i] == hb[i]).count();
-            if fixed >= h.saturating_sub(4) {
+            if if live { fixed >= h.saturating_sub(4) } else { whole == self.prev_whole } {
+                self.lost = None;
                 return Step::Same;
             }
             /* a bar that stays put at the bottom (a status bar): kept once, from the last picture */
@@ -128,27 +163,48 @@ impl Joined {
             let (pa, pb) = (&ha[fixed..ha.len() - foot], &hb[fixed..hb.len() - foot]);
             /* only a line or so differs: a blinking caret or a clock, not a page that moved */
             if live && pa.len().max(pb.len()) <= h / 20 {
+                self.lost = None;
                 return Step::Same;
             }
-            if let Some(by) = moved(pa, pb) {
+            let by = moved(pa, pb).or_else(|| if live { moved_strips(&self.prev_strips, &sb, (fixed, foot)) } else { None });
+            /* two pictures of one screen, picked by hand, are both wanted: only a page that was scrolled is overlapped */
+            if let Some(by) = by.filter(|&by| live || (by > 0 && pa.len() - by < pb.len())) {
                 let over = pa.len() - by;
                 if by == 0 || over >= pb.len() {
+                    self.lost = None;
+                    if by == 0 && pa.len() == pb.len() {
+                        /* it stands still and something on it changed: from now on it looks like this */
+                        self.prev = hb;
+                        self.prev_strips = sb;
+                    }
                     return Step::Same;
                 }
                 self.data.truncate((self.rows() - foot.min(self.rows())) * self.w as usize * 4);
                 self.push(b, fixed + over);
             } else if live {
-                return Step::Lost;
+                let still = |a: &[u64]| a.len() == hb.len() && a.iter().zip(&hb).filter(|(x, y)| x != y).count() <= hb.len() / 20;
+                let times = self.lost.take().filter(|(l, _)| still(l)).map_or(1, |(_, n)| n + 1);
+                if times < 6 {
+                    self.lost = Some((hb, times));
+                    return Step::Lost;
+                }
+                self.gap = true;
+                self.push(b, fixed);
             } else {
                 /* a short overlap, exact to the row */
                 let k = 24.min((h - fixed) / 3).max(4);
-                let key = &hb[fixed..fixed + k];
-                let found = (fixed + 1..ha.len().saturating_sub(k)).rev().find(|&p| &ha[p..p + k] == key && ha[p..].iter().zip(&hb[fixed..]).all(|(x, y)| x == y));
+                let fixed = self.prev_whole.iter().zip(&whole).take_while(|(x, y)| x == y).count();
+                let (ha, hb) = (&self.prev_whole, &whole);
+                let key = &hb[fixed..(fixed + k).min(hb.len())];
+                let found = (fixed + 1..ha.len().saturating_sub(k)).rev().find(|&p| ha[p..].starts_with(key) && ha[p..].iter().zip(&hb[fixed..]).all(|(x, y)| x == y));
                 let from = found.map_or(fixed, |p| fixed + (ha.len() - p));
                 self.push(b, from);
             }
         }
         self.prev = hb;
+        self.prev_strips = sb;
+        self.prev_whole = whole;
+        self.lost = None;
         self.count += 1;
         Step::Added
     }
@@ -286,6 +342,7 @@ pub fn scroll_done(app: AppHandle, keep: bool) -> Result<String, String> {
     if let Some(w) = app.get_webview_window("scroll") {
         let _ = w.destroy();
     }
+    let _saving = crate::capture::saving();
     let Some(joined) = joined.filter(|_| keep) else { return Ok(String::new()) };
     /* the Done window is gone by now, so an error is shown in Studio, never lost */
     finish(&app, joined).map_err(|e| {
@@ -295,12 +352,16 @@ pub fn scroll_done(app: AppHandle, keep: bool) -> Result<String, String> {
 }
 
 fn finish(app: &AppHandle, joined: Joined) -> Result<String, String> {
+    let gap = joined.gap;
     let (out, cut) = joined.done().ok_or("Nothing to stitch.")?;
     let mut png = vec![];
     image::DynamicImage::ImageRgba8(out).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).map_err(|e| e.to_string())?;
     let mut msg = crate::capture::deliver(app, "tray", png, crate::capture::from_screen("scroll", 0.0))?;
     if cut {
         msg.push_str(". The page was longer than 16,000 pixels, so the end was left out.");
+    }
+    if gap {
+        msg.push_str(". One part did not overlap the one before it: look the join over.");
     }
     let _ = app.emit("toast", &msg);
     crate::studio::open(app, Some("collect".into()));
@@ -414,6 +475,79 @@ mod tests {
                 assert_eq!(out.get_pixel(100, y).0[..2], [y as u8, (y >> 8) as u8], "{bar} {foot} row {y}");
             }
         }
+    }
+
+    /* a page beside a menu that stays put, with a picture that loads late and a line under the mouse */
+    fn busy(from: u32, menu: bool, picture: bool, hover: Option<u32>) -> RgbaImage {
+        RgbaImage::from_fn(400, 300, |x, y| {
+            let v = y + from;
+            if menu && x < 90 {
+                return image::Rgba([(y * 7) as u8, (y >> 3) as u8, 90, 255]);
+            }
+            if (120..210).contains(&x) && (60..200).contains(&v) {
+                return if picture { image::Rgba([(v * 5) as u8, x as u8, 7, 255]) } else { image::Rgba([240, 240, 240, 255]) };
+            }
+            if hover.is_some_and(|h| (h..h + 40).contains(&y)) && x > 200 {
+                return image::Rgba([v as u8, (v >> 8) as u8, 200, 255]);
+            }
+            image::Rgba([v as u8, (v >> 8) as u8, x as u8, 255])
+        })
+    }
+
+    #[test]
+    fn a_menu_a_late_picture_and_a_highlight_do_not_stop_it() {
+        for (menu, late, hover) in [(true, false, None), (false, true, None), (false, false, Some(150)), (true, true, None)] {
+            let mut j = Joined::new(400);
+            for n in 0..6 {
+                assert_eq!(j.join(&busy(n * 40, menu, !late || n > 0, hover), true), Step::Added, "{menu} {late} {hover:?} {n}");
+            }
+            assert!(!j.gap);
+            assert_eq!(j.done().unwrap().0.height(), 300 + 5 * 40, "{menu} {late} {hover:?}");
+        }
+        /* loaded while the page stands still: nothing is added, and scrolling on works */
+        let mut j = Joined::new(400);
+        j.join(&busy(0, false, false, None), true);
+        assert_eq!(j.join(&busy(0, false, true, None), true), Step::Same);
+        assert_eq!(j.join(&busy(100, false, true, None), true), Step::Added);
+        assert_eq!(j.rows(), 400);
+    }
+
+    #[test]
+    fn a_page_that_stays_elsewhere_is_added_and_said() {
+        let mut j = Joined::new(200);
+        j.join(&screen(0, false, false, false), true);
+        for n in 0..5 {
+            assert_eq!(j.join(&screen(2000, false, false, n % 2 == 1), true), Step::Lost);
+        }
+        assert_eq!(j.join(&screen(2000, false, false, false), true), Step::Added);
+        assert!(j.gap);
+        assert_eq!(j.rows(), 600);
+        /* moving on in between starts the count again */
+        let mut j = Joined::new(200);
+        j.join(&screen(0, false, false, false), true);
+        for n in 0..20 {
+            assert_eq!(j.join(&screen(2000 + n * 400, false, false, false), true), Step::Lost);
+        }
+    }
+
+    #[test]
+    fn before_and_after_pictures_are_both_kept() {
+        let one = screen(0, false, false, false);
+        let mut two = one.clone();
+        for (y0, x0) in [(80, 20), (200, 20)] { for y in y0..y0 + 12 { for x in x0..x0 + 60 { two.put_pixel(x, y, image::Rgba([1, 2, 3, 255])); } } }
+        let mut edge = one.clone();
+        for y in 100..110 { edge.put_pixel(195, y, image::Rgba([1, 2, 3, 255])); }
+        for b in [&two, &edge] {
+            let mut j = Joined::new(200);
+            j.add(&one);
+            assert!(j.add(b), "the second picture was dropped");
+            let out = j.done().unwrap().0;
+            let last = (0..200).all(|x| out.get_pixel(x, out.height() - 1) == b.get_pixel(x, 299));
+            assert!(out.height() > 400 && last);
+        }
+        let mut j = Joined::new(200);
+        j.add(&one);
+        assert!(!j.add(&one));
     }
 
     #[test]

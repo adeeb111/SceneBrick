@@ -11,6 +11,8 @@ const IPV6 = /^\[?([0-9a-f]{0,4}:){2,7}[0-9a-f]{0,4}\]?(\/\d{1,3})?[,.;]?$/i;
 const MAC = /^([0-9a-f]{2}[:-]){5}[0-9a-f]{2}[,.;]?$/i;
 const EMAIL = /^[\w.+-]+@[\w-]+(\.[\w-]+)+[,.;]?$/;
 const PHONE = /^\+?\(?\d[\d\s().-]{8,}\d$/;
+/* 2026-12-23, with or without a time after it: Windows names screenshots like that, and it is no phone number */
+const DATED = /^(19|20)\d\d[-./](0?[1-9]|1[0-2])[-./](0?[1-9]|[12]\d|3[01])(?!\d)/;
 /* a link parameter whose name holds a secret-ish word: token, access_token, api_key, client_secret, X-Amz-Signature … */
 const URL_KEY = /[?&#][^=&#]*(token|key|sig|signature|secret|auth|session|pass|code)[^=&#]*=/i;
 /* labels that are only private when they label a value ("password: x", "psk=x"), compared without case, "_", "-" or
@@ -84,7 +86,7 @@ export function classify(raw: string): Kind | null {
   if (/^\d{13,19}$/.test(digits) && luhn(digits)) return 'card';
   if (iban(s)) return 'iban';
   /* a phone number written as one word: 613-555-1234, +16135551234, (613)555-1234 */
-  if (PHONE.test(s) && /^\+?\d{10,15}$/.test(digits) && /[-()+.]/.test(s)) return 'phone';
+  if (PHONE.test(s) && !DATED.test(s) && /^\+?\d{10,15}$/.test(digits) && /[-()+.]/.test(s)) return 'phone';
   /* long runs of letters and digits mixed (keys, hashes, JWTs) */
   if (s.length >= 20 && /^[A-Za-z0-9+/=_.-]+$/.test(s) && /\d/.test(s) && /[A-Za-z]/.test(s) && !looksLikePath(s)) return 'token';
   if (/^[0-9a-f]{24,}$/i.test(s)) return 'token';
@@ -254,7 +256,7 @@ export function findPrivate(words: Word[]): Finding[] {
     /* phone numbers and card numbers split over two to four words on one line */
     for (let n = 4; n >= 2; n--) {
       const ws = words.slice(i, i + n);
-      if (ws.length < n || ws.some(x => x.line !== w.line || used.has(x))) continue;
+      if (ws.length < n || ws.some(x => x.line !== w.line || used.has(x) || DATED.test(unwrap(x.s)))) continue;
       const joined = ws.map(x => x.s).join(' ');
       const digits = joined.replace(/[\s()-]/g, '');
       const kind: Kind | null = /^\d{13,19}$/.test(digits) && luhn(digits) ? 'card' : PHONE.test(joined) && digits.replace(/^\+/, '').length >= 10 && digits.replace(/^\+/, '').length <= 15 ? 'phone' : null;

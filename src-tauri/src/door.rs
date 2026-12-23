@@ -253,7 +253,10 @@ fn real_name(app: &AppHandle, told: &str) -> String {
     }
     let words = name_rules(app);
     let all = library::lib_info(app.clone()).collections;
-    all.into_iter().find(|c| told_name(&words, &c.name, c.created) == told).map_or(told.to_string(), |c| c.name)
+    /* a copied folder has the same date: the one that is shared is meant */
+    let same: Vec<_> = all.into_iter().filter(|c| told_name(&words, &c.name, c.created) == told).collect();
+    let at = same.iter().position(|c| c.ai).unwrap_or(0);
+    same.into_iter().nth(at).map_or(told.to_string(), |c| c.name)
 }
 
 fn shared(app: &AppHandle, args: &Value) -> Result<(String, library::Meta), String> {

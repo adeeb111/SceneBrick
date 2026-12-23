@@ -180,6 +180,10 @@ pub fn lib_set_ai(app: AppHandle, collection: String, on: bool) -> Result<(), St
         return Err("Evidence collections are never shared with AI apps.".into());
     }
     m.ai = on;
+    if on {
+        /* an AI app is told a collection with a private name by its date: a folder made in Explorer has none yet */
+        begin(&mut m, false);
+    }
     write_meta(&dir, &m)
 }
 
@@ -463,9 +467,14 @@ fn replace_locked(app: &AppHandle, collection: &str, file: &str, png: &[u8]) -> 
     it.w = w;
     it.h = h;
     /* read from the picture as it was: what is blacked out now must not stay findable */
-    it.text = None;
+    let had_text = it.text.take().is_some();
+    it.kept = true;
     let out = it.clone();
     write_meta(&dir, &m)?;
+    if had_text {
+        /* the list's backup held that text: a password covered now would stay readable there */
+        backup_now(&dir, &m);
+    }
     let _ = make_thumb(&dir, &out.file);
     /* the picture kept from before its edits goes now: what this save covered must not stay readable beside it */
     prune_edits(&dir, &m);
@@ -731,7 +740,12 @@ pub(super) fn verify_dir(dir: &Path) -> Result<Verify, String> {
             v.unrecorded.push(i.file.clone());
             continue;
         }
-        if i.sha256.is_empty() || i.missing {
+        if i.missing {
+            continue;
+        }
+        if i.sha256.is_empty() {
+            /* put into the folder by hand: said, or a report would cover it */
+            v.unrecorded.push(i.file.clone());
             continue;
         }
         v.checked += 1;
