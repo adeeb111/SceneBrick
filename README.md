@@ -86,6 +86,8 @@ src/              the app (TypeScript): overlay, pin, studio pages, edit, draw, 
 src/core/         shared engines: marks, export, PDF text, private-info finder, OCR, drawing model
 src-tauri/src/    the Rust side: capture, library, tray, hotkey, video files
 site/             the website
+store/            the Microsoft Store package and its listing
+licences/         licence texts that packages leave out
 tests/            unit tests and UI tests
 docs/             how it works (Theory of Everything, Markdown and PDF)
 scripts/          small build and check scripts
@@ -93,4 +95,4 @@ scripts/          small build and check scripts
 
 ## License
 
-Apache-2.0. See [LICENSE](LICENSE) and [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+Apache-2.0. See [LICENSE](LICENSE), [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) and the [privacy policy](https://scenebrick.com/privacy.html).

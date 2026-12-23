@@ -4,7 +4,7 @@ import { icons } from '../ui/icons';
 import { size, esc, dialog, when } from '../ui/dom';
 import { splitCommand, joinCommand } from '../core/mcp';
 import type { McpServer } from '../api';
-import { settings, saveSettings, go, captureKey, askKeys } from './studio';
+import { settings, saveSettings, go, captureKey, askKeys, PS_HAND } from './studio';
 import { OCR_LANGS } from '../core/ocr-langs';
 
 const KEYS = ['PrintScreen', 'Ctrl+Shift+X', 'Ctrl+Shift+S', 'Alt+PrintScreen', 'Ctrl+PrintScreen'];
@@ -34,7 +34,7 @@ export async function settingsPage(main: HTMLElement): Promise<void> {
   /* while SceneBrick holds the key it can always be given back, whichever key captures now */
   const psHtml = (ps: typeof ps0, key: string) => instead(key) + (!ps ? ''
     : ps.taken && !ps.windows ? `<span class="hk-note">${icons.check} ${key !== 'PrintScreen' ? 'SceneBrick still holds Print Screen.' : ps.waiting ? 'Print Screen opens SceneBrick after you sign out and in once. Ctrl+Shift+X works until then.' : 'Print Screen opens SceneBrick.'} <button class="btn" data-a="ps-back">Give it back to Windows</button></span>`
-      : key === 'PrintScreen' && ps.windows ? `<span class="hk-note">${icons.capture} Windows' own capture tool has this key. <button class="btn" data-a="ps-take">Use Print Screen here</button></span>` : '');
+      : key === 'PrintScreen' && ps.windows ? `<span class="hk-note">${icons.capture} Windows' own capture tool has this key. ${ps.by_hand ? PS_HAND + ' ' : ''}<button class="btn" data-a="ps-take">${ps.by_hand ? "Open Windows' settings" : 'Use Print Screen here'}</button></span>` : '');
   /* the chosen key is another app's: what works now */
   const instead = (key: string) => captureKey() === key.replace('PrintScreen', 'Print Screen') ? '' : `<span class="hk-note">${icons.lock} Taken by another app. ${esc(captureKey())} works now.</span>`;
   const sel = (name: string, opts: [string, string][], v: string) =>
@@ -75,6 +75,7 @@ export async function settingsPage(main: HTMLElement): Promise<void> {
     ${q('AI tools in Draw?', sel('mcp_client', [['false', 'No'], ['true', 'Yes']], String(settings.mcp_client ?? false)) + `<span>Tool programs (MCP) you add here can make pictures and diagrams. SceneBrick stays offline; a tool you add may not.</span><div class="mcp-list">${serversHtml()}</div><div class="row"><button class="btn" data-a="mcp-add">${icons.plus} Add a tool program</button></div>`)}
     ${q('Look', sel('theme', [['system', 'Like Windows'], ['light', 'Light'], ['dark', 'Dark']], settings.theme)
       + `<div class="swatches" role="group" aria-label="Accent colour">${ACCENTS.map(([id, name, c]) => `<button data-accent="${id}" title="${name}" aria-label="${name}" aria-pressed="${(settings.accent || 'teal') === id}" style="background:${c}"></button>`).join('')}</div>`)}
+    ${q('About SceneBrick', `<span>Free and open source (Apache-2.0). Nothing you capture leaves this PC unless you send it.</span><div class="row"><button class="btn" data-a="licences">${icons.steps} Licences</button></div>`)}
     </div></div>`;
   /* each choice is named by its question, for screen readers */
   main.querySelectorAll<HTMLElement>('.tile').forEach(t => { const s = t.querySelector('select'), b = t.querySelector('b'); if (s && b && !s.hasAttribute('aria-label')) s.setAttribute('aria-label', b.textContent ?? ''); });
@@ -128,7 +129,7 @@ export async function settingsPage(main: HTMLElement): Promise<void> {
       try {
         const ps = await (a === 'ps-take' ? api.printScreenTake() : api.printScreenGiveBack());
         main.querySelector('.hk-ps')!.innerHTML = psHtml(ps, settings.hotkey);
-        toast(a === 'ps-take' ? 'Sign out and in once, then Print Screen opens SceneBrick' : 'Print Screen is back with Windows');
+        if (!ps.by_hand) toast(a === 'ps-take' ? 'Sign out and in once, then Print Screen opens SceneBrick' : 'Print Screen is back with Windows');
       } catch (err) { toast(errText(err), true); }
       return;
     }
@@ -150,6 +151,12 @@ export async function settingsPage(main: HTMLElement): Promise<void> {
       servers = next; settings.mcp_servers = next;
       main.querySelector('.mcp-list')!.innerHTML = serversHtml();
       return toast('Saved');
+    }
+    if (a === 'licences') {
+      /* the list of every part SceneBrick ships, with its licence (scripts/licences.mjs); it is inside the app */
+      const text = await fetch('/licences.txt').then(r => r.ok ? r.text() : Promise.reject(new Error('The list could not be opened.'))).catch(err => { toast(errText(err), true); return ''; });
+      if (text) await dialog('Licences', `<pre class="licences" tabindex="0">${esc(text)}</pre>`, [['ok', 'Close', 'primary']]);
+      return;
     }
     if (a === 'defaults') return void api.openDefaultApps().catch(err => toast(errText(err), true));
     if (a === 'root') {

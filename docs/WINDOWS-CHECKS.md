@@ -139,3 +139,15 @@ Check each item by hand. Note anything that fails with the steps to reproduce it
 - Running it as a normal user asks for no admin; Install, then Open SceneBrick; it starts from the Start menu.
 - Running a newer one over the old: the page says Update, SceneBrick closes and comes back, Print Screen stays taken.
 - "Start with Windows" puts it in the tray at sign-in.
+
+**The Microsoft Store package** (`store/`; the CI artifact `SceneBrick-store`)
+- `store\try.ps1 SceneBrick-1.1.0-x64.msix` (Developer Mode on, the installed SceneBrick quit) installs it: name, icon and tile in Start, the taskbar, Settings.
+- Capture, save, Studio, the tray and the hotkeys as in setup's copy. Pictures land in the same screenshots folder.
+- Print Screen: SceneBrick says to turn Windows' setting off and opens Windows' page; after signing out and in the key opens SceneBrick. It never says it changed the setting itself.
+- "Start with Windows": Yes shows SceneBrick in Windows' Startup apps, and after signing in only the tray is there. Switched off in Windows: Yes says where to turn it on.
+- Right-click a picture: Open with SceneBrick, and Edit, Add and Batch (Windows may show these only when SceneBrick is the default app for pictures). A `.scenebrick` file opens it.
+- Taskbar right-click: Region, Window, Screen and Studio each work.
+- Drag a picture into a folder and into a mail, and Share: the file arrives (a Store copy's own folder is elsewhere, `packaged.rs`).
+- Settings shows the MCP command with `...\WindowsApps\scenebrick.exe`; an AI app started with it connects.
+- Settings > Licences opens. `store\try.ps1 -Remove` takes it away, the pictures stay.
+- Windows App Certification Kit on the .msix: passes. Read any warning before uploading.

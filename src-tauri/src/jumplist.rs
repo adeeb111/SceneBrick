@@ -48,11 +48,15 @@ unsafe fn tasks() -> windows::core::Result<()> {
     use windows::Win32::UI::Shell::{DestinationList, EnumerableObjectCollection, ICustomDestinationList, IShellLinkW, ShellLink};
 
     unsafe {
-        let exe = std::env::current_exe().map_err(|_| windows::core::Error::empty())?;
+        let icon = std::env::current_exe().map_err(|_| windows::core::Error::empty())?;
+        let icon = HSTRING::from(icon.as_os_str());
+        let exe = crate::packaged::exe().map_err(|_| windows::core::Error::empty())?;
         let exe = HSTRING::from(exe.as_os_str());
         let list: ICustomDestinationList = CoCreateInstance(&DestinationList, None, CLSCTX_INPROC_SERVER)?;
         /* the same id as the installer's shortcuts and the process (main.rs), so the list shows on the pinned icon */
-        list.SetAppID(&HSTRING::from(crate::APP_ID))?;
+        if !crate::packaged::yes() {
+            list.SetAppID(&HSTRING::from(crate::APP_ID))?;
+        }
         let mut slots = 0u32;
         let _removed: IObjectArray = list.BeginList(&mut slots)?;
         let tasks: IObjectCollection = CoCreateInstance(&EnumerableObjectCollection, None, CLSCTX_INPROC_SERVER)?;
@@ -60,7 +64,7 @@ unsafe fn tasks() -> windows::core::Result<()> {
             let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
             link.SetPath(&exe)?;
             link.SetArguments(&HSTRING::from(args))?;
-            link.SetIconLocation(&exe, 0)?;
+            link.SetIconLocation(&icon, 0)?;
             /* the title is a string the property store copies; ours is freed with PropVariantClear below */
             let wide: Vec<u16> = title.encode_utf16().chain([0]).collect();
             let p = CoTaskMemAlloc(wide.len() * 2) as *mut u16;

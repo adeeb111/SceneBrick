@@ -70,6 +70,8 @@ pub struct PrintScreen {
     windows: bool,
     taken: bool,
     waiting: bool,
+    /// A Store copy: it can't change Windows' setting, it opens the page where the person can.
+    by_hand: bool,
 }
 
 /// The keys that take a capture now: the one chosen, the one used instead of it, or none.
@@ -83,11 +85,15 @@ pub fn capture_keys() -> Vec<String> {
 #[tauri::command]
 pub fn printscreen_state() -> PrintScreen {
     let windows = windows_capture_setting() != Some(0);
-    PrintScreen { windows, taken: was().is_some(), waiting: !windows && before_sign_out() }
+    PrintScreen { windows, taken: was().is_some(), waiting: !windows && before_sign_out(), by_hand: crate::packaged::yes() }
 }
 
 #[cfg(windows)]
 fn was() -> Option<String> {
+    /* what setup's copy took is setup's to give back: Windows keeps a Store copy's registry writes to itself */
+    if crate::packaged::yes() {
+        return None;
+    }
     let k = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER).open_subkey(OURS).ok()?;
     k.get_value::<String, _>(WAS).ok()
 }
@@ -101,6 +107,10 @@ fn was() -> Option<String> {
 pub fn printscreen_take(app: AppHandle) -> Result<PrintScreen, String> {
     #[cfg(windows)]
     {
+        if crate::packaged::yes() {
+            std::process::Command::new("explorer").arg("ms-settings:easeofaccess-keyboard").spawn().map_err(|e| e.to_string())?;
+            return Ok(printscreen_state());
+        }
         use winreg::{enums::*, RegKey};
         let cu = RegKey::predef(HKEY_CURRENT_USER);
         let before = windows_capture_setting().map(|v| v.to_string()).unwrap_or_else(|| "unset".into());
@@ -159,7 +169,7 @@ pub fn printscreen_give_back(app: AppHandle) -> Result<PrintScreen, String> {
 pub fn ask_once(app: &AppHandle) {
     let mut s = crate::settings::load(app);
     /* taken before, but an uninstall (as a reinstall over the top does) gave it back: ask again */
-    if s.prtsc_taken && was().is_none() && windows_capture_setting() != Some(0) {
+    if !crate::packaged::yes() && s.prtsc_taken && was().is_none() && windows_capture_setting() != Some(0) {
         s = crate::settings::update(app, |s| {
             s.prtsc_taken = false;
             s.prtsc_asked = false;
@@ -173,11 +183,17 @@ pub fn ask_once(app: &AppHandle) {
     let a = app.clone();
     std::thread::spawn(move || {
         use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
+        let store = crate::packaged::yes();
+        let ask = if store {
+            format!("Print Screen opens Windows' own capture tool now. To use it for SceneBrick, turn off \"Use the Print screen key to open screen capture\" in Windows' settings, then sign out and in once.\n\n{FALLBACK} works at any time.")
+        } else {
+            format!("Print Screen opens Windows' own capture tool now. Use it for SceneBrick instead?\n\nIt works after you sign out and in once; {FALLBACK} works until then. You can give it back in Settings at any time.")
+        };
         let yes = a
             .dialog()
-            .message(format!("Print Screen opens Windows' own capture tool now. Use it for SceneBrick instead?\n\nIt works after you sign out and in once; {FALLBACK} works until then. You can give it back in Settings at any time."))
+            .message(ask)
             .title("SceneBrick")
-            .buttons(MessageDialogButtons::OkCancelCustom("Use Print Screen".into(), "Not now".into()))
+            .buttons(MessageDialogButtons::OkCancelCustom(if store { "Open Windows' settings" } else { "Use Print Screen" }.into(), "Not now".into()))
             .blocking_show();
         if yes {
             let _ = printscreen_take(a);
@@ -206,7 +222,7 @@ pub fn register(app: &AppHandle) {
     if valid && take(&want) {
         used.push(&want);
     }
-    let keep = keep_fallback(&want, windows_capture_setting(), before_sign_out());
+    let keep = keep_fallback(&want, windows_capture_setting(), before_sign_out() || crate::packaged::yes());
     if (used.is_empty() || keep) && take(FALLBACK) {
         used.push(FALLBACK);
     }

@@ -305,6 +305,8 @@ h1:focus { outline: none; }
 /* icons placed straight in a dialog's text are text-sized (an svg with no size fills the whole width) */
 .dlg .row > svg, .dlg p > svg { width: 18px; height: 18px; flex: none; }
 .dlg code { font-size: 12.5px; }
+.dlg:has(.licences) { width: min(820px, 92vw); }
+.licences { margin: 0; max-height: 60vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; user-select: text; }
 /* a field under its name (AI tools' forms, Settings' tool programs) */
 .fields { display: flex; flex-direction: column; gap: 11px; font-size: 13px; max-height: 66vh; overflow: auto; margin: 0 -4px; padding: 2px 4px; }
 .fields > * { flex: none; }

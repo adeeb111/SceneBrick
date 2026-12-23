@@ -1,13 +1,15 @@
 # Handover: what is true now
 Last rewritten 23 December 2026. The only handover and the only list of what is next. Rewrite it at the end of your session.
 - Live release: **1.0.0** (6 December 2026), signed, on `main` and the website. The version files say 1.1.0.
-- **Everything goes in 1.1** (Adeeb, 23 December): the daily-use tools, **Live Draw** and the new tools for AI apps too. He said go ahead with 1.1 (23 December): CI run 51359185303 (started by hand, "Build the Windows installer") carries the unsigned setup as `SceneBrick-setup`. The test below decides.
-- **After the test:** fixes in one build; merge dev-1.0 into `main`, tag `v1.1.0` (from his PC: a cloud session may push no tags), CI makes the draft, its notes are written, he runs `scripts/finish-release.ps1 v1.1.0 -Publish`; only then `site/` goes to `gh-pages` (its Download button leads to the newest public release).
+- **Everything goes in 1.1** (Adeeb, 23 December), Live Draw and the tools for AI apps too. It comes out **twice**: as the signed setup on GitHub, and as an MSIX in the **Microsoft Store**. The PC session tests, he does the last check and signs.
+- **The build to test:** the newest CI run started by hand ("Build the Windows installer") has both: `SceneBrick-setup` (unsigned) and `SceneBrick-store` (.msix, not signed: Microsoft signs it).
+- **After the test:** fixes in one build; merge dev-1.0 into `main`, tag `v1.1.0` (from his PC: a cloud session may push no tags), CI makes the draft, its notes are written, he runs `scripts/finish-release.ps1 v1.1.0 -Publish`; then `site/` goes to `gh-pages` (keep its CNAME). `scenebrick.com/privacy.html` must be up **before** the Store submission.
+- **Store** (`store/`, made like AdeeboMeter's): `pack.ps1` builds, `try.ps1` tries it, `listing/en.md` has every field, checked against Store Policies 7.19. **Adeeb:** reserve the name SceneBrick in Partner Center and compare its identity with `Package.appxmanifest` (the Name there, `AdeebKhan.SceneBrick`, is a guess after AdeeboMeter's). What a Store copy does differently is in `packaged.rs`: it can't change Windows' Print Screen setting (opens the page), a startup task, an alias for AI apps. **Never run on Windows.**
+- **Licences:** `node scripts/licences.mjs` writes `public/licences.txt` (Settings > Licences); a test fails when it is old. No GPL in anything shipped.
 
 ## Test on Adeeb's PC: one build, 24 December
 **His PC is off limits until he says it is free.** Unsigned copy: `tauri build --no-bundle --config` with identifier `...scenebrick.test`, its `settings.json` written first with `root` in its own
-LOCALAPPDATA folder; delete both its folders after, then start the real SceneBrick once (they share the taskbar menu, autostart and Print Screen settings). Another screenshot program holds (Shift+)Print Screen there: use Ctrl+Shift+X.
-Fixed in the cloud, **none of it seen on Windows yet**; try each (the steps: `docs/WINDOWS-CHECKS.md`):
+LOCALAPPDATA folder; delete both its folders after, then start the real SceneBrick once (they share the taskbar menu, autostart and Print Screen settings). Another screenshot program holds (Shift+)Print Screen there: use Ctrl+Shift+X. Fixed in the cloud, **none of it seen on Windows yet**; try each (the steps: `docs/WINDOWS-CHECKS.md`):
 | What | Expect |
 | --- | --- |
 | Recording | the Stop bar is at the top of Studio, free of Windows' sharing bar; the MP4 has its length and skips around; Save opens in the screenshots folder |
@@ -28,13 +30,12 @@ Fixed in the cloud, **none of it seen on Windows yet**; try each (the steps: `do
 | The new logo, a bird (`assets/logo.svg`, 23 December) | in the tray, on the dark taskbar, in the setup window; the beak is orange so that it shows on black |
 | New packages (23 December) | all of the app's own are the newest, the screen library too (xcap 0.11): **capture on each monitor**, tray, hotkeys, a file dialog, Share, the setup window; time Print Screen again (was 50-95 ms) |
 | Not checked before either | Compare and Incident on real screenshots (small fonts, dark mode, long tables), 150%, after sleep, Desk into Teams or Outlook, a table into Excel, setup, `scripts/test-build.ps1` (signed) |
-
 Measured there on 22 December: key to capture screen 50-95 ms (was 200); 45 captures 363 MB RAM (was 521). Can't be changed: Windows' own window picker names the page ("tauri.localhost") and shows its sharing bar.
 
 ## Next
 | # | What | State |
 | --- | --- | --- |
-| 1 | The test above with the beta's setup, then 1.1 | **PC session** |
+| 1 | The test above and the Store part of `docs/WINDOWS-CHECKS.md`, then 1.1 | **PC session** |
 | 2 | The rest of P0: 30 warm and 5 first captures, 200 capture and cancel rounds with memory before and after, mixed scaling, a monitor unplugged, locked screen, upgrade and going back | after 1 |
 | 3 | Left out on purpose: reading text by itself after each capture, redaction profiles, the display scale of a scrolling capture; in Live Draw: showing keys and clicks (needs a keyboard hook), a live magnifier (it works on a frozen screen), drawings that follow a window | ask him |
 | 4 | SceneBrick Watch (recording in the background) is parked until he brings it up. Then: the PC monitor link, P4 guides that share a step, P3 rules, P6 short replay last | after |
@@ -74,8 +75,7 @@ Measured there on 22 December: key to capture screen 50-95 ms (was 200); 45 capt
 - Open: a side menu repeats in a scrolling capture when a whole screen is paged and none of its words are in the part both show; a finished capture is encoded and decoded twice (about 85 ms at 4K, after the screen is free again); AppDoor keeps up to 180 MB of pictures AI apps sent (MindBot's repo); a password labelled in one picture and alone in the next is covered there only in Incident and for AI apps; a renamed picture is missing in the stories that show it; a WebM recording has no length; hiding private text can still miss a word (207 of 216 found in hard test pictures, 182 before; where a place can't be read the pages say so); the live website is still the old one. The redesign is in `site/` (`index.html`, `style.css`, `site.js`, clips of the real pages in `v/`, a part "For humans and agents" with answers the real program gave and how to connect, plumage `img/p-*.webp`, film `img/launch.mp4`, font Mona Sans under OFL); Adeeb decided (23 December): publish it to gh-pages together with the 1.1 release, not before; keep the CNAME there.
 
 ## Decided, don't ask again
-- No clipboard history, no meeting tools, receipts, reminders or translation (21 December). Later, not now: saved searches in Collect, screenshots on a
-  board in Draw, promo graphics. By default only Print Screen keys are taken, and Ctrl+Shift+D for Live Draw (23 December).
+- No clipboard history, no meeting tools, receipts, reminders or translation (21 December). Later, not now: saved searches in Collect, screenshots on a board in Draw, promo graphics. By default only Print Screen keys are taken, and Ctrl+Shift+D for Live Draw (23 December).
 - 1.1 is about speed: the capture screen stays loaded, and memory may be a little higher for it.
 - SceneBrick is for capture to documentation, it doesn't chase photo editors. Video without sound. The installer carries WebView2 (about 330 MB): setup never goes online.
 - **Finished, don't check again:** 0.2, the tester rounds of 2 December, the security check of 5 December, Quick view, Batch, AI apps over MCP, signing, setup window.

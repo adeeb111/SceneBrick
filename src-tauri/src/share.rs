@@ -87,7 +87,7 @@ fn clean_copies(app: &AppHandle, paths: &[std::path::PathBuf], sub: &str) -> Res
             let png = library::pixels_only(&std::fs::read(p).map_err(|e| e.to_string())?)?;
             let out = dir.join(name);
             std::fs::write(&out, png).map_err(|e| e.to_string())?;
-            Ok(out)
+            Ok(crate::packaged::real(out))
         })
         .collect()
 }
