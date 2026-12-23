@@ -15,11 +15,19 @@ pub fn save_png(app: &AppHandle, collection: &str, png: &[u8], at: Captured) -> 
 }
 
 /// Under the lock, so an older picture never comes back as the small one of what was blacked out meanwhile.
-fn thumb_if_missing(dir: &Path, file: &str) {
+pub(super) fn thumb_if_missing(dir: &Path, file: &str) {
     let _g = lock();
-    if sub_dir(dir, THUMBS, false).is_ok_and(|t| !t.join(format!("{file}.jpg")).exists()) && dir.join(file).is_file() {
-        let _ = make_thumb(dir, file);
+    let Ok(t) = sub_dir(dir, THUMBS, false).map(|t| t.join(format!("{file}.jpg"))) else { return };
+    if dir.join(file).is_file() && !fresh(&t, &dir.join(file)) && make_thumb(dir, file).is_err() {
+        /* damaged: the small picture of what it was would hide that */
+        let _ = std::fs::remove_file(t);
     }
+}
+
+/// A small picture has the time of the picture it was made from: one replaced from outside gets a new one.
+fn fresh(small: &Path, of: &Path) -> bool {
+    let at = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    at(small).is_some() && at(small) == at(of)
 }
 
 /// A picture that was not captured here (added from the PC, or several joined): saved like a capture, and recorded in
@@ -136,8 +144,10 @@ pub fn lib_items(app: AppHandle, collection: String) -> Result<Meta, String> {
     let _g = lock();
     /* only looking: a collection that is not there (not made yet, or deleted in Explorer) shows empty and is not made */
     let Ok(dir) = existing_dir(&app, &collection) else { return Ok(Meta::default()) };
-    let m = read_meta(&dir)?;
+    let listed = std::fs::read(dir.join(META)).ok().and_then(|b| serde_json::from_slice::<Meta>(&b).ok()).unwrap_or_default().items;
+    let mut m = read_meta(&dir)?;
     write_meta(&dir, &m)?;
+    m.gone = listed.into_iter().filter(|i| !m.items.iter().any(|n| n.file == i.file)).map(|i| i.label).collect();
     Ok(m)
 }
 
@@ -148,12 +158,15 @@ pub fn lib_read(app: AppHandle, collection: String, file: String, thumb: bool) -
     if thumb {
         let dir = p.parent().unwrap_or(&p).to_path_buf();
         let t = sub_dir(&dir, THUMBS, false)?.join(format!("{file}.jpg"));
-        if !t.exists() {
+        if !fresh(&t, &p) {
             thumb_if_missing(&dir, &file);
         }
         if let Ok(b) = std::fs::read(&t) {
             return Ok(tauri::ipc::Response::new(b));
         }
+        /* no small one could be made: the whole one, if it is a picture at all */
+        let b = std::fs::read(&p).map_err(|e| e.to_string())?;
+        return decode(&b).map(|_| tauri::ipc::Response::new(b)).map_err(|_| "damaged".into());
     }
     std::fs::read(&p).map(tauri::ipc::Response::new).map_err(|e| e.to_string())
 }
@@ -170,7 +183,7 @@ pub fn lib_new_collection(app: AppHandle, name: String, evidence: bool) -> Resul
     if dir.join(META).exists() {
         return Err("A collection with that name is already there. Pick another name.".into());
     }
-    let m = Meta { next: 1, evidence, ai: false, ai_since: 0, created: now_ms(), newest: false, items: vec![] };
+    let m = Meta { next: 1, evidence, ai: false, ai_since: 0, created: now_ms(), newest: false, gone: vec![], items: vec![] };
     write_meta(&dir, &m)?;
     log(&dir, evidence, "collection made (Evidence)", "", "", "")?;
     Ok(dir.file_name().unwrap_or_default().to_string_lossy().to_string())
@@ -533,12 +546,16 @@ fn replace_locked(app: &AppHandle, collection: &str, file: &str, png: &[u8]) -> 
 pub async fn lib_replace(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<Item, String> {
     let h = request.headers();
     let get = |k: &str| pct_decode(h.get(k).and_then(|v| v.to_str().ok()).unwrap_or_default());
-    let (collection, file) = (get("x-collection"), get("x-file"));
+    let (collection, file, was) = (get("x-collection"), get("x-file"), get("x-was"));
     let tauri::ipc::InvokeBody::Raw(png) = request.body() else { return Err("No picture.".into()) };
     let png = as_png(png)?;
     let _g = lock();
     if file.is_empty() {
         return save_png_locked(&app, &collection, &png, Captured::default(), true, "", "");
+    }
+    /* changed by another program since it was opened here: that work is not written over unasked */
+    if !was.is_empty() && std::fs::read(existing_dir(&app, &collection)?.join(check_file(&file)?)).is_ok_and(|b| sha(&b) != was) {
+        return Err("changed outside".into());
     }
     replace_locked(&app, &collection, &file, &png)
 }
@@ -810,7 +827,11 @@ pub(super) fn verify_dir(dir: &Path) -> Result<Verify, String> {
             continue;
         }
         if i.protected {
-            /* an original the history never recorded: its hash is only the list's word */
+            /* an original the history never recorded: its hash is only the list's word, but one that differs says enough */
+            if !i.sha256.is_empty() && std::fs::read(dir.join(&i.file)).is_ok_and(|b| sha(&b) != i.sha256) {
+                v.changed.push(i.file.clone());
+                continue;
+            }
             v.unrecorded.push(i.file.clone());
             continue;
         }

@@ -16,16 +16,19 @@ Fixed in the cloud, **none of it seen on Windows yet**; try each (the steps: `do
 | Print Screen again right after Esc, 20 times | no small faint copy of the screen (the overlay's fading out is turned off; a likely cause, not proven) |
 | Desk into Paint | **by hand**: the simulated mouse may have been the reason; nothing was changed |
 | Scrolling capture (doc.rust-lang.org, Vec; a long table whose row lights up under the mouse) | the side menu once (small ones too, since 23 December), no text missing; is the first code block still there twice? Quick drags on the capture screen: the size asked for |
-| Live Draw | everything: it never ran on Windows. In mouse mode typing goes to the program in front at once; two monitors: Undo takes one drawing; Print Screen, then Save as while drawing; Esc works elsewhere after |
+| Live Draw | everything: it never ran on Windows. In mouse mode typing goes to the program in front at once; two monitors: Undo takes one drawing; Print Screen, then Save as while drawing; Esc works elsewhere after; the toolbar stays on top; white board, thickness. **Freeze, then Save: no hang and no toolbar in the picture** (both went wrong once on Linux, cause not found) |
 | AI apps' new tools | a yes for each picture, and the card is not in it; an area beside "password:" comes back covered; a drawing goes the moment a card opens, and never lies under the toolbar |
 | Unsaved work | edit a picture, end SceneBrick in Task Manager, start it: the work is offered and **opens** (until 23 December it never did) |
-| F5 | in Live Draw, on the capture screen and in Studio: nothing happens |
+| Keys | F5 does nothing in Live Draw, on the capture screen and in Studio; the first Esc and the first Enter work on the capture screen, also after a cancelled capture, after the 3-second one and after Studio's Region button; the last region is there after a restart |
+| After a capture | the "saved" note and "Capture in 1" are never in the next picture; the text's weight and place are the same while typing and in the saved picture (capture and Edit) |
+| Files | Settings > Change folder opens the folder window; an incident's "Show in folder"; a PDF with arrows, Czech and Japanese; replace a picture in Explorer: Collect shows the new one, Edit asks before saving over it; an Evidence collection called `com1.log` keeps its pictures |
+| Pins and Quit | a pin with the accent border; Quit warns while pins are open |
+| Reading text | how long it takes: pictures with dark or dim parts are read twice now; memory after 70 captures (grew on Linux, there it was the system's own slack) |
 | The new logo, a bird (`assets/logo.svg`, 23 December) | in the tray, on the dark taskbar, in the setup window; the beak is orange so that it shows on black |
 | New packages (23 December) | all of the app's own are the newest, the screen library too (xcap 0.11): **capture on each monitor**, tray, hotkeys, a file dialog, Share, the setup window; time Print Screen again (was 50-95 ms) |
 | Not checked before either | Compare and Incident on real screenshots (small fonts, dark mode, long tables), 150%, after sleep, Desk into Teams or Outlook, a table into Excel, setup, `scripts/test-build.ps1` (signed) |
 
-Measured there on 22 December: key to capture screen 50-95 ms (was 200); 45 captures 363 MB RAM (was 521).
-Can't be changed: Windows' own window picker names the page ("tauri.localhost") and shows its sharing bar.
+Measured there on 22 December: key to capture screen 50-95 ms (was 200); 45 captures 363 MB RAM (was 521). Can't be changed: Windows' own window picker names the page ("tauri.localhost") and shows its sharing bar.
 
 ## Next
 | # | What | State |
@@ -33,7 +36,7 @@ Can't be changed: Windows' own window picker names the page ("tauri.localhost") 
 | 1 | The test above, then 1.1 | **PC session** |
 | 2 | The rest of P0: 30 warm and 5 first captures, 200 capture and cancel rounds with memory before and after, mixed scaling, a monitor unplugged, locked screen, upgrade and going back | after 1 |
 | 3 | Left out on purpose: reading text by itself after each capture, redaction profiles, the display scale of a scrolling capture; in Live Draw: showing keys and clicks (needs a keyboard hook), a live magnifier (it works on a frozen screen), drawings that follow a window | ask him |
-| 4 | Then: the PC monitor link, P4 guides that share a step, P3 rules, P6 short replay last | after |
+| 4 | SceneBrick Watch (recording in the background) is parked until he brings it up. Then: the PC monitor link, P4 guides that share a step, P3 rules, P6 short replay last | after |
 
 ## New on dev-1.0, not released
 - **Compare**, **Incident**, **Review and share** (a zip with an offline report, a PDF, pictures and fingerprints; "Check a package" finds changes),
@@ -57,29 +60,22 @@ Can't be changed: Windows' own window picker names the page ("tauri.localhost") 
   cleaned text, never the original (`plain`), and get no answer from a collection unticked meanwhile; Ask hides passwords in its own lists.
 
 ## The check of 21 to 23 December
-- New rules in the code: a first save asks Rust for its name (`new_label`), so it never lands on another file; captions off means none are handed on;
-  a project carries stories, the tutorial's settings and clicks, and says what could not be read; Stitch refuses instead of leaving the end out.
-- Rules from the reviews: private words leave titles, notes and names only after **every** picture was read
-  (`core/blackout.ts`); a cover stays on what it hides through a frame, a look and an SVG; Evidence is never turned off by a capture; only a drawing
-  owns a `.scene` (`owns_scene`); work found after a crash is put aside (`story-old1`) so new work can't replace it.
-- Batch blacks out **first**, whatever the order of the steps; Studio waits for what is being typed before it closes (`written`) and asks while an export runs (`job`); a picture edited after a part
-  was covered by hand is hidden from AI apps until it is looked over in Review and share; clean-up takes only captures nobody touched.
-- Scrolling capture: rows that are there once in both grabs say how far the page went (`went`); a menu that stays put is kept once (`stays`), and
-  when unsure twice: text is never painted over. Compare calls a fade a fade only if every small part of it is (`faded`).
-- **Live Draw** (`livedraw.rs`, `src/livedraw`): Ctrl+Shift+D (his choice, changeable) draws over the live desktop; the key again gives the mouse back.
-  Nothing runs while it is closed. The screen is only taken for Freeze and Capture. AI apps' marks look different, carry their name, go by themselves.
-- Clean-up looks through every collection's stories and drafts first (`unused`). A command also belongs in `build.rs` and a `capabilities` file: a test
-  checks it. A list that acts at once has `data-menu`; a delete button is `data-a="del"` or `data-c="delete"` (main.ts stops its double-click).
-- Open: a side menu repeats in a scrolling capture when a whole screen is paged and none of its words are in the part both show; a finished capture is encoded and decoded twice (about 85 ms at 4K, after the screen is free again); AppDoor keeps up to 180 MB of pictures AI apps sent (MindBot's repo);
-  a password labelled in one picture and alone in the next is covered there only in Incident and for AI apps; a renamed picture is missing in the stories that show it; a WebM recording has no length.
+- **Seven rounds of testers who had never seen it** (23 December): what they found is fixed, except what is under Open. All checks pass in the cloud.
+- Verify compares a changed original with the list too when its history line is gone; a small picture carries its picture's time and is made again when that differs; `lib_replace` gets the SHA-256 the file was opened with (`x-was`) and refuses one changed since.
+- New rules in the code: a first save asks Rust for its name (`new_label`), so it never lands on another file; captions off means none are handed on; a project carries stories, the tutorial's settings and clicks, and says what could not be read; Stitch refuses instead of leaving the end out.
+- Rules from the reviews: private words leave titles, notes and names only after **every** picture was read (`core/blackout.ts`); a cover stays on what it hides through a frame, a look and an SVG; Evidence is never turned off by a capture; only a drawing owns a `.scene` (`owns_scene`); work found after a crash is put aside (`story-old1`) so new work can't replace it.
+- Batch blacks out **first**, whatever the order of the steps; Studio waits for what is being typed before it closes (`written`) and asks while an export runs (`job`); a picture edited after a part was covered by hand is hidden from AI apps until it is looked over in Review and share; clean-up takes only captures nobody touched.
+- Scrolling capture: rows that are there once in both grabs say how far the page went (`went`); a menu that stays put is kept once (`stays`), and when unsure twice: text is never painted over. Compare calls a fade a fade only if every small part of it is (`faded`).
+- **Live Draw** (`livedraw.rs`, `src/livedraw`): Ctrl+Shift+D (his choice, changeable) draws over the live desktop; the key again gives the mouse back. Nothing runs while it is closed. The screen is only taken for Freeze and Capture. AI apps' marks look different, carry their name, go by themselves.
+- Clean-up looks through every collection's stories and drafts first (`unused`). A command also belongs in `build.rs` and a `capabilities` file: a test checks it. A list that acts at once has `data-menu`; a delete button is `data-a="del"` or `data-c="delete"` (main.ts stops its double-click).
+- Open: a side menu repeats in a scrolling capture when a whole screen is paged and none of its words are in the part both show; a finished capture is encoded and decoded twice (about 85 ms at 4K, after the screen is free again); AppDoor keeps up to 180 MB of pictures AI apps sent (MindBot's repo); a password labelled in one picture and alone in the next is covered there only in Incident and for AI apps; a renamed picture is missing in the stories that show it; a WebM recording has no length; hiding private text can miss a word it can't read (the pages say so); marks made while capturing can't be moved later in Edit; saving over a screenshot keeps no original; work not saved when the program is killed within the last seconds is lost.
 
 ## Decided, don't ask again
 - No clipboard history, no meeting tools, receipts, reminders or translation (21 December). Later, not now: saved searches in Collect, screenshots on a
   board in Draw, promo graphics. By default only Print Screen keys are taken, and Ctrl+Shift+D for Live Draw (23 December).
 - 1.1 is about speed: the capture screen stays loaded, and memory may be a little higher for it.
 - SceneBrick is for capture to documentation, it doesn't chase photo editors. Video without sound. The installer carries WebView2 (about 330 MB): setup never goes online.
-
-**Finished, don't check again:** 0.2, the tester rounds of 2 December, the security check of 5 December, Quick view, Batch, AI apps over MCP, signing, setup window.
+- **Finished, don't check again:** 0.2, the tester rounds of 2 December, the security check of 5 December, Quick view, Batch, AI apps over MCP, signing, setup window.
 
 ## Traps that cost time before
 - With Windows' own Print Screen tool on, or another screenshot program running, the key goes there. Ctrl+Shift+X then works too.

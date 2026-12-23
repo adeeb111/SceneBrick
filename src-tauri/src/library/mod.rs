@@ -117,6 +117,9 @@ pub struct Meta {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub newest: bool,
     pub items: Vec<Item>,
+    /// Pictures that were in the list and are not in the folder any more, said once. Never written.
+    #[serde(skip_deserializing, skip_serializing_if = "Vec::is_empty")]
+    pub gone: Vec<String>,
 }
 
 impl Meta {
@@ -262,6 +265,10 @@ fn make_thumb(dir: &Path, file: &str) -> Result<(), String> {
     let td = sub_dir(dir, THUMBS, true)?;
     let tmp = td.join(format!(".{file}.jpg.tmp"));
     t.save_with_format(&tmp, image::ImageFormat::Jpeg).map_err(|e| e.to_string())?;
+    /* the time of the picture itself: that is how a small one that is out of date is told */
+    if let (Ok(at), Ok(f)) = (std::fs::metadata(dir.join(file)).and_then(|m| m.modified()), std::fs::File::options().write(true).open(&tmp)) {
+        let _ = f.set_modified(at);
+    }
     std::fs::rename(tmp, td.join(format!("{file}.jpg"))).map_err(|e| e.to_string())
 }
 
@@ -311,7 +318,13 @@ pub fn clean_name(s: &str) -> String {
         .collect::<Vec<_>>()
         .join(" ");
     let out = out.trim_start_matches(['.', ' ']).trim_end_matches(['.', ' ']).to_string();
-    let out = if reserved(&out) { format!("{out}_") } else { out };
+    /* the "_" goes before the first dot ("aux.log" is reserved too): a name made safe once stays as it is */
+    let out = if reserved(&out) {
+        let at = out.find('.').unwrap_or(out.len());
+        format!("{}_{}", out[..at].trim_end(), &out[at..])
+    } else {
+        out
+    };
     /* cut to 80, then no dot or space at the end again (Windows drops them, so the name would change) */
     let out: String = out.chars().take(80).collect();
     out.trim_end_matches(['.', ' ']).to_string()
@@ -789,7 +802,7 @@ mod tests {
     #[test]
     fn evidence_originals_are_never_overwritten_or_cleaned_up() {
         let it = |protected: bool, edited: bool| super::Item { file: "ss1.png".into(), num: 1, sha256: "x".into(), created: 1, protected, edited, ..Default::default() };
-        let plain = super::Meta { next: 2, evidence: false, ai: false, ai_since: 0, created: 1, newest: false, items: vec![] };
+        let plain = super::Meta { next: 2, evidence: false, ai: false, ai_since: 0, created: 1, newest: false, gone: vec![], items: vec![] };
         let evidence = super::Meta { evidence: true, ..plain.clone() };
         assert!(super::items::may_overwrite(&plain, &it(false, false)));
         assert!(!super::items::may_overwrite(&plain, &it(true, false)));
@@ -1021,6 +1034,35 @@ mod tests {
         assert_eq!(h.files["ss1.png"].sha, "aaa");
         assert_eq!((h.files["login.png"].sha.as_str(), h.files["login.png"].num, h.files["login.png"].original), ("ccc", 2, true));
         assert!(!h.files.contains_key("ss2.png") && h.top == 2);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_reserved_name_is_made_safe_once() {
+        for (n, want) in [("aux.case 12", "aux_.case 12"), ("com1.log", "com1_.log"), ("CON", "CON_"), ("con .v1", "con_.v1"), ("Case 1.5", "Case 1.5")] {
+            assert_eq!(clean_name(n), want);
+            assert_eq!(clean_name(want), want);
+        }
+    }
+
+    #[test]
+    fn a_small_picture_is_made_again_for_a_replaced_file() {
+        let d = std::env::temp_dir().join(format!("sb-thumb-{}", now_ms()));
+        std::fs::create_dir_all(&d).unwrap();
+        let put = |v: u8, secs: u64| {
+            std::fs::write(d.join("ss1.png"), png(v)).unwrap();
+            /* also one copied in with an older date than the small picture */
+            let f = std::fs::File::options().write(true).open(d.join("ss1.png")).unwrap();
+            f.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs)).unwrap();
+            items::thumb_if_missing(&d, "ss1.png");
+            std::fs::read(d.join(THUMBS).join("ss1.png.jpg"))
+        };
+        let one = put(10, 2_000_000).unwrap();
+        assert_eq!(put(10, 2_000_000).unwrap(), one);
+        assert_ne!(put(200, 1_000_000).unwrap(), one);
+        std::fs::write(d.join("ss1.png"), b"junk").unwrap();
+        items::thumb_if_missing(&d, "ss1.png");
+        assert!(!d.join(THUMBS).join("ss1.png.jpg").exists(), "a damaged file keeps no old picture");
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -1268,7 +1310,7 @@ mod tests {
         /* the Recycle bin counts too, with no history at all */
         let r2 = tmp("num2");
         let d2 = r2.join("c");
-        let m = Meta { next: 1, evidence: false, ai: false, ai_since: 0, created: 1, newest: false, items: vec![] };
+        let m = Meta { next: 1, evidence: false, ai: false, ai_since: 0, created: 1, newest: false, gone: vec![], items: vec![] };
         write_meta(&d2, &m).unwrap();
         let idx = vec![Recycled { id: "x".into(), collection: "c".into(), item: Item { file: "ss40.png".into(), num: 40, ..Default::default() }, deleted: 1, evidence: false }];
         std::fs::create_dir_all(r2.join(RECYCLE)).unwrap();
@@ -1339,7 +1381,7 @@ mod tests {
         assert_eq!(clean_name("..."), "");
         assert_eq!(clean_name("con"), "con_");
         assert_eq!(clean_name("COM5"), "COM5_");
-        assert_eq!(clean_name("nul.backup"), "nul.backup_");
+        assert_eq!(clean_name("nul.backup"), "nul_.backup");
         assert_eq!(clean_name("COM10"), "COM10");
         assert_eq!(clean_name("a/b"), "a b");
         assert_eq!(pct_decode("Case%20%E0%A6%95x"), "Case \u{0995}x");
@@ -1364,7 +1406,7 @@ mod tests {
     fn damaged_list_uses_the_last_good_copy() {
         let d = std::env::temp_dir().join(format!("sb-meta-{}", now_ms()));
         std::fs::create_dir_all(&d).unwrap();
-        let m = Meta { next: 4, evidence: true, ai: false, ai_since: 0, created: 1, newest: false, items: vec![] };
+        let m = Meta { next: 4, evidence: true, ai: false, ai_since: 0, created: 1, newest: false, gone: vec![], items: vec![] };
         write_meta(&d, &m).unwrap();
         let m2 = Meta { next: 5, ..m.clone() };
         write_meta(&d, &m2).unwrap();
@@ -1562,6 +1604,19 @@ mod tests {
     }
 
     #[test]
+    fn a_changed_original_is_changed_also_when_its_line_is_gone() {
+        let d = tmp("line").join("c");
+        write_meta(&d, &Meta { next: 1, evidence: true, created: 1, ..Default::default() }).unwrap();
+        cap(&d, &png(1));
+        cap(&d, &png(2));
+        let h = std::fs::read_to_string(d.join(HISTORY)).unwrap();
+        std::fs::write(d.join(HISTORY), h.lines().filter(|l| !l.contains("ss2.png")).map(|l| format!("{l}\n")).collect::<String>()).unwrap();
+        std::fs::write(d.join("ss2.png"), png(9)).unwrap();
+        let v = items::verify_dir(&d).unwrap();
+        assert_eq!((v.changed, v.unrecorded.len()), (vec!["ss2.png".to_string()], 0));
+    }
+
+    #[test]
     fn a_picture_without_a_hash_is_unrecorded_not_changed() {
         let r = tmp("nohash");
         let d = r.join("c");
@@ -1605,7 +1660,7 @@ mod tests {
         std::fs::create_dir_all(&d).unwrap();
         std::fs::write(d.join("ss1.png"), b"x").unwrap();
         let it = |file: &str, label: &str| Item { file: file.into(), label: label.into(), protected: true, ..Default::default() };
-        let m = Meta { next: 2, evidence: true, ai: false, ai_since: 0, created: 1, newest: false, items: vec![it(r"..\..\x.png", "x"), it("../y.png", "y"), it(".scenebrick.json", "z"), it("ss1.png", r"..\..\evil")] };
+        let m = Meta { next: 2, evidence: true, ai: false, ai_since: 0, created: 1, newest: false, gone: vec![], items: vec![it(r"..\..\x.png", "x"), it("../y.png", "y"), it(".scenebrick.json", "z"), it("ss1.png", r"..\..\evil")] };
         std::fs::write(d.join(META), serde_json::to_vec(&m).unwrap()).unwrap();
         let got = read_meta(&d).unwrap();
         assert_eq!(got.items.len(), 1);
@@ -1640,7 +1695,7 @@ mod tests {
         std::fs::create_dir_all(d.join(HISTORY)).unwrap();
         std::fs::write(d.join("Map.png"), b"p").unwrap();
         std::fs::write(d.join("Map.scene"), b"{}").unwrap();
-        let mut m = Meta { next: 2, evidence: true, ai: false, ai_since: 0, created: 1, newest: false, items: vec![Item { file: "Map.png".into(), label: "Map".into(), num: 1, made: true, ..Default::default() }] };
+        let mut m = Meta { next: 2, evidence: true, ai: false, ai_since: 0, created: 1, newest: false, gone: vec![], items: vec![Item { file: "Map.png".into(), label: "Map".into(), num: 1, made: true, ..Default::default() }] };
         let mut idx = vec![];
         assert!(recycle::recycle_one(&r, &d, "c", &mut m, &mut idx, "Map.png").is_err());
         assert!(d.join("Map.png").exists() && d.join("Map.scene").exists());
@@ -1681,7 +1736,7 @@ mod tests {
         let d = std::env::temp_dir().join(format!("sb-next-{}", now_ms()));
         std::fs::create_dir_all(&d).unwrap();
         std::fs::write(d.join("ss1.png"), b"x").unwrap();
-        let m = Meta { next: 2, evidence: false, ai: false, ai_since: 0, created: 1, newest: false, items: vec![Item { file: "ss1.png".into(), label: "ss1".into(), num: u32::MAX, ..Default::default() }] };
+        let m = Meta { next: 2, evidence: false, ai: false, ai_since: 0, created: 1, newest: false, gone: vec![], items: vec![Item { file: "ss1.png".into(), label: "ss1".into(), num: u32::MAX, ..Default::default() }] };
         std::fs::write(d.join(META), serde_json::to_vec(&m).unwrap()).unwrap();
         assert_eq!(read_meta(&d).unwrap().next, u32::MAX);
         let m = Meta { next: 0, items: vec![Item { num: 7, ..m.items[0].clone() }], ..m };

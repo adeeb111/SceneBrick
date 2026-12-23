@@ -132,10 +132,11 @@ export async function render(keepScroll = false): Promise<void> {
   const stale = () => seq !== renderSeq;
   /* each render gets its own host: a slow earlier page that finishes late writes into a host no longer shown */
   const host = el('<div class="host"></div>');
+  let page: Page = current, from = '';
   try {
     if (current === 'home') { main.replaceChildren(host); await home(host); if (!stale()) main.scrollTop = top; return; }
     if (current === 'edit' && !routeArg) { main.replaceChildren(host); return editStart(host); }
-    const page = current, arg = routeArg;
+    page = current; const arg = routeArg; from = arg;
     const run = page === 'collect' ? (await import('./collect')).collect
       : page === 'recycle' ? (await import('./recycle')).recycleBin
       : page === 'settings' ? (await import('./settings')).settingsPage
@@ -170,7 +171,7 @@ export async function render(keepScroll = false): Promise<void> {
   } catch (e) {
     toast(errText(e), true);
     /* a page that could not open (a damaged picture) does not leave an empty page behind */
-    if (!stale() && current !== 'home') void go('home');
+    if (!stale() && current !== 'home') void (page === 'edit' && from.includes('/') ? go('collect', from.slice(0, from.indexOf('/'))) : go('home'));
   }
 }
 
