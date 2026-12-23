@@ -478,11 +478,16 @@ fn short_shot(s: ShotInfo) -> ShotInfo {
     ShotInfo { app: cut(s.app), version: cut(s.version), how: cut(s.how), scale: if s.scale.is_finite() { s.scale.clamp(0.0, 10.0) } else { 0.0 }, taken: s.taken }
 }
 
+/// Whether a click stands on a picture of this size.
+pub(super) fn on_picture(c: (i32, i32), w: u32, h: u32) -> bool {
+    c.0 >= 0 && c.1 >= 0 && (c.0 as u32) < w && (c.1 as u32) < h
+}
+
 /// Saves a drawing or story picture under its own name. A name taken by a capture or another picture is refused, so a
 /// screenshot can never be replaced this way; the same drawing (it has a `.scene` beside it) is updated. Headers:
 /// x-collection, x-label, and for imported pictures x-created (ms), x-made ("1": a drawing or story, it has its
-/// `.scene`), x-sha (the SHA-256 the project recorded; a picture that does not match says so in the history) and x-shot
-/// (where the capture came from, as the project recorded it).
+/// `.scene`), x-sha (the SHA-256 the project recorded; a picture that does not match says so in the history), x-shot
+/// (where the capture came from, as the project recorded it) and x-cursor ("x,y": where the click was).
 #[tauri::command]
 pub async fn lib_save_named(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<Item, String> {
     let h = request.headers();
@@ -492,6 +497,7 @@ pub async fn lib_save_named(app: AppHandle, request: tauri::ipc::Request<'_>) ->
     let created = get("x-created").parse::<u64>().ok().filter(|t| *t > 0);
     let drawing = get("x-made") == "1";
     let shot = serde_json::from_str::<ShotInfo>(&get("x-shot")).ok().map(short_shot);
+    let cursor = get("x-cursor").split_once(',').and_then(|(x, y)| Some((x.parse::<i32>().ok()?, y.parse::<i32>().ok()?)));
     let recorded = get("x-sha").to_ascii_lowercase();
     let recorded = if recorded.len() == 64 && recorded.bytes().all(|b| b.is_ascii_hexdigit()) { recorded } else { String::new() };
     if label.is_empty() {
@@ -535,7 +541,7 @@ pub async fn lib_save_named(app: AppHandle, request: tauri::ipc::Request<'_>) ->
     }
     /* an imported drawing or story stays a drawing (its `.scene` comes with it); an imported picture is an original */
     let made = !imported || drawing;
-    let it = Item { file: file.clone(), label, num, renamed: true, created: created.unwrap_or_else(now_ms), sha256: sha(&png), w, h: hh, made, protected: imported && !made && m.evidence, shot: shot.filter(|_| imported), ..Default::default() };
+    let it = Item { file: file.clone(), label, num, renamed: true, created: created.unwrap_or_else(now_ms), sha256: sha(&png), w, h: hh, made, protected: imported && !made && m.evidence, shot: shot.filter(|_| imported), cursor: cursor.filter(|c| imported && on_picture(*c, w, hh)), ..Default::default() };
     let action = match (imported, mismatch) {
         (false, _) => "added".to_string(),
         (true, false) => if made { "imported drawing" } else { "imported" }.to_string(),
@@ -558,9 +564,33 @@ pub(crate) fn own_notes(label: &str, json: &str) -> bool {
     serde_json::from_str::<Kind>(json).is_ok_and(|k| k.kind.eq_ignore_ascii_case(label.trim()))
 }
 
+/// The name a new drawing or story gets, as its files will be called. A name in use is refused, or with `next` becomes
+/// "name 2", "name 3" … "Map: a" and "Map a" are the same file, so this is decided here and not by the page.
+pub(super) fn new_label(dir: &Path, m: &Meta, name: &str, next: bool) -> Result<String, String> {
+    let first = clean_name(name);
+    if first.is_empty() {
+        return Err("Give it a name.".into());
+    }
+    named_number(&first, false, 1)?;
+    let taken = |l: &str| {
+        let png = format!("{l}.png");
+        m.items.iter().any(|i| i.label.eq_ignore_ascii_case(l) || i.file.eq_ignore_ascii_case(&png)) || dir.join(&png).exists() || dir.join(format!("{l}.scene")).exists()
+    };
+    if !taken(&first) {
+        return Ok(first);
+    }
+    if !next {
+        return Err(format!("{first} is already here. Pick another name."));
+    }
+    let short: String = first.chars().take(70).collect();
+    (2..100_000).map(|k| clean_name(&format!("{short} {k}"))).find(|l| !taken(l)).ok_or_else(|| "Too many with that name. Pick another name.".into())
+}
+
 /// A drawing or story's own file (`<label>.scene`, JSON) beside its picture, so it can be opened and edited again.
+/// `new`: a first save, which never lands on anything that is there: "ask" refuses a taken name, "next" takes the next
+/// free one. Returns the name used.
 #[tauri::command(async)]
-pub fn lib_scene_write(app: AppHandle, collection: String, label: String, json: String) -> Result<(), String> {
+pub fn lib_scene_write(app: AppHandle, collection: String, label: String, json: String, new: Option<String>) -> Result<String, String> {
     let _g = lock();
     let dir = collection_dir(&app, &collection)?;
     let label = clean_name(&label);
@@ -574,10 +604,15 @@ pub fn lib_scene_write(app: AppHandle, collection: String, label: String, json: 
     }
     /* a drawing file is never put beside a picture that is not a drawing: that would let it be written over */
     let m = read_meta(&dir)?;
+    let label = match new.as_deref() {
+        Some(how) => new_label(&dir, &m, &label, how == "next")?,
+        None => label,
+    };
     if m.items.iter().any(|i| i.label.eq_ignore_ascii_case(&label) && !i.made) {
         return Err(format!("{label} is a picture, not a drawing. Save the drawing under another name."));
     }
-    write_atomic(&dir.join(format!("{label}.scene")), json.as_bytes())
+    write_atomic(&dir.join(format!("{label}.scene")), json.as_bytes())?;
+    Ok(label)
 }
 
 #[tauri::command(async)]

@@ -204,7 +204,11 @@ pub fn to_jpeg(bytes: &[u8]) -> Result<Vec<u8>, String> {
 /// Whether this is a file that is already in the screenshots folder: "Save as" never writes over one of those, as its
 /// collection (an Evidence one, too) would not know about it.
 pub fn is_kept(app: &AppHandle, p: &Path) -> bool {
-    match (p.canonicalize(), root(app).canonicalize()) {
+    kept_in(&root(app), p)
+}
+
+fn kept_in(root: &Path, p: &Path) -> bool {
+    match (p.canonicalize(), root.canonicalize()) {
         (Ok(p), Ok(r)) => p.starts_with(r),
         _ => false,
     }
@@ -1254,6 +1258,46 @@ mod tests {
         let kept = put_texts(&mut items, vec![read("a.png", "1"), read("b.png", "old"), read("gone.png", "9")]);
         assert_eq!(kept, ["a.png"]);
         assert_eq!(items.iter().map(|i| i.text.is_some()).collect::<Vec<_>>(), [true, false, false]);
+    }
+
+    #[test]
+    fn a_new_drawing_never_lands_on_one_that_is_there() {
+        let r = tmp("newname");
+        let d = r.join("c");
+        let m = Meta { items: vec![Item { file: "Network Map.png".into(), label: "Network Map".into(), made: true, ..Default::default() }], ..Default::default() };
+        for n in ["Network Map", "network  map", "Network:Map", " Network/Map. "] {
+            assert!(items::new_label(&d, &m, n, false).is_err(), "{n}");
+        }
+        assert_eq!(items::new_label(&d, &m, "Network:Map", true), Ok("Network Map 2".into()));
+        assert_eq!(items::new_label(&d, &m, "Office: floor 2", false), Ok("Office floor 2".into()));
+        /* an editable file whose picture was never made is somebody's work too */
+        std::fs::write(d.join("Plan.scene"), b"{}").unwrap();
+        assert!(items::new_label(&d, &m, "Plan", false).is_err());
+        for n in ["Incidents", "tutorial", "ss7", "", "::"] {
+            assert!(items::new_label(&d, &m, n, true).is_err(), "{n}");
+        }
+        let long = items::new_label(&d, &m, &"x".repeat(200), false).unwrap();
+        assert_eq!(long.len(), 80);
+        let _ = std::fs::remove_dir_all(&r);
+    }
+
+    #[test]
+    fn save_as_never_lands_on_a_picture_in_the_folder() {
+        let r = tmp("saveas");
+        std::fs::write(r.join("c").join("ss1.png"), b"original").unwrap();
+        assert!(kept_in(&r, &r.join("c").join("ss1.png")));
+        assert!(kept_in(&r, &r.join("c").join("..").join("c").join("ss1.png")));
+        assert!(!kept_in(&r, &r.join("c").join("new.png")));
+        assert!(!kept_in(&r.join("c"), &r.join("other.png")));
+        let _ = std::fs::remove_dir_all(&r);
+    }
+
+    #[test]
+    fn a_click_from_a_project_has_to_be_on_the_picture() {
+        assert!(items::on_picture((0, 599), 800, 600));
+        for c in [(-1, 5), (800, 5), (5, 600)] {
+            assert!(!items::on_picture(c, 800, 600));
+        }
     }
 
     #[test]

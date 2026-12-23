@@ -63,6 +63,9 @@ export function freeLabel(stem: string, used: Set<string>): string {
   }
 }
 
+/** A result's name in a collection, where "ss7" always means capture 7 and SceneBrick keeps two names for itself. */
+export const collectionLabel = (stem: string) => (/^(ss\d+|incidents|tutorial)$/i.test(stem.trim()) ? `${stem.trim()} (batch)` : stem);
+
 /** The extension a result gets: the chosen format, or the original's own when it is PNG, JPEG or WebP. */
 export function extFor(format: Format, name: string): 'png' | 'jpg' | 'webp' {
   if (format === 'png') return 'png';

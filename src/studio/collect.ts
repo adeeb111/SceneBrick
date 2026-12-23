@@ -483,6 +483,12 @@ async function sendToPhone(name: string, files: string[]): Promise<void> {
   catch (err) { toast(errText(err), true); }
 }
 
+/** How many scenes of a story show pictures of other collections. */
+function scenesOutside(json: string | null, name: string): number {
+  if (!json) return 0;
+  try { const d = JSON.parse(json); return d.kind === 'story' && Array.isArray(d.scenes) ? d.scenes.filter((s: { ref?: { collection?: string } }) => s?.ref?.collection && s.ref.collection !== name).length : 0; } catch { return 0; }
+}
+
 /** The whole collection in one file (pictures, captions, drawings and stories) to open on another PC. It carries the
  *  originals and anything hidden in drawings, so the person is told before it is made. */
 async function packProject(name: string, meta: Meta): Promise<void> {
@@ -491,18 +497,27 @@ async function packProject(name: string, meta: Meta): Promise<void> {
   if (ok?.value !== 'ok') return;
   const { strToU8 } = await import('fflate');
   const files: Record<string, Uint8Array> = { 'collection.json': strToU8(JSON.stringify({ app: 'SceneBrick', v: 1, name, evidence: meta.evidence, items: meta.items, history: meta.evidence ? await api.history(name) : [] }, null, 1)) };
-  for (const it of meta.items.filter(i => !i.missing)) {
-    files[`pictures/${it.file}`] = await api.read(name, it.file);
-    const scene = await api.sceneRead(name, it.label).catch(() => null);
-    if (scene) files[`scenes/${it.label}.scene`] = strToU8(scene);
+  /* what is not there is fine; what is there and can't be read is told before anything is saved */
+  const bad: string[] = [];
+  const pack = async (label: string) => {
+    try { const s = await api.sceneRead(name, label); if (s) files[`scenes/${label}.scene`] = strToU8(s); return s; } catch { bad.push(`${label} (editable file)`); return null; }
+  };
+  let outside = 0;
+  for (const it of meta.items) {
+    try { if (it.missing) throw new Error('missing'); files[`pictures/${it.file}`] = await api.read(name, it.file); } catch { bad.push(it.label); continue; }
+    outside += scenesOutside(await pack(it.label), name);
     toast(`Packing ${Object.keys(files).length - 1}…`);
   }
-  /* incidents belong to the collection, not to one picture */
-  const told = await api.sceneRead(name, 'Incidents').catch(() => null);
-  if (told) files['scenes/Incidents.scene'] = strToU8(told);
+  /* incidents and the tutorial's settings belong to the collection, not to one picture */
+  await pack('Incidents'); await pack('Tutorial');
+  if (bad.length || outside) {
+    const go = await dialog('Not everything is in it', `${bad.length ? `<p style="margin:0">Could not be read: ${esc(bad.slice(0, 8).join(', '))}${bad.length > 8 ? ` and ${bad.length - 8} more` : ''}.</p>` : ''}
+      ${outside ? `<p style="margin:0">${outside} story scene${outside === 1 ? ' uses a picture' : 's use pictures'} from another collection. ${outside === 1 ? 'It does' : 'They do'} not come along.</p>` : ''}`, [['', 'Cancel'], ['ok', 'Save without', 'primary']]);
+    if (go?.value !== 'ok') return;
+  }
   const { zipAsync } = await import('../core/zip');
   const p = await api.saveFile(await zipAsync(files, 0), `${name}.scenebrick`);
-  if (p) toast('Project saved');
+  if (p) toast(bad.length || outside ? 'Project saved, not complete' : 'Project saved', !!(bad.length || outside));
 }
 
 /** Reads the text in every picture that has not been read yet, so search can find words inside screenshots. */

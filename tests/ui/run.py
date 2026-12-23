@@ -216,7 +216,7 @@ async def main():
     async with async_playwright() as pw:
         chrome = os.environ.get('CHROME') or next((c for c in ['/usr/bin/google-chrome', r'C:\Program Files\Google\Chrome\Application\chrome.exe'] if os.path.exists(c)), None)
         b = await pw.chromium.launch(executable_path=chrome, args=['--no-sandbox', '--enable-unsafe-swiftshader'])
-        which = sys.argv[1:] or ['home', 'collect', 'export', 'edit', 'draw', 'story', 'overlay', 'automate', 'settings', 'more', 'video', 'keys', 'photo', 'adjust', 'tutorial', 'hunt', 'viewer', 'batch', 'quick', 'note', 'incident', 'ask', 'daily']
+        which = sys.argv[1:] or ['home', 'collect', 'export', 'edit', 'draw', 'story', 'overlay', 'automate', 'settings', 'more', 'video', 'keys', 'photo', 'adjust', 'tutorial', 'hunt', 'viewer', 'batch', 'quick', 'note', 'incident', 'ask', 'daily', 'saving']
         if 'home' in which:
             p, errs = await page_for(b)
             ok('home renders tiles', await p.locator('.tile').count() >= 10)
@@ -263,6 +263,76 @@ async def main():
             ok('viewer stays within the search', 'ss3' in (await p.locator('.viewer b').first.text_content() or ''))
             await p.keyboard.press('Escape'); await p.wait_for_timeout(300)
             ok('collect safety no errors', not errs, '; '.join(errs)[:300])
+        if 'saving' in which:
+            # a new drawing never takes the place of another, also when only Windows sees the names as the same
+            p, errs = await page_for(b, hash='#draw'); await p.wait_for_timeout(500)
+            await p.evaluate("window.__lib['Case 1'].scenes['Network Map'] = 'mine'")
+            async def shape():
+                bb = await p.locator('.dw-svg').bounding_box()
+                await p.click('[data-t="box"]'); await p.mouse.move(bb['x'] + 100, bb['y'] + 100); await p.mouse.down()
+                await p.mouse.move(bb['x'] + 200, bb['y'] + 180, steps=4); await p.mouse.up(); await p.wait_for_timeout(200)
+                if await p.locator('.dlg').count(): await p.keyboard.press('Escape'); await p.wait_for_timeout(150)
+            async def save_as(name):
+                await p.click('.dw-top [data-a="save"]'); await p.wait_for_selector('.dlg input'); await p.fill('.dlg input', name); await p.locator('.dlg button.primary').click(); await p.wait_for_timeout(700)
+            await shape()
+            for n in ['Network:Map', 'Network  Map', 'Incidents']: await save_as(n)
+            sc = await p.evaluate("window.__lib['Case 1'].scenes")
+            ok('a drawing under a taken or kept name is refused', sc == {'Network Map': 'mine'}, str(list(sc)))
+            await save_as('Office: plan'); sc = await p.evaluate("Object.keys(window.__lib['Case 1'].scenes)")
+            ok('a free name is saved, and shown as the file is called', 'Office plan' in sc and await p.locator('.dw-top b').text_content() == 'Office plan', str(sc))
+            await shape(); await p.click('.dw-top [data-a="save"]'); await p.wait_for_timeout(700)
+            ok('saving again updates it, without asking', not await p.locator('.dlg').count() and len(await p.evaluate("Object.keys(window.__lib['Case 1'].scenes)")) == 2)
+            ok('drawing names no errors', not errs, '; '.join(errs)[:300])
+            # a story says its picture is missing each time, until the person exports anyway
+            p, errs = await page_for(b, hash='#story'); await p.wait_for_timeout(500)
+            await p.locator('[data-a="addpic"]').click(); await p.wait_for_selector('.sy-pick [data-f]'); await p.locator('.dlg [data-v="all"]').click(); await p.wait_for_timeout(500)
+            await p.evaluate("(() => { const i = window.__TAURI_INTERNALS__, o = i.invoke; i.invoke = (c, a, h) => c === 'lib_read' && a.file === 'ss3.png' && !a.thumb ? Promise.reject('gone') : o(c, a, h); })()")
+            seen = []
+            for _ in range(2):
+                await p.select_option('select[data-a="export"]', 'board'); await p.wait_for_timeout(900)
+                seen.append(await p.locator('.dlg').count()); await p.locator('.dlg [data-v=""]').first.click(); await p.wait_for_timeout(300)
+            ok('Cancel does not silence the missing picture', seen == [1, 1] and not await saved(p), str(seen))
+            # a project file: story, tutorial and clicks come out as they went in
+            await p.close()
+            p, errs = await page_for(b, hash='#collect'); await p.wait_for_timeout(500)
+            await p.evaluate('''() => { const c = window.__lib['Case 1']; window.__add('Case 1', c.files['ss1.png'], 'Tale');
+              c.scenes.Tale = JSON.stringify({ v: 1, kind: 'story', title: 'Tale', scenes: [{ kind: 'picture', ref: { collection: 'Case 1', file: 'ss1.png' } }] });
+              c.scenes.Tutorial = JSON.stringify({ kind: 'tutorial', v: 1, title: 'My guide', skip: ['ss2.png'], tried: ['ss1.png'], zoom: false, hide: true }); }''')
+            await p.evaluate("location.hash = '#home'"); await p.wait_for_timeout(300); await p.evaluate("location.hash = '#collect'"); await p.wait_for_timeout(600)
+            broke = "(() => { const i = window.__TAURI_INTERNALS__, o = window.__o ??= i.invoke; window.__bad = %s; i.invoke = (c, a, h) => c === 'lib_scene_read' && window.__bad && a.label === 'Tale' ? Promise.reject('locked') : o(c, a, h); })()"
+            await p.evaluate(broke % 'true')
+            await p.locator('[data-a="pack"]').click(); await p.locator('.dlg [data-v="ok"]').click(); await p.wait_for_timeout(1200)
+            said = await p.locator('.dlg').inner_text() if await p.locator('.dlg').count() else ''
+            ok('a story that can not be read is told before the project is saved', 'Tale' in said and not await saved(p), said[:200])
+            await p.locator('.dlg [data-v=""]').first.click(); await p.wait_for_timeout(300); await p.evaluate(broke % 'false')
+            await p.locator('[data-a="pack"]').click(); await p.locator('.dlg [data-v="ok"]').click(); await p.wait_for_function('window.__saved?.length', timeout=20000)
+            await p.evaluate("(() => { const i = window.__TAURI_INTERNALS__, o = i.invoke, f = window.__saved.at(-1).bytes; i.invoke = (c, a, h) => c === 'pick' || c === 'plugin:dialog|open' ? Promise.resolve(['/x.scenebrick']) : c === 'read_start_file' ? Promise.resolve(f.buffer.slice(0)) : o(c, a, h); })()")
+            await p.click('.side [data-p="home"]'); await p.wait_for_timeout(300); await p.click('[data-a="project"]'); await p.wait_for_function("Object.keys(window.__lib).length > 1 && Object.values(window.__lib).at(-1).scenes.Tutorial", timeout=20000)
+            got = await p.evaluate("(() => { const [k, c] = Object.entries(window.__lib).at(-1), t = JSON.parse(c.scenes.Tutorial), r = JSON.parse(c.scenes.Tale).scenes[0].ref; return { own: r.collection === k && k !== 'Case 1', there: c.items.some(i => i.file === r.file), title: t.title, skip: t.skip, zoom: t.zoom, cursor: c.items.find(i => i.file === r.file)?.cursor }; })()")
+            ok('a project keeps its story, tutorial and clicks', got == {'own': True, 'there': True, 'title': 'My guide', 'skip': ['ss2.png'], 'zoom': False, 'cursor': [200, 150]}, str(got))
+            # captions off, and Preview before PDFBrick
+            p, errs = await page_for(b, hash='#collect'); await p.wait_for_timeout(500)
+            await p.evaluate("window.__lib['Case 1'].items[0].caption = 'Internal use only'"); await p.evaluate("location.hash = '#home'"); await p.wait_for_timeout(300); await p.evaluate("location.hash = '#collect'"); await p.wait_for_timeout(600)
+            for fmt in ['md', 'docx', 'pptx', 'manifest']:
+                n = await p.evaluate('window.__saved.length'); await p.locator('[data-a="export"]').click(); await p.select_option('select[name="fmt"]', fmt); await p.uncheck('.dlg [name="cap"]'); await p.uncheck('.dlg [name="priv"]')
+                await p.locator('.dlg button[data-v="ok"]').click(); await p.wait_for_function(f'window.__saved.length > {n}', timeout=30000)
+                raw = bytes(await p.evaluate("Array.from(window.__saved.at(-1).bytes)"))
+                if raw[:2] == b'PK': z = zipfile.ZipFile(io.BytesIO(raw)); raw = b''.join(z.read(x) for x in z.namelist() if not x.endswith('.png'))
+                ok(f'captions off: none in {fmt}', b'Internal use only' not in raw and len(raw) > 100)
+                await p.wait_for_timeout(300)
+            await p.evaluate("(() => { const i = window.__TAURI_INTERNALS__, o = i.invoke; i.invoke = (c, a, h) => c === 'open_in_pdfbrick' ? (window.__brick = true, Promise.resolve()) : o(c, a, h); })()")
+            await p.locator('[data-a="export"]').click(); await p.select_option('select[name="fmt"]', 'pdf'); await p.uncheck('.dlg [name="priv"]'); await p.check('.dlg [name="preview"]'); await p.check('.dlg [name="pdfbrick"]')
+            await p.locator('.dlg button[data-v="ok"]').click(); await p.wait_for_selector('.viewer iframe', timeout=30000); first = await p.evaluate('window.__brick')
+            await p.locator('.viewer [data-v="1"]').click(); await p.wait_for_timeout(400)
+            ok('the preview comes first, then PDFBrick', not first and await p.evaluate('window.__brick'))
+            ok('saving no errors', not errs, '; '.join(errs)[:300])
+            # Batch into a collection: pictures called ss1 are kept, under a name that is not a capture number
+            p, errs = await page_for(b, hash='#batch')
+            await p.evaluate("window.__seedFolder().then(() => { const f = window.__folder; for (const k of Object.keys(f)) { f[k.replace('shot ', 'ss')] = f[k]; delete f[k]; } })"); await p.wait_for_timeout(300)
+            await p.locator('[data-a="folder"]').click(); await p.wait_for_timeout(300); await p.locator('input[name="to"][value="collection"]').check(); await p.wait_for_timeout(100)
+            await p.locator('[data-a="run"]').click(); await p.wait_for_function('document.querySelector(".bt-sum") && !document.querySelector("[data-a=stop]")', timeout=15000)
+            names = await p.evaluate("Object.entries(window.__lib).find(([k]) => k.startsWith('Batch'))[1].items.map(i => i.label)")
+            ok('batch takes screenshots with capture names', names == ['ss1 (batch)', 'ss2 (batch)', 'ss10 (batch)'] and not errs, str(names) + '; '.join(errs)[:200])
         if 'daily' in which:
             # right after a capture: several areas, a table, a QR code, the text on a pin; then pins and Desk
             qr = '1fc927f/1053a41/175f25d/174e45d/1750f5d/105a241/1fd557f/19400/1a64b76/1986041/1e4c113/8b0b10/be19cb/49f0ed/15d91f5/f91f12/19d77fc/10319/1fd4b5b/104651c/1742dfa/1754a3c/1748435/1051dc8/1fdafe3'
@@ -620,7 +690,7 @@ async def main():
             # the window's X: closes at once with nothing unsaved, asks first otherwise
             await p.evaluate("window.__emit('closing')"); await p.wait_for_timeout(300)
             ok('X closes a saved drawing', await p.evaluate('window.__closing') == [True] and await p.locator('.dlg').count() == 0, str(await p.evaluate('window.__closing')))
-            await p.locator('[data-t="box"]').click(); await p.mouse.click(svg['x'] + 200, svg['y'] + 560); await p.keyboard.press('Escape'); await p.wait_for_timeout(200)
+            await p.locator('[data-t="box"]').click(); await p.mouse.click(svg['x'] + 200, svg['y'] + 560); await p.wait_for_selector('.dlg'); await p.keyboard.press('Escape'); await p.wait_for_timeout(200)
             await p.evaluate("window.__closing = []; window.__emit('closing')"); await p.wait_for_timeout(400)
             asked = await p.locator('.dlg').inner_text() if await p.locator('.dlg').count() else ''
             await p.evaluate("window.__emit('closing')"); await p.wait_for_timeout(200)
@@ -635,6 +705,8 @@ async def main():
             await p.locator('[data-t="link"]').click(); await p.wait_for_timeout(200)
             ok('draw: plain lines without the line-type list', await p.locator('.dw-pop').is_hidden())
             await drop(p, '.dw-stage', ['shot.png'])
+            try: await p.wait_for_selector('.dw-items image', timeout=8000)
+            except Exception: pass
             ok('draw: a dropped picture goes into the drawing', await p.locator('.dw-items image').count() >= 1, str(await p.locator('.dw-items image').count()))
             ok('draw everyday no errors', not errs, '; '.join(errs)[:300])
         if 'story' in which:
@@ -1070,7 +1142,7 @@ async def main():
             await p.evaluate("window.__delay = {}")
             # into a new collection, kept as PNG
             await p.locator('input[name="to"][value="collection"]').check(); await p.wait_for_timeout(100)
-            await p.select_option('[data-o="format"]', 'png'); await p.wait_for_timeout(100)
+            ok('a collection takes PNG, so no other kind is offered', await p.locator('[data-o="format"]').count() == 0 and (await p.locator('.bt-preview').text_content()).endswith('.png'), await p.locator('.bt-preview').text_content())
             await p.locator('[data-a="run"]').click(); await p.wait_for_function('document.querySelector(".bt-sum") && !document.querySelector("[data-a=stop]")', timeout=15000); await p.wait_for_timeout(300)
             colls = await p.evaluate("Object.keys(window.__lib).filter(k => k.startsWith('Batch'))")
             ok('results can go to a new collection', len(colls) == 1 and await p.evaluate(f"window.__lib[{json.dumps(colls[0])}].items.length") == 3 if colls else False, str(colls))

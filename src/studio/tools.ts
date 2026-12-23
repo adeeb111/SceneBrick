@@ -64,14 +64,22 @@ export async function openProject(path?: string): Promise<void> {
         const saved = await saveImported(target, it, !!it.scene);
         now.set(it.file, saved);
         if (it.caption) await api.caption(target, saved.file, it.caption);
-        if (it.scene) await api.sceneWrite(target, saved.label, strFromU8(it.scene));
       } catch { skipped++; }
     }
+    const to = (f: string) => now.get(f)?.file ?? '';
+    /* editable files once every picture has its name here: a story points at the pictures that came with it */
+    const { moveStory } = await import('../story/model');
+    const from = typeof meta.name === 'string' ? meta.name : '';
+    for (const it of plan.items) {
+      const saved = now.get(it.file);
+      if (it.scene && saved) await api.sceneWrite(target, saved.label, moveStory(strFromU8(it.scene), from, target, f => now.get(f)?.file)).catch(() => { skipped++; });
+    }
+    const tut = files['scenes/Tutorial.scene'] && moveTutorial(strFromU8(files['scenes/Tutorial.scene']), to);
+    if (tut) await api.sceneWrite(target, 'Tutorial', tut).catch(() => { skipped++; });
     if (files['scenes/Incidents.scene']) {
       /* the pictures have new file names here; a picture that did not come in leaves its incident */
       const { readIncidents, writeIncidents } = await import('../core/incident');
       const list = readIncidents(strFromU8(files['scenes/Incidents.scene']));
-      const to = (f: string) => now.get(f)?.file ?? '';
       for (const i of list) {
         i.shots = i.shots.filter(s => to(s.file)).map(s => ({ ...s, file: to(s.file), num: now.get(s.file)!.num }));
         i.comparisons = i.comparisons.filter(c => to(c.a) && to(c.b)).map(c => ({ ...c, a: to(c.a), b: to(c.b) }));
@@ -85,7 +93,17 @@ export async function openProject(path?: string): Promise<void> {
   } catch (e) { toast(errText(e), true); }
 }
 
-export interface ProjectItem { file: string; label: string; bytes: Uint8Array; scene?: Uint8Array; caption: string; created: number; sha256: string; shot?: unknown }
+export interface ProjectItem { file: string; label: string; bytes: Uint8Array; scene?: Uint8Array; caption: string; created: number; sha256: string; shot?: unknown; cursor?: [number, number] }
+
+/** Tutorial's own settings from a project, with the pictures' names here: its title, the steps left out, the two switches.
+ *  Empty when it is not one. */
+export function moveTutorial(json: string, to: (file: string) => string): string {
+  let j: Record<string, unknown>;
+  try { j = JSON.parse(json); } catch { return ''; }
+  if (j?.kind !== 'tutorial') return '';
+  const files = (v: unknown) => (Array.isArray(v) ? v.map(f => to(String(f))).filter(Boolean) : []);
+  return JSON.stringify({ kind: 'tutorial', v: 1, title: typeof j.title === 'string' ? wellFormed(j.title).slice(0, 200) : '', skip: files(j.skip), tried: files(j.tried), zoom: j.zoom !== false, hide: j.hide !== false });
+}
 
 /** The pictures a project's list asks for, checked: each picture in the file is used once (a list naming one picture
  *  100,000 times cannot fill the disk), there are never more items than pictures, and labels are unique and sendable. */
@@ -106,7 +124,8 @@ export function projectItems(list: unknown[], files: Record<string, Uint8Array>)
     usedLabels.add(label.toLowerCase());
     const sha = typeof it.sha256 === 'string' && /^[0-9a-f]{64}$/i.test(it.sha256) ? it.sha256.toLowerCase() : '';
     const created = typeof it.created === 'number' && Number.isFinite(it.created) && it.created > 0 ? Math.floor(it.created) : Date.now();
-    items.push({ file, label, bytes, scene: files[`scenes/${it.label}.scene`], caption: typeof it.caption === 'string' ? wellFormed(it.caption) : '', created, sha256: sha, shot: it.shot && typeof it.shot === 'object' ? it.shot : undefined });
+    items.push({ file, label, bytes, scene: files[`scenes/${it.label}.scene`], caption: typeof it.caption === 'string' ? wellFormed(it.caption) : '', created, sha256: sha, shot: it.shot && typeof it.shot === 'object' ? it.shot : undefined,
+      cursor: Array.isArray(it.cursor) && it.cursor.length === 2 && it.cursor.every(Number.isInteger) ? it.cursor as [number, number] : undefined });
   }
   return { items, missing };
 }
@@ -117,7 +136,7 @@ export const wellFormed = (s: string) => s.replace(/[\uD800-\uDBFF](?![\uDC00-\u
 /** Saves one picture from a project. A drawing or story (it has a `.scene`) stays a drawing, and the SHA-256 the project
  *  recorded goes along, so a picture that does not match it says so in the Evidence history. */
 function saveImported(collection: string, it: ProjectItem, made: boolean): Promise<Item> {
-  return invoke<Item>('lib_save_named', it.bytes, { headers: { 'x-collection': encodeURIComponent(collection), 'x-label': encodeURIComponent(it.label), 'x-created': String(it.created), 'x-made': made ? '1' : '0', 'x-sha': it.sha256, 'x-shot': it.shot ? encodeURIComponent(wellFormed(JSON.stringify(it.shot)).slice(0, 2000)) : '' } });
+  return invoke<Item>('lib_save_named', it.bytes, { headers: { 'x-collection': encodeURIComponent(collection), 'x-label': encodeURIComponent(it.label), 'x-created': String(it.created), 'x-made': made ? '1' : '0', 'x-sha': it.sha256, 'x-cursor': it.cursor?.join() ?? '', 'x-shot': it.shot ? encodeURIComponent(wellFormed(JSON.stringify(it.shot)).slice(0, 2000)) : '' } });
 }
 
 async function sha256(b: Uint8Array): Promise<string> {

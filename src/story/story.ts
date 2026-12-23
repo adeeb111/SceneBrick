@@ -7,7 +7,7 @@ import { esc, ask, blobUrl, dialog, accentColor } from '../ui/dom';
 import { guardLeave } from '../studio/studio';
 import { isLive, isShown, registerStory, pictureForStory, modeSwitch, wireModeSwitch, onClose } from '../studio/workspace';
 import { COLORS, drawMarks, weight, type Mark } from '../core/marks';
-import { FULL, newStory, sid, drawScene, toSrt, totalSeconds, sanitizeStory, type Scene, type Story, type View, type Ease, type Transition } from './model';
+import { FULL, MAX_SCENES, newStory, sid, drawScene, toSrt, totalSeconds, sanitizeStory, type Scene, type Story, type View, type Ease, type Transition } from './model';
 import { makeVideo, makeGif, makeFrames, makeHtml, drawAt } from './video';
 import { toSheet } from '../core/export';
 import { hasFiles, importDropped, droppedFiles } from '../studio/drop';
@@ -37,7 +37,7 @@ export async function story(main: HTMLElement, arg: string, onPic?: StoryOnPictu
     const i = arg.indexOf('/');
     const collection = arg.slice(0, i), label = arg.slice(i + 1).replace(/\.png$/i, '');
     const json = await api.sceneRead(collection, label);
-    if (json) { try { const d = JSON.parse(json); if (d.kind === 'story' && Array.isArray(d.scenes)) { st = sanitizeStory(d); where = { collection, label }; } } catch { toast('That story could not be read.', true); } }
+    if (json) { try { const d = JSON.parse(json); if (d.kind === 'story' && Array.isArray(d.scenes)) { st = sanitizeStory(d); where = { collection, label }; if (d.scenes.length > MAX_SCENES) toast(`Only the first ${MAX_SCENES} scenes were opened.`, true); } } catch { toast('That story could not be read.', true); } }
   }
   if (onPic) {
     st.title = `${onPic.name.replace(/\.\w+$/, '') || 'Picture'} story`;
@@ -55,6 +55,12 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
   /* unsaved means different from what was last saved (or opened) */
   let savedJson = recovered ? '' : JSON.stringify(st);
   const dirty = () => JSON.stringify(st) !== savedJson;
+  /** How many of `n` new scenes still fit: a story never holds more than it can be opened with again. */
+  const room = (n: number): number => {
+    const left = Math.max(0, MAX_SCENES - st.scenes.length);
+    if (n > left) toast(`A story holds ${MAX_SCENES} scenes at most.`, true);
+    return Math.min(n, left);
+  };
   let cur = 0, mode: Mode = 'from', color = COLORS[0], onion = false;
   /* full pictures are kept only for the scenes around the one shown (a small cache, most recent last); the promise is
      kept, so the stage and Play asking at once decode a picture only once */
@@ -326,7 +332,7 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
     if (!a || !s) return;
     if (a === 'up' && cur > 0) { [st.scenes[cur - 1], st.scenes[cur]] = [st.scenes[cur], st.scenes[cur - 1]]; cur--; }
     if (a === 'down' && cur < st.scenes.length - 1) { [st.scenes[cur + 1], st.scenes[cur]] = [st.scenes[cur], st.scenes[cur + 1]]; cur++; }
-    if (a === 'dup') { st.scenes.splice(cur + 1, 0, { ...JSON.parse(JSON.stringify(s)), id: sid() }); cur++; }
+    if (a === 'dup' && room(1)) { st.scenes.splice(cur + 1, 0, { ...JSON.parse(JSON.stringify(s)), id: sid() }); cur++; }
     if (a === 'resetview') { s.from = { ...FULL }; s.to = { ...FULL }; }
     if (a === 'del') { st.scenes.splice(cur, 1); cur = Math.max(0, cur - 1); }
     renderList(); void paint();
@@ -380,8 +386,8 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
     const coll = where?.collection || (await api.info()).active;
     const got = await importDropped(files, coll);
     if (!got.length) return;
-    for (const it of got) st.scenes.push({ id: sid(), kind: 'picture', ref: { collection: coll, file: it.file }, title: '', caption: '', seconds: 4, ease: 'ease', from: { ...FULL }, to: { ...FULL }, marks: [] });
-    cur = st.scenes.length - got.length;
+    for (const it of got.slice(0, room(got.length))) st.scenes.push({ id: sid(), kind: 'picture', ref: { collection: coll, file: it.file }, title: '', caption: '', seconds: 4, ease: 'ease', from: { ...FULL }, to: { ...FULL }, marks: [] });
+    cur = Math.max(0, st.scenes.length - got.length);
     renderList(); void paint();
     /* when some files were left out, their message stays instead */
     if (got.length === files.length) toast(`${got.length} scene${got.length === 1 ? '' : 's'} added`);
@@ -433,7 +439,7 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
     if (v === 'cancel') return;
     const files = v === 'all' ? items.map(i => i.file) : chosen;
     if (!files.length) return;
-    for (const f of files) {
+    for (const f of files.slice(0, room(files.length))) {
       const it = items.find(x => x.file === f)!;
       st.scenes.push({ id: sid(), kind: 'picture', ref: { collection: coll, file: f }, title: '', caption: it.caption.split('\n')[0] ?? '', seconds: 4, ease: 'ease', from: { ...FULL }, to: { ...FULL }, marks: [], cursor: it.cursor ?? undefined });
     }
@@ -487,15 +493,15 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
     const name = where?.label ?? st.title;
     if (kind === 'srt' && !toSrt(st).trim()) return toast('No captions to export.');
     try {
-      /* scenes whose picture is gone would export as empty frames: said once, before the first export */
+      /* scenes whose picture is gone would export as empty frames: said until the person exports anyway */
       if (kind !== 'srt' && !warnedMissing) {
         /* one at a time: only a few full pictures are kept at once */
         let gone = 0;
         for (const s of st.scenes) if (s.kind === 'picture' && !(await pic(s))) gone++;
         if (gone) {
-          warnedMissing = true;
           const d = await dialog('Picture missing', `<p style="margin:0">${gone} scene${gone === 1 ? ' has' : 's have'} no picture and will be empty.</p>`, [['', 'Cancel'], ['go', 'Export', 'primary']]);
           if (d?.value !== 'go') return;
+          warnedMissing = true;
         }
       }
       if (kind === 'html') { const p = await api.saveFile(await makeHtml(st, picAt), `${name}.html`); if (p) toast('Saved'); return; }
@@ -553,15 +559,12 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
       let to = where;
       if (!to) {
         /* a first save takes a name not used yet in the collection: "Story", then "Story 2" … */
-        const info = await api.info();
-        const taken = new Set((await api.items(info.active)).items.map(i => i.label.toLowerCase()));
-        let label = st.title, k = 1;
-        while (taken.has(label.toLowerCase())) label = `${st.title} ${++k}`;
-        to = { collection: info.active, label };
+        to = { collection: (await api.info()).active, label: st.title };
       }
       const json = JSON.stringify(st);
       /* the story is written first: if its poster cannot be made, the work is still kept */
-      await api.sceneWrite(to.collection, to.label, json);
+      to = { collection: to.collection, label: await api.sceneWrite(to.collection, to.label, json, where ? undefined : 'next') };
+      where = to;
       const c = new OffscreenCanvas(1280, 720);
       if (st.scenes[0]) drawScene(c.getContext('2d')!, st.scenes[0], 1280, 720, st.theme, 1, await picAt(0));
       const poster = new Uint8Array(await (await c.convertToBlob({ type: 'image/png' })).arrayBuffer());
@@ -582,7 +585,7 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
     if (b.dataset.c) color = b.dataset.c;
     const a = b.dataset.a;
     if (a === 'addpic') await pickPictures();
-    if (a === 'addtext') { const t = await ask('Text card', 'Title'); if (t !== null) { st.scenes.splice(cur + (st.scenes.length ? 1 : 0), 0, { id: sid(), kind: 'text', title: t, caption: '', seconds: 3, ease: 'ease', from: { ...FULL }, to: { ...FULL }, marks: [] }); cur = Math.min(st.scenes.length - 1, cur + (st.scenes.length > 1 ? 1 : 0)); renderList(); void paint(); } }
+    if (a === 'addtext' && room(1)) { const t = await ask('Text card', 'Title'); if (t !== null) { st.scenes.splice(cur + (st.scenes.length ? 1 : 0), 0, { id: sid(), kind: 'text', title: t, caption: '', seconds: 3, ease: 'ease', from: { ...FULL }, to: { ...FULL }, marks: [] }); cur = Math.min(st.scenes.length - 1, cur + (st.scenes.length > 1 ? 1 : 0)); renderList(); void paint(); } }
     if (a === 'voice') {
       if (st.voice) { const k = await dialog('Voiceover', `<p style="margin:0">${esc(st.voice.name)}</p>`, [['', 'Keep'], ['rm', 'Remove', 'danger']]); if (k?.value === 'rm') { st.voice = undefined; b.innerHTML = `${icons.story} Voice`; renderTimeline(); } return; }
       const [f] = await api.pick('audio');

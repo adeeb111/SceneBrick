@@ -57,7 +57,8 @@ export async function exportDialog(collection: string, items: Item[]): Promise<v
   try {
     const shots: Shot[] = [];
     const small = q<HTMLSelectElement>('q').value === 'small' && (fmt === 'pdf' || fmt === 'docx');
-    for (const it of items) shots.push({ ...it, bytes: await api.read(collection, it.file) });
+    /* captions off: they are not even handed on, so no format can write one */
+    for (const it of items) shots.push({ ...it, caption: o.captions ? it.caption : '', bytes: await api.read(collection, it.file) });
     /* private details are blacked out in what leaves, never in the originals */
     let hidden = 0, pics = 0;
     if (q<HTMLInputElement>('priv').checked && fmt !== 'manifest') {
@@ -106,8 +107,9 @@ export async function exportDialog(collection: string, items: Item[]): Promise<v
     else if (fmt === 'md') { out = await toMarkdownZip(shots, o); name = `${base}.zip`; }
     else if (fmt === 'sheet') { out = await toSheet(shots, shots.length > 6 ? 4 : 3, o.rings, o.title); name = `${base} sheet.png`; }
     else { out = await toStrip(shots, fmt === 'vstrip', o.rings); name = `${base} strip.png`; }
-    if (fmt === 'pdf' && q<HTMLInputElement>('pdfbrick').checked) { await api.openInPdfbrick(out); return toast('Opened in PDFBrick'); }
-    if (fmt === 'pdf' && q<HTMLInputElement>('preview').checked && !(await preview(out))) return;
+    const brick = fmt === 'pdf' && q<HTMLInputElement>('pdfbrick').checked;
+    if (fmt === 'pdf' && q<HTMLInputElement>('preview').checked && !(await preview(out, brick ? 'Open in PDFBrick' : 'Save'))) return;
+    if (brick) { await api.openInPdfbrick(out); return toast('Opened in PDFBrick'); }
     const path = await api.saveFile(out, name);
     if (path) toast(`Saved ${path.split(/[\\/]/).pop()}${hidden ? ` · ${hidden} private detail${hidden === 1 ? '' : 's'} blacked out in ${pics} picture${pics === 1 ? '' : 's'}` : ''}`);
   } catch (e) { toast(errText(e), true); }
@@ -180,13 +182,13 @@ async function shrink(s: Shot): Promise<void> {
 }
 
 /** The PDF in WebView2's own viewer, with Save and Cancel. */
-function preview(pdf: Uint8Array): Promise<boolean> {
+function preview(pdf: Uint8Array, go: string): Promise<boolean> {
   return new Promise(res => {
     const url = URL.createObjectURL(new Blob([pdf as BlobPart], { type: 'application/pdf' }));
     const v = document.createElement('div');
     v.className = 'viewer';
     v.innerHTML = `<div style="display:flex;flex-direction:column;gap:10px;width:min(1000px,94vw);height:90vh"><iframe src="${url}" title="Preview" style="flex:1;border:0;border-radius:10px;background:#fff"></iframe>
-      <div class="row"><span class="spacer"></span><button class="btn" data-v="0">Cancel</button><button class="btn primary" data-v="1">Save</button></div></div>`;
+      <div class="row"><span class="spacer"></span><button class="btn" data-v="0">Cancel</button><button class="btn primary" data-v="1">${go}</button></div></div>`;
     document.body.append(v);
     const done = (ok: boolean) => { v.remove(); URL.revokeObjectURL(url); removeEventListener('keydown', key, true); res(ok); };
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); done(false); } };

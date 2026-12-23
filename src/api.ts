@@ -80,7 +80,8 @@ export const api = {
   replace: (collection: string, file: string, png: Uint8Array) =>
     invoke<Item>('lib_replace', png, { headers: { 'x-collection': encodeURIComponent(collection), 'x-file': encodeURIComponent(file) } }),
   saveNamed: (collection: string, label: string, png: Uint8Array, created = 0) => invoke<Item>('lib_save_named', png, { headers: { 'x-collection': encodeURIComponent(collection), 'x-label': encodeURIComponent(label), 'x-created': String(created) } }),
-  sceneWrite: (collection: string, label: string, json: string) => invoke<void>('lib_scene_write', { collection, label, json }),
+  /** `fresh`: a first save, which never lands on anything there: 'ask' refuses a taken name, 'next' takes the next free one. Returns the name used. */
+  sceneWrite: (collection: string, label: string, json: string, fresh?: 'ask' | 'next') => invoke<string>('lib_scene_write', { collection, label, json, new: fresh ?? null }),
   sceneRead: (collection: string, label: string) => invoke<string | null>('lib_scene_read', { collection, label }),
   remove: (collection: string, files: string[]) => invoke<void>('lib_delete', { collection, files }),
   recycle: () => invoke<Recycled[]>('lib_recycle'),

@@ -15,7 +15,7 @@ const KEY = 'Incidents';
 let saving: Promise<unknown> = Promise.resolve();
 const store = (coll: string, list: Incident[]): Promise<void> => {
   const json = writeIncidents(list);
-  const run = saving.catch(() => undefined).then(() => api.sceneWrite(coll, KEY, json));
+  const run = saving.catch(() => undefined).then(async () => { await api.sceneWrite(coll, KEY, json); });
   saving = run;
   return run;
 };
