@@ -10,7 +10,7 @@ pub(super) fn recycle_index(root: &Path) -> Result<Vec<Recycled>, String> {
     }
 }
 
-fn write_recycle(root: &Path, v: &[Recycled]) -> Result<(), String> {
+pub(super) fn write_recycle(root: &Path, v: &[Recycled]) -> Result<(), String> {
     let d = sub_dir(root, RECYCLE, true)?;
     write_atomic(&d.join("index.json"), &serde_json::to_vec_pretty(v).map_err(|e| e.to_string())?)
 }

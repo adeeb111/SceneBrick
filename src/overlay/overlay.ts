@@ -6,7 +6,7 @@ import { accentColor } from '../ui/dom';
 import { listen } from '@tauri-apps/api/event';
 import { api, toast, errText, type FrameInfo } from '../api';
 import { icons } from '../ui/icons';
-import { COLORS, cut, drawMarks, pngNow, pngOf, readyPng, weight, type Mark, type Tool } from '../core/marks';
+import { COLORS, cut, drawMarks, fitText, pngNow, pngOf, readyPng, weight, type Mark, type Tool } from '../core/marks';
 import { hiddenIn, join, type Area } from '../core/areas';
 
 type Rect = { x: number; y: number; w: number; h: number };
@@ -149,7 +149,7 @@ async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuff
     hint.hidden = seen >= 3 && !info.steps && info.mode !== 'window';
     hint.textContent = info.mode === 'window' ? 'Click a window · Esc cancels'
       : parts.length ? 'Drag the next area · Esc: enough'
-      : seen >= 3 ? 'Steps mode is on' : `Drag a region or click a window · Enter: ${hoverWin ? 'this window' : 'whole screen'}${info.last ? ' · L: last region' : ''} · Esc cancels`;
+      : seen >= 3 ? 'Steps are on' : `Drag a region or click a window · Enter: ${hoverWin ? 'this window' : 'whole screen'}${info.last ? ' · L: last region' : ''} · Esc cancels`;
   };
   setHint();
 
@@ -181,7 +181,7 @@ async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuff
       g.save();
       g.beginPath(); g.rect(x * k, y * k, w * k, h * k); g.clip();
       g.drawImage(shot, 0, 0, pw * k, ph * k);
-      g.scale(k, k); drawMarks(g, hiddenIn(every, p), weight(w, h), shot);
+      g.scale(k, k); drawMarks(g, hiddenIn(every, p), weight(w, h), shot, p.r);
       g.restore();
       g.strokeStyle = accent; g.lineWidth = 1.5; g.strokeRect(x * k + 0.5, y * k + 0.5, w * k - 1, h * k - 1);
       g.fillStyle = accent; g.fillRect(x * k, y * k, 20, 20);
@@ -198,7 +198,7 @@ async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuff
       g.scale(k, k);
       const mine = [...marks, ...parts.flatMap(p => p.marks.filter(q => q.t === 'redact'))];
       const all = drag?.mark ? [...mine, drag.mark] : mine;
-      drawMarks(g, all, weight(r.w, r.h), shot);
+      drawMarks(g, all, weight(r.w, r.h), shot, r);
       g.restore();
       g.strokeStyle = accent; g.lineWidth = 1.5; g.setLineDash(sel ? [] : [5, 4]);
       g.strokeRect(s.x + 0.5, s.y + 0.5, s.w - 1, s.h - 1); g.setLineDash([]);
@@ -523,7 +523,8 @@ async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuff
     const inp = document.createElement('div');
     inp.className = 'ov-text'; inp.contentEditable = 'true';
     inp.style.left = `${p.x * k}px`; inp.style.top = `${p.y * k}px`; inp.style.color = color;
-    if (sel) inp.style.fontSize = `${Math.max(10, weight(sel.w, sel.h) * 8 * k)}px`;
+    const r = sel, size = r ? weight(r.w, r.h) * 8 : 18;
+    if (r) { inp.style.fontSize = `${size * k}px`; inp.style.maxWidth = `${Math.max(size * 8, r.x + r.w - p.x) * k}px`; }
     document.body.append(inp);
     setTimeout(() => inp.focus(), 0);
     let ended = false;
@@ -534,12 +535,13 @@ async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuff
       openText = null;
       const text = inp.innerText.trim();
       inp.remove();
-      if (keep && text) { marks.push({ t: 'text', color, x: p.x, y: p.y, x2: p.x, y2: p.y, text }); draw(); }
+      if (keep && text) { const m: Mark = { t: 'text', color, x: p.x, y: p.y, x2: p.x, y2: p.y, text }; marks.push(r ? fitText(m, r, size) : m); draw(); }
     };
     inp.addEventListener('keydown', e => {
       e.stopPropagation();
       if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); done(true); }
-      if (e.key === 'Escape') done(false);
+      /* Esc ends the typing and keeps the text: Ctrl+Z takes it away */
+      if (e.key === 'Escape') done(true);
     });
     inp.addEventListener('blur', () => done(true));
     openText = () => done(true);
@@ -594,7 +596,8 @@ async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuff
   function follow(): void {
     if (!drag) return;
     const far = Math.hypot(mouse.x - drag.from.x, mouse.y - drag.from.y) * k;
-    if (far > 3) drag.moved = true;
+    /* a click with a shaky hand is still a click: a new area needs a clear drag */
+    if (far > (stage === 'pick' ? 8 : 3)) drag.moved = true;
     /* a new selection replaces the old one; with marks on it, only a clear drag does, and Ctrl+Z brings them back */
     if (drag.outside && stage === 'edit' && sel && far > (marks.length ? 12 : 3)) {
       /* kept also with no marks when there are other areas, so Esc finds this one again */
@@ -664,7 +667,8 @@ async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuff
     if ((reading || finishing) && e.key !== 'Escape') { e.preventDefault(); return; }
     if (e.key === 'Escape' && menu) { menu = null; showTools(); return; }
     if (e.key === 'Escape' && stage === 'pick' && (parts.length || replaced)) { drag = null; lastArea(); return; }
-    if (e.key === 'Escape') { if (tool) { tool = null; ruler = null; showTools(); draw(); } else void api.captureCancel(info.gen); return; }
+    /* nothing drawn yet: one Esc ends it, whatever tool is on */
+    if (e.key === 'Escape') { if (tool && marks.length) { tool = null; ruler = null; showTools(); draw(); } else void api.captureCancel(info.gen); return; }
     if (stage === 'pick') {
       if (e.ctrlKey && key === 'z' && (replaced || parts.length)) { e.preventDefault(); drag = null; lastArea(); return; }
       if (key === 'l' && info.last) { const [x, y, w, h] = info.last; choose({ x, y, w, h }); }

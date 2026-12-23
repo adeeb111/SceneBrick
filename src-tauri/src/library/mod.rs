@@ -4,12 +4,14 @@
 // itself after 30 days. Every path is checked to stay inside the screenshots folder.
 //
 // This file holds the shared parts (types, names, paths, the metadata file, pictures). The commands live in
-// `items.rs` (pictures and collections), `recycle.rs` (the Recycle bin and clean-up) and `folder.rs` (the folder).
+// `items.rs` (pictures and collections), `recycle.rs` (the Recycle bin and clean-up), `arrange.rs` (moving, and collections renamed or deleted) and `folder.rs` (the folder).
+mod arrange;
 mod folder;
 mod history;
 mod items;
 mod recycle;
 
+pub use arrange::*;
 pub use folder::*;
 pub use items::*;
 pub use recycle::*;

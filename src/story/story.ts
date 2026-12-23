@@ -4,7 +4,7 @@
 import { api, toast, errText, type Item } from '../api';
 import { icons } from '../ui/icons';
 import { esc, ask, blobUrl, dialog, accentColor, trackDialog, trapTab } from '../ui/dom';
-import { guardLeave, job } from '../studio/studio';
+import { guardLeave, job, settings } from '../studio/studio';
 import { isLive, isShown, registerStory, pictureForStory, modeSwitch, wireModeSwitch, onClose } from '../studio/workspace';
 import { COLORS, drawMarks, weight, type Mark } from '../core/marks';
 import { FULL, MAX_SCENES, newStory, sid, drawScene, toSrt, totalSeconds, sanitizeStory, type Scene, type Story, type View, type Ease, type Transition } from './model';
@@ -112,6 +112,7 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
       <select data-a="theme" aria-label="Theme"><option value="dark" ${st.theme === 'dark' ? 'selected' : ''}>Dark</option><option value="light" ${st.theme === 'light' ? 'selected' : ''}>Light</option></select>
       <button class="btn" data-a="play">${icons.story} Play</button>
       <select data-a="export" data-menu aria-label="Export"><option value="">Export…</option><option value="mp4">Video (MP4)</option><option value="gif">GIF</option><option value="board">Storyboard picture</option><option value="html">Web page</option><option value="frames">Picture frames (zip)</option><option value="srt">Subtitles (.srt)</option></select>
+      <button class="btn ${st.hide === false ? '' : 'on'}" data-a="hide" aria-pressed="${st.hide !== false}" title="Black out IPs, emails, card numbers, passwords and QR codes in what you export">${icons.lock} Hide private info</button>
       <button class="btn" data-a="voice" title="Add a voiceover (MP3, WAV, M4A)">${icons.story} ${st.voice ? 'Voice ✓' : 'Voice'}</button>
       <button class="btn primary" data-a="save">${icons.save} Save</button></div>
     <div class="sy-body">
@@ -502,12 +503,55 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
   }
 
   /* ---------- export and save ---------- */
+  /** Reads every picture first, takes what is private out of this copy's words, and gives the pictures with it covered.
+   *  Only a few covered pictures are kept at once. */
+  async function hidePrivate(now: Story, read: boolean) {
+    const { privateFinder, coverThese, wordCleaner } = await import('../core/blackout');
+    const found = new Map<string, import('../core/blackout').Found[]>(), hid = new Set<string>(), done = new Map<string, Promise<ImageBitmap>>();
+    const sheet = (b: ImageBitmap) => { const c = new OffscreenCanvas(b.width, b.height); c.getContext('2d')!.drawImage(b, 0, 0); return c; };
+    const each = new Map(now.scenes.filter(s => read && s.kind === 'picture' && s.ref).map(s => [keyOf(s), s]));
+    if (each.size) {
+      const find = await privateFinder(settings.ocr_lang || 'eng');
+      let n = 0;
+      for (const [k, s] of each) {
+        toast(`Checking for private details ${++n} of ${each.size}…`);
+        const b = await pic(s);
+        if (!b) continue;
+        const f = await find(sheet(b));
+        f.forEach(x => x.text && hid.add(x.text));
+        if (f.length) found.set(k, f);
+      }
+    }
+    const clean = await wordCleaner(hid);
+    now.title = clean(now.title);
+    for (const s of now.scenes) { s.title = clean(s.title); s.caption = clean(s.caption); for (const m of s.marks) if (m.text) m.text = clean(m.text); }
+    const close = (p: Promise<ImageBitmap>) => void p.then(b => setTimeout(() => b.close(), 0), () => undefined);
+    return {
+      pic: async (s: Scene | undefined): Promise<ImageBitmap | null> => {
+        const k = keyOf(s), f = found.get(k);
+        if (!f) return pic(s);
+        let p = done.get(k);
+        if (p) done.delete(k);
+        else {
+          const b = await pic(s);
+          if (!b) return null;
+          const c = sheet(b);
+          p = coverThese(c, f).then(() => createImageBitmap(c));
+        }
+        done.set(k, p);
+        if (done.size > 3) { const [old, q] = done.entries().next().value!; done.delete(old); close(q); }
+        return p;
+      },
+      free: () => { done.forEach(close); done.clear(); },
+    };
+  }
   const exportAs = (kind: string) => job(() => makeFile(kind));
   async function makeFile(kind: string): Promise<void> {
     if (!st.scenes.length) return toast('Add a scene first.');
     const name = where?.label ?? st.title;
     if (kind === 'srt' && !toSrt(st).trim()) return toast('No captions to export.');
     if (exporting) return toast('An export is still running');
+    let covered: { free: () => void } | null = null;
     /* pictures are still read when the page is left while it runs */
     exporting = true;
     try {
@@ -523,17 +567,19 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
         }
       }
       /* the story as it is now: scenes changed or removed while it is made don't change it halfway */
-      const now = structuredClone(st), nowPic = (i: number) => pic(now.scenes[i]);
+      const now = structuredClone(st), safe = now.hide === false ? null : await hidePrivate(now, kind !== 'srt');
+      if (safe) covered = safe;
+      const nowPic = (i: number) => (safe ? safe.pic(now.scenes[i]) : pic(now.scenes[i]));
       if (kind === 'html') { const p = await api.saveFile(await makeHtml(now, nowPic), `${name}.html`); if (p) toast('Saved'); return; }
 
-      if (kind === 'srt') { const p = await api.saveFile(new TextEncoder().encode(toSrt(st)), `${name}.srt`); if (p) toast('Saved'); return; }
+      if (kind === 'srt') { const p = await api.saveFile(new TextEncoder().encode(toSrt(now)), `${name}.srt`); if (p) toast('Saved'); return; }
       if (kind === 'board') {
         const shots = [];
         for (const [i, s] of now.scenes.entries()) {
           const c = new OffscreenCanvas(1280, 720);
           drawScene(c.getContext('2d')!, s, 1280, 720, now.theme, 1, await nowPic(i));
           const bytes = new Uint8Array(await (await c.convertToBlob({ type: 'image/png' })).arrayBuffer());
-          shots.push({ label: `${i + 1}. ${s.kind === 'text' ? s.title : s.caption}`.slice(0, 40), caption: '', created: 0, sha256: '', w: 1280, h: 720, cursor: null, bytes });
+          shots.push({ label: `${i + 1}. ${s.kind === 'text' ? s.title : s.caption.split('\n')[0]}`, caption: '', created: 0, sha256: '', w: 1280, h: 720, cursor: null, bytes });
         }
         const p = await api.saveFile(await toSheet(shots, 3, false, now.title), `${name} storyboard.png`); if (p) toast('Saved'); return;
       }
@@ -557,7 +603,7 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
         if (p) toast(`Saved ${p.split(/[\\/]/).pop()}`);
       } finally { bar.remove(); }
     } catch (e) { const m = errText(e); toast(m === 'cancelled' ? 'Stopped' : m, m !== 'cancelled'); }
-    finally { exporting = false; settle(); }
+    finally { covered?.free(); exporting = false; settle(); }
   }
   let exporting = false, saving = false, warnedMissing = false;
   async function save(): Promise<void> {
@@ -616,6 +662,7 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
         toast('Voiceover added. Play hears it; MP4 and WebM carry it.');
       } catch (err) { toast(errText(err), true); }
     }
+    if (a === 'hide') { if (st.hide === false) delete st.hide; else st.hide = false; b.classList.toggle('on', st.hide !== false); b.setAttribute('aria-pressed', String(st.hide !== false)); }
     if (a === 'undomark' && !playing) { st.scenes[cur]?.marks.pop(); void paint(); renderProps(); }
     if (a === 'play') await play();
     if (a === 'save') await save();
@@ -644,8 +691,9 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
     registerStory({
       setPicture: b => { release(livePic); livePic = b; liveGen++; renderList(); void paint(); },
       dirty: () => dirty(),
+      save,
     });
-  } else guardLeave(() => isLive(cv) && dirty(), () => void api.recoveryClear('story'));
+  } else guardLeave(() => isLive(cv) && dirty(), () => void api.recoveryClear('story'), save);
   /* when the story closes, its decoded pictures are freed (after an export still running ends) */
   const shut = () => { if (closed) return; closed = true; thumbJobs.length = 0; ro.disconnect(); clearInterval(keep); life.abort(); playing = false; settle(); };
   const ro = new ResizeObserver(() => {

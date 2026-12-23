@@ -46,6 +46,8 @@ pub struct Settings {
     pub open_with: String,
     /// A small note in the corner after a capture is saved while Studio is not on screen.
     pub note_after_save: bool,
+    /// Save in Edit no longer asks before it writes over a screenshot for the first time.
+    pub replace_ok: bool,
     /// The first-start question about Print Screen has been answered (it is asked once).
     pub prtsc_asked: bool,
     /// SceneBrick took Print Screen from Windows (so a reinstall that gave it back can ask again).
@@ -83,6 +85,7 @@ impl Default for Settings {
             keep_warm: false,
             open_with: "view".into(),
             note_after_save: true,
+            replace_ok: false,
             prtsc_asked: false,
             prtsc_taken: false,
             autostart: false,

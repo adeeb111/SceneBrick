@@ -3,7 +3,7 @@
 // person reviews them before anything is blacked out.
 import type { Word } from './ocr';
 
-export type Kind = 'ip' | 'mac' | 'email' | 'phone' | 'card' | 'token' | 'serial' | 'secret' | 'url' | 'iban';
+export type Kind = 'ip' | 'host' | 'mac' | 'email' | 'phone' | 'card' | 'token' | 'serial' | 'secret' | 'url' | 'iban';
 export interface Finding { kind: Kind; text: string; words: Word[]; x: number; y: number; w: number; h: number }
 
 const IPV4 = /^\(?\d{1,3}(\.\d{1,3}){3}(\/\d{1,2})?(:\d+)?[),.;]?$/;
@@ -44,11 +44,15 @@ function labelKind(bare: string, prev = ''): LabelKind | null {
   if (SCHEME.has(last) && p.length === 1) return 'scheme';
   const before = p.length > 1 ? p[p.length - 2] : parts(unwrap(prev)).pop() ?? '';
   if (last === 'code' && CODE_KIND.has(before)) return 'digit';
+  if (NUMBER.test(last) && NUMBER_OF.has(before)) return 'digit';
   /* "admin_pass", "user-pin"; a key only after a word that makes it one ("license_key", not "primaryKey") */
   if (p.length > 1 && (last === 'pass' || last === 'pin' || last === 'pw')) return 'weak';
   if (p.length > 1 && last === 'key' && KEY_KIND.test(before)) return 'strong';
   return null;
 }
+/* "Card number", "Account no", "Social security number": the word before "number" that makes what follows private */
+const NUMBER_OF = new Set(['card', 'account', 'acct', 'security', 'insurance', 'passport', 'licence', 'license', 'routing', 'iban', 'tax']);
+const NUMBER = /^(number|no|nr|num|#)$/i;
 /* what stands before a name in a command or a script: "--password", "-Token", "$env:DB_PASSWORD" */
 const LEAD = /^[{("'`]*(?:\$env:|\$\{?|--?(?=[A-Za-z]))/i;
 /* brackets, quotes and trailing punctuation around a word, as OCR reads them in mail headers and code */
@@ -62,6 +66,15 @@ function luhn(d: string): boolean {
     sum += n;
   }
   return sum % 10 === 0;
+}
+
+/** An address the reader dropped a dot of ("10.417.22", "104.17.22"): three groups, one of them too big for an address and
+ *  two groups when it is cut. A version ("3.0.123") is none of these. */
+function almostIpv4(s: string): boolean {
+  const m = s.match(/^(\d{1,6})[.,](\d{1,6})[.,](\d{1,6})(?:\/\d{1,2})?(?::\d+)?$/);
+  if (!m) return false;
+  const g = m.slice(1, 4), big = g.filter(x => Number(x) > 255);
+  return big.length === 1 && [1, 2, 3].some(n => { const a = big[0].slice(0, n), b = big[0].slice(n); return !!b && b.length < 4 && Number(a) <= 255 && Number(b) <= 255 && !/^0\d/.test(b); }) && !DATED.test(s);
 }
 
 function validIpv4(s: string): boolean {
@@ -79,7 +92,7 @@ export function classify(raw: string): Kind | null {
   if (s.length < 4) return null;
   if (EMAIL.test(s)) return 'email';
   if (MAC.test(s)) return 'mac';
-  if (IPV4.test(s) && validIpv4(s)) return 'ip';
+  if ((IPV4.test(s.replace(/,/g, '.')) && validIpv4(s.replace(/,/g, '.'))) || almostIpv4(s)) return 'ip';
   if (IPV6.test(s) && (s.match(/:/g)?.length ?? 0) >= 2 && /[0-9a-f]{2,}/i.test(s) && !/^\d+:\d+(:\d+)?$/.test(s)) return 'ip';
   if (LOGIN_URL.test(s) || (/^https?:\/\//i.test(s) && URL_KEY.test(s))) return 'url';
   const digits = s.replace(/[\s()-]/g, '');
@@ -90,10 +103,14 @@ export function classify(raw: string): Kind | null {
   /* long runs of letters and digits mixed (keys, hashes, JWTs) */
   if (s.length >= 20 && /^[A-Za-z0-9+/=_.-]+$/.test(s) && /\d/.test(s) && /[A-Za-z]/.test(s) && !looksLikePath(s)) return 'token';
   if (/^[0-9a-f]{24,}$/i.test(s)) return 'token';
-  /* serial numbers: 8+ characters, letters and digits, mostly upper case */
-  if (s.length >= 8 && s.length < 20 && /^[A-Z0-9-]+$/.test(s) && /\d/.test(s) && /[A-Z]/.test(s) && (s.match(/\d/g)?.length ?? 0) >= 3) return 'serial';
+  /* serial numbers: 8+ characters, letters and digits, mostly upper case; not a code or a ticket (ORD-5031, PROJ-1234) */
+  if (!CODE.test(s) && s.length >= 8 && s.length < 20 && /^[A-Z0-9-]+$/.test(s) && /\d/.test(s) && /[A-Z]/.test(s) && (s.match(/\d/g)?.length ?? 0) >= 3) return 'serial';
   return null;
 }
+
+const CODE = /^[A-Z]{2,6}-\d{1,5}$/;
+/* "SN: ABC-12345" is a serial number all the same */
+const SERIAL = /^(s\/n|sn|serial)$/i;
 
 /** File names and paths (screenshot-2026-12-01.png, /home/user/project2) are long and mixed but not secrets. */
 function looksLikePath(s: string): boolean {
@@ -160,8 +177,10 @@ function valueBelow(words: Word[], i: number): Word[] {
   if (!below.length) return [];
   const line = below.reduce((a, b) => (b.y < a.y ? b : a)).line;
   const row = below.filter(n => n.line === line).sort((a, b) => a.x - b.x);
-  const k = row.findIndex(n => n.x < lab.x + lab.w && n.x + n.w > lab.x);
+  let k = row.findIndex(n => n.x < lab.x + lab.w && n.x + n.w > lab.x);
   if (k < 0) return [];
+  /* "Card number" over "4111 1111 …": the value starts under the label's first word */
+  while (k && row[k].x - (row[k - 1].x + row[k - 1].w) <= 2 * Math.max(row[k].h, row[k - 1].h)) k--;
   const out = [row[k]];
   for (const n of row.slice(k + 1)) {
     const prev = out[out.length - 1];
@@ -191,6 +210,26 @@ function columnBelow(words: Word[], i: number): Word[][] {
   return out;
 }
 
+/* "db-prod-02", "srv01.corp.example": a computer's name */
+const HOST = /^(?=.*\d)[a-z][a-z0-9]*([-.][a-z0-9]+)+$/i;
+const HOST_WORD = /^(server|servers|host|hostname|node|machine|computer|database)$/i;
+/** Computer names, only where the words beside them say so (an address next to it, "server db-prod-02"), and an address
+ *  the reader lost a dot of beside such a name ("db-prod-02 (10.47.22)"). */
+function besideHosts(words: Word[]): Map<Word, Kind> {
+  const out = new Map<Word, Kind>();
+  words.forEach((w, i) => {
+    const s = unwrap(w.s).replace(/:$/, '');
+    if (!HOST.test(s) || looksLikePath(s) || CODE.test(s) || DATED.test(s)) return;
+    const [prev, next] = [words[i - 1], words[i + 1]].map(n => (n && n.line === w.line ? n : undefined));
+    const lost = (n?: Word) => !!n && /^\d{1,6}([.,]\d{1,6}){2,3}$/.test(unwrap(n.s));
+    const named = !!prev && HOST_WORD.test(unwrap(prev.s).replace(/:$/, ''));
+    if (!named && !lost(prev) && !lost(next)) return;
+    out.set(w, 'host');
+    for (const n of [prev, next]) if (n && lost(n)) out.set(n, 'ip');
+  });
+  return out;
+}
+
 /** Everything private on the page, each with the box to black out. */
 export function findPrivate(words: Word[]): Finding[] {
   const out: Finding[] = [];
@@ -200,7 +239,9 @@ export function findPrivate(words: Word[]): Finding[] {
     const pad = Math.max(2, (y2 - y) * 0.15);
     return { x: x - pad, y: y - pad, w: x2 - x + 2 * pad, h: y2 - y + 2 * pad };
   };
-  const used = new Set<Word>();
+  /* the reader was not sure of a single word ("4111 1111" in thin type came back as "AMM Im"): what it is can't be told */
+  const unread = (ws: Word[]) => ws.length > 0 && ws.every(x => x.c < 30);
+  const used = new Set<Word>(), hosts = besideHosts(words);
   const secret = (ws: Word[]) => { out.push({ kind: 'secret', text: ws.map(x => x.s).join(' '), words: ws, ...box(ws) }); ws.forEach(x => used.add(x)); };
   for (let i = 0; i < words.length; i++) {
     const w = words[i];
@@ -231,7 +272,7 @@ export function findPrivate(words: Word[]): Finding[] {
       || (!!prevWord && prevWord.line === w.line && KEY_KIND.test(unwrap(prevWord.s)) && /^key$/i.test(bare) && (after.linked || /\d/.test(first))));
     /* without ":", "=" or "is", a value must hold a digit or a sign: "Secret Santa party" and "Token ring" are words */
     const plain = sep || flag || after.linked || /[\d\p{P}\p{S}]/u.test(first);
-    const strong = (kind === 'strong' && plain) || (kind === 'digit' && /\d/.test(text))
+    const strong = (kind === 'strong' && plain) || (kind === 'digit' && (/\d/.test(text) || unread(value)))
       || (kind === 'scheme' && /^[A-Za-z0-9+/=_.~-]{8,}$/.test(first)) || (lab !== null && !lab.value && (kind !== 'digit' || /\d/.test(text)));
     const message = !sep && MESSAGE.test(first);
     if (!sep && (kind === 'strong' || kind === 'digit')) {
@@ -239,7 +280,7 @@ export function findPrivate(words: Word[]): Finding[] {
       if (col.length) { col.forEach(secret); continue; }
     }
     if ((strong || weak) && value.length && long && !message) { secret(value); continue; }
-    const k = classify(w.s);
+    const k = classify(w.s) ?? hosts.get(w) ?? (prevWord && prevWord.line === w.line && SERIAL.test(unwrap(prevWord.s).replace(/:$/, '')) && CODE.test(unwrap(w.s)) ? 'serial' : null);
     if (k) { out.push({ kind: k, text: w.s, words: [w], ...box([w]) }); used.add(w); continue; }
     /* an IBAN in groups of four: "DE89 3704 0044 0532 0130 00", the whole run */
     if (/^[A-Z]{2}\d{2}$/.test(w.s)) {

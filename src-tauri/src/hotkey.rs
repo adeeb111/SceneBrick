@@ -72,6 +72,14 @@ pub struct PrintScreen {
     waiting: bool,
 }
 
+/// The keys that take a capture now: the one chosen, the one used instead of it, or none.
+static IN_USE: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+#[tauri::command]
+pub fn capture_keys() -> Vec<String> {
+    IN_USE.lock().unwrap().clone()
+}
+
 #[tauri::command]
 pub fn printscreen_state() -> PrintScreen {
     let windows = windows_capture_setting() != Some(0);
@@ -235,6 +243,7 @@ pub fn register(app: &AppHandle) {
             said.push(format!("{draw} is {by}. Pick another key for Live Draw in Settings."));
         }
     }
+    *IN_USE.lock().unwrap() = used.iter().map(|k| k.to_string()).collect();
     let shown: Vec<String> = used.iter().map(|k| k.replace("PrintScreen", "Print Screen")).collect();
     crate::tray::set_hotkey_label(app, &shown.join(" or "));
     if !valid {
@@ -244,6 +253,7 @@ pub fn register(app: &AppHandle) {
     } else if !used.contains(&want.as_str()) {
         said.push(format!("{want} is taken by another app. Captures use {FALLBACK} for now."));
     }
+    let said: Vec<String> = said.iter().map(|s| s.replace("PrintScreen", "Print Screen")).collect();
     crate::studio::tell_keys(app, &said);
 }
 

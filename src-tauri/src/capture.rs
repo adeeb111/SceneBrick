@@ -902,7 +902,45 @@ pub fn capture_cancel(app: AppHandle, gen: Option<u32>) {
     let on = gen.is_none_or(|g| app.state::<State>().lock().unwrap().on(g));
     if on {
         close_overlays(&app);
+        back_to_studio(&app);
     }
+}
+
+/// A capture asked for in Studio: Studio is minimized out of the way, and comes back when the capture is over.
+static FROM_STUDIO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+fn leave_studio(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("studio") {
+        FROM_STUDIO.store(w.is_visible().unwrap_or(false), std::sync::atomic::Ordering::SeqCst);
+        let _ = w.minimize();
+    }
+}
+fn back_to_studio(app: &AppHandle) {
+    if FROM_STUDIO.swap(false, std::sync::atomic::Ordering::SeqCst) {
+        if let Some(w) = app.get_webview_window("studio") {
+            let _ = w.unminimize();
+            let _ = w.set_focus();
+        }
+    }
+}
+
+/// Where the last region is kept, so "Last region" works after a restart.
+fn last_file(app: &AppHandle) -> Option<std::path::PathBuf> {
+    app.path().app_config_dir().ok().map(|d| d.join("last-region.json"))
+}
+type Last = (usize, i32, i32, u32, u32);
+fn remember_last(app: &AppHandle, last: Last) {
+    let was = app.state::<State>().lock().unwrap().last.replace(last);
+    if was == Some(last) {
+        return;
+    }
+    if let (Some(f), Ok(b)) = (last_file(app), serde_json::to_vec(&last)) {
+        std::thread::spawn(move || library::write_atomic(&f, &b));
+    }
+}
+/// At the start.
+pub fn recall_last(app: &AppHandle) {
+    let kept = last_file(app).and_then(|f| std::fs::read(f).ok()).and_then(|b| serde_json::from_slice::<Last>(&b).ok()).filter(|l| l.3 > 0 && l.4 > 0);
+    app.state::<State>().lock().unwrap().last = kept;
 }
 
 /// The finished picture comes back as the raw PNG body. Headers: x-action (copy, save, saveas, tray, pin, live, edit),
@@ -925,7 +963,7 @@ pub async fn capture_finish(app: AppHandle, request: tauri::ipc::Request<'_>) ->
     let areas: Vec<Vec<i32>> = get("x-areas").split(';').map(|a| nums(a.to_string())).filter(|a| a.len() == 4).collect();
     let joined = areas.len() > 1;
     if region.len() == 4 && !joined {
-        app.state::<State>().lock().unwrap().last = Some((monitor, region[0], region[1], region[2].max(1) as u32, region[3].max(1) as u32));
+        remember_last(&app, (monitor, region[0], region[1], region[2].max(1) as u32, region[3].max(1) as u32));
     }
     /* read before the capture's pictures and windows are dropped */
     let from = app.state::<State>().lock().unwrap().frames.iter().find(|f| f.info.index == monitor).map(|f| {
@@ -941,6 +979,12 @@ pub async fn capture_finish(app: AppHandle, request: tauri::ipc::Request<'_>) ->
         crate::livedraw::step_back();
     }
     close_overlays(&app);
+    /* a save dialog, Edit and a scrolling capture come first; the rest goes on beside Studio */
+    if ["saveas", "scroll", "edit", "live"].contains(&action.as_str()) {
+        FROM_STUDIO.fetch_and(action == "saveas", std::sync::atomic::Ordering::SeqCst);
+    } else {
+        back_to_studio(&app);
+    }
     if action == "scroll" && region.len() == 4 {
         /* the overlay is gone by now: a refusal is shown in Studio, never lost */
         if let Err(e) = crate::scroll::start(&app, monitor, region[0], region[1], region[2].max(1) as u32, region[3].max(1) as u32) {
@@ -964,7 +1008,9 @@ pub async fn capture_finish(app: AppHandle, request: tauri::ipc::Request<'_>) ->
     let cursor = if cursor.len() == 2 { Some((cursor[0], cursor[1])) } else { None };
     let shot = from.map(|(s, pid, ..)| ShotInfo { version: if action == "copy" { String::new() } else { app_version(pid) }, ..s });
     /* the overlay is gone by now, so the result (or the error) is shown in Studio, never lost */
-    match deliver(&app, &action, png, Captured { cursor, shot }) {
+    let done = deliver(&app, &action, png, Captured { cursor, shot });
+    back_to_studio(&app);
+    match done {
         Ok(msg) => {
             if !msg.is_empty() {
                 let _ = app.emit("toast", &msg);
@@ -1000,12 +1046,15 @@ pub fn deliver(app: &AppHandle, action: &str, png: Vec<u8>, at: Captured) -> Res
     let collection = library::active_name(app);
     match action {
         "copy" => {
-            let Err(e) = copy_png(&png) else { return Ok("Copied".into()) };
+            let Err(e) = copy_png(&png) else {
+                crate::note::show(app, crate::note::Note { text: "Copied".into(), collection, ..Default::default() });
+                return Ok("Copied".into());
+            };
             /* another program holds the clipboard: the moment is gone, so the picture is kept */
             let item = library::save_png(app, &collection, &png, at)?;
             let _ = app.emit("library-changed", &collection);
             let msg = format!("Not copied ({e}); kept in {collection} as {}", item.label);
-            crate::note::show(app, crate::note::Note { text: msg.clone(), collection, file: item.file });
+            crate::note::show(app, crate::note::Note { text: msg.clone(), collection, file: item.file, secs: 0 });
             Ok(msg)
         }
         "saveas" => {
@@ -1021,7 +1070,9 @@ pub fn deliver(app: &AppHandle, action: &str, png: Vec<u8>, at: Captured) -> Res
             let keep = move |why: &str, at: Captured, png: &[u8]| -> Result<String, String> {
                 let item = library::save_png(app, &collection, png, at).map_err(|e| on_clipboard(e, copy_png(png)))?;
                 let _ = app.emit("library-changed", &collection);
-                Ok(format!("{why}; kept in {collection} as {}", item.label))
+                let msg = format!("{why}; kept in {collection} as {}", item.label);
+                crate::note::show(app, crate::note::Note { text: msg.clone(), collection: collection.clone(), file: item.file, secs: 0 });
+                Ok(msg)
             };
             let Some(path) = path.and_then(|p| p.into_path().ok()) else { return keep("Not saved as a file", at, &png) };
             if library::is_kept(app, &path) {
@@ -1057,7 +1108,7 @@ pub fn deliver(app: &AppHandle, action: &str, png: Vec<u8>, at: Captured) -> Res
                 Ok(()) => format!("{} saved in {collection} and copied", item.label),
                 Err(e) => format!("{} saved in {collection} (not copied: {e})", item.label),
             };
-            crate::note::show(app, crate::note::Note { text: msg.clone(), collection: collection.clone(), file: item.file.clone() });
+            crate::note::show(app, crate::note::Note { text: msg.clone(), collection: collection.clone(), file: item.file.clone(), secs: 0 });
             Ok(msg)
         }
     }
@@ -1087,23 +1138,24 @@ pub fn copy_png(png: &[u8]) -> Result<(), String> {
 /// Studio's Last region: Studio gets out of the way first, or it would be in the picture.
 pub fn repeat_from_studio(app: &AppHandle) {
     let a = app.clone();
-    if let Some(w) = app.get_webview_window("studio") {
-        let _ = w.minimize();
-    }
+    leave_studio(app);
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(250));
-        repeat_last_now(&a);
+        if repeat_last_now(&a) {
+            back_to_studio(&a);
+        }
     });
 }
 
-/// Takes the last region again without the overlay, straight into the active collection. On a thread of its own, so
+/// Takes the last region again without the overlay, straight into the active collection. False: there is none yet, so
+/// the capture screen opens. On a thread of its own, so
 /// grabbing and encoding never freeze the windows.
-fn repeat_last_now(app: &AppHandle) {
+fn repeat_last_now(app: &AppHandle) -> bool {
     let last = app.state::<State>().lock().unwrap().last;
     let Some((m, x, y, w, h)) = last else {
         let a = app.clone();
         let _ = app.run_on_main_thread(move || start(&a, "region"));
-        return;
+        return false;
     };
     let taken = || -> Result<(Vec<u8>, Captured), String> {
         let monitors = xcap::Monitor::all().map_err(|e| e.to_string())?;
@@ -1120,6 +1172,7 @@ fn repeat_last_now(app: &AppHandle) {
             Err(e) => crate::studio::notify(app, format!("The screenshot was not saved: {e}")),
         },
     }
+    true
 }
 
 /// One region of a monitor (in its pixels), kept inside the monitor. Only the region is grabbed, not the whole screen
@@ -1155,11 +1208,17 @@ pub fn copy_bytes(request: tauri::ipc::Request) -> Result<(), String> {
 #[tauri::command]
 pub fn capture_start(app: AppHandle, mode: String, delay: u64) {
     let wait = if delay > 0 { delay.saturating_mul(1000) } else { 250 }.min(30_000);
-    if let Some(w) = app.get_webview_window("studio") {
-        let _ = w.minimize();
+    leave_studio(&app);
+    if delay > 0 {
+        /* a window is never made on the main thread from a command (WebView2 can lock) */
+        let a = app.clone();
+        std::thread::spawn(move || crate::note::count(&a, delay));
     }
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(wait));
+        if delay > 0 {
+            crate::note::hide(&app);
+        }
         start(&app, &mode);
     });
 }

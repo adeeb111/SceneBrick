@@ -4,7 +4,7 @@ import { invoke } from '@tauri-apps/api/core';
 
 export interface Settings {
   root: string; active: string; steps: boolean; autoclean_days: number; hotkey: string; desk_hotkey?: string; draw_hotkey?: string; job: string;
-  default_mode: 'creative' | 'evidence'; scatter: boolean; cloud_ok: boolean; theme: 'system' | 'light' | 'dark'; accent: string; ocr_lang: string; recipes: unknown[] | null; looks?: unknown[] | null; batch?: unknown[] | null; open_with?: 'view' | 'edit'; note_after_save?: boolean; prtsc_asked?: boolean; keep_warm: boolean; autostart: boolean;
+  default_mode: 'creative' | 'evidence'; scatter: boolean; cloud_ok: boolean; theme: 'system' | 'light' | 'dark'; accent: string; ocr_lang: string; recipes: unknown[] | null; looks?: unknown[] | null; batch?: unknown[] | null; open_with?: 'view' | 'edit'; note_after_save?: boolean; replace_ok?: boolean; prtsc_asked?: boolean; keep_warm: boolean; autostart: boolean;
   mcp_hide?: boolean; mcp_words?: string; mcp_client?: boolean; mcp_servers?: McpServer[];
 }
 /** A tool program added in Settings (MCP): what to start, and with what. */
@@ -12,7 +12,7 @@ export interface McpServer { name: string; command: string; args: string[] }
 export interface PrintScreen { windows: boolean; taken: boolean; waiting?: boolean }
 export interface Item {
   file: string; label: string; num: number; renamed: boolean; created: number; sha256: string; w: number; h: number;
-  caption: string; cursor: [number, number] | null; text?: string | null; protected?: boolean; missing?: boolean; made?: boolean; shot?: ShotInfo | null; }
+  caption: string; cursor: [number, number] | null; text?: string | null; protected?: boolean; missing?: boolean; made?: boolean; kept?: boolean; shot?: ShotInfo | null; }
 /** Where a capture came from. None for a picture brought in from elsewhere. */
 export interface ShotInfo { taken: number; app: string; version: string; scale: number; how: string }
 export interface Meta { next: number; evidence: boolean; /** shared with AI apps */ ai?: boolean; created: number; items: Item[] }
@@ -116,6 +116,9 @@ export const api = {
   captureArmed: (m: number) => invoke<boolean>('capture_armed', { m }),
   captureCancel: (gen?: number) => invoke<void>('capture_cancel', { gen: gen ?? null }),
   captureFinish: (png: Uint8Array, h: Record<string, string>) => invoke<string>('capture_finish', png, { headers: h }),
+  move: (collection: string, to: string, files: string[]) => invoke<number>('lib_move', { collection, to, files }),
+  renameCollection: (name: string, to: string) => invoke<string>('lib_rename_collection', { name, to }),
+  deleteCollection: (name: string) => invoke<void>('lib_delete_collection', { name }),
   captureStart: (mode: string, delay = 0) => invoke<void>('capture_start', { mode, delay }),
   pinImage: async (id: number) => bytes(await invoke('pin_image', { id })),
   pinClose: (id: number) => invoke<void>('pin_close', { id }),
@@ -151,7 +154,7 @@ export const api = {
   /** The pictures in the same folder as one opened from Windows, in name order, for stepping with the arrow keys. */
   startSiblings: (path: string) => invoke<string[]>('start_siblings', { path }),
   batchTake: () => invoke<string[]>('batch_take'),
-  noteTake: () => invoke<{ text: string; collection: string; file: string } | null>('note_take'),
+  noteTake: () => invoke<{ text: string; collection: string; file: string; secs?: number } | null>('note_take'),
   noteAct: (action: 'edit' | 'show' | 'close', collection: string, file: string) => invoke<void>('note_act', { action, collection, file }),
   /** Starts a drag of pictures out of the app (Windows takes the mouse from here). */
   dragItems: (collection: string, files: string[]) => invoke<void>('drag_items', { collection, files }),
@@ -176,6 +179,8 @@ export const api = {
   mcpCall: (server: string, tool: string, args: Record<string, unknown>) => invoke<McpPart[]>('mcp_call', { server, tool, args }),
   mcpSetServers: (servers: McpServer[]) => invoke<void>('mcp_set_servers', { servers }),
   /** Whether Windows' own capture tool has Print Screen, and whether SceneBrick took it (and can give it back). */
+  /** The keys that take a capture now (the chosen one can be taken by another app). */
+  captureKeys: () => invoke<string[]>('capture_keys'),
   printScreen: () => invoke<PrintScreen>('printscreen_state'),
   printScreenTake: () => invoke<PrintScreen>('printscreen_take'),
   printScreenGiveBack: () => invoke<PrintScreen>('printscreen_give_back'),

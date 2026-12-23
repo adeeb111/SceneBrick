@@ -38,6 +38,7 @@ export interface DrawSide {
 export interface StorySide {
   setPicture(b: ImageBitmap): void;
   dirty(): boolean;
+  save(): Promise<void>;
 }
 export interface Openers {
   draw(host: HTMLElement, base: Base, shapes: string | null): Promise<void>;
@@ -77,7 +78,7 @@ export function registerStory(api: StorySide): void { if (session?.story) sessio
 /** Unsaved work on any side asks before leaving; leaving ends the session. */
 function guard(): void {
   guardLeave(() => !!session && (session.edit.api.dirty() || !!session.draw?.api.dirty() || !!session.story?.api.dirty()),
-    () => { session?.edit.api.left(); endSession(); });
+    () => { session?.edit.api.left(); endSession(); }, saveAll);
 }
 
 export async function switchTo(kind: Kind): Promise<void> {
@@ -114,7 +115,7 @@ export async function switchTo(kind: Kind): Promise<void> {
       if (s.story) { unpark(s.main, s.story.host); s.story.api.setPicture(pic); }
       else {
         const host = fresh(s.main);
-        s.story = { host, api: { setPicture: () => undefined, dirty: () => false } };
+        s.story = { host, api: { setPicture: () => undefined, dirty: () => false, save: async () => undefined } };
         await s.open.story(host, pic);
         if (session !== s) return;
       }
@@ -133,6 +134,15 @@ export function pictureReshaped(): void {
   parked.delete(s.draw.host);
   s.draw.host.remove();
   s.draw = null;
+}
+
+/** Everything unsaved of this picture: with Draw's shapes, and the story made from it. */
+async function saveAll(): Promise<void> {
+  const s = session;
+  if (!s) return;
+  if (s.draw?.api.dirty()) await saveFromDraw();
+  else if (s.edit.api.dirty()) await s.edit.api.save();
+  if (s.story?.api.dirty()) await s.story.api.save();
 }
 
 /** Save from Draw: its shapes go to Edit first, and Edit saves the picture with both. */

@@ -2,7 +2,7 @@
 (() => {
   const log = (window.__calls = []);
   const saved = (window.__saved = []);
-  let settings = { root: '/home/test/Pictures/SceneBrick', active: 'Case 1', steps: false, autoclean_days: 0, hotkey: 'PrintScreen', job: 'network', default_mode: 'creative', scatter: false, cloud_ok: false, theme: 'light', accent: 'teal', ocr_lang: 'eng', recipes: null, keep_warm: false, autostart: false };
+  let settings = { root: '/home/test/Pictures/SceneBrick', active: 'Case 1', steps: false, autoclean_days: 0, hotkey: 'PrintScreen', job: 'network', default_mode: 'creative', scatter: false, cloud_ok: false, theme: 'light', accent: 'teal', ocr_lang: 'eng', recipes: null, keep_warm: false, autostart: false, replace_ok: true };
   /* a test can start with its own settings */
   window.__setSettings = p => { settings = { ...settings, ...p }; };
   const lib = (window.__lib = { 'Case 1': { next: 1, evidence: false, created: Date.now(), items: [], files: {}, scenes: {} } });
@@ -98,16 +98,30 @@
     agent_done: a => { (window.__answers ??= {})[a.id] = a; },
     lib_set_evidence: a => { lib[a.collection].evidence = a.evidence; },
     lib_rename: a => { const it = lib[a.collection].items.find(i => i.file === a.file); it.label = a.label; return it; },
+    lib_move: a => { const from = lib[a.collection], to = lib[a.to]; let n = 0; for (const f of a.files) { const i = from.items.findIndex(x => x.file === f); if (i < 0 || from.items[i].protected) continue; const [it] = from.items.splice(i, 1); const own = !/^ss\d+$/.test(it.label), num = to.next++, file = own ? f : `ss${num}.png`; to.items.push({ ...it, file, label: own ? it.label : `ss${num}`, num }); to.files[file] = from.files[f]; delete from.files[f]; n++; } return n; },
+    lib_rename_collection: a => { if (lib[a.to]) throw `There is a collection called ${a.to} already.`; lib[a.to] = lib[a.name]; delete lib[a.name]; if (settings.active === a.name) settings.active = a.to; return a.to; },
+    lib_delete_collection: a => { if (lib[a.name].items.length) throw 'Only an empty collection can be deleted. Move or delete what is in it first.'; delete lib[a.name]; if (settings.active === a.name) settings.active = Object.keys(lib)[0] ?? ''; },
+    capture_keys: () => window.__keys ?? [settings.hotkey],
     lib_caption: a => { lib[a.collection].items.find(i => i.file === a.file).caption = a.caption; },
     lib_set_texts: a => a.texts.filter(t => { const it = lib[a.collection].items.find(i => i.file === t.file); if (!it || it.sha256 !== t.sha) return false; it.text = t.text; return true; }).map(t => t.file),
-    lib_reorder: () => {}, lib_history: () => [],
+    lib_reorder: a => { const it = lib[a.collection].items, at = it.map((x, i) => (a.files.includes(x.file) ? i : -1)).filter(i => i >= 0), by = a.files.map(f => it.find(x => x.file === f)).filter(Boolean); at.forEach((i, k) => { it[i] = by[k]; }); }, lib_history: () => [],
     lib_verify: a => ({ checked: lib[a.collection].items.length, changed: [], missing: [], unrecorded: [], broken_at: 0, unreadable: 0, lines: 3, fingerprint: 'ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12' }),
     system_font: () => { throw 'not on this PC'; },
     lib_edits_base: (body, h) => { (window.__edits ??= {})[h['x-sha'] + '.png'] = new Uint8Array(body); },
     lib_edits_write: a => { (window.__edits ??= {})[a.sha + '.json'] = a.json; },
     lib_edits_read: a => (window.__edits?.[a.sha + '.json'] && window.__edits?.[a.sha + '.png'] ? window.__edits[a.sha + '.json'] : null),
     lib_edits_png: a => window.__edits[a.sha + '.png'].buffer.slice(0),
-    lib_replace: async (body, h) => add(decodeURIComponent(h['x-collection']), new Uint8Array(body), ''),
+    /* as the app does it: over a PNG that may be edited, else a new picture beside it */
+    lib_replace: async (body, h) => {
+      const coll = decodeURIComponent(h['x-collection']), file = decodeURIComponent(h['x-file']), c = lib[coll], png = new Uint8Array(body);
+      const it = c?.items.find(i => i.file === file);
+      if (!it || !/\.png$/i.test(file) || it.protected || (c.evidence && !it.edited)) { const n = await add(coll, png, ''); n.edited = true; return n; }
+      const bmp = await createImageBitmap(new Blob([png]));
+      if (it.w !== bmp.width || it.h !== bmp.height) it.cursor = null;
+      Object.assign(it, { sha256: await sha(png), w: bmp.width, h: bmp.height, text: null });
+      c.files[file] = png;
+      return it;
+    },
     lib_save_named: async (body, h) => { const c = lib[decodeURIComponent(h['x-collection'])]; const l = decodeURIComponent(h['x-label']); if (/^ss\d+$/i.test(l) && !(Number(h['x-created']) > 0)) throw `${l} is a capture number. Pick another name.`; if (c?.items.some(i => i.label.toLowerCase() === l.toLowerCase()) && !c.scenes[l]) throw `${l} is already in this collection.`; const it = await add(decodeURIComponent(h['x-collection']), new Uint8Array(body), l); if (Number(h['x-created']) > 0) it.cursor = h['x-cursor'] ? h['x-cursor'].split(',').map(Number) : null; return it; },
     lib_scene_write: a => {
       const c = lib[a.collection], clean = s => s.replace(/[<>:"/\\|?*]/g, ' ').split(/\s+/).filter(Boolean).join(' ');
@@ -138,8 +152,13 @@
     desk_open: () => {}, desk_close: () => { window.__deskClosed = true; }, open_link: a => { window.__link = a.url; },
     pin_image: () => lib['Case 1'].files['ss1.png'].buffer.slice(0), pin_close: () => {},
     lib_set_root: a => { settings.root = a.path; }, set_autostart: () => {}, open_default_apps: () => {}, quit_app: () => {}, studio_close: a => { (window.__closing ??= []).push(a.now); }, open_studio: () => {},
-    lib_open_folder: () => {}, lib_stitch: async a => add(a.collection, lib[a.collection].files[a.files[0]], ''),
-    save_file: (body, h) => { saved.push({ name: decodeURIComponent(h['x-name']), bytes: new Uint8Array(body) }); return `/tmp/${h['x-name']}`; },
+    lib_open_folder: () => {}, lib_stitch: async a => {
+      const bs = await Promise.all(a.files.map(f => createImageBitmap(new Blob([lib[a.collection].files[f]]))));
+      const c = new OffscreenCanvas(Math.max(...bs.map(b => b.width)), bs.reduce((t, b) => t + b.height, 0)), g = c.getContext('2d');
+      let y = 0; for (const b of bs) { g.drawImage(b, 0, y); y += b.height; }
+      return add(a.collection, new Uint8Array(await (await c.convertToBlob()).arrayBuffer()), '');
+    },
+    save_file: (body, h) => { saved.push({ name: decodeURIComponent(h['x-name']), bytes: new Uint8Array(body) }); return `/tmp/${decodeURIComponent(h['x-name'])}`; },
     copy_bytes: () => {}, pin_bytes: () => {}, set_steps: () => {}, capture_start: () => {}, repeat_last: () => {},
     recovery_write: a => { recovery[a.key] = a.json; }, recovery_list: () => [], recovery_read: a => recovery[a.key], recovery_take: a => { const k = a.key.split('-old')[0]; recovery[k] = recovery[a.key]; delete recovery[a.key]; return k; }, recovery_clear: a => { delete recovery[a.key]; },
     start_files: async () => { if (window.__start) await window.__seedFolder(); return window.__start ?? []; },

@@ -195,7 +195,11 @@ export function toPrims(p: DPage, opts: { notes?: boolean; drawing?: boolean } =
     if (l.label && slant) {
       const a = pts[0], b = pts[1], up = (b.x - a.x) * (b.y - a.y) > 0;   /* falling to the right: words to its upper right */
       out.push({ t: 'text', id: l.id, x: mid.x + (up ? 6 : -6 - l.label.length * 5.2), y: mid.y - 6, s: l.label, size: 10, color: '#3F4652', anchor: 'start' });
-    } else if (l.label) out.push({ t: 'text', id: l.id, x: mid.x + (r.axis === 'x' ? 6 : 0), y: mid.y - 5, s: l.label, size: 10, color: '#3F4652', anchor: r.axis === 'x' ? 'start' : 'middle' });
+    } else if (l.label) {
+      // where the line runs up and down, its words stand beside it
+      const down = pts.some((q, i) => i > 0 && Math.abs(q.x - pts[i - 1].x) < Math.abs(q.y - pts[i - 1].y) && Math.abs((q.x + pts[i - 1].x) / 2 - mid.x) < 1 && Math.abs((q.y + pts[i - 1].y) / 2 - mid.y) < 1);
+      out.push({ t: 'text', id: l.id, x: mid.x + (down ? 6 : 0), y: mid.y + (down ? 3 : -5), s: l.label, size: 10, color: '#3F4652', anchor: down ? 'start' : 'middle' });
+    }
   }
   for (const b of p.boxes) if (on(b.layer)) out.push(...boxPrims(b));
   for (const tb of p.tables || []) if (on(tb.layer)) out.push(...tablePrims(tb));

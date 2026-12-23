@@ -138,6 +138,20 @@ describe('private things', () => {
     /* the check digits must agree */
     expect(findPrivate(line('DE88 3704 0044 0532 0130 00')).map(x => x.kind)).not.toContain('iban');
   });
+  it('hides a server and its address, also misread, and leaves error codes alone', () => {
+    const line = (t: string, l = 0) => { let x = 0; return t.split(' ').map(q => { const r = w(q, x, l); x += q.length * 8 + 8; return r; }); };
+    const got = (t: string) => findPrivate(line(t)).map(f => f.text);
+    expect(got('The server db-prod-02 (10.4.17.22) did not answer.')).toEqual(['db-prod-02', '(10.4.17.22)']);
+    expect(got('The server db-prod-02 (10.47.22) did not answer.')).toEqual(['db-prod-02', '(10.47.22)']);
+    expect(got('ping 10.417.22')).toEqual(['10.417.22']);
+    expect(got('Error code: ORD-5031')).toEqual([]);
+    expect(got('Update 3.0.12 of 2026.12.23 is ready, see covid-19 and utf-8')).toEqual([]);
+    expect(got('SN: ABC-12345')).toEqual(['ABC-12345']);
+    expect(findPrivate([...line('Card number'), ...line('4111 1111 1111 1111', 1)]).length).toBe(1);
+    /* thin digits the reader could not make out */
+    expect(findPrivate([...line('Card number'), ...line('AMM Im', 1).map(x => ({ ...x, c: 5 }))]).length).toBe(1);
+    expect(got('Order number is missing')).toEqual([]);
+  });
   it('keeps columns when turning words back into text', () => {
     const t = wordsToText([w('Port', 0), w('Up', 200), w('1/1/1', 0, 1), w('Yes', 200, 1)]);
     expect(t.split('\n')[0]).toMatch(/^Port {3,}Up$/);
