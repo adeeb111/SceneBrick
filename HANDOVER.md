@@ -3,7 +3,7 @@
 Last rewritten 23 December 2026. The only handover and the only list of what is next. Rewrite it at the end of your session.
 ## In one minute
 
-- Branch `dev-1.0`; the fixes of 23 December are on `dev-1.0-lm3sh1`, one commit ahead. Live release: **1.0.0** (6 December 2026), signed, on `main` and the website.
+- Branch `dev-1.0`; the fixes of 23 December are on `dev-1.0-lm3sh1`, not yet on `dev-1.0`. Live release: **1.0.0** (6 December 2026), signed, on `main` and the website.
 - **Everything goes in 1.1** (Adeeb, 21 December), the daily-use tools below included. First in it: instant capture.
 - Tried on Windows with a test copy (22 December): tray, capture, tools, table, Esc, Collect, Settings. The version files still say 1.0.0.
 
@@ -57,7 +57,8 @@ Last rewritten 23 December 2026. The only handover and the only list of what is 
   owns a `.scene` (`owns_scene`); work found after a crash is put aside (`story-old1`) so new work can't replace it.
 - Scrolling capture copes with scroll bars, status bars and a caret, and says "scroll back a little" when a grab overlaps nothing. **Try it on real pages.**
 - Passed in the cloud: Rust tests, Windows lint, unit tests, every page touched (`run.py saving` and `covers` are new). **None of it has run on Windows.**
-- Open: black-outs move with the selection on the capture screen (ask Adeeb); AppDoor keeps up to 180 MB of pictures AI apps sent (MindBot's repo);
+- On the capture screen a black-out stays on what it hides when the selection moves; drawings go along (Adeeb).
+- Open: AppDoor keeps up to 180 MB of pictures AI apps sent (MindBot's repo);
   a password labelled in one picture and alone in the next is covered there only in Incident and for AI apps.
 - Speed on Adeeb's PC before that batch: key to capture screen about 200 ms, 100 of them handing the picture to the page. It now goes over in shared
   memory (`give`). **Not measured.** Graphics memory was 521 MB after 45 captures; with the canvas in plain memory 60 MB after 25.
