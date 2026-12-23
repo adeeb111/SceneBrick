@@ -123,6 +123,18 @@ fn label(index: usize) -> String {
 }
 
 /// Between captures the hidden pages give back what memory they can, and take it again at the key.
+/// The keys go into the page, not only to its window. Shown again right after Esc, the window was in front and still the
+/// page had no keys until it was clicked: Windows gives them to the window, and WebView2 keeps them outside its page.
+#[cfg(windows)]
+fn keys_to_page(w: &tauri::WebviewWindow) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC;
+    let _ = w.with_webview(|v| unsafe {
+        let _ = v.controller().MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+    });
+}
+#[cfg(not(windows))]
+fn keys_to_page(_w: &tauri::WebviewWindow) {}
+
 #[cfg(windows)]
 fn ease(app: &AppHandle, rest: bool) {
     use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL};
@@ -843,13 +855,16 @@ pub fn capture_ready(app: AppHandle, m: usize, gen: u32) -> Option<Press> {
         s.ready.push(m);
         (s.press.take_if(|p| p.m == m), s.keys_go_to(m))
     };
-    /* the overlay that is to get the keys: the freeze window, which has them, hands them over as it closes. Windows can
-       refuse set_focus right after Esc, and the keys then went to the program behind: Esc did nothing until a click */
+    /* the overlay that is to get the keys: the freeze window, which has them, hands them over as it closes, and the page
+       inside is given them too (`keys_to_page`): right after Esc the window had them and its page did not, so Esc did
+       nothing until a click */
+    #[cfg_attr(not(windows), allow(unused_mut))]
     let mut keys_to = 0isize;
     if let Some(w) = app.get_webview_window(&label(m)) {
         let _ = w.show();
         if here {
             let _ = w.set_focus();
+            keys_to_page(&w);
             #[cfg(windows)]
             if let Ok(h) = w.hwnd() {
                 keys_to = h.0 as isize;
@@ -857,9 +872,19 @@ pub fn capture_ready(app: AppHandle, m: usize, gen: u32) -> Option<Press> {
         }
     }
     /* a moment later, so the overlay is on screen before the picture under it goes */
+    let a = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(60));
         crate::freeze::close_to(m, gen, keys_to);
+        /* and once more after the freeze window, which had the keys, is gone */
+        if keys_to != 0 {
+            std::thread::sleep(std::time::Duration::from_millis(40));
+            if a.state::<State>().lock().unwrap().on(gen) {
+                if let Some(w) = a.get_webview_window(&label(m)) {
+                    keys_to_page(&w);
+                }
+            }
+        }
     });
     press
 }
