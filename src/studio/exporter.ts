@@ -2,8 +2,9 @@
 import { api, toast, errText, type Item } from '../api';
 import { esc, dialog } from '../ui/dom';
 import { icons } from '../ui/icons';
-import { prettyFrame, toPptx, manifest, FRAME_BGS } from '../core/extras';
+import { prettyFrame, toPptx, manifest, copyOf, whenOf, FRAME_BGS } from '../core/extras';
 import { zipAsync } from '../core/zip';
+import { zoned } from '../core/time';
 import { coverThese, privateFinder, wordCleaner } from '../core/blackout';
 import { boxesIn, clickIn, guideOf, staleOk } from '../core/guide';
 import { lookOver, type Leaving } from './lookover';
@@ -41,9 +42,9 @@ async function exportAsked(collection: string, items: Item[]): Promise<void> {
     <label class="row" data-for="docx pdf md html pptx"><input type="checkbox" name="num" checked> Number the steps</label>
     <label class="row" data-for="docx pdf md html pptx manifest"><input type="checkbox" name="cap" checked> Captions</label>
     <label class="row" data-for="docx pdf md html pptx sheet vstrip hstrip"><input type="checkbox" name="ring" ${items.some(i => clickIn(guide, i)) ? 'checked' : 'disabled'}> Ring where the mouse was</label>
-    ${unused && unused < items.length ? `<label class="row"><input type="checkbox" name="used" checked> Leave out ${unused} switched off in Tutorial</label>` : ''}
+    ${unused && unused < items.length ? `<label class="row" data-for="docx pdf md html pptx sheet vstrip hstrip pretty"><input type="checkbox" name="used" checked> Leave out ${unused} switched off in Tutorial</label>` : ''}
     <label class="row" data-for="docx pdf md html pptx sheet vstrip hstrip pretty manifest" title="Reads each picture first, so it is slower. The originals are not changed."><input type="checkbox" name="priv" checked> ${icons.redact} Black out private info: IPs, emails, card numbers, passwords, keys</label>
-    <label class="row" data-for="docx pdf md html pptx sheet vstrip hstrip pretty"><input type="checkbox" name="look" ${lookFirst() ? 'checked' : ''}> Look over the pictures first</label>
+    <label class="row" data-for="docx pdf md html pptx sheet vstrip hstrip pretty"><input type="checkbox" name="look" ${evidence || lookFirst() ? 'checked' : ''}> Look over the pictures first</label>
     <label class="row" data-for="docx pdf md" title="A last page with each original's SHA-256, the check and the history"><input type="checkbox" name="report" ${evidence ? 'checked' : ''}> ${icons.lock} Evidence report</label>
     <div class="row" data-for="pretty">Background ${FRAME_BGS.map((c, i) => `<label class="row" style="gap:4px"><input type="radio" name="bg" value="${c}" aria-label="Background ${i + 1}" ${i ? '' : 'checked'}><span style="display:inline-block;width:16px;height:16px;border-radius:4px;border:1px solid var(--line);background:${c}"></span></label>`).join('')}</div>
     <div class="row" data-for="pretty"><label class="row"><input type="checkbox" name="win"> Window bar</label>
@@ -77,7 +78,8 @@ async function exportAsked(collection: string, items: Item[]): Promise<void> {
     captions: q<HTMLInputElement>('cap').checked, rings: q<HTMLInputElement>('ring').checked, numbered: q<HTMLInputElement>('num').checked,
     said: Object.fromEntries([...r.root.querySelectorAll<HTMLInputElement>('[data-said]')].map(x => [x.dataset.said!, x.value])),
   };
-  try { localStorage.setItem('export.look', q<HTMLInputElement>('look').checked ? '1' : '0'); } catch { /* asked again next time */ }
+  /* turned off for one Evidence export, it is on again for the next */
+  if (!evidence) try { localStorage.setItem('export.look', q<HTMLInputElement>('look').checked ? '1' : '0'); } catch { /* asked again next time */ }
   busy = true;
   const over = working();
   toast('Exporting…');
@@ -89,7 +91,8 @@ async function exportAsked(collection: string, items: Item[]): Promise<void> {
     /* captions off: they are not even handed on, so no format can write one */
     let size = 0;
     for (const it of items) {
-      if (q<HTMLInputElement>('used')?.checked && guide.skip.includes(it.file)) continue;
+      /* a list of hashes is of every picture chosen, whatever a guide leaves out */
+      if (fmt !== 'manifest' && q<HTMLInputElement>('used')?.checked && guide.skip.includes(it.file)) continue;
       const bytes = await api.read(collection, it.file);
       size += bytes.length;
       /* all of them are held until the file is made */
@@ -141,7 +144,8 @@ async function exportAsked(collection: string, items: Item[]): Promise<void> {
       out = await toPptx(shots, title, headingOf(o, shots.length), o.rings);
       name = `${base}.pptx`;
     } else if (fmt === 'manifest') {
-      const [m, bad] = await manifest(collection, (await api.items(collection)).evidence, shots, items);
+      const meta = await api.items(collection), hist = await api.history(collection).catch(() => []);
+      const [m, bad] = await manifest(collection, meta.evidence, shots.map((s, i) => ({ ...items.find(x => x.file === files[i])!, caption: s.caption, bytes: s.bytes })), meta.items.length, hist, clean);
       out = m; name = `${base} manifest.json`;
       if (bad) toast(`${bad} picture${bad === 1 ? ' was' : 's were'} changed outside SceneBrick (marked in the manifest)`, true);
     }
@@ -174,7 +178,7 @@ async function exportAsked(collection: string, items: Item[]): Promise<void> {
 /** The last page of an Evidence export: what was checked, each original's SHA-256, what happened to them, and how a
  *  reader checks an original for themselves. `clean` takes out of the names what is blacked out in the pictures. */
 async function evidenceReport(collection: string, items: Item[], blacked: number, clean: (t: string) => string): Promise<Section[]> {
-  const when = (ms: number) => (ms ? new Date(ms).toLocaleString() : '');
+  const when = zoned;
   const out: Section[] = [{ kind: 'h2', text: 'Evidence report' }];
   const v = await api.verify(collection).catch(() => null);
   const files = new Set(items.map(i => i.file)), name = (f: string) => cleanName(f, clean);
@@ -182,7 +186,7 @@ async function evidenceReport(collection: string, items: Item[], blacked: number
   else {
     const changed = v.changed.filter(f => files.has(f)), missing = v.missing.filter(f => files.has(f)), unrecorded = v.unrecorded.filter(f => files.has(f));
     /* a picture that may be edited has the SHA-256 of its last save, not of when it was taken */
-    const kept = items.every(i => i.protected), mark = kept ? 'the SHA-256 recorded when it was taken' : 'its recorded SHA-256 (from when it was taken or last edited)';
+    const kept = items.every(i => i.protected), mark = kept ? 'its recorded SHA-256' : 'its recorded SHA-256 (a copy that was edited: from its last save)';
     out.push({ kind: 'p', text: changed.length || missing.length
       ? `Checked ${when(Date.now())}: ${changed.length} changed and ${missing.length} missing since their SHA-256 was recorded (${[...changed, ...missing].map(name).join(', ')}).`
       : unrecorded.length ? `Checked ${when(Date.now())}: the others match ${mark}.`
@@ -195,17 +199,20 @@ async function evidenceReport(collection: string, items: Item[], blacked: number
   }
   if (blacked) out.push({ kind: 'p', text: `Private details are blacked out in ${blacked} picture${blacked === 1 ? '' : 's'} of this document. The originals are not changed.` });
   const all = await api.history(collection).catch(() => []), hist = all.filter(h => files.has(h.file) || /^(deleted|restored)/.test(h.action));
-  const line = (it: Item, more = '') => out.push({ kind: 'p', text: `${clean(it.label)} · ${name(it.file)} · ${more || 'taken'} ${when(it.created)} · SHA-256 ${it.sha256 || 'not recorded'}` });
+  const line = (it: Item, said = whenOf(it)) => {
+    const noted = it.sha256 ? all.find(h => h.sha256 === it.sha256)?.at : 0;
+    out.push({ kind: 'p', text: `${clean(it.label)} · ${name(it.file)} · ${said} · SHA-256 ${it.sha256 || 'not recorded'}${noted ? `, in the history since ${when(noted)}` : ''}` });
+  };
   const copies = items.filter(i => i.edited), originals = items.filter(i => !i.edited);
   if (originals.length) { out.push({ kind: 'h2', text: 'Originals' }); originals.forEach(it => line(it)); }
   /* a copy someone edited is never listed as an original */
   if (copies.length) {
     out.push({ kind: 'h2', text: 'Edited copies' });
-    for (const it of copies) { const of = all.find(h => h.action === 'edited copy of' && h.sha256 === it.sha256)?.file; line(it, of ? `edited copy of ${name(of)}, made` : 'edited copy, made'); }
+    for (const it of copies) { const of = copyOf(it, all); line(it, of ? `edited copy of ${name(of.file)}, made ${when(of.made)}${of.last > of.made ? `, last saved ${when(of.last)}` : ''}` : `edited copy, made ${when(it.created)}`); }
   }
   if (hist.length) {
     out.push({ kind: 'h2', text: 'History' });
-    for (const h of hist.slice(-200)) out.push({ kind: 'meta', text: `${when(h.at)} · ${h.action} · ${name(h.file)}` });
+    for (const h of hist.slice(-200)) out.push({ kind: 'meta', text: `${when(h.at)} · ${h.action} · ${name(h.file)}${h.sha256 && /edited|taken/.test(h.action) ? ` · SHA-256 ${h.sha256}` : ''}` });
   }
   out.push({ kind: 'h2', text: 'Check an original yourself' });
   out.push({ kind: 'p', text: 'The pictures in this document are copies. To check an original from the SceneBrick folder, run this in PowerShell and compare the result with its SHA-256 above:' });

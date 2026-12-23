@@ -52,10 +52,14 @@ export async function ask(main: HTMLElement): Promise<void> {
     if (mine) return mine;
     const byPath = new Map(all.map(r => [pathOf(r), r]));
     const docs = (paths: string[]) => paths.flatMap(p => { const r = byPath.get(p); return r ? [docOf(r)] : []; });
-    return bot.respond(text, {
+    const got = await bot.respond(text, {
       docs: async () => [], attached: [], model: false, prev: o.prev, lastKind: o.lastKind, why: o.why,
       index: { around: async (q, n) => ({ docs: around(all, q, n?.files).map(docOf), corpus: null }), all: async () => all.map(docOf), size: () => all.length, docs: async p => docs(p) },
     });
+    /* "Maria's phone number": a line that does not name Maria may be someone else's */
+    const who = /\b(\p{Lu}\p{L}+)['’]s\b/u.exec(text)?.[1];
+    if (who && got.kind === 'answer' && got.from === 'files' && !got.text.toLowerCase().includes(who.toLowerCase())) return { ...got, text: `${got.text}\nThe picture does not say this is ${who}'s.` };
+    return got;
   };
   const css = getComputedStyle(document.documentElement), c = (k: string) => css.getPropertyValue(k).trim();
   const ui = mountMindBotUI({

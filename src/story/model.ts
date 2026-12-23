@@ -1,7 +1,7 @@
 // A story: scenes made from screenshots, drawings or text cards. Each scene has a camera that moves from one view to
 // another (zoom and pan, with easing), marks that draw themselves in one after another (arrows, boxes, highlights,
 // and pen paths that work as motion paths), a caption typed in like a reel, and an optional ring where the mouse was.
-import { drawMarks, drawCursorRing, weight, type Mark, type Ctx } from '../core/marks';
+import { RING, drawMarks, drawCursorRing, weight, type Mark, type Ctx } from '../core/marks';
 
 export interface View { x: number; y: number; w: number; h: number }  /* 0..1 of the picture */
 export type Ease = 'linear' | 'ease' | 'in' | 'out';
@@ -124,7 +124,9 @@ export function drawScene(g: Ctx, s: Scene, W: number, H: number, theme: Story['
   g.drawImage(img, 0, 0);
   /* marks come in one after another over the middle of the scene */
   const lw = weight(iw, ih), n = s.marks.length;
-  const shown = s.marks.map((m, i) => partial(m, (t - 0.12 - (i * 0.6) / Math.max(1, n)) / (0.6 / Math.max(1, n)))).filter((m): m is Mark => !!m);
+  /* each is drawn in about half a second and then stays (a path takes longer), however long the scene is */
+  const step = Math.min(0.6 / Math.max(1, n), 1.2 / s.seconds), first = Math.min(0.12, 0.5 / s.seconds);
+  const shown = s.marks.map((m, i) => partial(m, (t - first - i * step) / Math.min(m.t === 'pen' ? 0.6 : 0.6 / Math.max(1, n), (m.t === 'pen' ? 2.5 : 0.6) / s.seconds))).filter((m): m is Mark => !!m);
   drawMarks(g, shown, lw, img);
   /* a pen path is a motion path: a dot travels along it while it draws */
   for (const m of shown) if (m.t === 'pen' && m.pts && m.pts.length > 1) {
@@ -132,7 +134,9 @@ export function drawScene(g: Ctx, s: Scene, W: number, H: number, theme: Story['
     g.fillStyle = m.color; g.beginPath(); g.arc(hx, hy, lw * 3.2, 0, Math.PI * 2); g.fill();
     g.strokeStyle = '#fff'; g.lineWidth = lw * 0.8; g.stroke();
   }
-  if (s.cursor) { g.globalAlpha = 0.5 + 0.5 * Math.sin(t * Math.PI * 6); drawCursorRing(g, s.cursor[0], s.cursor[1], lw); g.globalAlpha = 1; }
+  /* not where the view cuts it */
+  const ring = lw * RING;
+  if (s.cursor && s.cursor[0] - ring >= sx && s.cursor[0] + ring <= sx + sw && s.cursor[1] - ring >= sy && s.cursor[1] + ring <= sy + sh) { g.globalAlpha = 0.5 + 0.5 * Math.sin(t * Math.PI * 6); drawCursorRing(g, s.cursor[0], s.cursor[1], lw); g.globalAlpha = 1; }
   g.restore();
   if (fit) {
     g.fillStyle = theme === 'dark' ? '#1d1f29' : '#ffffff';

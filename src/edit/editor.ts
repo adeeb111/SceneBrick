@@ -15,7 +15,7 @@ import { go, settings, saveSettings } from '../studio/studio';
 import { startEdit, syncDraw, isLive, isShown, savedBoth, modeSwitch, wireModeSwitch, onClose, pictureReshaped } from '../studio/workspace';
 import { takeDropped } from '../studio/drop';
 
-type T = 'view' | 'persp' | 'select' | 'lasso' | 'magic' | 'pen' | 'move' | 'pencil' | 'brush' | 'eraser' | 'fill' | 'line' | 'arrow' | 'box' | 'ellipse' | 'text' | 'marker' | 'num' | 'redact' | 'pick' | 'clone' | 'heal' | 'maskpaint';
+type T = 'view' | 'persp' | 'select' | 'lasso' | 'magic' | 'pen' | 'move' | 'pencil' | 'brush' | 'eraser' | 'fill' | 'line' | 'arrow' | 'box' | 'ellipse' | 'text' | 'marker' | 'num' | 'redact' | 'spot' | 'pick' | 'clone' | 'heal' | 'maskpaint';
 interface Layer { id: number; name: string; c: HTMLCanvasElement; visible: boolean; opacity: number; blend: GlobalCompositeOperation; mask: HTMLCanvasElement | null; marks: Mark[] }
 interface Src { collection: string; file: string; item?: Item; evidence: boolean; name: string; path?: string; recovered?: boolean }
 
@@ -128,6 +128,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
         <button data-a="more" title="More tools" aria-label="More tools" aria-expanded="false">${I.more}</button>
         <div class="ed-more-tools" hidden>
           <button data-t="view" title="Look and pan (hold Space)" aria-label="Look and pan (hold Space)">${I.view}</button><button data-t="pick" title="Colour picker (I)" aria-label="Colour picker (I)">${I.pick}</button>
+          <button data-t="spot" title="Spotlight: the rest goes dim" aria-label="Spotlight">${icons.spot}</button>
           <button data-t="line" title="Line" aria-label="Line">${I.line}</button><button data-t="pencil" title="Pencil" aria-label="Pencil">${I.pencil}</button>
           <button data-t="fill" title="Fill (G)" aria-label="Fill (G)">${I.fill}</button><button data-t="lasso" title="Lasso (L)" aria-label="Lasso (L)">${I.lasso}</button>
           <button data-t="magic" title="Magic select (W)" aria-label="Magic select (W)">${I.magic}</button>
@@ -215,7 +216,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
   function lateMarks(): Mark[] {
     const top = layers.findLast(l => l.visible);
     if (!ph?.active() || !top || top.mask || top.opacity < 1 || top.blend !== 'source-over') return [];
-    return top.marks.slice(top.marks.findLastIndex(m => m.t === 'redact' || m.t === 'magnify') + 1);
+    return top.marks.slice(top.marks.findLastIndex(m => m.t === 'redact' || m.t === 'magnify' || m.t === 'spot') + 1);
   }
   function drawLate(c: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D): void {
     const late = lateMarks().filter(m => m !== hidingText), top = layers.findLast(l => l.visible);
@@ -224,7 +225,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
   }
   function layerImage(l: Layer, pixels: HTMLCanvasElement = l.c, all = true): CanvasImageSource {
     const late = all ? null : new Set(lateMarks());
-    const withLive = live && l === active && ['arrow', 'box', 'ellipse', 'pen', 'text', 'marker', 'redact'].includes(live.t);
+    const withLive = live && l === active && ['arrow', 'box', 'ellipse', 'pen', 'text', 'marker', 'redact', 'spot'].includes(live.t);
     if (!l.mask && !l.marks.length && !withLive) return pixels;
     const tg = workCtx();
     tg.drawImage(pixels, 0, 0);
@@ -671,6 +672,9 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
       case 'select': return;
       case 'num':
         down = null; addMark({ t: 'num', color: col, x: p.x, y: p.y, x2: p.x, y2: p.y, n: nextNum(), k: markSize }); return;
+      case 'spot':
+        live = { t: 'spot', color: '#1d1f29', x: p.x, y: p.y, x2: p.x, y2: p.y };
+        return;
       case 'redact':
         live = { t: 'redact', color: '#1d1f29', x: p.x, y: p.y, x2: p.x, y2: p.y };
         return;
@@ -829,7 +833,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     return null;
   }
   /** The tools that leave a mark, which can be picked and changed afterwards. */
-  const MARKS = new Set<T>(['arrow', 'box', 'ellipse', 'marker', 'text', 'num', 'redact', 'line']);
+  const MARKS = new Set<T>(['arrow', 'box', 'ellipse', 'marker', 'text', 'num', 'redact', 'spot', 'line']);
   const markPicked = (): Mark | null => active.marks[picked] ?? null;
   /* one undo step for a whole drag on the colour or the size */
   let tuning = false;
@@ -865,7 +869,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
       const inside = (d: number) => p.x > x - d && p.x < x2 + d && p.y > y - d && p.y < y2 + d;
       if (m === text || (m.t === 'arrow' && toLine(m.x, m.y, m.x2, m.y2) < near) || ((m.t === 'redact' || m.t === 'marker') && inside(0))
         || (m.t === 'num' && Math.hypot(p.x - m.x, p.y - m.y) < weight(W, H) * 5.5 * (m.k ?? 1))
-        || ((m.t === 'box' || m.t === 'ellipse') && inside(near) && !inside(-near))
+        || ((m.t === 'box' || m.t === 'ellipse' || m.t === 'spot') && inside(near) && !inside(-near))
         || (m.pts ?? []).some((q, n, all) => n > 0 && toLine(all[n - 1][0], all[n - 1][1], q[0], q[1]) < near)) return i;
     }
     return -1;
@@ -1304,10 +1308,10 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     const orig = it && (it.w !== W || it.h !== H) ? ` <span class="sub">(file ${it.w} × ${it.h})</span>` : '';
     let html = row(icons.box, 'Size', `${W} × ${H}${orig}`);
     if (it?.num) html += row(icons.num, 'Capture', `ss${it.num}`);
-    if (it?.created) html += row(icons.timer, 'Taken', esc(new Date(it.created).toLocaleString()));
+    if (it?.created) html += row(icons.timer, it.shot?.taken ? 'Taken' : it.edited ? 'Saved' : 'Added', esc(new Date(it.shot?.taken || it.created).toLocaleString()));
     html += row(icons.folder, 'From', esc(src.path ?? (src.collection || 'Not saved yet')));
     if (it?.caption) html += row(icons.text, 'Note', esc(it.caption));
-    if (src.evidence) html += row(icons.lock, 'Evidence', 'Saving keeps the original');
+    if (src.evidence) html += row(icons.lock, 'Evidence', it?.edited ? '<span class="in-of">Edited copy: saving updates it</span>' : 'Saving keeps the original');
     if (it?.sha256) html += row(icons.check, 'SHA-256', `<code class="in-sha" title="${esc(it.sha256)}">${esc(it.sha256.slice(0, 16))}…</code>`, `<button class="btn ghost" data-a="copysha" title="Copy the SHA-256" aria-label="Copy the SHA-256">${icons.copy}</button>`);
     html += `<div class="in-exif sub">${icons.ocr} Reading…</div><div class="in-hist"></div>`;
     infoPanel.innerHTML = html;
@@ -1322,7 +1326,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     const el = infoPanel.querySelector<HTMLElement>('.in-exif');
     if (el) el.innerHTML = ex.length ? `${ex.map(([k, v]) => `<div class="in-row"><span class="in-l">${esc(k)}</span><span class="in-v">${esc(v)}</span></div>`).join('')}<p class="sub">Saved copies and exports leave these out.</p>` : `<p class="sub">No camera or place details.</p>`;
     if (src.evidence && it) {
-      const hist = (await api.history(src.collection).catch(() => [])).filter(h => h.file === it.file).slice(-8);
+      const hist = await api.history(src.collection).catch(() => []).then(async all => { const { copyOf } = await import('../core/extras'), of = copyOf(it, all), at = infoPanel.querySelector('.in-of'); if (of && at) at.textContent = `Edited copy of ${of.file}: saving updates it`; return all.filter(h => h.file === it.file).slice(-8); });
       const hl = infoPanel.querySelector<HTMLElement>('.in-hist');
       if (hl && hist.length) hl.innerHTML = `<b>History</b>${hist.map(h => row(icons.check, esc(h.action), esc(new Date(h.at).toLocaleString()))).join('')}`;
     }
@@ -1482,7 +1486,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     if (tool === 'view' && src.path && (k === 'arrowleft' || k === 'arrowright')) { e.preventDefault(); void step(k === 'arrowright' ? 1 : -1); }
   };
   let keyTold = false;
-  const MARK_NAMES: Partial<Record<Mark['t'], string>> = { arrow: 'Arrow', box: 'Box', ellipse: 'Circle', num: 'Number', text: 'Text', marker: 'Highlight', redact: 'Black-out', pen: 'Line' };
+  const MARK_NAMES: Partial<Record<Mark['t'], string>> = { arrow: 'Arrow', box: 'Box', ellipse: 'Circle', num: 'Number', text: 'Text', marker: 'Highlight', redact: 'Black-out', spot: 'Spotlight', pen: 'Line' };
   /** Closes the list of more tools; the keyboard goes back to its button when it was in the list. */
   function closeMore(): void {
     const more = main.querySelector<HTMLElement>('.ed-more-tools')!, b = main.querySelector<HTMLElement>('.ed-tools [data-a="more"]')!;

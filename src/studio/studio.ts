@@ -133,7 +133,7 @@ export async function render(keepScroll = false): Promise<void> {
   /* each render gets its own host: a slow earlier page that finishes late writes into a host no longer shown */
   const host = el('<div class="host"></div>');
   try {
-    if (current === 'home') { main.replaceChildren(host); return home(host); }
+    if (current === 'home') { main.replaceChildren(host); await home(host); if (!stale()) main.scrollTop = top; return; }
     if (current === 'edit' && !routeArg) { main.replaceChildren(host); return editStart(host); }
     const page = current, arg = routeArg;
     const run = page === 'collect' ? (await import('./collect')).collect
@@ -370,7 +370,8 @@ function home(main: HTMLElement): void {
 
 async function quit(): Promise<void> {
   if (leaveCheck?.() && !await mayLeave()) return;
-  const r = await dialog('Quit SceneBrick?', `${jobs ? '<p style="margin:0 0 8px"><b>An export or a recipe is still running. Quitting stops it.</b></p>' : ''}<p style="margin:0">The tray icon closes too, so ${esc(captureKey())} stops taking screenshots until you open SceneBrick again.</p>`,
+  const pins = (await api.pinsList().catch(() => [])).length;
+  const r = await dialog('Quit SceneBrick?', `${pins ? `<p style="margin:0 0 8px"><b>${pins} pin${pins === 1 ? ' closes and is' : 's close and are'} not kept.</b></p>` : ''}${jobs ? '<p style="margin:0 0 8px"><b>An export or a recipe is still running. Quitting stops it.</b></p>' : ''}<p style="margin:0">The tray icon closes too, so ${esc(captureKey())} stops taking screenshots until you open SceneBrick again.</p>`,
     [['', 'Cancel'], ['ok', 'Quit', 'primary']]);
   if (r?.value === 'ok') { await letGo(); await api.quit(); }
 }
@@ -378,7 +379,7 @@ async function quit(): Promise<void> {
 const JOBS: [string, string][] = [['network', 'Network'], ['it', 'IT and office'], ['developer', 'Developer'], ['teacher', 'Teacher'], ['creator', 'Designer or creator'], ['everyday', 'Everyday']];
 
 async function firstRun(): Promise<void> {
-  const r = await dialog('What do you do?', `<p class="sub" style="margin:0">Draw shows the icons for your work first. You can change it in Settings.</p>
+  const r = await dialog('What do you do?', `<p style="margin:0 0 8px"><b>${esc(captureKey())}</b> takes a screenshot, any time.</p><p class="sub" style="margin:0">For Draw: the icons for your work come first. You can change it in Settings.</p>
     <div class="row" style="margin-top:10px">${JOBS.map(([v, l]) => `<button class="chip" data-v="${v}">${esc(l)}</button>`).join('')}</div>`, [['everyday', 'Skip']]);
   await saveSettings({ job: r?.value || 'everyday' });
 }

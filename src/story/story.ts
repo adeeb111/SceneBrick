@@ -6,7 +6,9 @@ import { icons } from '../ui/icons';
 import { announce, esc, ask, dialog, accentColor, keepFocus } from '../ui/dom';
 import { guardLeave, job, settings } from '../studio/studio';
 import { isLive, isShown, registerStory, pictureForStory, modeSwitch, wireModeSwitch, onClose } from '../studio/workspace';
-import { COLORS, COLOR_NAMES, lineHigh, MARKER, drawMarks, shifted, weight, type Mark } from '../core/marks';
+import { hit } from '../livedraw/ink';
+import { fileBase } from '../core/names';
+import { COLORS, COLOR_NAMES, lineHigh, MARKER, drawCursorRing, drawMarks, markBox, shifted, weight, type Mark } from '../core/marks';
 import { FULL, MAX_SCENES, newStory, sid, drawScene, toSrt, totalSeconds, sanitizeStory, type Scene, type Story, type View, type Ease, type Transition } from './model';
 import { makeVideo, makeGif, makeFrames, makeHtml, drawAt } from './video';
 import { toSheet } from '../core/export';
@@ -155,6 +157,9 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
     const k = Math.min((r.width - 20) / img.width, (r.height - 20) / img.height);
     return (fit = { k, dx: (r.width - img.width * k) / 2, dy: (r.height - img.height * k) / 2 });
   };
+  /* the mark last drawn or clicked: Delete and the arrows are for it */
+  let chosen: Mark | null = null, carry: { was: Mark; from: [number, number] } | null = null;
+  const swapMark = (s: Scene, to: Mark) => { const i = s.marks.indexOf(chosen!); if (i >= 0) s.marks[i] = chosen = to; };
   let live: Mark | null = null, dragView: { a: [number, number] } | null = null, tempView: View | null = null;
   /* many moves in one frame make one paint */
   /* callers that wait for a paint get the one already on its way, not a promise that is done before it is drawn */
@@ -194,6 +199,9 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
     g.drawImage(img, 0, 0);
     g.globalAlpha = 1;
     drawMarks(g, live ? [...s.marks, live] : s.marks, weight(img.width, img.height), img);
+    if (s.cursor) drawCursorRing(g as unknown as OffscreenCanvasRenderingContext2D, s.cursor[0], s.cursor[1], weight(img.width, img.height));
+    const on = !live && chosen && s.marks.includes(chosen) ? markBox(chosen, weight(img.width, img.height)) : null, by = 6 / k;
+    if (on) { g.setLineDash([4 / k, 3 / k]); g.strokeStyle = accentColor(); g.lineWidth = 1.5 / k; g.strokeRect(on.x - by, on.y - by, on.w + 2 * by, on.h + 2 * by); }
     const vr = (v: View, c: string, dash: number[]) => { g.setLineDash(dash.map(d => d / k)); g.strokeStyle = c; g.lineWidth = 3 / k; g.strokeRect(v.x * img.width, v.y * img.height, v.w * img.width, v.h * img.height); };
     vr(mode === 'from' && tempView ? tempView : s.from, accentColor(), [8, 6]);
     vr(mode === 'to' && tempView ? tempView : s.to, '#30a46c', []);
@@ -205,7 +213,7 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
   }
   const toPic = (e: PointerEvent) => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left - fit.dx) / fit.k, (e.clientY - r.top - fit.dy) / fit.k] as [number, number]; };
   cv.addEventListener('pointerdown', async e => {
-    if (dragView || live || playing) return;
+    if (dragView || live || carry || playing) return;
     cv.setPointerCapture(e.pointerId);
     const s = st.scenes[cur]; const img = await pic(s);
     if (!s || !img || playing) return;
@@ -213,7 +221,10 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
     fitTo(img);
     const p = toPic(e);
     if (mode === 'from' || mode === 'to') { dragView = { a: p }; return; }
-    if (mode === 'num') { s.marks.push({ t: 'num', color, x: p[0], y: p[1], x2: p[0], y2: p[1], n: s.marks.filter(m => m.t === 'num').length + 1 }); void paint(); return; }
+    /* pressed on a mark: that one is picked and moves with the mouse */
+    const lw = weight(img.width, img.height), old = s.marks.findLast(m => hit(m, p[0], p[1], lw));
+    if (old) { chosen = old; carry = { was: old, from: p }; void paint(); return; }
+    if (mode === 'num') { s.marks.push(chosen = { t: 'num', color, x: p[0], y: p[1], x2: p[0], y2: p[1], n: Math.max(0, ...s.marks.map(m => (m.t === 'num' ? m.n ?? 0 : 0))) + 1 }); void paint(); return; }
     markFrom = p[1];
     live = { t: mode, color: mode === 'marker' ? MARKER : color, x: p[0], y: p[1], x2: p[0], y2: p[1], pts: mode === 'pen' ? [p] : undefined };
   });
@@ -229,6 +240,7 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
       const x = Math.max(0, Math.min(1 - w, Math.min(dragView.a[0], p[0]) / img.width)), y = Math.max(0, Math.min(1 - h, Math.min(dragView.a[1], p[1]) / img.height));
       tempView = { x, y, w, h }; void paint(); return;
     }
+    if (carry) { swapMark(s, shifted(carry.was, p[0] - carry.from[0], p[1] - carry.from[1])); void paint(); return; }
     if (live) { live.x2 = p[0]; live.y2 = p[1]; lineHigh(live, live.t === 'marker' ? markFrom : live.y, weight(img.width, img.height)); if (live.pts) live.pts.push(p); void paint(); }
   });
   const end = (e: PointerEvent) => {
@@ -236,8 +248,8 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
     const keep = e.type === 'pointerup';
     if (keep && dragView && tempView && s) { if (mode === 'from') s.from = tempView; else s.to = tempView; }
     else if (keep && dragView && s) { if (mode === 'from') s.from = { ...FULL }; else s.to = { ...FULL }; }
-    if (keep && live && s && (Math.hypot(live.x2 - live.x, live.y2 - live.y) > 3 || (live.pts?.length ?? 0) > 2)) s.marks.push(live);
-    dragView = null; tempView = null; live = null;
+    if (keep && live && s && (Math.hypot(live.x2 - live.x, live.y2 - live.y) > 3 || (live.pts?.length ?? 0) > 2)) s.marks.push(chosen = live);
+    carry = null; dragView = null; tempView = null; live = null;
     void paint(); renderList();
   };
   cv.addEventListener('pointerup', end);
@@ -259,11 +271,11 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
       const w = W / 10, h = H / 10, flat = mode === 'num', m: Mark = { t: mode as Mark['t'], color: mode === 'marker' ? MARKER : color, x: flat ? W / 2 : W / 2 - w, y: flat ? H / 2 : H / 2 - h, x2: flat ? W / 2 : W / 2 + w, y2: flat ? H / 2 : H / 2 + h };
       if (flat) m.n = s.marks.filter(q => q.t === 'num').length + 1;
       if (mode === 'pen') m.pts = [[m.x, H / 2], [m.x2, H / 2]];
-      s.marks.push(m);
-    } else if (e.key === 'Delete') s.marks.pop();
+      s.marks.push(chosen = m);
+    } else if (e.key === 'Delete') { const i = chosen ? s.marks.indexOf(chosen) : -1; s.marks.splice(i < 0 ? s.marks.length - 1 : i, 1); chosen = null; }
     else if (s.marks.length) {
-      const m = s.marks.at(-1)!, a = dx * step * W, b = dy * step * H;
-      s.marks[s.marks.length - 1] = e.ctrlKey && !m.pts && m.t !== 'num' ? { ...m, x2: m.x2 + a, y2: m.y2 + b } : shifted(m, a, b);
+      const m = chosen && s.marks.includes(chosen) ? chosen : (chosen = s.marks.at(-1)!), a = dx * step * W, b = dy * step * H;
+      swapMark(s, e.ctrlKey && !m.pts && m.t !== 'num' ? { ...m, x2: m.x2 + a, y2: m.y2 + b } : shifted(m, a, b));
     }
     void paint(); renderList();
     announce(view ? `${mode === 'from' ? 'Start' : 'End'} view ${Math.round(s[mode as 'from' | 'to'].w * 100)}% of the picture` : `${s.marks.length} mark${s.marks.length === 1 ? '' : 's'}`);
@@ -594,7 +606,7 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
     for (const s of now.scenes) { s.title = clean(s.title); s.caption = clean(s.caption); for (const m of s.marks) if (m.text) m.text = clean(m.text); }
     const close = (p: Promise<ImageBitmap>) => void p.then(b => setTimeout(() => b.close(), 0), () => undefined);
     return {
-      count, found,
+      count, found, clean,
       pic: async (s: Scene | undefined): Promise<ImageBitmap | null> => {
         const k = keyOf(s), f = found.get(k);
         if (!f) return pic(s);
@@ -616,7 +628,7 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
   const exportAs = (kind: string) => job(() => makeFile(kind));
   async function makeFile(kind: string): Promise<void> {
     if (!st.scenes.length) return toast('Add a scene first.');
-    const name = where?.label ?? st.title;
+    let name = where?.label ?? st.title;
     if (kind === 'srt' && !toSrt(st).trim()) return toast('No captions to export.');
     if (exporting) return toast('An export is still running');
     let covered: { free: () => void } | null = null;
@@ -638,6 +650,7 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
       const now = structuredClone(st), safe = now.hide === false ? null : await hidePrivate(now, kind !== 'srt', undefined, undefined, true);
       const told = safe?.count ? `. ${safe.count} private detail${safe.count === 1 ? '' : 's'} blacked out` : '';
       if (safe) covered = safe;
+      if (safe) name = fileBase(safe.clean(name), 'Story');
       const nowPic = (i: number) => (safe ? safe.pic(now.scenes[i]) : pic(now.scenes[i]));
       if (kind === 'html') { const p = await api.saveFile(await makeHtml(now, nowPic), `${name}.html`); if (p) toast(`Saved${told}`); return; }
 
@@ -770,6 +783,7 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
   addEventListener('keydown', e => {
     const k = e.key.toLowerCase();
     if (e.ctrlKey && k === 's' && isShown(cv) && !document.querySelector('.dlg-back')) { e.preventDefault(); main.querySelector<HTMLElement>('.sy-top [data-a="save"]')?.click(); return; }
+    if (k === 'escape' && playing && isShown(cv)) { e.preventDefault(); void play(); return; }
     if (!e.ctrlKey || (k !== 'z' && k !== 'y') || !isShown(cv) || document.querySelector('.dlg-back') || (e.target as HTMLElement).matches?.('textarea,input[type=text],input[type=number]')) return;
     e.preventDefault();
     if (k === 'y' || e.shiftKey) takeBack(redone, undone); else takeBack(undone, redone);

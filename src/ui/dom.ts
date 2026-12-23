@@ -48,6 +48,24 @@ export function closeDialogs(): void { for (const cancel of [...openDialogs]) ca
 /** Another full-window layer (the picture viewer) joins the dialogs closed on leaving the page. Returns the way out. */
 export function trackDialog(cancel: () => void): () => void { openDialogs.add(cancel); return () => openDialogs.delete(cancel); }
 /** Rebuilds a part of a page and puts the keyboard back on the control it was on (known by its data attributes). */
+/** The text of an element, with a line break wherever the page shows one. */
+export function shownLines(el: HTMLElement): string {
+  const out: string[] = [], r = document.createRange(), walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  let line = '', y = NaN;
+  for (let n = walk.nextNode() as Text | null; n; n = walk.nextNode() as Text | null) for (let i = 0; i < n.data.length; i++) {
+    if (n.data[i] === '\n') continue;
+    r.setStart(n, i); r.setEnd(n, i + 1);
+    const b = r.getBoundingClientRect();
+    if (b.height && b.top > y + b.height / 2) { out.push(line.trimEnd()); line = ''; }
+    if (b.height) y = b.top;
+    line += n.data[i];
+  }
+  if (line) out.push(line.trimEnd());
+  /* nothing wrapped: as typed, with its empty lines */
+  const typed = el.innerText.trim(), lines = typed.split('\n');
+  return out.length > lines.filter(l => l.trim()).length ? out.join('\n').trim() : typed;
+}
+
 export function keepFocus(root: HTMLElement, rebuild: () => void): void {
   const on = document.activeElement as HTMLElement | null, had = !!on && root.contains(on);
   const sel = had ? Object.entries(on.dataset).map(([k, v]) => `[data-${k.replace(/[A-Z]/g, c => `-${c.toLowerCase()}`)}="${CSS.escape(v ?? '')}"]`).join('') : '';

@@ -72,7 +72,7 @@ export async function tutorial(main: HTMLElement, arg: string): Promise<void> {
             ${!skip && prevN ? `<button class="btn ghost tu-warn" data-a="unuse" title="Leave this step out">${icons.same} Same as step ${prevN}: skip it?</button>` : ''}
             ${t.hide && staleIn(t, it) ? '<button class="btn ghost tu-warn" data-a="look">Cropped or resized: black it out again</button>' : ''}
             <span class="tu-hint" data-hides>${hides(it)}</span>
-            ${clickOf(it) ? '' : '<span class="tu-hint">No click here. Open the picture to show one.</span>'}
+            ${clickOf(it) ? '' : `<span class="tu-hint">${it.cursor && t.click[it.file] === null ? 'No click shown: the mouse was on nothing.' : 'No click here.'} Open the picture to show one.</span>`}
           </div>
           <div class="tu-acts">
             <button class="btn ghost" data-a="swap" aria-label="Use another picture for ${of}" title="Use another picture for this step">${icons.repeat}</button>

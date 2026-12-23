@@ -62,6 +62,8 @@ export const icons = {
   freeze: p('<path d="M12 3v18M4.2 7.500l15.6 9M4.2 16.500l15.6-9M9.5 4.500L12 7l2.5-2.500M9.5 19.500L12 17l2.5 2.5"/>'),
   alignleft: p('<path d="M4 3v18"/><rect x="7" y="5" width="13" height="5" rx="1"/><rect x="7" y="14" width="8" height="5" rx="1"/>'),
   aligntop: p('<path d="M3 4h18"/><rect x="5" y="7" width="5" height="13" rx="1"/><rect x="14" y="7" width="5" height="8" rx="1"/>'),
+  box2: p('<rect x="3.500" y="4" width="17" height="12" rx="1.500"/><path d="M12 16v2M8 21l4-3 4 3"/>'),
+  alignmiddle: p('<path d="M3 12h2M10 12h4M19 12h2"/><rect x="5" y="5" width="5" height="14" rx="1"/><rect x="14" y="8" width="5" height="8" rx="1"/>'),
   aligncentre: p('<path d="M12 3v2M12 10v4M12 19v2"/><rect x="5" y="5" width="14" height="5" rx="1"/><rect x="8" y="14" width="8" height="5" rx="1"/>'),
   spaceacross: p('<path d="M3 4v16M21 4v16"/><rect x="9" y="7" width="6" height="10" rx="1"/>'),
   spacedown: p('<path d="M4 3h16M4 21h16"/><rect x="7" y="9" width="10" height="6" rx="1"/>'),

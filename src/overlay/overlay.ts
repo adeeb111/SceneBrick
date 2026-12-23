@@ -349,8 +349,11 @@ async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuff
     const sl = clampX(left, sw), tl = clampX(s.x + s.w - tw, tw), tt = clampY(top, th);
     let st = clampY(s.y + s.h - sh, sh);
     /* both inside the selection (a whole-screen capture): the tools end above the actions, never on top of them */
-    if (sl < tl + tw && tl < sl + sw && st < tt + th && tt < st + sh) st = Math.max(8, tt - sh - 8);
-    side.style.left = `${sl}px`; side.style.top = `${st}px`;
+    const free = (x: number, y: number) => x >= 8 && x + sw <= innerWidth - 8 && y >= 8 && y + sh <= innerHeight - 8 && !(x < tl + tw && tl < x + sw && y < tt + th && tt < y + sh);
+    /* a small area near an edge: beside the actions, when there is no room above or below them */
+    const at = [[sl, st], [sl, tt - sh - 8], [sl, tt + th + 8], [tl + tw + 8, st], [tl - sw - 8, st]].find(([x, y]) => free(x, y)) ?? [sl, Math.max(8, tt - sh - 8)];
+    st = at[1];
+    side.style.left = `${at[0]}px`; side.style.top = `${st}px`;
   }
 
   /* the colour list opens beside the colour button, on whichever side has room */
@@ -491,8 +494,10 @@ async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuff
       let n = 0;
       /* each area on its own, so every black-out lands on the area it was found in */
       for (const { r, marks: to } of [...parts, { r: r0, marks: m0 }]) {
-        const c = cut(pic, r, []);
-        const found = await find(c as OffscreenCanvas);
+        /* read a little past the frame, so a line its edge cuts through can still be read */
+        const x = Math.max(0, r.x - 24), y = Math.max(0, r.y - 24), wide = { x, y, w: Math.min(pic.width, r.x + r.w + 24) - x, h: Math.min(pic.height, r.y + r.h + 24) - y };
+        const c = cut(pic, wide, []);
+        const found = (await find(c as OffscreenCanvas)).map(f => ({ ...f, x: f.x + x - r.x, y: f.y + y - r.y })).filter(f => f.x < r.w && f.y < r.h && f.x + f.w > 0 && f.y + f.h > 0);
         c.width = c.height = 0;
         for (const f of found) {
           const m: Mark = { t: 'redact', color: '#1d1f29', x: r.x + f.x, y: r.y + f.y, x2: r.x + f.x + f.w, y2: r.y + f.y + f.h };
@@ -500,9 +505,9 @@ async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuff
         }
         n += found.length;
       }
-      if (!n) return toast('Nothing private found. Look for names and addresses yourself.');
+      if (!n) return toast('Nothing private found. It can miss some, so look too.');
       draw();
-      toast(`${n} blacked out. Look for names and addresses yourself. Ctrl+Z takes one back.`);
+      toast(`${n} blacked out. It can miss some, so look too. Ctrl+Z takes one back.`);
     } catch (e) { toast(errText(e), true); }
     finally { reading = false; }
   }
@@ -714,8 +719,9 @@ async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuff
     if ((reading || finishing) && e.key !== 'Escape') { e.preventDefault(); return; }
     if (e.key === 'Escape' && menu) { menu = null; showTools(); return; }
     if (e.key === 'Escape' && stage === 'pick' && (parts.length || replaced)) { drag = null; lastArea(); return; }
-    /* nothing drawn yet: one Esc ends it, whatever tool is on */
-    if (e.key === 'Escape') { if (tool && marks.length) { tool = null; ruler = null; showTools(); draw(); } else void api.captureCancel(info.gen); return; }
+    /* nothing drawn yet: one Esc ends it, whatever tool is on. Once this key is dealt with: the page reloads, and one
+       that goes in the middle of a key press can swallow the first key of the next capture */
+    if (e.key === 'Escape') { if (tool && marks.length) { tool = null; ruler = null; showTools(); draw(); } else setTimeout(() => void api.captureCancel(info.gen)); return; }
     /* an open menu has the arrows: they never move a mark behind it */
     if (menu && /^(Arrow(Up|Down|Left|Right)|Home|End)$/.test(e.key)) {
       e.preventDefault();
@@ -781,6 +787,7 @@ async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuff
     if (e.key === 'Enter') { e.preventDefault(); void act('tray'); return; }
     const map: Record<string, Tool | 'ruler'> = { z: 'magnify', a: 'arrow', b: 'box', o: 'ellipse', n: 'num', t: 'text', h: 'marker', x: 'redact', p: 'pen', m: 'ruler' };
     if (!e.ctrlKey && map[key]) { /* its key again keeps it: typing T for a second note must not turn it off. Esc or its button does */
+      if (onButton) (e.target as HTMLElement).blur();
       tool = map[key]; ruler = null; remember(); showTools(); draw(); if (tool) tellTool(); }
   });
   addEventListener('resize', () => { fit(); place(); draw(); });

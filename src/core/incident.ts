@@ -149,7 +149,19 @@ export const privateIn = (text: string, kinds?: Kind[]): string[] => privateFoun
  *  in a sentence only what looks like a value goes, not the rest of the line. */
 export function privateTyped(text: string): string[] {
   const value = (s: string) => (s.match(/\d/g)?.length ?? 0) > 2 || (/\d/.test(s) && /\p{L}/u.test(s)) || /[^\s][@#$%^&*+=_!][^\s]/.test(s);
-  return privateFound(text).flatMap(f => (f.kind !== 'secret' || !f.words.some(w => common(w.s)) ? [f.text] : f.words.map(w => w.s).filter(value)));
+  const out = privateFound(text).flatMap(f => {
+    const ws = f.words.map(w => w.s);
+    if (f.kind !== 'secret' || (!ws.some(common) && !/^\d[\d.,;-]*$/.test(ws[0]))) return [f.text];
+    /* "Account number 4512 was frozen, $310 was paid": the value itself, not the numbers further on */
+    const from = ws.findIndex(value);
+    if (from < 0) return [];
+    let to = from + 1;
+    while (to < ws.length && !/[,.;]$/.test(ws[to - 1]) && value(ws[to])) to++;
+    return [ws.slice(from, to).join(' ').replace(/[,.;]+$/, '')];
+  });
+  /* a long number with no name to it is likelier an account than anything a reader needs; a date and time is not */
+  for (const m of text.matchAll(/(?<![\w.,-])\d{9,}(?![\w-]|[.,]\d)/g)) if (!/^(19|20)\d\d(0[1-9]|1[0-2])([0-2]\d|3[01])/.test(m[0])) out.push(m[0]);
+  return [...new Set(out)];
 }
 /** Passwords, keys, card and account numbers taken out; addresses and names stay. For what is told to the person themself,
  *  on their own screen. `known`: such texts found elsewhere ("password" can stand in another line than its value). */
@@ -158,7 +170,7 @@ export const keysIn = (text: string) => privateIn(text, KEYS).flatMap(forms);
 export const hideKeys = (text: string, known: string[] = []) => scrub(text, [...known, ...keysIn(text)], [], false);
 /** A person's own text with everything secret taken out, and (`look`) any private detail in the text itself. */
 export function scrub(text: string, secret: string[], open: string[] = [], look = true): string {
-  const all = [...secret, ...(look ? privateIn(text) : []).filter(t => !forms(t).some(f => open.includes(bare(f))))];
+  const all = [...secret, ...(look ? privateTyped(text) : []).filter(t => !forms(t).some(f => open.includes(bare(f))))];
   let out = '', at = 0;
   for (const [from, to] of places(text, all)) { out += text.slice(at, from) + HIDDEN; at = to; }
   return out + text.slice(at);

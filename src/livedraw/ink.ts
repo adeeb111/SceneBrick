@@ -37,7 +37,8 @@ function off(x: number, y: number, ax: number, ay: number, bx: number, by: numbe
 }
 
 /** Whether the eraser at x, y touches a drawing. Boxes and ellipses are touched on their line, not inside. */
-export function hit(m: Drawn, x: number, y: number, lw: number): boolean {
+export function hit(m: Mark & { wide?: boolean }, x: number, y: number, lw: number): boolean {
+  lw *= m.k ?? 1;
   const near = lw * 2.5;
   const l = Math.min(m.x, m.x2), t = Math.min(m.y, m.y2), r = Math.max(m.x, m.x2), b = Math.max(m.y, m.y2);
   const by: Partial<Record<Tool, () => boolean>> = {
@@ -51,6 +52,7 @@ export function hit(m: Drawn, x: number, y: number, lw: number): boolean {
       const rx = Math.max(1, (r - l) / 2), ry = Math.max(1, (b - t) / 2);
       return Math.abs(Math.hypot((x - l - rx) / rx, (y - t - ry) / ry) - 1) * Math.min(rx, ry) <= near;
     },
+    marker: () => x >= l && x <= r && y >= t && y <= b,
     num: () => Math.hypot(x - m.x, y - m.y) <= lw * 5.5 + lw,
     text: () => {
       const size = lw * 8, lines = (m.text ?? '').split('\n'), w = Math.max(...lines.map(s => s.length)) * size * 0.58;

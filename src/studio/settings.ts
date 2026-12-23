@@ -86,6 +86,9 @@ export async function settingsPage(main: HTMLElement): Promise<void> {
         main.querySelector('.ai-box')!.innerHTML = await aiHtml();
         return;
       }
+      /* one key, one thing */
+      const twin = s.name.endsWith('hotkey') && s.value ? [...main.querySelectorAll<HTMLSelectElement>('select[name$="hotkey"]')].find(x => x !== s && x.value === s.value) : undefined;
+      if (twin) throw new Error(`${s.selectedOptions[0].text} is already the key for ${({ hotkey: 'screenshots', desk_hotkey: 'Desk', draw_hotkey: 'Live Draw' } as Record<string, string>)[twin.name]}.`);
       if (s.name === 'autostart') await api.setAutostart(v as boolean);
       await saveSettings({ [s.name]: v } as never);
       /* a key that is taken has just said so: that message stays */

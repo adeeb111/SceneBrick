@@ -235,7 +235,7 @@ async def fresh(b):
     await p.click('.tu-dlg [data-v="ok"]'); await p.wait_for_timeout(300); await p.select_option('.tu-export', 'md'); await p.wait_for_function('window.__saved.length', timeout=60000)
     z = zipfile.ZipFile(io.BytesIO(bytes(await p.evaluate('Array.from(window.__saved.at(-1).bytes)')))); pic = Image.open(io.BytesIO(z.read(sorted(x for x in z.namelist() if x.endswith('.png'))[0])))
     ok('a step shows only the part chosen', abs(pic.width - 640) < 8 and abs(pic.height - 400) < 8, pic.size)
-    await fresh_draw(b); await fresh_four(b); await fresh_five(b); await fresh_six(b)
+    await fresh_draw(b); await fresh_four(b); await fresh_five(b); await fresh_six(b); await fresh_seven(b)
     # Edit: Enter ends a mark, Crop waits for the drag
     p, errs5 = await page_for(b, hash='#edit/Case%201/ss1.png'); await p.wait_for_timeout(900)
     c = await p.locator('.ed canvas').first.bounding_box(); X, Y = c['x'] + c['width'] / 2, c['y'] + c['height'] / 2
@@ -394,6 +394,49 @@ async def fresh_six(b):
     t = ' '.join(await p.evaluate("[...document.querySelectorAll('.dw-items text')].map(t => t.textContent)")); ok('fresh: a pasted table shows all its words', long in t, t); await p.context.close()
 
 
+async def fresh_seven(b):
+    """Round 6: an accountant, a teacher, an investigator and a home user."""
+    async def drag(p, a, z): await p.mouse.move(*a); await p.mouse.down(); await p.mouse.move(*z, steps=6); await p.mouse.up(); await p.wait_for_timeout(150)
+    # Live Draw: a second label starts where it is clicked, long text stays on the screen, thickness and the white board
+    p, errs = await page_for(b, view='livedraw&m=0'); await p.evaluate("window.__TAURI_INTERNALS__.invoke('livedraw_set', { change: { tool: 'text' } })"); await p.wait_for_timeout(200)
+    dark = lambda x, y, w, h: p.evaluate("([x, y, w, h]) => { const c = document.querySelector('.lv-ink'), k = c.width / innerWidth, d = c.getContext('2d').getImageData(x * k, y * k, w * k, h * k).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i]) n++; return n; }", [x, y, w, h])
+    await p.mouse.click(200, 200); await p.wait_for_timeout(100); await p.keyboard.type('One'); await p.mouse.click(600, 400); await p.wait_for_timeout(100); await p.keyboard.type('Two'); await p.keyboard.press('Enter'); await p.wait_for_timeout(200)
+    ok('fresh: two labels in a row in Live Draw', await dark(180, 180, 200, 80) > 50 and await dark(580, 380, 200, 80) > 50)
+    await p.mouse.click(1100, 600); await p.wait_for_timeout(100); await p.keyboard.type('a label far too long for the room to the right of it, which goes on'); await p.keyboard.press('Enter'); await p.wait_for_timeout(200)
+    ok('fresh: a long label keeps its lines', await dark(1000, 640, 400, 60) > 50 or await dark(1000, 540, 400, 60) > 50)
+    await p.evaluate("window.__TAURI_INTERNALS__.invoke('livedraw_set', { change: { board: true, width: 2 } })"); await p.wait_for_timeout(200)
+    ok('fresh: a white board', await p.evaluate("getComputedStyle(document.documentElement).backgroundColor") == 'rgb(255, 255, 255)'); ok('fresh live draw no errors', not errs, '; '.join(errs)[:300]); await p.context.close()
+    # Story: a mark is picked, moved and deleted by itself; Esc stops playing
+    p, errs = await page_for(b, hash='#story'); await p.locator('[data-a="addpic"]').click(); await p.wait_for_selector('.dlg'); await p.click('.dlg [data-v="all"]'); await p.wait_for_timeout(600)
+    r = await p.locator('.sy-cv').bounding_box(); X, Y = r['x'], r['y']
+    await p.click('[data-m="box"]')
+    await drag(p, (X + 200, Y + 150), (X + 300, Y + 220)); await drag(p, (X + 400, Y + 250), (X + 500, Y + 330))
+    shot = lambda: p.evaluate("([x, y]) => { const c = document.querySelector('.sy-cv'), k = c.width / c.getBoundingClientRect().width, d = c.getContext('2d').getImageData(x * k - 6, y * k - 6, 12, 12).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] > 200 && d[i + 1] < 100) n++; return n; }", [200, 185])
+    had = await shot(); await p.mouse.click(X + 200, Y + 185); await p.wait_for_timeout(150); await p.keyboard.press('Delete'); await p.wait_for_timeout(200)
+    ok('fresh: the mark clicked in Story is the one deleted', had > 5 and await shot() == 0, f'{had} {await shot()}')
+    await p.click('[data-a="play"]'); await p.wait_for_timeout(500); await p.keyboard.press('Escape'); await p.wait_for_timeout(200); ok('fresh: Esc stops the story', 'Play' in await p.locator('[data-a="play"]').inner_text())
+    ok('fresh story no errors', not errs, '; '.join(errs)[:300]); await p.context.close()
+    # Evidence: the list of hashes is of every picture, under its own name, with nothing private in the names
+    p, errs = await page_for(b, hash='#collect', before="localStorage.setItem('export.look', '1')"); await p.evaluate("window.__lib['Case 1'].items[0].label = 'Mail of maria@northwind.example'")
+    await p.click('[data-a="export"]'); await p.wait_for_selector('.dlg'); await p.select_option('.dlg [name="fmt"]', 'manifest'); await p.click('.dlg [data-v="ok"]'); await p.wait_for_function('window.__saved.length > 0', timeout=60000)
+    m = await p.evaluate("JSON.parse(new TextDecoder().decode(new Uint8Array(window.__saved.at(-1).bytes)))"); files = await p.evaluate("window.__lib['Case 1'].items.map(i => i.file)")
+    ok('fresh: the hash list names every picture and nothing private', [x['file'] for x in m['pictures']] == files and 'maria@' not in str(m) and m['pictures'][0]['taken'] is None, str(m)[:300])
+    # the history can be read, newest first is kept
+    await p.evaluate("window.__hist = { 'Case 1': [{ at: 1700000000000, action: 'taken', file: 'ss1.png', sha256: 'aa', before: '' }] }"); await p.evaluate("window.__lib['Case 1'].evidence = true"); await p.click('.side [data-p="home"]'); await p.click('.side [data-p="collect"]'); await p.wait_for_timeout(400)
+    if not await p.locator('[data-a="verify"]').is_visible(): await p.click('[data-a="more"]')
+    await p.locator('[data-a="verify"], [data-v="verify"]').first.click(); await p.wait_for_selector('.vf-hist', state='attached'); await p.click('.dlg summary'); ok('fresh: the history can be read', 'taken · ss1.png' in await p.locator('.vf-hist').inner_text())
+    ok('fresh seven no errors', not errs, '; '.join(errs)[:300]); await p.context.close()
+    # Edit: a spotlight dims the rest and leaves its own part as it was
+    p, errs = await page_for(b, hash='#edit/Case%201/ss1.png'); v = await p.locator('.ed-cv').bounding_box(); at = lambda x, y: p.evaluate("([x, y]) => { const c = document.querySelector('.ed-cv'), r = c.getBoundingClientRect(), k = c.width / r.width; return c.getContext('2d').getImageData(x * k, y * k, 1, 1).data[1]; }", [x, y])
+    was = [await at(300, 200), await at(600, 400)]; await p.evaluate("document.querySelector('[data-t=spot]').click()"); await drag(p, (v['x'] + 250, v['y'] + 170), (v['x'] + 400, v['y'] + 260)); now = [await at(300, 200), await at(600, 400)]
+    ok('fresh: a spotlight dims the rest only', now[0] == was[0] and now[1] < was[1] * 0.6, f'{was} {now}'); ok('fresh spotlight no errors', not errs, '; '.join(errs)[:300]); await p.context.close()
+    # Draw: a list used with the mouse gives the keys back
+    p, errs = await page_for(b, hash='#draw'); d = await p.locator('.dw-svg').bounding_box(); await p.click('[data-t="box"]'); await drag(p, (d['x'] + 200, d['y'] + 200), (d['x'] + 340, d['y'] + 280)); await p.keyboard.press('Escape')
+    await p.click('[data-t="select"]'); await p.mouse.click(d['x'] + 270, d['y'] + 240); await p.wait_for_timeout(200)
+    await p.locator('[data-p="size"]').hover(); await p.mouse.down(); await p.mouse.up(); await p.select_option('[data-p="size"]', '24'); await p.wait_for_timeout(100)
+    ok('fresh: the keys are the drawing\'s again after a list', await p.evaluate("document.activeElement.classList.contains('dw-svg')"), await p.evaluate("document.activeElement.outerHTML.slice(0, 80)")); await p.context.close()
+
+
 async def fresh_four(b):
     """Round 4: the keyboard alone, a story put together and played, frames and looks, pictures compared and shared."""
     ADD = """async (draw) => { const c = document.createElement('canvas'); c.width = 900; c.height = 600; const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, 900, 600);
@@ -409,7 +452,7 @@ async def fresh_four(b):
     ok('fresh: a deleted scene comes back with Ctrl+Z and goes with Ctrl+Y', (a, c, await n()) == (2, 3, 2)); await p.click('[data-a="undo"]')
     await p.locator('.sy-item').first.click(); await p.click('[data-a="play"]'); await p.wait_for_function("Number(document.querySelector('.sy-scrub').value) > 40 && Number(document.querySelector('.sy-scrub').value) < 250 && document.querySelector('[data-a=play]').textContent.includes('Stop')", timeout=60000)
     await p.wait_for_timeout(600)
-    dark = await p.evaluate("(() => { const c = document.querySelector('.sy-stage canvas'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] === 29 && d[i+1] === 31 && d[i+2] === 41) n++; return n; })()")
+    dark = await p.evaluate("(() => { const c = document.querySelector('.sy-cv'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] === 29 && d[i+1] === 31 && d[i+2] === 41) n++; return n; })()")
     ok('fresh: Play covers what the export covers', dark > 300, dark)
     await p.click('[data-a="play"]'); await p.wait_for_timeout(200)
     await p.locator('.sy-scrub').evaluate("e => { e.value = 900; e.dispatchEvent(new Event('input', { bubbles: true })); }"); await p.wait_for_timeout(200)
