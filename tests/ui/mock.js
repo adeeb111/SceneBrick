@@ -151,7 +151,7 @@
     capture_frame: () => during(shot), capture_cancel: a => { if (a.gen == null || (shot && a.gen === cap.gen)) capEnd(); },
     capture_ready: a => { if (!shot || a.gen !== cap.gen) return null; cap.shown = true; const c = document.querySelector('.ov-canvas'); cap.painted = !!c && c.getContext('2d').getImageData(5, 5, 1, 1).data[3] === 255; },
     capture_finish: (body, h) => { if (!shot || Number(h['x-gen']) !== cap.gen) throw 'This capture is over.'; capEnd(); saved.push({ name: `capture-${h['x-action']}`, bytes: new Uint8Array(body), headers: h }); return 'ok'; },
-    'plugin:event|listen': a => { (window.__targets ??= {})[a.event] = a.target?.label ?? ''; ((window.__listeners ??= {})[a.event] ??= []).push(a.handler); return cbId++; }, 'plugin:event|unlisten': () => {},
+    'plugin:event|listen': a => { (window.__targets ??= {})[a.event] = a.target?.label ?? ''; ((window.__listeners ??= {})[a.event] ??= []).push(a.handler); const id = cbId++; (window.__heard ??= {})[id] = a.handler; return id; }, 'plugin:event|unlisten': () => {},
     'plugin:dialog|open': () => window.__open ?? null,
     'plugin:window|set_title': a => { window.__title = a.value ?? a.title; }, 'plugin:window|is_fullscreen': () => !!window.__full, 'plugin:window|set_fullscreen': a => { window.__full = a.value; },
     /* Live Draw: the state as livedraw.rs keeps it, sent back after each change; a test adds guides with __guide() */
@@ -200,5 +200,5 @@
     },
   };
   window.__ready = window.__seed();
-  window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };
+  window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: (event, id) => { const h = window.__heard?.[id]; delete callbacks[h]; delete window.__heard?.[id]; window.__listeners[event] = (window.__listeners[event] ?? []).filter(x => x !== h); } };
 })();
