@@ -15,7 +15,7 @@ import { takenAt } from '../core/find';
 import { flatten } from '../core/pair';
 import { twoByTwo, type Word } from '../core/ocr';
 
-interface Pic { it: Item; png: Uint8Array; url: string; w: number; h: number; words: Word[]; qr: Box[]; /** found only in the last look */ late: Hide[]; ok: boolean }
+interface Pic { it: Item; png: Uint8Array; url: string; w: number; h: number; words: Word[]; qr: (Box & { text?: string })[]; /** found only in the last look */ late: Hide[]; ok: boolean }
 
 /** Shows the review in `box`; resolves when the person closes it. `comparisons`: those still
  *  true of the pictures as they are. */
@@ -61,7 +61,7 @@ export async function shareView(box: HTMLElement, coll: string, inc: Incident, c
         const seen = new Set<string>();
         const rows = found[cur].filter(h => { const k = openKey(h); return !seen.has(k) && !!seen.add(k); });
         const m = inc.shots[cur].masks.length;
-        return `<h3>Hidden in this picture</h3>${rows.length ? `<ul>${rows.map(h => `<li><label class="row"><input type="checkbox" data-t="${esc(openKey(h))}" ${open(cur, h) ? '' : 'checked'} ${h.by === 'own' ? 'disabled' : ''}><code>${esc(h.text)}</code></label></li>`).join('')}</ul>` : '<p class="sub">Nothing found. Look for yourself too.</p>'}
+        return `<h3>Hidden in this picture</h3>${rows.length ? `<ul>${rows.map(h => `<li><label class="row"><input type="checkbox" data-t="${esc(openKey(h))}" ${open(cur, h) ? '' : 'checked'} ${h.by === 'own' ? 'disabled' : ''}><code>${esc(h.says ? h.says.slice(0, 80) : h.text)}</code></label></li>`).join('')}</ul>` : '<p class="sub">Nothing found. Look for yourself too.</p>'}
           ${m ? `<div class="row"><span>${m} area${m === 1 ? '' : 's'} drawn</span><button class="btn ghost" data-a="unmask">${icons.undo} Undo last</button></div>` : ''}
           ${elsewhere()}
           <p class="sub">Drag on the picture to hide more.</p>

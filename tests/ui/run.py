@@ -310,6 +310,33 @@ async def main():
                 await p.wait_for_function('window.__took', timeout=15000); ms = await p.evaluate('window.__took')
                 ok(f'copy is made at once ({how})', ms < 600, f'{ms:.0f} ms')
                 ok(f'copy no errors ({how})', not errs, '; '.join(errs)[:300])
+            # the mouse comes up further on than its last move said: that last piece counts, for the area and for a black-out
+            spy = """() => { const i = window.__TAURI_INTERNALS__, o = i.invoke; window.__fin = []; i.invoke = (c, a, h) => { if (c === 'capture_finish') window.__fin.push({ region: h?.headers?.['x-region'] ?? '', bytes: a }); return o(c, a, h); }; }"""
+            fast = """([from, to, move]) => { const cv = document.querySelector('.ov-canvas'), ev = (t, p, b) => (t === 'mousedown' ? cv : window).dispatchEvent(new MouseEvent(t, { clientX: p[0], clientY: p[1], button: 0, buttons: b, bubbles: true }));
+              ev('mousemove', from, 0); ev('mousedown', from, 1); if (move) ev('mousemove', move, 1); ev('mouseup', to, 0); }"""
+            size = lambda p: p.evaluate("document.querySelector('.ov-size').textContent")
+            for move in (None, [730, 640]):
+                p, errs = await page_for(b, view='overlay&m=0'); await p.wait_for_timeout(1200); await p.evaluate(spy)
+                await p.evaluate(fast, [[100, 100], [800, 700], move]); await p.wait_for_timeout(300)
+                got = await size(p); ok(f'a quick drag takes the whole area ({"one" if move else "no"} move)', got == '800 × 686', got)
+            # keys pressed while the picture is made change nothing: it and what is said about it stay the same
+            await p.evaluate("""() => { const o = OffscreenCanvas.prototype.transferToImageBitmap; OffscreenCanvas.prototype.transferToImageBitmap = function () { setTimeout(() => { for (const key of ['ArrowRight', 'x']) document.body.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })); }, 0); return o.call(this); };
+              const P = Worker.prototype, pm = P.postMessage; P.postMessage = function (...a) { setTimeout(() => pm.apply(this, a), 150); }; }""")
+            await p.keyboard.press('Control+c'); await p.wait_for_function('window.__fin.length', timeout=8000)
+            ok('a key pressed while it is saved does not move the area', (await p.evaluate('window.__fin[0].region')).startswith('114,114,'), await p.evaluate('window.__fin[0].region'))
+            # Batch: a password found in the last picture is not in the first one's name
+            p, errs = await page_for(b, hash='#batch'); await p.wait_for_timeout(300)
+            await p.evaluate("""async () => { const pic = async (t, name) => { const c = new OffscreenCanvas(900, 200), g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, 900, 200); g.fillStyle = '#111'; g.font = '34px Arial'; g.fillText(t, 40, 90); return new File([await c.convertToBlob({ type: 'image/png' })], name); };
+              const d = new DataTransfer(); d.items.add(await pic('Nothing here', 'violetriver.png')); d.items.add(await pic('password: violetriver', 'two.png'));
+              document.querySelector('.bt').dispatchEvent(new DragEvent('drop', { dataTransfer: d, bubbles: true, cancelable: true })); window.__pickDir = '/out'; }""")
+            await p.wait_for_timeout(300); await p.select_option('[data-a="add"]', 'private'); await p.locator('[data-a="dir"]').click(); await p.wait_for_timeout(200)
+            await p.locator('[data-a="run"]').click(); await p.wait_for_function('window.__batch?.length >= 2', timeout=60000)
+            names = await p.evaluate("window.__batch.map(x => x.name)"); ok('batch: a password found later is not in an earlier name', 'violet' not in names[0] and names[1].startswith('two'), str(names))
+            # Escape pressed before a dialog has the focus closes it; the page behind does not get the key
+            p, errs = await page_for(b, hash='#batch'); await p.wait_for_timeout(300)
+            left = await p.evaluate("""() => { document.querySelector('[data-a="keep"]').click(); let behind = 0; document.addEventListener('keydown', () => behind++, { once: true }); const was = document.querySelectorAll('.dlg').length;
+              document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); return [was, document.querySelectorAll('.dlg').length, behind]; }""")
+            ok('Escape right after a dialog opens closes it', left == [1, 0, 0], str(left))
         if 'covers' in which:
             # a cover drawn on a screenshot stays on what it hides: through a new frame, undo, and every way out
             p, errs = await page_for(b, hash='#edit/Case%201/ss1.png'); await p.wait_for_timeout(1000)

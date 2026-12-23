@@ -11,13 +11,14 @@ Last rewritten 22 December 2026 (after the test build). The only handover and th
 - Key to capture screen (key press to window visible): 2 s after the last 50-95 ms (about 78); 60 s after 77-90 ms. Before: about 200 ms.
 - Memory (process tree): idle 291 MB RAM, 23 MB graphics; after 45 saved captures 363 MB RAM, **72 MB graphics** (before: 521 MB).
 - Works: Ctrl+C with the mouse still, Quit right after a capture, closing Studio while typing a caption, live pin, Desk, Studio above the taskbar.
-- **Fails: scrolling capture** on a docs page with a fixed side menu (doc.rust-lang.org, Vec): the menu's lower part repeats on every step,
-  and the first code block appears twice. Odd, not checked: one of 45 same-size drags saved 630x540 instead of 700x600.
+- Failed there, fixed since in the cloud, **not seen on Windows yet**: a fixed side menu repeated in a scrolling capture (now kept once; its columns
+  are left plain below it); 630x540 instead of 700x600 (the mouse came up further on than its last move said).
+- Seen once there and not reproduced: the first code block of that page twice. Look at it again in the next test build.
 
 ## Next
 | # | What | State |
 | --- | --- | --- |
-| 1 | **Fix scrolling capture** (see the test build above): a fixed side menu repeats, the first join doubles a block. Then one more test build, only when he says | **ask him first** |
+| 1 | One more test build on his PC, only when he says: scrolling capture on the same page (doc.rust-lang.org, Vec), quick drags | **ask him first** |
 | 1b | Not checked yet: recording (Studio, Screen video), dragging at 150%, two monitors, after sleep, see-through and click-through pins, Desk into Teams or Outlook, a table into Excel, setup. `scripts/test-build.ps1` (signed) has still never run | **Adeeb** |
 | 2 | The rest of P0: 30 warm and 5 first captures, 200 capture and cancel rounds with memory before and after, mixed scaling, a monitor unplugged, locked screen, upgrade and going back | after 1 |
 | 3 | Try Compare and Incident on real screenshots (small fonts, dark mode, long tables). Built and tested on drawn pictures only | with 1 |
@@ -62,7 +63,8 @@ Last rewritten 22 December 2026 (after the test build). The only handover and th
 - Round 2 (23 December, six senior reviews): some 28 findings, all but the ones under Open fixed. Rules: Batch blacks out **first**, whatever the order
   of the steps; Studio waits for what is being typed before it closes (`written`) and asks while an export runs (`job`); a picture edited after a part
   was covered by hand is hidden from AI apps until it is looked over in Review and share; clean-up takes only captures nobody touched.
-- Scrolling capture matches in 8 strips and copes with scroll bars, status bars and a caret. **It still fails on a real page with a fixed menu** (above).
+- Scrolling capture: rows that are there once in both grabs say how far the page went (`went`); columns that stay put are found and kept once (`stays`).
+- Batch reads every picture before it makes the first name; each QR code is uncovered by itself (known by what it says, kept as a code).
 - Passed in the cloud: Rust tests, Windows lint, unit tests, every page. On Windows still untried: a capture page that crashes (`watch_page`), setup.
 - On the capture screen a black-out stays on what it hides when the selection moves; drawings go along (Adeeb).
 - Open: a finished capture is encoded and decoded twice (about 85 ms at 4K, after the screen is free again); AppDoor keeps up to 180 MB of pictures AI apps sent (MindBot's repo);

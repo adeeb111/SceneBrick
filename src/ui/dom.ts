@@ -67,9 +67,17 @@ export function dialog(title: string, body: string, buttons: [string, string, st
       <div class="row"><span class="spacer"></span>${buttons.map(([v, label, cls]) => `<button class="btn ${cls ?? ''}" data-v="${v}">${esc(label)}</button>`).join('')}</div></div></div>`);
     document.body.append(back);
     /* the focus goes back where it was, so a keyboard user carries on from the same place */
-    const done = (v: string | null) => { openDialogs.delete(cancel); back.remove(); resolve(v === null ? null : { value: v, root: back }); if (before?.isConnected) before.focus(); };
+    const done = (v: string | null) => { openDialogs.delete(cancel); removeEventListener('keydown', early, true); back.remove(); resolve(v === null ? null : { value: v, root: back }); if (before?.isConnected) before.focus(); };
     const cancel = () => done(null);
     openDialogs.add(cancel);
+    const first = () => back.querySelector<HTMLElement>('input,select,textarea,button.primary') ?? back.querySelector<HTMLElement>('button');
+    /* a key pressed before the dialog has the focus is for the dialog, not for the page behind it */
+    const early = (e: KeyboardEvent) => {
+      if (back.contains(e.target as Node) || [...document.querySelectorAll('.dlg-back')].at(-1) !== back) return;
+      e.stopImmediatePropagation();
+      if (e.key === 'Escape') { e.preventDefault(); done(null); } else first()?.focus();
+    };
+    addEventListener('keydown', early, true);
     /* the backdrop closes it only for a single click that also started there: not the second click of the double-click
        that opened it, nor a drag out of a text field let go outside */
     let downOnBack = false;
@@ -92,7 +100,9 @@ export function dialog(title: string, body: string, buttons: [string, string, st
       trapTab(back, e);
     });
     setTimeout(() => {
-      const f = back.querySelector<HTMLElement>('input,select,textarea,button.primary') ?? back.querySelector<HTMLElement>('button');
+      const f = first();
+      /* typed in already: its text is not selected, or the next key would replace it */
+      if (f && document.activeElement === f) return;
       f?.focus();
       if (f instanceof HTMLInputElement && f.type === 'text') f.select();
     }, 0);
