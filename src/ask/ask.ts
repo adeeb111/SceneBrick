@@ -46,8 +46,9 @@ export async function ask(main: HTMLElement): Promise<void> {
   main.innerHTML = '<div class="page ask"><div class="ask-box"></div></div>';
   const bot = createMindBot({ host, space: 'scenebrick', autoStudy: false });
   const respond = async (text: string, o: { prev?: string; lastKind?: import('mindbot').Reply['kind']; why: string[] }) => {
-    const all = await pictures();
-    const mine = await own(all, text, { active: settings.active, now: Date.now(), compare: compareTwo });
+    /* the active collection as it is now: "Capture into this" changes it without the settings here knowing */
+    const [all, { active }] = await Promise.all([pictures(), api.info()]);
+    const mine = await own(all, text, { active, now: Date.now(), compare: compareTwo });
     if (mine) return mine;
     const byPath = new Map(all.map(r => [pathOf(r), r]));
     const docs = (paths: string[]) => paths.flatMap(p => { const r = byPath.get(p); return r ? [docOf(r)] : []; });

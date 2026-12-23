@@ -4,7 +4,9 @@ import { esc, dialog } from '../ui/dom';
 import { icons } from '../ui/icons';
 import { prettyFrame, toPptx, manifest, FRAME_BGS } from '../core/extras';
 import { zipAsync } from '../core/zip';
-import { exportProgress, TEMPLATES, toDocx, toPdf, toMarkdownZip, toStrip, toSheet, type Options, type Section, type Shot, type Template } from '../core/export';
+import { blackout, privateFinder, wordCleaner } from '../core/blackout';
+import { fileBase } from '../core/names';
+import { exportProgress, headingOf, TEMPLATES, toDocx, toPdf, toMarkdownZip, toStrip, toSheet, type Options, type Section, type Shot, type Template } from '../core/export';
 import { settings } from './studio';
 
 const FORMATS: [string, string][] = [
@@ -60,31 +62,30 @@ export async function exportDialog(collection: string, items: Item[]): Promise<v
     /* captions off: they are not even handed on, so no format can write one */
     for (const it of items) shots.push({ ...it, caption: o.captions ? it.caption : '', bytes: await api.read(collection, it.file) });
     /* private details are blacked out in what leaves, never in the originals */
-    let hidden = 0, pics = 0;
+    let hidden = 0, pics = 0, clean = (t: string) => t;
     if (q<HTMLInputElement>('priv').checked && fmt !== 'manifest') {
       /* nothing leaves unchecked: if the pictures cannot be read, the export stops and says why */
       try {
-        const [finder, { twoByTwo }, { scrub }, { forms }] = await Promise.all([privateFinder(), import('../core/ocr'), import('../core/incident'), import('../core/match')]);
+        const [finder, { twoByTwo }] = await Promise.all([privateFinder(settings.ocr_lang || 'eng'), import('../core/ocr')]);
         const texts = new Set<string>();
         await twoByTwo(shots, async (s, i) => {
           toast(`Checking for private details ${i + 1} of ${shots.length}…`);
           const r2 = await blackout(s.bytes, finder);
-          if (r2.n) { s.bytes = r2.bytes; hidden += r2.n; pics++; r2.texts.flatMap(forms).forEach(t => texts.add(t)); }
+          if (r2.n) { s.bytes = r2.bytes; hidden += r2.n; pics++; r2.texts.forEach(t => texts.add(t)); }
         });
         /* what is covered in the pictures, or private itself, does not stand beside them either */
-        const clean = (t: string) => scrub(t, [...texts]);
+        clean = await wordCleaner(texts);
         for (const s of shots) { s.caption = clean(s.caption); s.label = clean(s.label); }
         o.title = clean(o.title);
       } catch { return toast("Couldn't read the pictures to black out private details. Untick it to export anyway.", true); }
     }
     /* only now: text is read at its full size */
     if (small) for (const s of shots) await shrink(s);
-    if (q<HTMLInputElement>('report').checked && (fmt === 'docx' || fmt === 'pdf' || fmt === 'md')) o.report = await evidenceReport(collection, items, pics);
-    const base = (o.title || collection).replace(/[^\w .-]+/g, '_');
+    if (q<HTMLInputElement>('report').checked && (fmt === 'docx' || fmt === 'pdf' || fmt === 'md')) o.report = await evidenceReport(collection, items, pics, clean);
+    const base = fileBase(o.title || collection, 'Export');
     let out: Uint8Array, name: string;
     if (fmt === 'pptx') {
-      const num = o.numbered;
-      out = await toPptx(shots, o.title || collection, (i, s) => { const cap = s.caption.trim().split('\n')[0]; return num ? `Step ${i + 1}${cap ? `: ${cap}` : ''}` : cap || s.label; }, o.rings);
+      out = await toPptx(shots, o.title || collection, headingOf(o, shots.length), o.rings);
       name = `${base}.pptx`;
     } else if (fmt === 'manifest') {
       const [m, bad] = await manifest(collection, (await api.items(collection)).evidence, shots, items);
@@ -116,29 +117,9 @@ export async function exportDialog(collection: string, items: Item[]): Promise<v
   finally { busy = false; exportProgress(null); }
 }
 
-type Finder = (c: OffscreenCanvas) => Promise<{ x: number; y: number; w: number; h: number; text?: string }[]>;
-/** Finds private details in a picture: IPs, emails, tokens, keys (read with OCR) and QR codes. */
-async function privateFinder(): Promise<Finder> {
-  const [{ readWords }, { findPrivate }, { findQr }] = await Promise.all([import('../core/ocr'), import('../core/private'), import('../core/qr')]);
-  return async c => [...findPrivate(await readWords(c, settings.ocr_lang || 'eng', 0)), ...await findQr(c)];
-}
-
-/** The picture with its private details blacked out, as a new PNG; `n` is how many were found (0: the bytes as they were),
- *  `texts` what they said. */
-async function blackout(bytes: Uint8Array, find: Finder): Promise<{ bytes: Uint8Array; n: number; texts: string[] }> {
-  const bmp = await createImageBitmap(new Blob([bytes as BlobPart]));
-  const c = new OffscreenCanvas(bmp.width, bmp.height);
-  c.getContext('2d')!.drawImage(bmp, 0, 0); bmp.close();
-  const found = await find(c);
-  if (!found.length) return { bytes, n: 0, texts: [] };
-  const { drawMarks, weight } = await import('../core/marks');
-  drawMarks(c.getContext('2d')!, found.map(f => ({ t: 'redact' as const, color: '#1d1f29', x: f.x, y: f.y, x2: f.x + f.w, y2: f.y + f.h })), weight(c.width, c.height), c);
-  return { bytes: new Uint8Array(await (await c.convertToBlob({ type: 'image/png' })).arrayBuffer()), n: found.length, texts: found.map(f => f.text ?? '').filter(Boolean) };
-}
-
 /** The last page of an Evidence export: what was checked, each original's SHA-256, what happened to them, and how a
- *  reader checks an original for themselves. */
-async function evidenceReport(collection: string, items: Item[], blacked: number): Promise<Section[]> {
+ *  reader checks an original for themselves. `clean` takes out of the names what is blacked out in the pictures. */
+async function evidenceReport(collection: string, items: Item[], blacked: number, clean: (t: string) => string): Promise<Section[]> {
   const when = (ms: number) => (ms ? new Date(ms).toLocaleString() : '');
   const out: Section[] = [{ kind: 'h2', text: 'Evidence report' }];
   const v = await api.verify(collection).catch(() => null);
@@ -147,21 +128,21 @@ async function evidenceReport(collection: string, items: Item[], blacked: number
   else {
     const changed = v.changed.filter(f => files.has(f)), missing = v.missing.filter(f => files.has(f)), unrecorded = v.unrecorded.filter(f => files.has(f));
     out.push({ kind: 'p', text: changed.length || missing.length
-      ? `Checked ${when(Date.now())}: ${changed.length} changed and ${missing.length} missing since they were taken (${[...changed, ...missing].join(', ')}).`
+      ? `Checked ${when(Date.now())}: ${changed.length} changed and ${missing.length} missing since they were taken (${[...changed, ...missing].map(clean).join(', ')}).`
       : unrecorded.length ? `Checked ${when(Date.now())}: the others match the SHA-256 recorded when they were taken.`
         : `Checked ${when(Date.now())}: every original matches the SHA-256 recorded when it was taken.` });
-    if (unrecorded.length) out.push({ kind: 'p', text: `No SHA-256 was recorded for ${unrecorded.join(', ')}: these cannot be checked.` });
+    if (unrecorded.length) out.push({ kind: 'p', text: `No SHA-256 was recorded for ${unrecorded.map(clean).join(', ')}: these cannot be checked.` });
     if (v.broken_at) out.push({ kind: 'p', text: `The history was changed at line ${v.broken_at}.` });
     if (v.unreadable) out.push({ kind: 'p', text: `${v.unreadable} history line${v.unreadable === 1 ? '' : 's'} could not be read.` });
     if (v.fingerprint) out.push({ kind: 'meta', text: `History fingerprint ${v.fingerprint}` });
   }
   if (blacked) out.push({ kind: 'p', text: `Private details are blacked out in ${blacked} picture${blacked === 1 ? '' : 's'} of this document. The originals are not changed.` });
   out.push({ kind: 'h2', text: 'Originals' });
-  for (const it of items) out.push({ kind: 'p', text: `${it.label} · ${it.file} · taken ${when(it.created)} · SHA-256 ${it.sha256 || 'not recorded'}` });
+  for (const it of items) out.push({ kind: 'p', text: `${clean(it.label)} · ${clean(it.file)} · taken ${when(it.created)} · SHA-256 ${it.sha256 || 'not recorded'}` });
   const hist = (await api.history(collection).catch(() => [])).filter(h => files.has(h.file));
   if (hist.length) {
     out.push({ kind: 'h2', text: 'History' });
-    for (const h of hist.slice(-200)) out.push({ kind: 'meta', text: `${when(h.at)} · ${h.action} · ${h.file}` });
+    for (const h of hist.slice(-200)) out.push({ kind: 'meta', text: `${when(h.at)} · ${h.action} · ${clean(h.file)}` });
   }
   out.push({ kind: 'h2', text: 'Check an original yourself' });
   out.push({ kind: 'p', text: 'The pictures in this document are copies. To check an original from the SceneBrick folder, run this in PowerShell and compare the result with its SHA-256 above:' });

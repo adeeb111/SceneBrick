@@ -22,13 +22,31 @@ pub fn save_png_from(app: &AppHandle, collection: &str, png: &[u8], action: &str
     save_png_locked(app, collection, png, Captured::default(), false, action, source)
 }
 
+/// The first thing saved in a folder that has no list yet: it gets its date and the default mode. Evidence already turned
+/// on stays on.
+pub(super) fn begin(m: &mut Meta, evidence: bool) {
+    if m.created == 0 {
+        m.created = now_ms();
+        m.evidence |= evidence;
+    }
+}
+
+/// Whether another picture in the list has this file name, one missing from the folder included: taking a missing
+/// original's name would hide that it is gone.
+pub(super) fn name_held(m: &Meta, file: &str, new: &str) -> bool {
+    m.items.iter().any(|i| i.file != file && i.file.eq_ignore_ascii_case(new))
+}
+
+/// Whether the `.scene` under a picture's label is that picture's own: only a drawing or story has one, and never under
+/// the names SceneBrick keeps its own notes under.
+pub(super) fn owns_scene(it: &Item) -> bool {
+    it.made && !own_name(&it.label)
+}
+
 fn save_png_locked(app: &AppHandle, collection: &str, png: &[u8], at: Captured, edited: bool, action: &str, source: &str) -> Result<Item, String> {
     let dir = collection_dir(app, collection)?;
     let mut m = read_meta(&dir)?;
-    if m.created == 0 {
-        m.created = now_ms();
-        m.evidence = settings::load(app).default_mode == "evidence";
-    }
+    begin(&mut m, settings::load(app).default_mode == "evidence");
     let (w, h) = dims(png)?;
     let mut num = m.next.max(1);
     let file = loop {
@@ -225,6 +243,7 @@ pub fn lib_set_evidence(app: AppHandle, collection: String, evidence: bool) -> R
     }
     /* the switch itself is always in the history, so turning Evidence off and back on leaves a trace */
     log(&dir, true, if evidence { "Evidence turned on" } else { "Evidence turned off" }, "", "", "")?;
+    begin(&mut m, false);
     m.evidence = evidence;
     m.ai &= !evidence;
     /* turning it on makes the pictures there originals, each recorded in the history with its SHA-256 as it is now;
@@ -255,6 +274,10 @@ pub fn lib_rename(app: AppHandle, collection: String, file: String, label: Strin
     if own_name(&label) {
         return Err(format!("SceneBrick uses the name {label} itself. Pick another name."));
     }
+    let new_name = format!("{label}.{}", file.rsplit_once('.').map(|(_, e)| e).unwrap_or("png"));
+    if name_held(&m, &file, &new_name) {
+        return Err(format!("{new_name} is already a picture here. Pick another name."));
+    }
     let it = m.items.iter_mut().find(|i| i.file == file).ok_or("That picture is gone.")?;
     /* "ss7" always means capture 7, even after it went to the Recycle bin: no other picture may take that name */
     if capture_number(&label) && !label.eq_ignore_ascii_case(&format!("ss{}", it.num)) {
@@ -272,7 +295,7 @@ pub fn lib_rename(app: AppHandle, collection: String, file: String, label: Strin
         /* a drawing's editable file moves first; if the picture then cannot move, the drawing file moves back */
         let old_scene = dir.join(format!("{}.scene", it.label));
         let new_scene = dir.join(format!("{label}.scene"));
-        let scene = old_scene.exists();
+        let scene = owns_scene(it) && old_scene.exists();
         if scene {
             if new_scene.exists() && !label.eq_ignore_ascii_case(&it.label) {
                 return Err(format!("A drawing named {label} is already here."));
@@ -433,6 +456,10 @@ fn replace_locked(app: &AppHandle, collection: &str, file: &str, png: &[u8]) -> 
     let new_sha = sha(png);
     write_logged(&dir.join(&it.file), png, || log(&dir, m.evidence, "edited copy updated", &it.file, &new_sha, &before))?;
     it.sha256 = new_sha;
+    if (it.w, it.h) != (w, h) {
+        /* cropped or resized: the click's place is not known any more, and a ring in the wrong place misleads */
+        it.cursor = None;
+    }
     it.w = w;
     it.h = h;
     /* read from the picture as it was: what is blacked out now must not stay findable */
@@ -440,6 +467,8 @@ fn replace_locked(app: &AppHandle, collection: &str, file: &str, png: &[u8]) -> 
     let out = it.clone();
     write_meta(&dir, &m)?;
     let _ = make_thumb(&dir, &out.file);
+    /* the picture kept from before its edits goes now: what this save covered must not stay readable beside it */
+    prune_edits(&dir, &m);
     Ok(out)
 }
 
@@ -511,6 +540,7 @@ pub async fn lib_save_named(app: AppHandle, request: tauri::ipc::Request<'_>) ->
     let _g = lock();
     let dir = collection_dir(&app, &collection)?;
     let mut m = read_meta(&dir)?;
+    begin(&mut m, settings::load(&app).default_mode == "evidence");
     let file = format!("{label}.png");
     let (w, hh) = dims(&png)?;
     let existing = m.items.iter().position(|i| i.file.eq_ignore_ascii_case(&file));
@@ -608,7 +638,8 @@ pub fn lib_scene_write(app: AppHandle, collection: String, label: String, json: 
         Some(how) => new_label(&dir, &m, &label, how == "next")?,
         None => label,
     };
-    if m.items.iter().any(|i| i.label.eq_ignore_ascii_case(&label) && !i.made) {
+    let same = || m.items.iter().filter(|i| i.label.eq_ignore_ascii_case(&label));
+    if !own_name(&label) && same().next().is_some() && !same().any(|i| i.made) {
         return Err(format!("{label} is a picture, not a drawing. Save the drawing under another name."));
     }
     write_atomic(&dir.join(format!("{label}.scene")), json.as_bytes())?;
@@ -675,6 +706,8 @@ pub(super) fn verify_dir(dir: &Path) -> Result<Verify, String> {
     for r in recs {
         let listed = m.items.iter().find(|i| i.file.eq_ignore_ascii_case(&r.file));
         match std::fs::read(dir.join(&r.file)) {
+            /* renamed or restored without ever having a SHA-256: there is nothing to check it against */
+            Ok(_) if r.sha.is_empty() && listed.is_none_or(|i| i.sha256.is_empty()) => v.unrecorded.push(r.file.clone()),
             Ok(b) => {
                 v.checked += 1;
                 let now = sha(&b);

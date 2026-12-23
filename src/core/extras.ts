@@ -118,15 +118,15 @@ export async function toPptx(shots: Shot[], title: string, heading: (i: number, 
 
 // ------------------------------------------------------------------ evidence manifest
 /** Each picture's recorded SHA-256 next to the hash of the file as it is now: a picture changed outside SceneBrick
- *  shows `match: false`. The second value counts those. */
+ *  shows `match: false`; one without a recorded hash (put in by hand) `match: null`. The second value counts those. */
 export async function manifest(collection: string, evidence: boolean, shots: Shot[], extra: { file: string }[]): Promise<[Uint8Array, number]> {
   const hex = async (b: Uint8Array) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', b as BufferSource))].map(v => v.toString(16).padStart(2, '0')).join('');
   const pictures = [];
   let bad = 0;
   for (const [i, s] of shots.entries()) {
     const now = await hex(s.bytes);
-    const match = !s.sha256 || s.sha256 === now;
-    if (!match) bad++;
+    const match = s.sha256 ? s.sha256 === now : null;
+    if (match === false) bad++;
     pictures.push({ label: s.label, file: extra[i]?.file, taken: s.created ? new Date(s.created).toISOString() : null, width: s.w, height: s.h, original_sha256_recorded: s.sha256 || null, original_sha256_now: now, match, caption: s.caption || undefined });
   }
   return [strToU8(JSON.stringify({ app: 'SceneBrick', made: new Date().toISOString(), collection, mode: evidence ? 'evidence' : 'creative',

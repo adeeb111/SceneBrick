@@ -37,4 +37,23 @@ describe('What an AI app is told', () => {
     const got = (await answer('read_incident', ask([item(1, 'ss1.png', 'x')], { id: 'a1' }, incident([])), none)).data;
     expect((got.pictures as { file: string }[])[0].file).toBe('ss1.png');
   });
+
+  it('does not let a hidden program name be found by guessing at it', async () => {
+    const items = [item(1, 'ss1.png', 'all fine', 'Bakery tool')];
+    const found = async (query: string) => ((await answer('find', ask(items, { query }, null, 'Bakery'), none)).data.pictures as unknown[]).length;
+    expect([await found('bak'), await found('fine')]).toEqual([0, 1]);
+  });
+
+  it('keeps covered what the person covered in another incident', async () => {
+    const value = { kind: 'value', state: 'ask', sure: true, label: 'Gate', column: '', before: 'north77', after: 'south88', la: null, lb: null, a: { x: 1, y: 1, w: 3, h: 3 }, b: { x: 1, y: 1, w: 3, h: 3 } };
+    const shot = (n: number, masks: unknown[]) => ({ file: `ss${n}.png`, sha: `s${n}`, num: n, masks });
+    const told = (masks: unknown[]) => JSON.stringify({ kind: 'incidents', v: 1, list: [
+      { id: 'a1', title: 'One', made: 5, shots: [shot(1, masks)] },
+      { id: 'b2', title: 'Two', made: 6, shots: [shot(1, []), shot(2, [])], comparisons: [{ a: 'ss1.png', b: 'ss2.png', sa: 's1', sb: 's2', made: 6, share: 0.1, ignored: 0, doubt: '', masks: [], by: null, finds: [value] }] }] });
+    const read = async (masks: unknown[]) => JSON.stringify((await answer('read_incident', ask([item(1, 'ss1.png', 'x'), item(2, 'ss2.png', 'y')], { id: 'b2' }, told(masks)), none)).data);
+    expect(await read([])).toContain('north77');
+    const hidden = await read([{ x: 0, y: 0, w: 9, h: 9 }]);
+    expect(hidden).not.toContain('north77');
+    expect(hidden).toContain('south88');
+  });
 });

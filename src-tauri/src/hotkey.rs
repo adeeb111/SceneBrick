@@ -111,7 +111,15 @@ pub fn printscreen_take(app: AppHandle) -> Result<PrintScreen, String> {
         s.hotkey = "PrintScreen".into();
         s.prtsc_taken = true;
     });
-    register(&app);
+    /* on the main thread, where the keys arrive: changing them from another one can lock against a key pressed just then */
+    let (tx, rx) = std::sync::mpsc::channel();
+    let h = app.clone();
+    app.run_on_main_thread(move || {
+        register(&h);
+        let _ = tx.send(());
+    })
+    .map_err(|e| e.to_string())?;
+    let _ = rx.recv_timeout(std::time::Duration::from_secs(5));
     Ok(printscreen_state())
 }
 

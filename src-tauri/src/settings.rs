@@ -117,12 +117,18 @@ fn update_at(f: &Path, change: impl FnOnce(&mut Settings)) -> Result<Settings, S
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
     /* a settings file that can't be read is kept beside it before it is ever written over */
-    if let Ok(old) = std::fs::read(f) {
-        if serde_json::from_slice::<Settings>(&old).is_err() {
-            crate::library::keep_damaged(f, &old)?;
-        }
-    }
-    let mut s = load_from(f);
+    let mut s = match std::fs::read(f) {
+        Ok(old) => match serde_json::from_slice(&old) {
+            Ok(s) => s,
+            Err(_) => {
+                crate::library::keep_damaged(f, &old)?;
+                Settings::default()
+            }
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Settings::default(),
+        /* there, but held by another program for a moment: the defaults must not be written over it */
+        Err(e) => return Err(format!("The settings could not be read, so nothing was changed: {e}")),
+    };
     change(&mut s);
     /* a name of its own, so a second SceneBrick saving at the same moment never shares the file */
     let tmp = f.with_file_name(format!(".settings.{}-{}.tmp", std::process::id(), crate::library::now_ms()));
@@ -168,6 +174,16 @@ pub fn set_settings(app: AppHandle, settings: Settings) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_that_cannot_be_read_are_never_replaced_by_defaults() {
+        /* a folder in its place: there, and not readable as a file */
+        let f = std::env::temp_dir().join(format!("sb-held-{}", crate::library::now_ms())).join("settings.json");
+        std::fs::create_dir_all(&f).unwrap();
+        assert!(update_at(&f, |s| s.steps = true).unwrap_err().contains("nothing was changed"));
+        assert!(f.is_dir());
+        let _ = std::fs::remove_dir_all(f.parent().unwrap());
+    }
 
     #[test]
     fn a_damaged_settings_file_is_kept_before_it_is_written_over() {

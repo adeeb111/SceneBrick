@@ -492,6 +492,9 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
     if (!st.scenes.length) return toast('Add a scene first.');
     const name = where?.label ?? st.title;
     if (kind === 'srt' && !toSrt(st).trim()) return toast('No captions to export.');
+    if (exporting) return toast('An export is still running');
+    /* pictures are still read when the page is left while it runs */
+    exporting = true;
     try {
       /* scenes whose picture is gone would export as empty frames: said until the person exports anyway */
       if (kind !== 'srt' && !warnedMissing) {
@@ -504,23 +507,21 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
           warnedMissing = true;
         }
       }
-      if (kind === 'html') { const p = await api.saveFile(await makeHtml(st, picAt), `${name}.html`); if (p) toast('Saved'); return; }
+      /* the story as it is now: scenes changed or removed while it is made don't change it halfway */
+      const now = structuredClone(st), nowPic = (i: number) => pic(now.scenes[i]);
+      if (kind === 'html') { const p = await api.saveFile(await makeHtml(now, nowPic), `${name}.html`); if (p) toast('Saved'); return; }
 
       if (kind === 'srt') { const p = await api.saveFile(new TextEncoder().encode(toSrt(st)), `${name}.srt`); if (p) toast('Saved'); return; }
       if (kind === 'board') {
         const shots = [];
-        for (const [i, s] of st.scenes.entries()) {
+        for (const [i, s] of now.scenes.entries()) {
           const c = new OffscreenCanvas(1280, 720);
-          drawScene(c.getContext('2d')!, s, 1280, 720, st.theme, 1, await picAt(i));
+          drawScene(c.getContext('2d')!, s, 1280, 720, now.theme, 1, await nowPic(i));
           const bytes = new Uint8Array(await (await c.convertToBlob({ type: 'image/png' })).arrayBuffer());
           shots.push({ label: `${i + 1}. ${s.kind === 'text' ? s.title : s.caption}`.slice(0, 40), caption: '', created: 0, sha256: '', w: 1280, h: 720, cursor: null, bytes });
         }
-        const p = await api.saveFile(await toSheet(shots, 3, false, st.title), `${name} storyboard.png`); if (p) toast('Saved'); return;
+        const p = await api.saveFile(await toSheet(shots, 3, false, now.title), `${name} storyboard.png`); if (p) toast('Saved'); return;
       }
-      if (exporting) return toast('An export is still running');
-      exporting = true;
-      /* the story as it is now: scenes changed or removed while the video is made don't change it halfway */
-      const now = structuredClone(st), nowPic = (i: number) => pic(now.scenes[i]);
       let stop = false;
       /* a progress line of its own (.keep), so other messages do not remove it */
       const bar = document.createElement('div'); bar.className = 'toast keep'; bar.setAttribute('role', 'status');
@@ -539,8 +540,9 @@ function run(main: HTMLElement, st: Story, startWhere: { collection: string; lab
         bar.remove();
         const p = await api.saveFile(out.bytes, `${name}.${out.ext}`);
         if (p) toast(`Saved ${p.split(/[\\/]/).pop()}`);
-      } finally { bar.remove(); exporting = false; settle(); }
+      } finally { bar.remove(); }
     } catch (e) { const m = errText(e); toast(m === 'cancelled' ? 'Stopped' : m, m !== 'cancelled'); }
+    finally { exporting = false; settle(); }
   }
   let exporting = false, saving = false, warnedMissing = false;
   async function save(): Promise<void> {

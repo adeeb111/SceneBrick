@@ -226,7 +226,8 @@ async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuff
     const show = ((stage === 'pick' && !!drag) || tool === 'ruler') && mouse.x >= 0;
     loupe.hidden = !show;
     if (!show) return;
-    const lg = lc.getContext('2d')!;
+    /* in plain memory: a tiny canvas on the graphics card would take the whole screenshot there with it */
+    const lg = lc.getContext('2d', { willReadFrequently: true })!;
     lg.imageSmoothingEnabled = false;
     lg.fillStyle = '#000'; lg.fillRect(0, 0, 11, 11);
     lg.drawImage(shot, Math.floor(mouse.x) - 5, Math.floor(mouse.y) - 5, 11, 11, 0, 0, 11, 11);
@@ -426,7 +427,8 @@ async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuff
     if (!sel || finishing) return;
     finishing = true;
     try {
-      const png = await pngOf(result());
+      const c = result(), png = await pngOf(c);
+      c.width = c.height = 0;
       const cur = !parts.length && info.cursor && info.cursor[0] >= sel.x && info.cursor[1] >= sel.y && info.cursor[0] < sel.x + sel.w && info.cursor[1] < sel.y + sel.h
         ? `${Math.round(info.cursor[0] - sel.x)},${Math.round(info.cursor[1] - sel.y)}` : '';
       await api.captureFinish(png, {
@@ -474,6 +476,7 @@ async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuff
       for (const { r, marks: to } of [...parts, { r: r0, marks: m0 }]) {
         const c = cut(pic, r, []);
         const found = [...findPrivate(await readWords(c, info.ocr_lang || 'eng', 0)), ...await findQr(c)];
+        c.width = c.height = 0;
         for (const f of found) {
           const m: Mark = { t: 'redact', color: '#1d1f29', x: r.x + f.x, y: r.y + f.y, x2: r.x + f.x + f.w, y2: r.y + f.y + f.h };
           to.push(m); priv.push({ to, m });

@@ -864,7 +864,7 @@ pub fn deliver(app: &AppHandle, action: &str, png: Vec<u8>, at: Captured) -> Res
                 .blocking_save_file();
             /* the overlay is already gone: a cancelled dialog or a failed write keeps the picture in the collection */
             let keep = move |why: &str, at: Captured, png: &[u8]| -> Result<String, String> {
-                let item = library::save_png(app, &collection, png, at)?;
+                let item = library::save_png(app, &collection, png, at).map_err(|e| on_clipboard(e, copy_png(png)))?;
                 let _ = app.emit("library-changed", &collection);
                 Ok(format!("{why}; kept in {collection} as {}", item.label))
             };

@@ -208,9 +208,11 @@ pub fn is_kept(app: &AppHandle, p: &Path) -> bool {
 }
 
 fn kept_in(root: &Path, p: &Path) -> bool {
-    match (p.canonicalize(), root.canonicalize()) {
-        (Ok(p), Ok(r)) => p.starts_with(r),
-        _ => false,
+    let Ok(r) = root.canonicalize() else { return false };
+    match p.canonicalize() {
+        Ok(p) => p.starts_with(r),
+        /* not there: a capture number is never given to another picture, also when that capture is gone */
+        Err(_) => p.file_name().is_some_and(|n| history::ss_num(&n.to_string_lossy()).is_some()) && p.parent().and_then(|d| d.canonicalize().ok()).is_some_and(|d| d.starts_with(r)),
     }
 }
 
@@ -1289,6 +1291,62 @@ mod tests {
         assert!(kept_in(&r, &r.join("c").join("..").join("c").join("ss1.png")));
         assert!(!kept_in(&r, &r.join("c").join("new.png")));
         assert!(!kept_in(&r.join("c"), &r.join("other.png")));
+        assert!(kept_in(&r, &r.join("c").join("ss3.png")), "a number is never reused");
+        assert!(!kept_in(&r.join("c"), &r.join("ss3.png")), "outside the folder any name will do");
+        let _ = std::fs::remove_dir_all(&r);
+    }
+
+    #[test]
+    fn evidence_stays_on_when_the_first_capture_comes() {
+        let mut m = Meta { evidence: true, ..Default::default() };
+        items::begin(&mut m, false);
+        assert!(m.evidence && m.created > 0);
+        let mut m = Meta::default();
+        items::begin(&mut m, true);
+        assert!(m.evidence);
+        m.evidence = false;
+        items::begin(&mut m, true);
+        assert!(!m.evidence, "only the first time");
+    }
+
+    #[test]
+    fn a_missing_picture_keeps_its_name_and_only_drawings_own_a_scene() {
+        let it = |file: &str, label: &str, made| Item { file: file.into(), label: label.into(), made, ..Default::default() };
+        let m = Meta { items: vec![Item { missing: true, ..it("Login.png", "Login", false) }, it("ss2.png", "ss2", false)], ..Default::default() };
+        assert!(items::name_held(&m, "ss2.png", "login.png"));
+        assert!(!items::name_held(&m, "Login.png", "login.png"), "its own name in other capitals");
+        assert!(!items::name_held(&m, "ss2.png", "Other.png"));
+        assert!(items::owns_scene(&it("Map.png", "Map", true)));
+        assert!(!items::owns_scene(&it("Map.jpg", "Map", false)));
+        assert!(!items::owns_scene(&it("Incidents.png", "Incidents", true)));
+    }
+
+    #[test]
+    fn a_loose_picture_leaves_a_drawings_file_where_it_is() {
+        let r = tmp("loose");
+        let d = r.join("c");
+        for f in ["Map.png", "Map.jpg", "Map.scene"] {
+            std::fs::write(d.join(f), b"x").unwrap();
+        }
+        let it = |file: &str, made| Item { file: file.into(), label: "Map".into(), made, ..Default::default() };
+        let mut m = Meta { items: vec![it("Map.png", true), it("Map.jpg", false)], ..Default::default() };
+        let mut idx = vec![];
+        recycle::recycle_one(&r, &d, "c", &mut m, &mut idx, "Map.jpg").unwrap();
+        assert!(d.join("Map.scene").exists());
+        recycle::recycle_one(&r, &d, "c", &mut m, &mut idx, "Map.png").unwrap();
+        assert!(!d.join("Map.scene").exists());
+        let _ = std::fs::remove_dir_all(&r);
+    }
+
+    #[test]
+    fn a_picture_without_a_hash_is_unrecorded_not_changed() {
+        let r = tmp("nohash");
+        let d = r.join("c");
+        std::fs::write(d.join("New.png"), b"x").unwrap();
+        log(&d, true, "renamed", "New.png", "", "Old.png").unwrap();
+        let v = items::verify_dir(&d).unwrap();
+        assert!(v.changed.is_empty());
+        assert_eq!(v.unrecorded, ["New.png"]);
         let _ = std::fs::remove_dir_all(&r);
     }
 

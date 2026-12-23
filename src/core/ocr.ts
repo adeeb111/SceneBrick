@@ -15,12 +15,13 @@ export async function readWords(from: Src, lang = 'eng', minConf = 35): Promise<
   const w = src.width, h = src.height, scale = readScale(w, h);
   const input = document.createElement('canvas');
   input.width = Math.round(w * scale); input.height = Math.round(h * scale);
-  const g = input.getContext('2d')!;
+  const g = input.getContext('2d', { willReadFrequently: true })!;
   g.imageSmoothingQuality = 'high';
   g.drawImage(src as CanvasImageSource, 0, 0, input.width, input.height);
   if (from instanceof Blob) (src as ImageBitmap).close();
-  const reader = await take(lang);
+  let reader: Awaited<ReturnType<typeof take>> | undefined;
   try {
+    reader = await take(lang);
     const r = await (await reader.worker).recognize(input, {}, { blocks: true } as never);
     type W = { text: string; confidence: number; bbox: { x0: number; y0: number; x1: number; y1: number } };
     const blocks = (r.data as unknown as { blocks?: { paragraphs: { lines: { words: W[] }[] }[] }[] }).blocks ?? [];
@@ -36,7 +37,7 @@ export async function readWords(from: Src, lang = 'eng', minConf = 35): Promise<
     }
     return out;
   } finally {
-    give(reader);
+    if (reader) give(reader);
     /* tens of megabytes: not left for the browser to clear up some time */
     input.width = input.height = 0;
   }

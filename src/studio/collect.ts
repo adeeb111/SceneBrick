@@ -499,12 +499,15 @@ async function packProject(name: string, meta: Meta): Promise<void> {
   const files: Record<string, Uint8Array> = { 'collection.json': strToU8(JSON.stringify({ app: 'SceneBrick', v: 1, name, evidence: meta.evidence, items: meta.items, history: meta.evidence ? await api.history(name) : [] }, null, 1)) };
   /* what is not there is fine; what is there and can't be read is told before anything is saved */
   const bad: string[] = [];
+  const { PROJECT_FILE, PROJECT_MAX } = await import('../core/zip');
   const pack = async (label: string) => {
     try { const s = await api.sceneRead(name, label); if (s) files[`scenes/${label}.scene`] = strToU8(s); return s; } catch { bad.push(`${label} (editable file)`); return null; }
   };
   let outside = 0;
   for (const it of meta.items) {
-    try { if (it.missing) throw new Error('missing'); files[`pictures/${it.file}`] = await api.read(name, it.file); } catch { bad.push(it.label); continue; }
+    try { if (it.missing) throw new Error('missing'); const b = await api.read(name, it.file); if (b.length >= PROJECT_FILE) throw new Error('too big'); files[`pictures/${it.file}`] = b; } catch { bad.push(it.label); continue; }
+    /* bigger than a project may be when it is opened: said now, not on the other PC */
+    if (Object.values(files).reduce((t, b) => t + b.length, 0) > PROJECT_MAX) return toast('This collection is too big for one project file (about 1 GB). Move some pictures to another collection first.', true);
     outside += scenesOutside(await pack(it.label), name);
     toast(`Packing ${Object.keys(files).length - 1}…`);
   }
@@ -538,11 +541,11 @@ async function readAll(name: string, meta: Meta): Promise<void> {
     for (const t of now) { const it = todo.find(i => i.file === t.file); if (it && kept.has(t.file)) it.text = t.text; else failed++; }
   };
   try {
-    const { readWords, twoByTwo, wordsToText } = await import('../core/ocr');
+    const { readWords, twoByTwo, wordsToText, worthCopying } = await import('../core/ocr');
     await twoByTwo(todo, async it => {
       toast(`Reading ${++done} of ${todo.length}…`);
       try {
-        const text = wordsToText(await readWords(new Blob([await api.read(name, it.file) as BlobPart]), settings.ocr_lang || 'eng'));
+        const text = wordsToText(worthCopying(await readWords(new Blob([await api.read(name, it.file) as BlobPart]), settings.ocr_lang || 'eng', 0)));
         got.push({ file: it.file, sha: it.sha256, text });
       } catch { failed++; }
       if (got.length >= 25 || Date.now() - last > 10_000) await keep();

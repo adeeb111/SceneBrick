@@ -71,6 +71,8 @@ export const api = {
   recoveryWrite: (key: string, json: string) => invoke<void>('recovery_write', { key, json }),
   recoveryList: () => invoke<[string, number][]>('recovery_list'),
   recoveryRead: (key: string) => invoke<string>('recovery_read', { key }),
+  /** Opens work put aside by recoveryList; returns the page it belongs to. */
+  recoveryTake: (key: string) => invoke<string>('recovery_take', { key }),
   recoveryClear: (key: string) => invoke<void>('recovery_clear', { key }),
   setAutostart: (on: boolean) => invoke<void>('set_autostart', { on }),
   openInPdfbrick: (pdf: Uint8Array) => invoke<void>('open_in_pdfbrick', pdf),

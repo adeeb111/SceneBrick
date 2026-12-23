@@ -550,6 +550,13 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
           const f = flat();
           if (overlay) { f.getContext('2d')!.drawImage(overlay, overlayAt.x, overlayAt.y, overlayAt.w, overlayAt.h); overlay = null; shapes = null; pictureReshaped(); }
           const out = straighten(f.getContext('2d')!.getImageData(0, 0, W, H), quad);
+          /* Brush edits are bent the same way, so they stay on what they were painted on */
+          ph.reshape(m => {
+            const whole = canvas(W, H), wg = whole.getContext('2d')!; wg.drawImage(m, 0, 0, W, H);
+            const bent = straighten(wg.getImageData(0, 0, W, H), quad), n = canvas(bent.width, bent.height);
+            n.getContext('2d')!.putImageData(bent, 0, 0);
+            return n;
+          });
           layers.length = 1;
           W = out.width; H = out.height;
           const base = layers[0]; base.c = canvas(W, H); base.c.getContext('2d')!.putImageData(out, 0, 0); base.mask = null; base.marks = [];
@@ -918,7 +925,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     const order = ['addlayer', 'dup', 'dellayer', 'up', 'down', 'cutout', 'maskfromsel', 'maskdrop', 'ai'].includes(s) ? hist.orderStep(layers, active) : null;
     switch (s) {
       case 'addlayer': active = addLayer(`Layer ${nextId}`); break;
-      case 'dup': { const l = addLayer(`${active.name} copy`, active.c); l.marks = [...active.marks]; layers.splice(layers.indexOf(l), 1); layers.splice(i + 1, 0, l); active = l; break; }
+      case 'dup': { const l = addLayer(`${active.name} copy`, active.c); l.marks = [...active.marks]; l.opacity = active.opacity; l.blend = active.blend; if (active.mask) { l.mask = canvas(W, H); l.mask.getContext('2d')!.drawImage(active.mask, 0, 0); } layers.splice(layers.indexOf(l), 1); layers.splice(i + 1, 0, l); active = l; break; }
       case 'dellayer': if (layers.length > 1) { layers.splice(i, 1); active = layers[Math.max(0, i - 1)]; } break;
       case 'up': if (i < layers.length - 1) { [layers[i], layers[i + 1]] = [layers[i + 1], layers[i]]; } break;
       case 'down': if (i > 0) { [layers[i], layers[i - 1]] = [layers[i - 1], layers[i]]; } break;
@@ -1303,10 +1310,10 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
   /* this picture can switch to Draw and back; leaving asks if either side has unsaved work */
   startEdit(main.parentElement ?? main, main, {
     base: async () => {
-      const out = output(false);
+      const out = output(false), now = ph.bounds(), at = overlayAt;
       const blob = out instanceof HTMLCanvasElement ? await new Promise<Blob>((res, rej) => out.toBlob(b => (b ? res(b) : rej(new Error('The picture is too big.'))), 'image/png')) : await out.convertToBlob({ type: 'image/png' });
       const src = await new Promise<string>(res => { const f = new FileReader(); f.onload = () => res(String(f.result)); f.readAsDataURL(blob); });
-      return { src, w: out.width, h: out.height };
+      return { src, w: out.width, h: out.height, dx: at.x - now.x, dy: at.y - now.y };
     },
     setShapes: json => { shapes = json; },
     shapes: () => shapes,
@@ -1330,7 +1337,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
       if (dirty || !src.file) { await save(); if (dirty) throw new Error('The picture could not be saved.'); }
       return { collection: src.collection, file: src.file };
     },
-    /* the whole session was left: Draw's and Story's kept work goes too */
+    /* the whole session was left: Draw's and Story's kept work goes too (work put aside after a crash has its own name) */
     left: () => { void api.recoveryClear('edit'); void api.recoveryClear('draw'); void api.recoveryClear('story'); },
   }, {
     draw: async (host, base, kept) => {

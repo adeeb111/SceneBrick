@@ -23,6 +23,6 @@ export function join(src: CanvasImageSource, areas: Area[]): OffscreenCanvas {
   const { w, h, at } = layOut(areas);
   const c = new OffscreenCanvas(w, h), g = c.getContext('2d', { willReadFrequently: true })!;
   g.fillStyle = '#fff'; g.fillRect(0, 0, w, h);
-  areas.forEach((a, i) => g.drawImage(cut(src, a.r, hiddenIn(areas, a)), ...at[i]));
+  areas.forEach((a, i) => { const one = cut(src, a.r, hiddenIn(areas, a)); g.drawImage(one, ...at[i]); one.width = one.height = 0; });
   return c;
 }

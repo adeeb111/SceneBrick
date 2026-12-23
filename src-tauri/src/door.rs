@@ -201,17 +201,46 @@ fn arg<'a>(args: &'a Value, k: &str) -> Option<&'a str> {
 
 /// Whether an AI app may see a collection: only one the person shares, and never an Evidence one.
 fn may_see(m: &library::Meta) -> Result<(), String> {
-    if m.evidence {
-        Err("Evidence collections are not shared with AI apps.".into())
-    } else if !m.ai {
-        Err("That collection is not shared with AI apps. The person can share it in SceneBrick: Settings, AI apps.".into())
+    /* one answer for Evidence, not shared and not there: which of them it is, is not told */
+    if m.evidence || !m.ai {
+        Err("That collection is not shared with AI apps. The person chooses which are, in SceneBrick: Settings, AI apps. Evidence never is.".into())
     } else {
         Ok(())
     }
 }
 
-/// The name a collection is told by: "#" and when it was made, if its own name holds one of the person's words to hide.
-fn told_name(words: &str, name: &str, created: u64) -> String {
+/// An email or an IP address in a collection's name.
+fn private_name(name: &str) -> bool {
+    let ip = |t: &str| t.trim_matches('.').parse::<std::net::Ipv4Addr>().is_ok();
+    let mail = |t: &str| t.split_once('@').is_some_and(|(a, b)| !a.is_empty() && b.trim_matches('.').contains('.'));
+    name.split(|c: char| !c.is_ascii_digit() && c != '.').any(ip) || name.split(|c: char| c.is_whitespace() || "()[],;".contains(c)).any(mail)
+}
+
+/// What must not stand in a collection's name: the words in Settings and those of any shared incident, a line each, and
+/// whether private details are hidden too.
+fn name_rules(app: &AppHandle) -> (String, bool) {
+    let s = crate::settings::load(app);
+    let mut words = s.mcp_words;
+    for c in library::lib_info(app.clone()).collections.into_iter().filter(|c| c.ai && !c.evidence) {
+        let told = library::lib_scene_read(app.clone(), c.name, "Incidents".into()).ok().flatten().unwrap_or_default();
+        incident_words(&told, &mut words);
+    }
+    (words, s.mcp_hide)
+}
+
+fn incident_words(json: &str, words: &mut String) {
+    let j: Value = serde_json::from_str(json).unwrap_or_default();
+    for t in j["list"].as_array().into_iter().flatten().filter_map(|i| i["terms"].as_str()) {
+        words.push('\n');
+        words.push_str(t);
+    }
+}
+
+/// The name a collection is told by: "#" and when it was made, if its own name holds something to hide.
+fn told_name((words, hide): &(String, bool), name: &str, created: u64) -> String {
+    if *hide && private_name(name) {
+        return format!("#{created}");
+    }
     let bare = |t: &str| t.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
     let n = bare(name);
     if words.lines().map(bare).any(|w| w.chars().count() >= 2 && n.contains(&w)) { format!("#{created}") } else { name.to_string() }
@@ -222,7 +251,7 @@ fn real_name(app: &AppHandle, told: &str) -> String {
     if !told.starts_with('#') {
         return told.to_string();
     }
-    let words = crate::settings::load(app).mcp_words;
+    let words = name_rules(app);
     let all = library::lib_info(app.clone()).collections;
     all.into_iter().find(|c| told_name(&words, &c.name, c.created) == told).map_or(told.to_string(), |c| c.name)
 }
@@ -260,7 +289,7 @@ fn folder(app: &AppHandle, name: &str, items: &[library::Item]) -> Value {
     let told = library::lib_scene_read(app.clone(), name.into(), "Incidents".into()).ok().flatten();
     let drafts: Vec<String> = library::lib_drafts(app.clone(), name.into()).unwrap_or_default().into_iter().map(|d| d.1).collect();
     let known = library::lib_info(app.clone()).collections.into_iter().find(|c| c.name == name).map_or(0, |c| c.created);
-    let name = told_name(&crate::settings::load(app).mcp_words, name, known);
+    let name = told_name(&name_rules(app), name, known);
     json!({ "name": name, "items": items, "told": told, "drafts": drafts })
 }
 
@@ -288,8 +317,10 @@ fn call(app: &AppHandle, name: &str, args: &Value, go: &dyn Fn() -> Result<(), S
         "list_collections" => {
             let mut c: Vec<_> = library::lib_info(app.clone()).collections.into_iter().filter(|c| c.ai && !c.evidence).collect();
             c.sort_by_key(|c| std::cmp::Reverse(c.created));
-            let words = crate::settings::load(app).mcp_words;
-            let list: Vec<Value> = c.iter().map(|c| json!({ "name": told_name(&words, &c.name, c.created), "pictures": c.count })).collect();
+            let words = name_rules(app);
+            /* counted as they are told of: an original that stays hidden is not in the number either */
+            let count = |c: &str| library::lib_items(app.clone(), c.into()).map_or(0, |m| seen(&m).len());
+            let list: Vec<Value> = c.iter().map(|c| json!({ "name": told_name(&words, &c.name, c.created), "pictures": count(&c.name) })).collect();
             let hint = if list.is_empty() { "The person shares no collection yet. They choose in SceneBrick: Settings, AI apps." } else { "" };
             Ok(json!({ "collections": list, "hint": hint }))
         }
@@ -368,15 +399,17 @@ fn call(app: &AppHandle, name: &str, args: &Value, go: &dyn Fn() -> Result<(), S
             let it = library::save_png_from(app, &coll, &png, "added by an AI app", &library::sha(&bytes))?;
             let caption = arg(args, "caption").unwrap_or("Added by an AI app").to_string();
             library::lib_caption(app.clone(), coll.clone(), it.file.clone(), caption)?;
-            Ok(json!({ "saved": it.file, "label": it.label, "collection": told_name(&crate::settings::load(app).mcp_words, &coll, m.created) }))
+            Ok(json!({ "saved": it.file, "label": it.label, "collection": told_name(&name_rules(app), &coll, m.created) }))
         }
         "set_caption" => {
             let (coll, m) = shared(app, args)?;
-            let it = shared_item(&m, arg(args, "file").ok_or("Say which picture (file).")?)?;
+            let file = arg(args, "file").ok_or("Say which picture (file).")?;
+            let it = shared_item(&m, file)?;
             let caption = args.get("caption").and_then(Value::as_str).unwrap_or("").to_string();
             go()?;
-            library::lib_caption(app.clone(), coll, it.file.clone(), caption)?;
-            Ok(json!({ "captioned": it.file, "label": it.label }))
+            library::lib_caption(app.clone(), coll, it.file, caption)?;
+            /* as the AI app named it: the real name may hold something it was not told */
+            Ok(json!({ "captioned": file }))
         }
         "open_diagram" => {
             let d = diagram_text(args.get("mermaid").and_then(Value::as_str).unwrap_or(""))?;
@@ -469,9 +502,20 @@ mod tests {
 
     #[test]
     fn a_collection_with_a_word_to_hide_is_told_by_number() {
-        assert_eq!(told_name("Sample Customer\n", "Visit sample-customer 3", 77), "#77");
-        assert_eq!(told_name("Sample Customer\n\n", "Lab", 77), "Lab");
-        assert_eq!(told_name("", "Lab", 77), "Lab");
+        let told = |w: &str, hide, n: &str| told_name(&(w.to_string(), hide), n, 77);
+        assert_eq!(told("Sample Customer\n", false, "Visit sample-customer 3"), "#77");
+        assert_eq!(told("Sample Customer\n\n", true, "Lab"), "Lab");
+        assert_eq!(told("", true, "Lab"), "Lab");
+        for n in ["Visit 10.0.0.5", "10.0.0.5 (2)", "someone@example.com", "Mail (someone@example.com)"] {
+            assert_eq!(told("", true, n), "#77", "{n}");
+            assert_eq!(told("", false, n), n);
+        }
+        for n in ["2026-12-21", "v1.2.3", "Release 1.1", "@home", "a@b"] {
+            assert_eq!(told("", true, n), n);
+        }
+        let mut w = String::from("x");
+        incident_words(r#"{"kind":"incidents","list":[{"terms":"Northlab\nEast"},{}]}"#, &mut w);
+        assert_eq!(told(&w, false, "Visit northlab"), "#77");
     }
 
     #[test]

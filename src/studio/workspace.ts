@@ -6,7 +6,8 @@ import { guardLeave } from './studio';
 import { toast, errText } from '../api';
 
 export type Kind = 'edit' | 'draw' | 'story';
-export interface Base { src: string; w: number; h: number }
+/** `dx`, `dy`: how far Draw's shapes have to move to stay on what they cover (a frame was added, removed or changed). */
+export interface Base { src: string; w: number; h: number; dx: number; dy: number }
 export interface EditSide {
   /** The picture with its photo edits (and frame), as Draw's background. */
   base(): Promise<Base>;
@@ -25,7 +26,7 @@ export interface EditSide {
   left(): void;
 }
 export interface DrawSide {
-  setBase(src: string, w: number, h: number): void;
+  setBase(b: Base): void;
   overlay(): Promise<HTMLCanvasElement | null>;
   shapes(): string | null;
   dirty(): boolean;
@@ -98,7 +99,7 @@ export async function switchTo(kind: Kind): Promise<void> {
       /* the session may have ended while waiting (another page opened): nothing more to do */
       if (session !== s) return;
       park(from);
-      if (s.draw) { unpark(s.main, s.draw.host); s.draw.api.setBase(base.src, base.w, base.h); }
+      if (s.draw) { unpark(s.main, s.draw.host); s.draw.api.setBase(base); }
       else {
         const host = fresh(s.main);
         s.draw = { host, api: { setBase: () => undefined, overlay: async () => null, shapes: () => null, dirty: () => false, fresh: () => false, markSaved: () => undefined } };

@@ -155,6 +155,7 @@ fn main() {
             extra::recovery_write,
             extra::recovery_list,
             extra::recovery_read,
+            extra::recovery_take,
             extra::recovery_clear,
             extra::set_autostart,
             extra::open_in_pdfbrick,

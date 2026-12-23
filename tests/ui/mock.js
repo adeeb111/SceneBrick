@@ -137,7 +137,7 @@
     lib_open_folder: () => {}, lib_stitch: async a => add(a.collection, lib[a.collection].files[a.files[0]], ''),
     save_file: (body, h) => { saved.push({ name: decodeURIComponent(h['x-name']), bytes: new Uint8Array(body) }); return `/tmp/${h['x-name']}`; },
     copy_bytes: () => {}, pin_bytes: () => {}, set_steps: () => {}, capture_start: () => {}, repeat_last: () => {},
-    recovery_write: a => { recovery[a.key] = a.json; }, recovery_list: () => [], recovery_read: a => recovery[a.key], recovery_clear: a => { delete recovery[a.key]; },
+    recovery_write: a => { recovery[a.key] = a.json; }, recovery_list: () => [], recovery_read: a => recovery[a.key], recovery_take: a => { const k = a.key.split('-old')[0]; recovery[k] = recovery[a.key]; delete recovery[a.key]; return k; }, recovery_clear: a => { delete recovery[a.key]; },
     start_files: async () => { if (window.__start) await window.__seedFolder(); return window.__start ?? []; },
     batch_write: (body, h) => { const dir = decodeURIComponent(h['x-dir']); if (!(window.__outDirs ?? []).includes(dir)) throw 'Pick the folder for the results again.'; const name = decodeURIComponent(h['x-name']); const list = (window.__batch ??= []); let n = name, k = 1; while (list.some(x => x.name === n)) n = name.replace(/(\.\w+)$/, ` (${++k})$1`); list.push({ name: n, bytes: new Uint8Array(body) }); return n; },
     start_siblings: a => { const dir = a.path.replace(/[^/]+$/, ''); return Object.keys(folder).filter(p => p.startsWith(dir)).sort((x, y) => x.localeCompare(y, undefined, { numeric: true })); },

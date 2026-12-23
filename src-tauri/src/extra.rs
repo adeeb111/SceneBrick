@@ -15,14 +15,37 @@ pub fn recovery_write(app: AppHandle, key: String, json: String) -> Result<(), S
         return Err("Can't keep that.".into());
     }
     let d = recovery_dir(&app)?;
-    let tmp = d.join(format!(".{name}.tmp"));
-    std::fs::write(&tmp, json).map_err(|e| e.to_string())?;
-    std::fs::rename(tmp, d.join(format!("{name}.json"))).map_err(|e| e.to_string())
+    crate::library::write_atomic(&d.join(format!("{name}.json")), json.as_bytes())
 }
 
+/// Work a crash left behind, asked for once as Studio opens. Each is put aside under a name of its own ("story-old1"), so
+/// new work, which is kept as "story", never writes over it or clears it.
 #[tauri::command]
 pub fn recovery_list(app: AppHandle) -> Vec<(String, u64)> {
-    let Ok(d) = recovery_dir(&app) else { return vec![] };
+    recovery_dir(&app).map(|d| set_aside(&d)).unwrap_or_default()
+}
+
+/// Work put aside is opened: it is the kept work of its page again. Returns that page's key.
+#[tauri::command]
+pub fn recovery_take(app: AppHandle, key: String) -> Result<String, String> {
+    take_back(&recovery_dir(&app)?, &crate::library::clean_name(&key))
+}
+
+fn take_back(d: &std::path::Path, key: &str) -> Result<String, String> {
+    let kind = key.split("-old").next().unwrap_or(key).to_string();
+    std::fs::rename(d.join(format!("{key}.json")), d.join(format!("{kind}.json"))).map_err(|e| e.to_string())?;
+    Ok(kind)
+}
+
+fn set_aside(d: &std::path::Path) -> Vec<(String, u64)> {
+    for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
+        let n = e.file_name().to_string_lossy().to_string();
+        if let Some(key) = n.strip_suffix(".json").filter(|k| !k.starts_with('.') && !k.contains("-old")) {
+            if let Some(to) = (1..1000).map(|k| d.join(format!("{key}-old{k}.json"))).find(|p| !p.exists()) {
+                let _ = std::fs::rename(e.path(), to);
+            }
+        }
+    }
     std::fs::read_dir(d)
         .map(|rd| {
             rd.flatten()
@@ -126,4 +149,26 @@ pub fn open_default_apps() -> Result<(), String> {
     return std::process::Command::new("explorer").arg("ms-settings:defaultapps?registeredAppUser=SceneBrick").spawn().map(|_| ()).map_err(|e| e.to_string());
     #[cfg(not(windows))]
     Err("This is a Windows setting.".into())
+}
+
+#[cfg(test)]
+mod recovery_tests {
+    use super::*;
+
+    #[test]
+    fn work_left_for_later_is_not_touched_by_new_work() {
+        let d = std::env::temp_dir().join(format!("sb-rec-{}", crate::library::now_ms()));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("story.json"), "old").unwrap();
+        assert_eq!(set_aside(&d)[0].0, "story-old1");
+        /* "Later", then a new story crashes too */
+        std::fs::write(d.join("story.json"), "new").unwrap();
+        let mut keys: Vec<String> = set_aside(&d).into_iter().map(|x| x.0).collect();
+        keys.sort();
+        assert_eq!(keys, ["story-old1", "story-old2"]);
+        assert_eq!(take_back(&d, "story-old1").unwrap(), "story");
+        assert_eq!(std::fs::read_to_string(d.join("story.json")).unwrap(), "old");
+        assert!(d.join("story-old2.json").exists());
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }

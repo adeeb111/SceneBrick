@@ -35,17 +35,19 @@ export function drawMarks(g: Ctx, marks: Mark[], lw: number, src?: CanvasImageSo
   const redacts = marks.filter(m => m.t === 'redact');
   if (!redacts.length) { for (const m of marks) drawMark(g, m, lw, src); return; }
   for (const m of redacts) drawMark(g, m, lw);
-  let safeSrc = src;
+  let safeSrc = src, copy: OffscreenCanvas | null = null;
   if (src && marks.some(m => m.t === 'magnify')) {
     const s = src as { width: number; height: number };
     const c = new OffscreenCanvas(Math.max(1, s.width), Math.max(1, s.height));
-    const cg = c.getContext('2d')!;
+    /* in plain memory, and let go below: this runs on every repaint of the capture screen */
+    const cg = c.getContext('2d', { willReadFrequently: true })!;
     cg.drawImage(src, 0, 0);
     for (const m of redacts) drawMark(cg, m, lw);
-    safeSrc = c;
+    safeSrc = copy = c;
   }
   for (const m of marks) if (m.t !== 'redact') drawMark(g, m, lw, safeSrc);
   for (const m of redacts) drawMark(g, m, lw);
+  if (copy) copy.width = copy.height = 0;
 }
 
 export function drawMark(g: Ctx, m: Mark, lw: number, src?: CanvasImageSource): void {
