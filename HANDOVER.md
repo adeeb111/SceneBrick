@@ -1,7 +1,8 @@
 # Handover: what is true now
 Last rewritten 23 December 2026. The only handover and the only list of what is next. Rewrite it at the end of your session.
-- Live release: **1.0.0** (6 December 2026), signed, on `main` and the website. The version files still say 1.0.0.
-- **Everything goes in 1.1** (Adeeb, 23 December): the daily-use tools, **Live Draw** and the new tools for AI apps too. 1.1 waits for the test below.
+- Live release: **1.0.0** (6 December 2026), signed, on `main` and the website. The version files say 1.1.0.
+- **Everything goes in 1.1** (Adeeb, 23 December): the daily-use tools, **Live Draw** and the new tools for AI apps too. He said go ahead with 1.1 (23 December): tag `v1.1.0-beta.1` makes CI build a hidden draft with the Windows setup. The test below decides.
+- **After the test:** fixes in one build; merge dev-1.0 into `main`, tag `v1.1.0`, CI makes the draft, its notes are written, he runs `scripts/finish-release.ps1 v1.1.0 -Publish`; only then `site/` goes to `gh-pages` (its Download button leads to the newest public release).
 
 ## Test on Adeeb's PC: one build, 24 December
 **His PC is off limits until he says it is free.** Unsigned copy: `tauri build --no-bundle --config` with identifier `...scenebrick.test`, its `settings.json` written first with `root` in its own
@@ -33,7 +34,7 @@ Measured there on 22 December: key to capture screen 50-95 ms (was 200); 45 capt
 ## Next
 | # | What | State |
 | --- | --- | --- |
-| 1 | The test above, then 1.1 | **PC session** |
+| 1 | The test above with the beta's setup, then 1.1 | **PC session** |
 | 2 | The rest of P0: 30 warm and 5 first captures, 200 capture and cancel rounds with memory before and after, mixed scaling, a monitor unplugged, locked screen, upgrade and going back | after 1 |
 | 3 | Left out on purpose: reading text by itself after each capture, redaction profiles, the display scale of a scrolling capture; in Live Draw: showing keys and clicks (needs a keyboard hook), a live magnifier (it works on a frozen screen), drawings that follow a window | ask him |
 | 4 | SceneBrick Watch (recording in the background) is parked until he brings it up. Then: the PC monitor link, P4 guides that share a step, P3 rules, P6 short replay last | after |
