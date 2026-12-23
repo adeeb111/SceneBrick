@@ -5,7 +5,7 @@ Last rewritten 23 December 2026. The only handover and the only list of what is 
 
 ## Test on Adeeb's PC: one build, 24 December
 **His PC is off limits until he says it is free.** Unsigned copy: `tauri build --no-bundle --config` with identifier `...scenebrick.test`, its `settings.json` written first with `root` in its own
-LOCALAPPDATA folder; delete both its folders after. Another screenshot program holds (Shift+)Print Screen there: use Ctrl+Shift+X.
+LOCALAPPDATA folder; delete both its folders after, then start the real SceneBrick once (they share the taskbar menu, autostart and Print Screen settings). Another screenshot program holds (Shift+)Print Screen there: use Ctrl+Shift+X.
 Fixed in the cloud, **none of it seen on Windows yet**; try each (the steps: `docs/WINDOWS-CHECKS.md`):
 | What | Expect |
 | --- | --- |
@@ -18,6 +18,8 @@ Fixed in the cloud, **none of it seen on Windows yet**; try each (the steps: `do
 | Scrolling capture (doc.rust-lang.org, Vec; a long table whose row lights up under the mouse) | the side menu once, no text missing; is the first code block still there twice? Quick drags on the capture screen: the size asked for |
 | Live Draw | everything: it never ran on Windows. In mouse mode typing goes to the program in front at once; two monitors: Undo takes one drawing; Print Screen, then Save as while drawing; Esc works elsewhere after |
 | AI apps' new tools | a yes for each picture, and the card is not in it; an area beside "password:" comes back covered; a drawing goes the moment a card opens, and never lies under the toolbar |
+| Unsaved work | edit a picture, end SceneBrick in Task Manager, start it: the work is offered and **opens** (until 23 December it never did) |
+| F5 | in Live Draw, on the capture screen and in Studio: nothing happens |
 | Not checked before either | Compare and Incident on real screenshots (small fonts, dark mode, long tables), 150%, after sleep, Desk into Teams or Outlook, a table into Excel, setup, `scripts/test-build.ps1` (signed) |
 
 Measured there on 22 December: key to capture screen 50-95 ms (was 200); 45 captures 363 MB RAM (was 521).
@@ -43,8 +45,8 @@ Can't be changed: Windows' own window picker names the page ("tauri.localhost") 
   - **Ask** (`src/ask`): SceneBrick answers which, how many, errors that came back and what changed; MindBot the rest, from at most 40 likely
     pictures. It can't change anything, keeps no chat, runs only while its page is open. Memory keeps what the person tells it.
   - New for AI apps (`screen.rs`, `since.rs`): long lists in parts, what changed since a mark, one picture of the screen, pointing at things on it.
-    Rules: private details of an area are looked for on the whole screen (`Item.covers`); kept answers go when sharing or hiding changes
-    (`forget_answers`); a collection told by number isn't taken by its name. Whoever had them on turns them on again for the new tools.
+    Rules: private details of an area are looked for on the whole screen and burned into the saved picture (`screen::cover`); answers go when
+    sharing or hiding changes (`forget_answers`); what is told by number isn't taken by its name. After an update "add" falls back to "look".
   - Tested with the real program on Linux (`tests/mcp/run.py`, 58) and in a browser (`run.py ask`, 13). Not on Windows. About 10 MB in the installed app.
   - For MindBot's own repo: pictures in AppDoor's answers and the patched signature library (done here, `vendor/README.md`); Enter doesn't send in `mindbot/ui` (done in `ask.ts`).
 - **Daily use**: after a capture, several areas, copy as a table, read a QR code, pin the text, live pin. **Pins** (`pins.rs`), **live pins** (`live.rs`:
@@ -58,24 +60,22 @@ Can't be changed: Windows' own window picker names the page ("tauri.localhost") 
 - Rules from the reviews: private words leave titles, notes and names only after **every** picture was read
   (`core/blackout.ts`); a cover stays on what it hides through a frame, a look and an SVG; Evidence is never turned off by a capture; only a drawing
   owns a `.scene` (`owns_scene`); work found after a crash is put aside (`story-old1`) so new work can't replace it.
-- Batch blacks out **first**, whatever the order
-  of the steps; Studio waits for what is being typed before it closes (`written`) and asks while an export runs (`job`); a picture edited after a part
+- Batch blacks out **first**, whatever the order of the steps; Studio waits for what is being typed before it closes (`written`) and asks while an export runs (`job`); a picture edited after a part
   was covered by hand is hidden from AI apps until it is looked over in Review and share; clean-up takes only captures nobody touched.
 - Scrolling capture: rows that are there once in both grabs say how far the page went (`went`); a menu that stays put is kept once (`stays`), and
   when unsure twice: text is never painted over. Compare calls a fade a fade only if every small part of it is (`faded`).
 - **Live Draw** (`livedraw.rs`, `src/livedraw`): Ctrl+Shift+D (his choice, changeable) draws over the live desktop; the key again gives the mouse back.
   Nothing runs while it is closed. The screen is only taken for Freeze and Capture. AI apps' marks look different, carry their name, go by themselves.
-- A recording is made an ordinary MP4 where it lies (`mp4.rs`); a WebM still has no length.
-- Open: a finished capture is encoded and decoded twice (about 85 ms at 4K, after the screen is free again); AppDoor keeps up to 180 MB of pictures AI apps sent (MindBot's repo);
-  a password labelled in one picture and alone in the next is covered there only in Incident and for AI apps.
-- Known gap: a renamed picture is missing in the stories that show it.
+- Clean-up looks through every collection's stories and drafts first (`unused`). A command also belongs in `build.rs` and a `capabilities` file: a test
+  checks it. A list that acts at once has `data-menu`; a delete button is `data-a="del"` or `data-c="delete"` (main.ts stops its double-click).
+- Open: small side menus (2-3 items) repeat in a scrolling capture; a finished capture is encoded and decoded twice (about 85 ms at 4K, after the screen is free again); AppDoor keeps up to 180 MB of pictures AI apps sent (MindBot's repo);
+  a password labelled in one picture and alone in the next is covered there only in Incident and for AI apps; a renamed picture is missing in the stories that show it; a WebM recording has no length.
 
 ## Decided, don't ask again
 - No clipboard history, no meeting tools, receipts, reminders or translation (21 December). Later, not now: saved searches in Collect, screenshots on a
   board in Draw, promo graphics. By default only Print Screen keys are taken, and Ctrl+Shift+D for Live Draw (23 December).
 - 1.1 is about speed: the capture screen stays loaded, and memory may be a little higher for it.
-- SceneBrick is for capture to documentation: evidence, privacy, steps and story, diagrams. It doesn't chase photo editors.
-- Offline, no admin rights, no telemetry. Video without sound. One accent, teal. No company or product names.
+- SceneBrick is for capture to documentation: evidence, privacy, steps and story, diagrams. It doesn't chase photo editors. Video without sound.
 - The installer carries WebView2, so setup never goes online (about 330 MB).
 
 **Finished, don't check again:** 0.2, the tester rounds of 2 December, the security check of 5 December, Quick view, Batch, AI apps over MCP, signing, setup window.
