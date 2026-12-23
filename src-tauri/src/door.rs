@@ -59,6 +59,14 @@ fn yes_off_windows(_: appdoor::Ask) -> Said {
     Said::CantAsk
 }
 
+/// Answers kept for AI apps (a job's, or a request sent again) go: what the person shares or hides has changed, and they
+/// were made before that.
+pub fn forget_answers() {
+    if let Some(d) = DOOR.get() {
+        d.forget_answers();
+    }
+}
+
 /// What AI apps asked for: what waits for a yes, what runs and what is done.
 fn jobs() -> Value {
     DOOR.get().map_or(Value::Null, Door::jobs)
@@ -109,6 +117,7 @@ pub fn ai_set_mode(app: AppHandle, mode: String) -> Result<String, String> {
     }
     if mode == "off" {
         since::forget(&app);
+        d.forget_answers();
     }
     Ok(mode_of(&d.settings()).into())
 }
@@ -237,11 +246,13 @@ fn arg<'a>(args: &'a Value, k: &str) -> Option<&'a str> {
     args.get(k).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty())
 }
 
+/* one answer for Evidence, not shared and not there: which of them it is, is not told */
+const NOT_SHARED: &str = "That collection is not shared with AI apps. The person chooses which are, in SceneBrick: Settings, AI apps. Evidence never is.";
+
 /// Whether an AI app may see a collection: only one the person shares, and never an Evidence one.
 fn may_see(m: &library::Meta) -> Result<(), String> {
-    /* one answer for Evidence, not shared and not there: which of them it is, is not told */
     if m.evidence || !m.ai {
-        Err("That collection is not shared with AI apps. The person chooses which are, in SceneBrick: Settings, AI apps. Evidence never is.".into())
+        Err(NOT_SHARED.into())
     } else {
         Ok(())
     }
@@ -284,21 +295,29 @@ fn told_name((words, hide): &(String, bool), name: &str, created: u64) -> String
     if words.lines().map(bare).any(|w| w.chars().count() >= 2 && n.contains(&w)) { format!("#{created}") } else { name.to_string() }
 }
 
-/// Which collection an AI app means by a name it was told.
-fn real_name(app: &AppHandle, told: &str) -> String {
-    if !told.starts_with('#') {
-        return told.to_string();
-    }
+/// Which collection an AI app means by a name it was told. The own name of one that is told by number is not taken: it
+/// would say whether a guess at it is right.
+fn real_name(app: &AppHandle, told: &str) -> Result<String, String> {
+    meant(&told_names(app), told)
+}
+
+/// Every collection: the name it is told by, its own, and whether it is shared.
+fn told_names(app: &AppHandle) -> Vec<(String, String, bool)> {
     let words = name_rules(app);
-    let all = library::lib_info(app.clone()).collections;
+    library::lib_info(app.clone()).collections.into_iter().map(|c| (told_name(&words, &c.name, c.created), c.name, c.ai)).collect()
+}
+
+fn meant(all: &[(String, String, bool)], told: &str) -> Result<String, String> {
     /* a copied folder has the same date: the one that is shared is meant */
-    let same: Vec<_> = all.into_iter().filter(|c| told_name(&words, &c.name, c.created) == told).collect();
-    let at = same.iter().position(|c| c.ai).unwrap_or(0);
-    same.into_iter().nth(at).map_or(told.to_string(), |c| c.name)
+    let same = || all.iter().filter(|c| c.0 == told);
+    same().find(|c| c.2).or_else(|| same().next()).map(|c| c.1.clone()).ok_or_else(|| NOT_SHARED.to_string())
 }
 
 fn shared(app: &AppHandle, args: &Value) -> Result<(String, library::Meta), String> {
-    let name = arg(args, "collection").map(|n| real_name(app, n)).unwrap_or_else(|| library::active_name(app));
+    let name = match arg(args, "collection") {
+        Some(n) => real_name(app, n)?,
+        None => library::active_name(app),
+    };
     let m = library::lib_items(app.clone(), name.clone())?;
     may_see(&m)?;
     Ok((name, m))
@@ -344,8 +363,9 @@ fn work(app: &AppHandle, go: &dyn Fn() -> Result<(), String>, kind: &str, args: 
     let names: Vec<String> = folders.iter().filter_map(|f| f["name"].as_str().map(str::to_string)).collect();
     let got = crate::agent::ask(app, kind, q, pics, Duration::from_secs(180), go)?;
     /* unticked, or made Evidence, while it was worked out: the answer stays here, and nothing is drafted from it */
+    let all = told_names(app);
     for n in names {
-        may_see(&library::lib_items(app.clone(), real_name(app, &n))?)?;
+        may_see(&library::lib_items(app.clone(), meant(&all, &n)?)?)?;
     }
     Ok(got)
 }
@@ -354,7 +374,7 @@ const NOT_INTO: &str = "The collection new captures go into is not shared with A
 
 /// One picture as an AI app gets it: private details covered by the hidden page, never the file itself.
 fn picture(app: &AppHandle, go: &dyn Fn() -> Result<(), String>, args: &Value, coll: &str, it: library::Item) -> Result<Value, String> {
-    let pics = vec![Pic { collection: coll.into(), file: it.file.clone(), thumb: false }];
+    let pics = vec![Pic { collection: coll.into(), file: it.file.clone(), thumb: false, bytes: None }];
     let (mut about, image) = work(app, go, "get_picture", args, vec![folder(app, coll, &[it])], pics)?;
     let data = image.ok_or("That picture could not be made ready.")?;
     /* (AppDoor hands `picture` on as an image: vendor/README.md) */
@@ -366,7 +386,7 @@ fn picture(app: &AppHandle, go: &dyn Fn() -> Result<(), String>, args: &Value, c
 fn call(app: &AppHandle, name: &str, args: &Value, go: &dyn Fn() -> Result<(), String>) -> Result<Value, String> {
     use base64::Engine;
     let b64 = base64::engine::general_purpose::STANDARD;
-    let pic = |c: &str, f: &str, thumb| Pic { collection: c.into(), file: f.into(), thumb };
+    let pic = |c: &str, f: &str, thumb| Pic { collection: c.into(), file: f.into(), thumb, bytes: None };
     match name {
         "list_collections" => {
             let mut c: Vec<_> = library::lib_info(app.clone()).collections.into_iter().filter(|c| c.ai && !c.evidence).collect();
@@ -429,8 +449,16 @@ fn call(app: &AppHandle, name: &str, args: &Value, go: &dyn Fn() -> Result<(), S
             let to = json!({});
             /* asked before the picture is taken, and again before it is saved */
             shared(app, &to).map_err(|_| NOT_INTO)?;
-            let (png, at, shown) = screen::take(app, args, jobs, go)?;
+            let screen::Taken { png, about: mut at, shown, around } = screen::take(app, args, jobs, go)?;
             let (coll, _) = shared(app, &to).map_err(|_| NOT_INTO)?;
+            /* before it is saved: from then on any AI app can ask for it. No answer: nothing is saved */
+            if let Some((all, area)) = around {
+                let whole = Pic { collection: coll.clone(), file: String::new(), thumb: false, bytes: Some(all) };
+                let (v, _) = work(app, go, "look_around", &json!({ "area": area }), vec![folder(app, &coll, &[])], vec![whole])?;
+                let found: Vec<[f64; 4]> = serde_json::from_value(v["covers"].clone()).map_err(|_| "Private details could not be looked for, so nothing was saved.")?;
+                at.covers = (!found.is_empty()).then(|| library::Covers { sha: library::sha(&png), at: found });
+            }
+            shared(app, &json!({})).ok().filter(|s| s.0 == coll).ok_or(NOT_INTO)?;
             go()?;
             let it = library::save_png(app, &coll, &png, at)?;
             library::lib_caption(app.clone(), coll.clone(), it.file.clone(), "Captured for an AI app".into())?;
@@ -438,7 +466,8 @@ fn call(app: &AppHandle, name: &str, args: &Value, go: &dyn Fn() -> Result<(), S
                 use tauri::Emitter;
                 let _ = app.emit("library-changed", &coll);
             }
-            let (_, m) = shared(app, &json!({ "collection": coll }))?;
+            let m = library::lib_items(app.clone(), coll.clone())?;
+            may_see(&m)?;
             let it = shared_item(&m, &it.file)?;
             let mut about = picture(app, go, &to, &coll, it)?;
             let sent = |n: usize| about["sent"][n].as_u64().unwrap_or(0) as u32;
@@ -500,6 +529,7 @@ fn call(app: &AppHandle, name: &str, args: &Value, go: &dyn Fn() -> Result<(), S
             let it = shared_item(&m, file)?;
             let caption = args.get("caption").and_then(Value::as_str).unwrap_or("").to_string();
             go()?;
+            since::written(app, &coll, &it.file)?;
             library::lib_caption(app.clone(), coll, it.file, caption)?;
             /* as the AI app named it: the real name may hold something it was not told */
             Ok(json!({ "captioned": file }))
@@ -598,6 +628,47 @@ mod tests {
         assert_eq!(*seen.1.lock().unwrap(), "false AI app: Helper", "{two}");
     }
 
+    #[cfg(not(windows))]
+    #[test]
+    fn an_answer_is_not_given_after_the_person_stopped_sharing() {
+        use std::io::{BufRead, Write};
+        let id = format!("sb-test-forget-{}", std::process::id());
+        let mut m = abilities();
+        m["app_id"] = json!(id);
+        let d = std::env::temp_dir().join(format!("sb-forget-{}", library::now_ms()));
+        std::fs::create_dir_all(&d).unwrap();
+        let door = Door::open(&m.to_string(), Some(d.join("ai-access.json")), |_| Ok(json!({ "text": "north gate" })), |_| Said::Yes).unwrap();
+        door.set(&change_for("add").unwrap()).unwrap();
+        let w = appdoor::pipe::connect(&id).unwrap();
+        let (mut to, mut from) = (w.other().unwrap(), std::io::BufReader::new(w.other().unwrap()));
+        let mut n = 0;
+        let mut say = |method: &str, params: Value| {
+            n += 1;
+            writeln!(to, "{}", json!({ "jsonrpc": "2.0", "id": n, "method": method, "params": params })).unwrap();
+            loop {
+                let mut l = String::new();
+                from.read_line(&mut l).unwrap();
+                let v: Value = serde_json::from_str(&l).unwrap();
+                if v["id"] == n {
+                    break v;
+                }
+            }
+        };
+        say("initialize", json!({ "clientInfo": { "name": "Helper" } }));
+        let once = json!({ "name": "set_caption", "arguments": { "collection": "Lab", "file": "ss1.png", "caption": "x", "_operation_id": "oneonone1" } });
+        let job = say("tools/call", json!({ "name": "find", "arguments": { "query": "x", "_background": true } }))["result"]["structuredContent"]["job_id"].clone();
+        let fetch = json!({ "name": "appdoor_control", "arguments": { "action": "job", "job_id": job, "wait_seconds": 5 } });
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(say("tools/call", once.clone()).to_string().contains("north gate"));
+        assert!(say("tools/call", once.clone()).to_string().contains("north gate"), "sent again: the same answer");
+        assert!(say("tools/call", fetch.clone()).to_string().contains("north gate"));
+        door.forget_answers();
+        let (a, b) = (say("tools/call", once).to_string(), say("tools/call", fetch).to_string());
+        assert!(!a.contains("north gate") && a.contains("replayed") && !b.contains("north gate"), "{a} {b}");
+        assert_eq!(door.receipts()["whole"], true, "the record stays as it was");
+        w.end();
+    }
+
     #[test]
     fn what_adds_to_the_pictures_asks_first() {
         for c in abilities()["capabilities"].as_array().unwrap() {
@@ -647,6 +718,15 @@ mod tests {
         let mut w = String::from("x");
         incident_words(r#"{"kind":"incidents","list":[{"terms":"Northlab\nEast"},{}]}"#, &mut w);
         assert_eq!(told(&w, false, "Visit northlab"), "#77");
+    }
+
+    #[test]
+    fn a_guess_at_a_hidden_name_is_refused_like_any_other() {
+        let all = [("#77".to_string(), "Visit Sample Customer".to_string(), true), ("Lab".into(), "Lab".into(), true)];
+        assert_eq!(meant(&all, "#77").unwrap(), "Visit Sample Customer");
+        assert_eq!(meant(&all, "Lab").unwrap(), "Lab");
+        assert_eq!(meant(&all, "Visit Sample Customer"), meant(&all, "Visit Sample Shop"));
+        assert!(meant(&all, "Visit Sample Customer").is_err());
     }
 
     #[test]

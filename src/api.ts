@@ -12,7 +12,8 @@ export interface McpServer { name: string; command: string; args: string[] }
 export interface PrintScreen { windows: boolean; taken: boolean; waiting?: boolean }
 export interface Item {
   file: string; label: string; num: number; renamed: boolean; created: number; sha256: string; w: number; h: number;
-  caption: string; cursor: [number, number] | null; text?: string | null; protected?: boolean; missing?: boolean; made?: boolean; shot?: ShotInfo | null }
+  caption: string; cursor: [number, number] | null; text?: string | null; protected?: boolean; missing?: boolean; made?: boolean; shot?: ShotInfo | null;
+  /** private places found with what stood around the picture on the screen; `sha`: the picture they were found in */ covers?: { sha: string; at: [number, number, number, number][] } | null }
 /** Where a capture came from. None for a picture brought in from elsewhere. */
 export interface ShotInfo { taken: number; app: string; version: string; scale: number; how: string }
 export interface Meta { next: number; evidence: boolean; /** shared with AI apps */ ai?: boolean; created: number; items: Item[] }

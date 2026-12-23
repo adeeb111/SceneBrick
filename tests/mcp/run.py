@@ -163,6 +163,10 @@ try:
     e, _, _ = tool('appdoor_control', action='ask', calls=[{'tool': 'capture_screen', 'arguments': {'area': [0, 0, 50, 50]}}] * 2); e2, d, im = tool('capture_screen', area=[0, 0, 50, 50])
     ok('one yes for several takes no picture', not e and e2 and not im and 'its own yes' in str(d), (e, d))
     ok('an area off the screen, or a monitor that is not there, saves nothing', tool('capture_screen', area=[90000, 0, 5, 5])[0] and tool('capture_screen', monitor=9)[0] and not os.path.exists(os.path.join(shots, 'Lab', 'ss9.png')))
+    # just the password, its label left out of the area: found on the whole screen, covered in the text, the picture and searches
+    if shown:
+        x = 60 + int(FONT and ImageFont.truetype(FONT, 30).getlength('user password=') or 0); e, d, _ = tool('capture_screen', area=[x, 240, 170, 60]); e2, d2, _ = tool('get_picture', file=d['file']) if not e else (e, d, None)
+        ok('a password without its label is covered', not e and not e2 and d['hidden_areas'] >= 1 and 'hunter' not in json.dumps([d, d2]).lower() and not tool('find', query='unter')[1].get('pictures'), (str(d)[:300], str(d2)[:200]))
     settings(active='Private'); e, d, im = tool('capture_screen'); ok('not into a collection that is not shared', e and not im and 'not shared' in str(d) and os.listdir(os.path.join(shots, 'Private')).count('ss2.png') == 0, d)
     settings(active='Proof'); e, d, im = tool('capture_screen'); ok('and never into Evidence', e and not im and not os.path.exists(os.path.join(shots, 'Proof', 'ss2.png')), d); settings()
     e, d, _ = tool('show_on_screen', items=['region 20,20,100,40 Look here', 'step 5,5 Press', 'arrow 5,5,60,60']); ok('drawing on the screen reaches Live Draw', (not e and d['shown'] == 3) or 'Live Draw' in str(d), d); drawn = d

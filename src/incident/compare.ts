@@ -10,7 +10,7 @@ import { takenAt } from '../core/find';
 import { pairUp, wordsOf } from '../core/pair';
 import type { Word } from '../core/ocr';
 
-export const wordsIn = (png: Uint8Array, sha: string): Promise<Word[]> => wordsOf(png, sha, settings.ocr_lang || 'eng');
+export const wordsIn = (png: Uint8Array): Promise<Word[]> => wordsOf(png, settings.ocr_lang || 'eng');
 
 const rect = (b: Box | null | undefined, cls: string, i = '', pad = 0) => (b ? `<rect class="${cls}" ${i} x="${b.x - pad}" y="${b.y - pad}" width="${b.w + 2 * pad}" height="${b.h + 2 * pad}"/>` : '');
 /** Where the mouse is in a picture drawn as an SVG, in picture pixels. */
@@ -199,7 +199,7 @@ async function open(name: string, two: Item[], add: (c: Comparison) => Promise<b
     });
     void (async () => {
       try {
-        const [w1, w2] = await Promise.all([wordsIn(ba, a.sha256), wordsIn(bb, b.sha256)]);
+        const [w1, w2] = await Promise.all([wordsIn(ba), wordsIn(bb)]);
         wa = w1;
         wb = pair.words(w2);
         reading = '';

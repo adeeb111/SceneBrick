@@ -174,6 +174,8 @@ impl Door {
         self.0.nudge(None);
         Ok(true)
     }
+    /// Forgets the answers kept for agents, here and on the disk: what the user shares has changed since they were made. The receipts stay.
+    pub fn forget_answers(&self) { lock(&self.0.ops).forget_answers(); }
     /// Stops every call running now. It does not keep new ones out: `set({ "stop": "all" })` does.
     pub fn stop_all(&self) { self.stop_level(0); }
     fn stop_level(&self, from: u8) { for (c, l, _) in lock(&self.0.running).values() { if *l >= from { c.store(true, SeqCst); } } consent::dismiss(); }

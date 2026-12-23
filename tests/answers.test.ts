@@ -38,6 +38,15 @@ describe('What an AI app is told', () => {
     expect((got.pictures as { file: string }[])[0].file).toBe('ss1.png');
   });
 
+  it('covers what was private only with the screen around it, and does not search it', async () => {
+    const with_ = (sha: string) => [{ ...item(1, 'ss1.png', 'Zebra9xQ77 stands alone'), covers: { sha, at: [[1, 1, 4, 4]] } } as unknown as Item];
+    const found = async (items: Item[], more = {}) => ((await answer('find', { ...ask(items, { query: 'zebra' }), ...more }, none)).data.pictures as unknown[]).length;
+    expect(await found([item(1, 'ss1.png', 'Zebra9xQ77 stands alone')])).toBe(1);
+    expect([await found(with_('s1')), await found(with_('old')), await found(with_('s1'), { hide: false })]).toEqual([0, 0, 1]);
+    /* edited since: none of it is shown */
+    await expect(answer('get_picture', ask(with_('old'), {}), async () => new Uint8Array())).rejects.toThrow('hidden');
+  });
+
   it('does not let a hidden program name be found by guessing at it', async () => {
     const items = [item(1, 'ss1.png', 'all fine', 'Bakery tool')];
     const found = async (query: string) => ((await answer('find', ask(items, { query }, null, 'Bakery'), none)).data.pictures as unknown[]).length;
@@ -112,18 +121,22 @@ describe('What an AI app is told', () => {
     const x = await errors({}), y = await errors({ cursor: x.next });
     expect(new Set([...x.errors, ...y.errors].map(e => e.error)).size).toBe(25);
     expect([x.errors.length, y.errors.length, y.next]).toEqual([20, 5, undefined]);
+    /* one not told yet is seen again between the parts: it is still told, and a new one waits for the next question */
+    const last = y.errors[4].error, more = [...items, { ...item(51, 'ss51.png', last), created: 2e6, shot: { ...items[0].shot!, taken: 2e6 } }, ...[52, 53].map(n => ({ ...item(n, `ss${n}.png`, 'error 9999'), created: 2e6 }))];
+    const z = (await answer('find', { ...ask(more, { repeated: true, cursor: x.next }), now: 3e6 }, none)).data as unknown as { errors: { error: string }[] };
+    expect(z.errors.map(e => e.error).sort()).toEqual(y.errors.map(e => e.error).sort());
   });
 
   it('says what changed, and what it can not know', async () => {
     const items = [{ ...item(1, 'Bakery.png', 'x'), caption: 'pw password=hunter22' }, item(2, 'ss2.png', 'y')];
     const base = { folder: 0, file: null, num: 0, incident: null, when: 0 };
     const changes = [{ ...base, what: ['edited', 'captioned'], file: 'Bakery.png' }, { ...base, what: ['removed'], num: 7, when: 5000 }, { ...base, what: ['removed'] }, { ...base, what: ['changed'], incident: 'a1' }, { ...base, what: ['removed'], incident: 'zz' }];
-    const get = async (by: string, more = 0) => (await answer('changes_since', ask(items, { by, since: 1000, changes, new: [0], more }, incident([]), 'Bakery'), none)).data as unknown as { pictures: Record<string, unknown>[]; incidents: Record<string, unknown>[]; known: string; hint?: string; shared_since: string[] };
+    const get = async (by: string, more = 0) => (await answer('changes_since', ask(items, { by, since: 1000, changes, new: [0], more }, incident([]), 'Bakery'), none)).data as unknown as { pictures: Record<string, unknown>[]; incidents: Record<string, unknown>[]; known: string; hint?: string; not_in_mark: string[] };
     const got = await get('mark', 4);
     expect(got.pictures.map(p => [p.change, p.file])).toEqual([[['edited', 'captioned'], '#1'], [['removed'], '#7'], [['removed'], null]]);
     expect(got.incidents.map(i => [i.change, i.id, i.title])).toEqual([[['changed'], 'a1', 'Link lost'], [['removed'], 'zz', undefined]]);
     expect(JSON.stringify(got)).not.toMatch(/bakery|hunter22/i);
-    expect([got.hint, got.shared_since]).toEqual(['There is more: ask again with this mark.', ['Lab']]);
+    expect([got.hint, got.not_in_mark]).toEqual(['There is more: ask again with this mark.', ['Lab']]);
     expect((await get('time')).known).toContain('is not known');
   });
 });
