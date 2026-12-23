@@ -1,8 +1,8 @@
 # Handover: what is true now
 Last rewritten 23 December 2026. The only handover and the only list of what is next. Rewrite it at the end of your session.
 - Live release: **1.0.0** (6 December 2026), signed, on `main` and the website. The version files say 1.1.0.
-- **Everything goes in 1.1** (Adeeb, 23 December): the daily-use tools, **Live Draw** and the new tools for AI apps too. He said go ahead with 1.1 (23 December): tag `v1.1.0-beta.1` makes CI build a hidden draft with the Windows setup. The test below decides.
-- **After the test:** fixes in one build; merge dev-1.0 into `main`, tag `v1.1.0`, CI makes the draft, its notes are written, he runs `scripts/finish-release.ps1 v1.1.0 -Publish`; only then `site/` goes to `gh-pages` (its Download button leads to the newest public release).
+- **Everything goes in 1.1** (Adeeb, 23 December): the daily-use tools, **Live Draw** and the new tools for AI apps too. He said go ahead with 1.1 (23 December): CI run 51359185303 (started by hand, "Build the Windows installer") carries the unsigned setup as `SceneBrick-setup`. The test below decides.
+- **After the test:** fixes in one build; merge dev-1.0 into `main`, tag `v1.1.0` (from his PC: a cloud session may push no tags), CI makes the draft, its notes are written, he runs `scripts/finish-release.ps1 v1.1.0 -Publish`; only then `site/` goes to `gh-pages` (its Download button leads to the newest public release).
 
 ## Test on Adeeb's PC: one build, 24 December
 **His PC is off limits until he says it is free.** Unsigned copy: `tauri build --no-bundle --config` with identifier `...scenebrick.test`, its `settings.json` written first with `root` in its own
@@ -24,7 +24,7 @@ Fixed in the cloud, **none of it seen on Windows yet**; try each (the steps: `do
 | After a capture | the "saved" note and "Capture in 1" are never in the next picture; the text's weight and place are the same while typing and in the saved picture (capture and Edit) |
 | Files | Settings > Change folder opens the folder window; an incident's "Show in folder"; a PDF with arrows, Czech and Japanese; replace a picture in Explorer: Collect shows the new one, Edit asks before saving over it; an Evidence collection called `com1.log` keeps its pictures |
 | Pins and Quit | a pin with the accent border; Quit warns while pins are open |
-| Reading text | how long it takes: pictures with dark or dim parts are read twice now; memory after 70 captures (grew on Linux, there it was the system's own slack) |
+| Reading text | how long it takes: dark or dim parts are read twice now; memory after 70 captures |
 | The new logo, a bird (`assets/logo.svg`, 23 December) | in the tray, on the dark taskbar, in the setup window; the beak is orange so that it shows on black |
 | New packages (23 December) | all of the app's own are the newest, the screen library too (xcap 0.11): **capture on each monitor**, tray, hotkeys, a file dialog, Share, the setup window; time Print Screen again (was 50-95 ms) |
 | Not checked before either | Compare and Incident on real screenshots (small fonts, dark mode, long tables), 150%, after sleep, Desk into Teams or Outlook, a table into Excel, setup, `scripts/test-build.ps1` (signed) |
