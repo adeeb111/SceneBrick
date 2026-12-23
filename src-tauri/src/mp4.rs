@@ -211,6 +211,12 @@ pub fn index(path: &Path) -> Res<()> {
         at += size;
     }
     let (first, moov) = moov.ok_or("no list")?;
+    let mut free = |at: u64| f.seek(SeekFrom::Start(at + 4)).and_then(|_| f.write_all(b"free")).map_err(io);
+    /* stopped halfway through the marking below (a power cut): the list for all of it is there, the rest is marked now */
+    if child(&moov, b"mvex").is_err() && !pieces.is_empty() {
+        pieces.iter().try_for_each(|p| free(p.0))?;
+        return f.sync_all().map_err(io);
+    }
     if boxes(&moov)?.iter().filter(|b| b.0 == b"trak").count() != 1 {
         return Err("not one track".into());
     }
@@ -242,10 +248,8 @@ pub fn index(path: &Path) -> Res<()> {
         let _ = f.set_len(end);
         return Err(io(e));
     }
-    for at in std::iter::once(first).chain(pieces.iter().map(|p| p.0)) {
-        f.seek(SeekFrom::Start(at + 4)).map_err(io)?;
-        f.write_all(b"free").map_err(io)?;
-    }
+    let mut free = |at: u64| f.seek(SeekFrom::Start(at + 4)).and_then(|_| f.write_all(b"free")).map_err(io);
+    std::iter::once(first).chain(pieces.iter().map(|p| p.0)).try_for_each(&mut free)?;
     f.sync_all().map_err(io)
 }
 
@@ -303,6 +307,13 @@ mod tests {
         let places = nums(b"co64");
         assert_eq!(got[places[2] as usize], 0);
         assert_eq!(got[places[8] as usize..][..18], [1; 18]);
+        /* a power cut while the old lists were marked: the next go ends it */
+        let mut half = got.clone();
+        let second = half.windows(4).rposition(|w| w == b"free").unwrap();
+        half[second..second + 4].copy_from_slice(b"moof");
+        std::fs::write(&p, &half).unwrap();
+        index(&p).unwrap();
+        assert!(std::fs::read(&p).unwrap() == got);
         /* a second go finds nothing to do, and one cut short stays as it was */
         assert!(index(&p).is_err());
         std::fs::write(&p, &raw[..raw.len() - 4]).unwrap();

@@ -83,6 +83,10 @@ fn add(app: &AppHandle, what: What, w: f64, h: f64, spot: Option<((i32, i32), ta
                 let _ = win.set_position(tauri::PhysicalPosition::new(x, y));
                 /* a screen of another scale changes the size on the way */
                 let _ = win.set_size(tauri::LogicalSize::new(w, h));
+                /* Windows keeps a clear edge round it for the shadow: the picture itself goes to the place */
+                if let (Ok(o), Ok(i)) = (win.outer_position(), win.inner_position()) {
+                    let _ = win.set_position(tauri::PhysicalPosition::new(x - (i.x - o.x), y - (i.y - o.y)));
+                }
             }
             let _ = win.show();
             let _ = win.set_focus();
@@ -268,7 +272,7 @@ fn watch_corners(app: &AppHandle) {
             let Some(at) = now.0 else { continue };
             for (id, was) in &now.1 {
                 let Some(w) = app.get_webview_window(&label(*id)) else { continue };
-                let (Ok(pos), Ok(size), Ok(k)) = (w.outer_position(), w.inner_size(), w.scale_factor()) else { continue };
+                let (Ok(pos), Ok(size), Ok(k)) = (w.inner_position(), w.inner_size(), w.scale_factor()) else { continue };
                 let on = on_corner(at, (pos.x, pos.y), size.width as i32, k);
                 if on == *was {
                     continue;
