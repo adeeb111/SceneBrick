@@ -11,6 +11,7 @@ import { both, flatten, shaOf, wordsOf } from '../core/pair';
 import { findQr } from '../core/qr';
 import { zoned } from '../core/time';
 import type { Word } from '../core/ocr';
+import { cropOf, marksOf, pictureIn, storyOf } from './make';
 
 export interface Folder { name: string; items: Item[]; /** the incidents file, and drafts not taken in yet */ told: string | null; drafts: string[] }
 export interface Ask { hide: boolean; words: string; lang: string; folders: Folder[]; /** the texts of every shared picture, whichever the question is about */ texts: string[]; args: Record<string, unknown>; now: number; /** this PC's own, for cursors */ salt: string }
@@ -79,7 +80,8 @@ const MOVED = 'This picture is hidden: it was changed after a part of it was cov
  *  same words as for one that is not there (door.rs). */
 function named(q: Ask) {
   const a = q.args, clean = cleaner(q);
-  for (const n of [a.file, a.before, a.after, a.like, ...(Array.isArray(a.pictures) ? a.pictures : [])]) {
+  const scenes = (Array.isArray(a.scenes) ? a.scenes : []).map(l => pictureIn(String(l), q.folders.flatMap(f => f.items))?.name);
+  for (const n of [a.file, a.before, a.after, a.like, ...(Array.isArray(a.pictures) ? a.pictures : []), ...scenes]) {
     if (typeof n === 'string' && q.folders.some(f => f.items.some(i => i.file === n && fileOf(i, clean) !== n))) throw new Error(`There is no picture ${n} there.`);
   }
 }
@@ -203,9 +205,59 @@ async function small({ png, w, h }: { png: Uint8Array; w: number; h: number }): 
   } finally { b.close(); }
 }
 
-async function picture(q: Ask, read: Read): Promise<Answer> {
-  const f = q.folders[0], i = f.items[0], png = await bytes(q, read, 0, i);
+/** Its bytes, unless the person covered it and it was changed since: then it stays hidden. */
+async function looked_over(q: Ask, read: Read, n: number, i: Item): Promise<Uint8Array> {
+  const png = await bytes(q, read, n, i);
   if (masksOf(q)(i).some(m => m.x === 0 && m.y === 0 && m.w >= i.w && m.h >= i.h)) throw new Error(MOVED);
+  return png;
+}
+
+/** A table in a picture as rows of cells. A cell that is covered in the picture reads as hidden. */
+async function table(q: Ask, read: Read): Promise<Answer> {
+  const f = q.folders[0], i = f.items[0], png = await looked_over(q, read, 0, i), clean0 = cleaner(q);
+  const all = await wordsOf(png, q.lang, true), { hides, secret } = await covers(q, [{ png, words: all, item: i }]);
+  const [{ worthCopying, toCheck }, { wordsToTsv }, { rowsOf, tableWords }] = await Promise.all([import('../core/ocr'), import('../core/extras'), import('../core/table')]);
+  const part = cropOf(q.args.area, i.w, i.h), shown = worthCopying(all, true).filter(w => !part || covered(w, part) > 0.5);
+  const words = tableWords(shown.map(w => (hides[0].some(h => covered(w, h) > 0.1) ? { ...w, s: HIDDEN } : w)));
+  const clean = (t: string) => scrub(t, secret, [], q.hide).replace(/\[hidden\](?: \[hidden\])+/g, HIDDEN);
+  const rows = rowsOf(wordsToTsv(words)).map(r => r.map(clean)), columns = Math.max(0, ...rows.map(r => r.length));
+  if (rows.length < 2 || columns < 2) throw new Error('There is no table to read there. Use get_picture for its text, or give the area the table is in.');
+  const told: string[][] = [];
+  let size = 0;
+  for (const r of rows) { size += r.join('').length + r.length * 3; if (told.length >= 300 || size > 14000) break; told.push(r); }
+  const check = clean(toCheck(words)).replace(/^\. Check: /, '');
+  return { data: { ...about(f, i, clean0), columns, rows: told, more_rows: rows.length - told.length, ...(rows.length > told.length ? { hint: 'There are more rows. Give the area they are in.' } : {}), ...(check ? { not_read_clearly: check } : {}), note: NOTE } };
+}
+
+/** A marked copy. What is private is burned in first, for the copy no longer shows where it came from. */
+async function marked(q: Ask, read: Read): Promise<Answer> {
+  const f = q.folders[0], i = f.items[0], png = await looked_over(q, read, 0, i);
+  const crop = cropOf(q.args.area, i.w, i.h), { marks, covers: more } = marksOf(q.args.marks, i.w, i.h, crop);
+  if (!marks.length && !more.length && !crop) throw new Error('Say what to mark (marks), or which part to keep (area).');
+  const { hides } = await covers(q, [{ png, words: await wordsOf(png, q.lang, true), item: i }]);
+  const safe = await createImageBitmap(new Blob([(await flatten(png, [...hides[0], ...more])).png as BlobPart]));
+  const { flatten: draw } = await import('../core/marks');
+  try { return { image: await draw(safe, crop ?? { x: 0, y: 0, w: i.w, h: i.h }, marks), data: { marks: marks.length, hidden_areas: hides[0].length } }; } finally { safe.close(); }
+}
+
+/** A story from the pictures handed over, and its first scene as its picture, private details covered. */
+async function told_as_story(q: Ask, read: Read): Promise<Answer> {
+  const f = q.folders[0], title = str(q.args.title, 120);
+  if (!title) throw new Error('Give the story a title.');
+  const st = storyOf(title, q.args.scenes, f.items), s = st.scenes[0];
+  const { drawScene } = await import('../story/model');
+  const c = new OffscreenCanvas(1280, 720), n = s.ref ? f.items.findIndex(i => i.file === s.ref!.file) : -1;
+  let pic: ImageBitmap | null = null;
+  if (n >= 0) {
+    const i = f.items[n], png = await looked_over(q, read, n, i), { hides } = await covers(q, [{ png, words: await wordsOf(png, q.lang, true), item: i }]);
+    pic = await createImageBitmap(new Blob([(await flatten(png, hides[0])).png as BlobPart]));
+  }
+  try { drawScene(c.getContext('2d')!, s, 1280, 720, st.theme, 1, pic); } finally { pic?.close(); }
+  return { image: new Uint8Array(await (await c.convertToBlob({ type: 'image/png' })).arrayBuffer()), data: { story: st, scenes: st.scenes.length, seconds: st.scenes.reduce((t, x) => t + x.seconds, 0) } };
+}
+
+async function picture(q: Ask, read: Read): Promise<Answer> {
+  const f = q.folders[0], i = f.items[0], png = await looked_over(q, read, 0, i);
   const words = await wordsOf(png, q.lang, true);
   const { hides, secret } = await covers(q, [{ png, words, item: i }]);
   const a = Array.isArray(q.args.area) && q.args.area.length === 4 && q.args.area.every(n => typeof n === 'number' && Number.isFinite(n)) ? q.args.area as number[] : null;
@@ -316,6 +368,7 @@ async function draft(q: Ask, read: Read): Promise<Answer> {
 export async function answer(kind: string, q: Ask, read: Read): Promise<Answer> {
   named(q);
   const out = await (kind === 'named' ? { data: {} } : kind === 'list_pictures' ? list(q) : kind === 'find' ? find(q, read) : kind === 'get_picture' ? picture(q, read) : kind === 'compare_pictures' ? compared(q, read)
-    : kind === 'read_incident' ? told(q) : kind === 'changes_since' ? changed(q) : kind === 'draft_incident' ? draft(q, read) : kind === 'look_around' ? around(q, read) : Promise.reject(new Error(`SceneBrick has no tool called ${kind}.`)));
+    : kind === 'read_incident' ? told(q) : kind === 'changes_since' ? changed(q) : kind === 'draft_incident' ? draft(q, read) : kind === 'look_around' ? around(q, read)
+    : kind === 'read_table' ? table(q, read) : kind === 'mark_picture' ? marked(q, read) : kind === 'make_story' ? told_as_story(q, read) : Promise.reject(new Error(`SceneBrick has no tool called ${kind}.`)));
   return { ...out, data: { schema_version: 1, ...out.data } };
 }
