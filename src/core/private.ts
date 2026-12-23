@@ -121,10 +121,19 @@ export function classify(raw: string): Kind | null {
   if (s.length >= 20 && /^[A-Za-z0-9+/=_.-]+$/.test(s) && /\d/.test(s) && /[A-Za-z]/.test(s) && !looksLikePath(s)) return 'token';
   if (/^[0-9a-f]{24,}$/i.test(s)) return 'token';
   /* serial numbers: 8+ characters, letters and digits, mostly upper case; not a code or a ticket (ORD-5031, PROJ-1234) */
-  if (!CODE.test(s) && s.length >= 8 && s.length < 20 && /^[A-Z0-9-]+$/.test(s) && /\d/.test(s) && /[A-Z]/.test(s) && (s.match(/\d/g)?.length ?? 0) >= 3) return 'serial';
+  /* a date read with a letter in it ("2026-12-O1") is still a date */
+  const day = /^\d{4}-\d\d-\d\d$/.test(s.replace(/O/g, '0').replace(/[IL]/g, '1').replace(/S/g, '5'));
+  if (!CODE.test(s) && !TICKET.test(s) && !day && s.length >= 8 && s.length < 20 && /^[A-Z0-9-]+$/.test(s) && /\d/.test(s) && /[A-Z]/.test(s) && (s.match(/\d/g)?.length ?? 0) >= 3) return 'serial';
+  /* the reader ran two words together ("Gi0/110.0.1.0/30", "Mail:jo@x.com|"): an address inside is one all the same */
+  if (/(?<=[a-z]\d+\/(?:\d+\/)*\d|[:=|([,;])(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}(?![\w.])/i.test(s)) return 'ip';
+  if (!looksLikePath(s)) {
+    if (/[\w.+-]+@[\w-]+(\.[a-z]{2,})+/i.test(s)) return 'email';
+  }
   return null;
 }
 
+/* a change or a fault by its number: what a report is about, not a serial */
+const TICKET = /^(CHG|INC|REQ|RITM|PRB|TASK|CASE|TKT|SCTASK|WO|SR)-?\d{3,12}$/i;
 const CODE = /^[A-Z]{2,6}-\d{1,5}$/;
 /* "SN: ABC-12345" is a serial number all the same */
 const SERIAL = /^(s\/n|sn|serial)$/i;
@@ -320,6 +329,9 @@ export function findPrivate(words: Word[]): Finding[] {
     }
     const k = classify(w.s) ?? hosts.get(w) ?? (prevWord && prevWord.line === w.line && SERIAL.test(unwrap(prevWord.s).replace(/:$/, '')) && CODE.test(unwrap(w.s)) ? 'serial' : null);
     if (k) { out.push({ kind: k, text: w.s, words: [w], ...box([w]) }); used.add(w); continue; }
+    /* an email read as two words: "buyer7" "@contoso.example" */
+    const nx = words[i + 1];
+    if (nx && nx.line === w.line && !used.has(nx) && nx.x - w.x - w.w < w.h * 0.6 && (nx.s.startsWith('@') || w.s.endsWith('@')) && /@[\w-]+(\.[a-z]{2,})+/i.test(w.s + nx.s)) { out.push({ kind: 'email', text: w.s + nx.s, words: [w, nx], ...box([w, nx]) }); used.add(w); used.add(nx); continue; }
     /* an IBAN in groups of four: "DE89 3704 0044 0532 0130 00", the whole run */
     if (/^[A-Z]{2}\d{2}$/.test(w.s)) {
       const run = [w];

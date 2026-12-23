@@ -159,6 +159,7 @@
       let y = 0; for (const b of bs) { g.drawImage(b, 0, y); y += b.height; }
       return add(a.collection, new Uint8Array(await (await c.convertToBlob()).arrayBuffer()), '');
     },
+    show_saved: () => { window.__shown = (window.__shown ?? 0) + 1; },
     save_file: (body, h) => { saved.push({ name: decodeURIComponent(h['x-name']), bytes: new Uint8Array(body) }); return `/tmp/${decodeURIComponent(h['x-name'])}`; },
     copy_bytes: () => {}, pin_bytes: () => {}, set_steps: () => {}, capture_start: () => {}, repeat_last: () => {},
     recovery_write: a => { recovery[a.key] = a.json; }, recovery_list: () => [], recovery_read: a => recovery[a.key], recovery_take: a => { const k = a.key.split('-old')[0]; recovery[k] = recovery[a.key]; delete recovery[a.key]; return k; }, recovery_clear: a => { delete recovery[a.key]; },

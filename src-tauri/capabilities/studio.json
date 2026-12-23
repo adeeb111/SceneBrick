@@ -87,6 +87,7 @@
     "allow-batch-write",
     "allow-batch-take",
     "allow-save-file",
+    "allow-show-saved",
     "allow-write-start-file",
     "allow-read-audio",
     "allow-pick",

@@ -95,7 +95,7 @@ export function dialog(title: string, body: string, buttons: [string, string, st
     const done = (v: string | null) => { openDialogs.delete(cancel); removeEventListener('keydown', early, true); back.remove(); resolve(v === null ? null : { value: v, root: back }); if (before?.isConnected) before.focus(); };
     const cancel = () => done(null);
     openDialogs.add(cancel);
-    const first = () => back.querySelector<HTMLElement>('input,select,textarea,button.primary') ?? back.querySelector<HTMLElement>('button');
+    const first = () => back.querySelector<HTMLElement>('input:not([type=checkbox]),select,textarea,button.primary') ?? back.querySelector<HTMLElement>('button');
     /* a key pressed before the dialog has the focus is for the dialog, not for the page behind it */
     const early = (e: KeyboardEvent) => {
       if (back.contains(e.target as Node) || [...document.querySelectorAll('.dlg-back')].at(-1) !== back) return;

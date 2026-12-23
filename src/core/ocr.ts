@@ -9,8 +9,51 @@ type Src = HTMLCanvasElement | OffscreenCanvas | ImageBitmap | Blob;
  *  less at 2×. Up to 16 million pixels, which a full 1920 × 1080 screen stays under. */
 export const readScale = (w: number, h: number) => Math.max(1, Math.min(2, Math.sqrt(16e6 / Math.max(1, w * h))));
 
-/** The words in a picture with their boxes (picture pixels). */
-export async function readWords(from: Src, lang = 'eng', minConf = 35): Promise<Word[]> {
+/** Whether one reading would lose some of it: a dimmed part, or light words on dark on a light page. Those are read again
+ *  with the light judged place by place. */
+export function uneven(px: Uint8ClampedArray, w: number, h: number): boolean {
+  const T = 48, all = new Uint32Array(256), tiles: [number, number, number][] = [];
+  for (let ty = 0; ty < h; ty += T) for (let tx = 0; tx < w; tx += T) {
+    const one = new Uint32Array(256);
+    let n = 0;
+    for (let y = ty; y < Math.min(h, ty + T); y += 2) for (let x = tx; x < Math.min(w, tx + T); x += 2) { const i = (y * w + x) * 4, l = (px[i] * 77 + px[i + 1] * 150 + px[i + 2] * 29) >> 8; one[l]++; all[l]++; n++; }
+    const at = (q: number) => { let a = 0; for (let l = 0; l < 256; l++) { a += one[l]; if (a > n * q) return l; } return 255; };
+    const lo = at(0.02), hi = at(0.98);
+    if (hi - lo > 40) tiles.push([lo, at(0.5), hi]);
+  }
+  /* where black and white part for the whole picture */
+  let sum = 0, tot = 0, sb = 0, wb = 0, best = -1, cut = 128;
+  for (let l = 0; l < 256; l++) { sum += l * all[l]; tot += all[l]; }
+  for (let l = 0; l < 256; l++) { wb += all[l]; sb += l * all[l]; const wf = tot - wb; if (!wb || !wf) continue; const v = wb * wf * (sb / wb - (sum - sb) / wf) ** 2; if (v > best) { best = v; cut = l; } }
+  const dark = tiles.filter(t => t[1] <= cut).length, lost = tiles.filter(t => t[2] <= cut || t[0] > cut).length;
+  return lost > 0 || (dark > 0 && dark < tiles.length);
+}
+
+/** A second reading put into the first: the words the first did not have, on their own lines, in their place on the page.
+ *  `better` says that a word is worth more than the ones it lies on. */
+export function joinReads(a: Word[], b: Word[], better: (x: Word, on: Word[]) => boolean = () => false): Word[] {
+  let out = [...a];
+  const inside = (w: Word, x: Word) => Math.max(0, Math.min(w.x + w.w, x.x + x.w) - Math.max(w.x, x.x)) * Math.max(0, Math.min(w.y + w.h, x.y + x.h) - Math.max(w.y, x.y)) / Math.max(1, Math.min(w.w * w.h, x.w * x.h));
+  const fresh: Word[] = [];
+  for (const x of b) {
+    const on = out.filter(w => inside(w, x) > 0.3);
+    if (!on.length) fresh.push(x);
+    else if (better(x, on)) { const first = out.indexOf(on[0]); out[first] = { ...x, line: on[0].line }; out = out.filter(w => w === out[first] || !on.includes(w)); }
+  }
+  if (!fresh.length) return out;
+  /* whole lines, from top to bottom */
+  const most = out.reduce((m, w) => Math.max(m, w.line), -1) + 1, top = new Map<number, number>();
+  const all = [...out, ...fresh.map(w => ({ ...w, line: w.line + most }))];
+  for (const w of fresh) top.set(w.line + most, Math.min(top.get(w.line + most) ?? Infinity, w.y));
+  const order = [...new Set(out.map(w => w.line))], head = (n: number) => Math.min(...all.filter(w => w.line === n).map(w => w.y));
+  for (const [n, y] of top) { const at = order.findIndex(l => head(l) > y); if (at < 0) order.push(n); else order.splice(at, 0, n); }
+  const place = new Map(order.map((n, i) => [n, i]));
+  return all.map(w => ({ ...w, line: place.get(w.line)! })).sort((p, q) => p.line - q.line);
+}
+
+/** The words in a picture with their boxes (picture pixels). `sure` reads every picture twice, for what must not be missed:
+ *  private details. */
+export async function readWords(from: Src, lang = 'eng', minConf = 35, sure = false): Promise<Word[]> {
   const src = from instanceof Blob ? await createImageBitmap(from) : from;
   const w = src.width, h = src.height, scale = readScale(w, h);
   const input = document.createElement('canvas');
@@ -19,10 +62,11 @@ export async function readWords(from: Src, lang = 'eng', minConf = 35): Promise<
   g.imageSmoothingQuality = 'high';
   g.drawImage(src as CanvasImageSource, 0, 0, input.width, input.height);
   if (from instanceof Blob) (src as ImageBitmap).close();
-  let reader: Awaited<ReturnType<typeof take>> | undefined;
-  try {
-    reader = await take(lang);
-    const r = await (await reader.worker).recognize(input, {}, { blocks: true } as never);
+  const read = async (how: string): Promise<Word[]> => {
+    const reader = await take(lang);
+    try {
+    /* 0: light and dark judged over the whole picture, 1: place by place */
+    const r = await (await reader.worker).recognize(input, { thresholding_method: how } as never, { blocks: true } as never);
     type W = { text: string; confidence: number; bbox: { x0: number; y0: number; x1: number; y1: number } };
     const blocks = (r.data as unknown as { blocks?: { paragraphs: { lines: { words: W[] }[] }[] }[] }).blocks ?? [];
     const out: Word[] = [];
@@ -36,8 +80,15 @@ export async function readWords(from: Src, lang = 'eng', minConf = 35): Promise<
       line++;
     }
     return out;
+    } finally { give(reader); }
+  };
+  try {
+    if (!sure && !uneven(g.getImageData(0, 0, input.width, input.height).data, input.width, input.height)) return await read('0');
+    const [a, b] = await Promise.all([read('0'), read('1')]);
+    if (!sure) return joinReads(a, b.filter(x => x.c >= 60));
+    const { classify } = await import('./private');
+    return joinReads(a, b, (x, on) => !!classify(x.s) && !on.some(o => classify(o.s)));
   } finally {
-    if (reader) give(reader);
     /* tens of megabytes: not left for the browser to clear up some time */
     input.width = input.height = 0;
   }

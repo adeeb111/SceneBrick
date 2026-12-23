@@ -45,8 +45,11 @@ describe('round 6', () => {
     expect(p).toEqual({ x: 25, y: 25 });
   });
   it('a question about a number is answered with its line, or that no picture has it', () => {
-    const all = [item(1, { text: '10250 Fabrikam 2026-12-02 $8,002.10 Failed' }), item(2, { text: '10250 Fabrikam The server db-prod did not answer. $8,002.10' })].map(i => ({ collection: 'A', item: i }));
-    expect(byNumber(all, 'What is the total of order 10250')).toMatchObject({ kind: 'answer', text: '10250 Fabrikam 2026-12-02 $8,002.10 Failed' });
+    const all = [item(1, { text: '10250 Fabrikam 2026-12-02 $8,002.10 Failed\nrtr-ott-02 Gi0/2 10.0.2.0/30\nfw-01 Tel/2 VLAN 20' }), item(2, { text: '10250 Fabrikam 2026-12-02 $8,002.10 Shipped\nrtr-ott-01 GiO/1 10.0.1.0/30' })].map(i => ({ collection: 'A', item: i }));
+    expect(byNumber(all, 'What is the status of order 10250')).toMatchObject({ kind: 'answer', text: 'The newest picture first:\n10250 Fabrikam 2026-12-02 $8,002.10 Shipped (ss2)\n10250 Fabrikam 2026-12-02 $8,002.10 Failed (ss1)' });
+    expect(byNumber(all, 'What is the IP address of rtr-ott-02')).toMatchObject({ text: 'rtr-ott-02 Gi0/2 10.0.2.0/30' });
+    expect(byNumber(all, 'What is the VLAN on Te1/2')).toMatchObject({ text: 'fw-01 Tel/2 VLAN 20' });
+    expect(byNumber(all, 'How many times did error 10250 occur')).toMatchObject({ text: '10250 is on 2 pictures.' });
     expect(byNumber(all, 'What is the total of order 99999')).toMatchObject({ kind: 'say', text: 'No picture has 99999.' });
     expect(byNumber(all, 'What happened in 2026')).toBe(null);
     expect(byNumber(all, 'What is port 3389 used for')).toBe(null);

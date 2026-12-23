@@ -68,7 +68,7 @@ export async function batch(main: HTMLElement): Promise<void> {
 
   function draw(): void {
     const o = state.out, n = state.inputs.length;
-    main.innerHTML = `<div class="page bt"><h1>Batch</h1><p class="sub">Many pictures, the same steps. Originals never change.</p>
+    main.innerHTML = `<div class="page bt"><h1>Batch</h1><p class="sub">Change many picture files at once. Originals never change.</p>
       <div class="bt-grid">
         <section class="tile bt-in" style="cursor:default" aria-label="Pictures">
           <b>${icons.import} Pictures</b>
@@ -129,7 +129,7 @@ export async function batch(main: HTMLElement): Promise<void> {
 
   async function run(): Promise<void> {
     if (running) return;
-    if (!state.inputs.length) return toast('Add pictures first.', true);
+    if (!state.inputs.length) return toast('Add pictures first.');
     if (state.out.to === 'folder' && !state.out.dir) return toast('Pick a folder for the results.', true);
     if (state.steps.some(s => s.kind === 'look' && !s.list.length)) return toast('Choose a look for the Look step.', true);
     running = true; stop = false; results.length = 0; started = Date.now();
@@ -186,7 +186,7 @@ export async function batch(main: HTMLElement): Promise<void> {
     running = false;
     const bad = results.filter(r => r.err).length, ok = results.length - bad;
     const asked = steps.some(s => s.kind === 'private');
-    toast(`${stop ? `Stopped: ${ok} done` : bad ? `${ok} done, ${bad} failed` : `${ok} done${out.to === 'collection' ? ` in ${target}` : ''}`}${asked ? `, ${hidden} private detail${hidden === 1 ? '' : 's'} blacked out` : ''}`, bad > 0);
+    toast(`${stop ? `Stopped: ${ok} done` : bad ? `${ok} done, ${bad} failed` : `${ok} done${out.to === 'collection' ? ` in ${target}` : ''}`}${asked ? `, ${hidden} private detail${hidden === 1 ? '' : 's'} blacked out. It can miss some: look them over` : ''}`, bad > 0);
     draw();
   }
 

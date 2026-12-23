@@ -30,8 +30,8 @@ const recipes = (): Recipe[] => (settings.recipes ? settings.recipes as Recipe[]
 export async function automate(main: HTMLElement): Promise<void> {
   const info = await api.info();
   const list = recipes();
-  const line = (r: Recipe) => [r.redact && 'black out private info', r.look && (r.look === 'auto' ? 'Auto edit' : `${lookName(r.look)} look`), r.width && `shrink to ${r.width} px`, r.badge && 'number each', r.frame && (r.frame === 'window' ? 'window frame' : 'frame'), `→ ${OUT.find(o => o[0] === r.output)?.[1]}`].filter(Boolean).join(' · ');
-  main.innerHTML = `<div class="page"><h1>Automate</h1><p class="sub">Run the same steps over a whole collection.</p>
+  const line = (r: Recipe) => [r.redact && 'black out private info', r.look && (r.look === 'auto' ? 'Auto edit' : `${lookName(r.look)} look`), r.width && `resize to ${r.width} px`, r.badge && 'number each', r.frame && (r.frame === 'window' ? 'window frame' : 'frame'), `→ ${OUT.find(o => o[0] === r.output)?.[1]}`].filter(Boolean).join(' · ');
+  main.innerHTML = `<div class="page"><h1>Automate</h1><p class="sub">Turn a whole collection into a document, slides, a zip or a cleaned copy.</p>
     <div class="row" style="margin-bottom:14px">Collection <select class="coll" aria-label="Collection">${info.collections.map(c => `<option ${c.name === info.active ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
       <span class="spacer"></span><button class="btn" data-a="new">${icons.plus} New recipe</button></div>
     ${list.length ? '' : `<div class="empty">${icons.automate}<p>No recipes. Make one with New recipe.</p></div>`}<div class="tiles" style="grid-template-columns:repeat(auto-fill,minmax(300px,1fr))">${list.map(r => `<div class="tile" style="cursor:default" data-id="${esc(r.id)}">
@@ -60,7 +60,7 @@ async function editRecipe(r: Recipe): Promise<Recipe | null> {
   const d = await dialog('Recipe', `<div class="fields"><label class="col">Name <input type="text" name="name" value="${esc(r.name)}"></label>
     <label class="row"><input type="checkbox" name="redact" ${r.redact ? 'checked' : ''}> Black out private info (IPs, emails, tokens …)</label>
     <label class="col">Look <select name="look"><option value="">None</option><option value="auto" ${r.look === 'auto' ? 'selected' : ''}>Auto (photo or screenshot)</option>${looks().map(l => `<option value="${esc(l.id)}" ${r.look === l.id ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select></label>
-    <label class="col">Shrink to <select name="width">${[0, 1920, 1600, 1280, 1024, 800].map(w => `<option value="${w}" ${w === r.width ? 'selected' : ''}>${w ? `${w} px wide` : 'keep size'}</option>`).join('')}</select></label>
+    <label class="col">Resize to <select name="width">${[0, 1920, 1600, 1280, 1024, 800].map(w => `<option value="${w}" ${w === r.width ? 'selected' : ''}>${w ? `${w} px wide` : 'keep size'}</option>`).join('')}</select></label>
     <label class="row"><input type="checkbox" name="badge" ${r.badge ? 'checked' : ''}> Number each picture</label>
     <label class="col">Frame <select name="frame"><option value="">None</option><option value="plain" ${r.frame === 'plain' ? 'selected' : ''}>Plain</option><option value="window" ${r.frame === 'window' ? 'selected' : ''}>Window</option></select></label>
     <label class="col">Results go to <select name="output">${OUT.map(([v, l]) => `<option value="${v}" ${v === r.output ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>`, [['', 'Cancel'], ['ok', 'Save', 'primary']]);
@@ -90,7 +90,12 @@ async function process(bytes: Uint8Array, r: Recipe, n: number, hid: Set<string>
     dg.imageSmoothingQuality = 'high'; dg.drawImage(c, 0, 0, d.width, d.height);
     c = d; g = dg;
   }
-  if (r.badge) drawMarks(g, [{ t: 'num', color: '#e5484d', x: weight(c.width, c.height) * 9, y: weight(c.width, c.height) * 9, x2: 0, y2: 0, n }], weight(c.width, c.height));
+  if (r.badge) {
+    /* in a strip above the picture, so it covers nothing */
+    const lw = weight(c.width, c.height), top = Math.round(lw * 14), d = new OffscreenCanvas(c.width, c.height + top), dg = d.getContext('2d')!;
+    dg.fillStyle = '#fff'; dg.fillRect(0, 0, d.width, top); dg.drawImage(c, 0, top); c.width = c.height = 0; c = d; g = dg;
+    drawMarks(g, [{ t: 'num', color: '#e5484d', x: lw * 7, y: top / 2, x2: 0, y2: 0, n }], lw);
+  }
   let out = new Uint8Array(await (await c.convertToBlob({ type: 'image/png' })).arrayBuffer());
   if (r.frame) out = await prettyFrame(out, { bg: FRAME_BGS[0], pad: 6, radius: 12, shadow: true, window: r.frame === 'window' }) as Uint8Array<ArrayBuffer>;
   bmp.close(); bmp = null as never;
@@ -147,10 +152,11 @@ async function run(r: Recipe, collection: string): Promise<void> {
     } catch { left++; }
   }
   for (const s of shots) { s.caption = clean(s.caption); s.label = clean(s.label); }
+  const seen = r.redact ? `. ${hid.size ? '' : 'Nothing private found. '}Hiding can miss some: look it over` : '';
   const skip = (skipped ? `. ${skipped} skipped` : '') + (left ? `. ${left} changed meanwhile: look at ${left === 1 ? 'its' : 'their'} name and caption` : ''), title = clean(collection);
   const base = fileBase(`${title} ${r.name}`, 'Recipe');
   if (r.output === 'collection') {
-    toast(`${stop ? 'Stopped' : 'Done'}: ${done} in ${target}${skip}`, !!skip);
+    toast(`${stop ? 'Stopped' : 'Done'}: ${done} in ${target}${skip}${seen}`, !!skip);
     /* the person may have moved to another page while it ran */
     if (location.hash.slice(1).split('/')[0] !== 'automate') return;
     return go('collect', target);
@@ -161,5 +167,5 @@ async function run(r: Recipe, collection: string): Promise<void> {
     : r.output === 'pptx' ? [await toPptx(shots, title, headingOf(o, shots.length)), `${base}.pptx`]
     : [await zipAsync(Object.fromEntries(shots.map(s => [`${freeLabel(s.label, used)}.png`, s.bytes]))), `${base}.zip`];
   const p = await api.saveFile(out, name);
-  if (p) toast(`Saved ${p.split(/[\\/]/).pop()}${skip}`, !!skipped);
+  if (p) toast(`Saved ${p.split(/[\\/]/).pop()}${skip}${seen}`, !!skipped);
 }

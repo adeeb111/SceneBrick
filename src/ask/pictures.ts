@@ -36,7 +36,7 @@ const say = (text: string): Reply => ({ kind: 'say', text });
 const some = (n: number, one = 'picture') => `${n.toLocaleString('en-CA')} ${one}${n === 1 ? '' : 's'}`;
 /** Pictures not read yet can't be found by their text: always said, never passed over. */
 export const unread = (all: Ref[]) => { const n = all.filter(r => r.item.text == null).length; return n ? ` ${some(n)} not read yet (Collect, Read all).` : ''; };
-const newest = (l: Ref[]) => [...l].sort((a, b) => takenAt(b.item) - takenAt(a.item));
+const newest = (l: Ref[]) => [...l].sort((a, b) => takenAt(b.item) - takenAt(a.item) || b.item.num - a.item.num);
 
 const THING = '(?:screen ?shots?|pictures?|captures?|images?|shots?|pics?)';
 const LIST = new RegExp(`^(?:please |can you |could you )?(?:show|find|list|get|give|search(?: for)?|look for)(?: me)?(?: all| any| my| the| every)*(?: (.{1,40}?))? ${THING}(?: (?:that |which )?(?:about|with|of|for|taken|mention(?:ing|s)?|say(?:ing|s)?|contain(?:ing|s)?|show(?:ing|s)?|have|has)? ?(.+))?$`, 'i');
@@ -99,6 +99,8 @@ function looked(all: Ref[], said: string, now: number): { hit: Ref[]; what: stri
   const f = { q: known || coll ? '' : words, app: known ?? '', days: 0 };
   const then = all.filter(r => takenAt(r.item) >= from && takenAt(r.item) < to);
   let hit = then.filter(r => (!coll || r.collection === coll) && matches(r.item, f, now));
+  /* "an IP address" is what it looks like, not those words */
+  if (/^(?:any )?ip(?:v4)?(?: address(?:es)?)?$/i.test(f.q)) hit = then.filter(r => IPV4.test(r.item.text ?? ''));
   /* the words not side by side: a picture that holds each of them */
   if (!hit.length && f.q.includes(' ')) { const each = terms(f.q).map(stem); if (each.length) hit = then.filter(r => each.every(q => matches(r.item, { ...f, q }, now))); }
   if (known || coll) words = '';
@@ -123,24 +125,32 @@ export function named(all: Ref[], text: string, active: string): Ref[] {
 export interface Here { active: string; now: number; /** what changed between two pictures: a line each, how many were not certain, and how many places look different with nothing to read */ compare(a: Ref, b: Ref): Promise<Changed> }
 export interface Changed { lines: string[]; unsure: number; places: number }
 
-/** "What is the total of order 10250?": the lines that hold that number, each once. A number no picture has is said. */
+/* the reader takes "Te1/2" for "Tel/2" and "Gi0/1" for "GiO/1": compared without telling these apart */
+const fold = (s: string) => s.toLowerCase().replace(/[li|]/g, '1').replace(/o/g, '0');
+const IPV4 = /(?<!\d)\d{1,3}(?:\.\d{1,3}){3}(?!\d)/;
+const TOKEN = /(?<![\w.:/-])(?:[A-Z]{0,5}-?\d{4,}|[A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*-\d+|[A-Za-z]{2,}\d+(?:\/\d+)+)(?![\w.:/-]*\w)/gi;
+/** "What is the total of order 10250?", "the address of rtr-02", "the VLAN on Te1/2": the lines that hold that number or
+ *  name, the newest picture first, each once and with its picture. A number no picture has is said. */
 export function byNumber(all: Ref[], t: string): Reply | null {
-  const nums = [...new Set((t.match(/(?<![\w.:/-])[A-Z]{0,5}-?\d{4,}(?![\w.:/-]*\d)/gi) ?? []))];
-  if (nums.length !== 1 || !/^(?:what|who|when|where|which|how much|is|was|tell|give|show|find)\b/i.test(t)) return null;
-  const n = nums[0], year = /^(19|20)\d\d$/.test(n), whole = new RegExp(`(?<![\\w])${n.replace(/[-]/g, '\\-')}(?![\\w])`, 'i');
-  if (year) return null;
-  const got = new Map<string, { line: string; r: Ref }>();
+  const nums = [...new Set(t.match(TOKEN) ?? [])];
+  if (nums.length !== 1 || /^(19|20)\d\d$/.test(nums[0]) || !/^(?:what|who|when|where|which|how (?:much|many times)|is|are|was|did|has|tell|give|show|find)\b/i.test(t)) return null;
+  const n = nums[0], whole = new RegExp(`(?<![\\w-])${fold(n).replace(/[-/]/g, '\\$&')}(?![\\w-])`);
+  let got: { line: string; r: Ref }[] = [];
+  const seen = new Set<string>(), on = new Set<Ref>();
   for (const r of newest(all)) for (const line of [...r.item.caption.split('\n'), ...(r.item.text ?? '').split('\n')].map(l => l.trim())) {
-    if (!whole.test(line)) continue;
-    /* the same amounts and dates: the same line, read a little differently */
-    const key = (line.match(/[$€£]?\d[\d,]*\.\d\d\b/g) ?? [line.toLowerCase()]).join(' '), old = got.get(key);
-    if (!old || line.length < old.line.length) got.set(key, { line, r });
+    if (!whole.test(fold(line))) continue;
+    on.add(r);
+    /* only the name itself on a line says nothing about it */
+    if (seen.has(fold(line)) || line.length <= n.length + 2) continue;
+    seen.add(fold(line)); got.push({ line, r });
   }
-  if (!got.size) return new RegExp(`\\b(?:of|for|on|in|about) (?:[a-z#]+ ){0,2}${n}`, 'i').test(t) ? say(`No picture has ${n}.${unread(all)}`) : null;
-  /* only the number itself on a line says nothing about it */
-  const lines = [...got.values()].filter(x => x.line.length > n.length + 2).slice(0, 4);
-  if (!lines.length) return null;
-  return { kind: 'answer', text: lines.map(x => hideKeys(x.line)).join('\n'), cites: [...new Map(lines.map(x => [pathOf(x.r), cite(x.r)])).values()], from: 'files', fixed: [], label: 'worked', worked: [] };
+  if (!on.size) return !/\bport \d/i.test(t) && new RegExp(`\\b(?:of|for|on|in|about|did|order|error|ticket|invoice) (?:[a-z#]+ ){0,2}${n.replace(/[-/]/g, '\\$&')}`, 'i').test(t) ? say(`No picture has ${n}.${unread(all)}`) : null;
+  if (/^how many times\b/i.test(t)) return { kind: 'files', text: `${n} is on ${some(on.size)}.${unread(all)}`, files: [...on].slice(0, 12).map(r => cite(r)), total: on.size };
+  /* asked for an address, a line that has one */
+  if (/\b(?:ip|address)\b/i.test(t) && got.some(x => IPV4.test(x.line))) got = got.filter(x => IPV4.test(x.line));
+  if (!got.length) return null;
+  const lines = got.slice(0, 5), many = new Set(lines.map(x => x.r)).size > 1;
+  return { kind: 'answer', text: `${many ? 'The newest picture first:\n' : ''}${lines.map(x => `${hideKeys(x.line)}${many ? ` (${x.r.item.label || x.r.item.file})` : ''}`).join('\n')}`, cites: [...new Map(lines.map(x => [pathOf(x.r), cite(x.r)])).values()], from: 'files', fixed: [], label: 'worked', worked: [] };
 }
 
 /** What SceneBrick answers itself; null: MindBot answers. */

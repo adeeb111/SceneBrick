@@ -10,7 +10,7 @@ import { takenAt } from '../core/find';
 import { pairUp, wordsOf } from '../core/pair';
 import { wordsToText, worthCopying, type Word } from '../core/ocr';
 
-export const wordsIn = (png: Uint8Array): Promise<Word[]> => wordsOf(png, settings.ocr_lang || 'eng');
+export const wordsIn = (png: Uint8Array, sure = false): Promise<Word[]> => wordsOf(png, settings.ocr_lang || 'eng', sure);
 
 /** What was read here is kept with the picture, so search finds it without reading it again. */
 export async function keepText(coll: string, it: Item, words: Word[]): Promise<void> {
@@ -174,7 +174,7 @@ async function open(name: string, two: Item[], add: (c: Comparison) => Promise<b
       const end = () => { svg.removeEventListener('pointermove', move); svg.removeEventListener('pointerup', end); svg.removeEventListener('pointercancel', end); r.remove(); drawing = false; if (m.w < 4 || m.h < 4) return void stage(); masks.push(m); ignoring = false; show = true; redo(); void all(); };
       svg.addEventListener('pointermove', move); svg.addEventListener('pointerup', end); svg.addEventListener('pointercancel', end);
     });
-    v.addEventListener('click', e => {
+    v.addEventListener('click', async e => {
       const t = e.target as HTMLElement, d = <K extends string>(k: K) => t.closest<HTMLElement>(`[data-${k}]`)?.dataset[k];
       const act = d('v'), m = d('m') as Mode | undefined, mv = d('by');
       const id = d('go') ?? d('yes') ?? d('no') ?? d('fix') ?? (t.closest('.cx-stage') ? d('f') : undefined);
@@ -188,6 +188,12 @@ async function open(name: string, two: Item[], add: (c: Comparison) => Promise<b
       if (act === 'clear') { masks.length = 0; redo(); return void all(); }
       if (act === 'add') {
         if (adding) return;
+        const wait = finds.filter(f => f.state === 'ask' && f.kind === 'value');
+        if (wait.length) {
+          const r = await dialog(`${wait.length} not checked`, '<p style="margin:0">Changes that are not ticked as right stay out of the report.</p>', [['', 'Look at them'], ['add', 'Add without them'], ['all', 'All are right', 'primary']]);
+          if (!r?.value || !v.isConnected || adding) return;
+          if (r.value === 'all') wait.forEach(f => { f.state = 'yes'; });
+        }
         adding = true;
         void add({ a: a.file, b: b.file, sa: a.sha256, sb: b.sha256, made: Date.now(), share: res.share, ignored: res.ignored, doubt: res.doubt, masks: [...masks], by: by ?? null,
           /* kept in each picture's own pixels */

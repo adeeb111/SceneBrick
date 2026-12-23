@@ -5,9 +5,9 @@ import { api, toast, errText, type Item } from '../api';
 import { icons } from '../ui/icons';
 import { blobUrl, dialog, esc } from '../ui/dom';
 import { covered, type Box } from '../core/compare';
-import { REPORT_CSS, buildPackage, hidesOf, isOpen, leaks, openKey, ownTerms, report, reportBody, reportPages, secrets, toHide, type Comparison, type Hide, type Incident, type Report } from '../core/incident';
+import { REPORT_CSS, buildPackage, FIELDS, hidesOf, isOpen, leaks, privateTyped, openKey, ownTerms, report, reportBody, reportPages, secrets, toHide, type Comparison, type Hide, type Incident, type Report } from '../core/incident';
 import { onClose } from '../studio/workspace';
-import { bare, common, places } from '../core/match';
+import { bare, common, forms, places } from '../core/match';
 import { keepText, svgPoint, wordsIn } from './compare';
 import { finger, wireFinger } from './incident';
 import { toPdf } from '../core/export';
@@ -40,7 +40,7 @@ export async function shareView(box: HTMLElement, coll: string, inc: Incident, c
       const it = item(s.file), png = await api.read(coll, s.file);
       const sha = [...new Uint8Array(await crypto.subtle.digest('SHA-256', png as BufferSource))].map(v => v.toString(16).padStart(2, '0')).join('');
       if (it.sha256 && sha !== it.sha256) throw new Error(`${it.label} was changed outside SceneBrick, so it can't be shared as it was taken.`);
-      const words = await wordsIn(png);
+      const words = await wordsIn(png, true);
       void keepText(coll, it, words);
       const bmp = await createImageBitmap(new Blob([png as BlobPart]));
       try { const qr = await findQr(bmp), p = { it, png, url: blobUrl(png), w: bmp.width, h: bmp.height, words, qr, late: [], ok: false }; urls.push(p.url); return p; } finally { bmp.close(); }
@@ -61,6 +61,9 @@ export async function shareView(box: HTMLElement, coll: string, inc: Incident, c
       /* left by the side bar: the review ends, and lets go of the pictures */
       onClose(() => { dropOut(); resolve(); });
       let out: Report | null = null, outUrls: string[] = [], working = '', adding: Box | null = null, pdf = true, since = 0;
+      /* what was hidden in the words the person typed: shown again one by one */
+      const told = new Set<string>();
+      let write: (() => Report) | null = null, typed: string[] = [];
       const dropOut = () => { outUrls.forEach(URL.revokeObjectURL); outUrls = []; out = null; };
       const canvas = () => { const p = pics[cur]; return `<svg class="cx-pic sh-pic" viewBox="0 0 ${p.w} ${p.h}"><image href="${p.url}" width="${p.w}" height="${p.h}"/>${found[cur].map((h, k) => `<rect class="sh-h ${open(cur, h) ? 'open' : ''}" data-h="${k}" x="${h.x}" y="${h.y}" width="${h.w}" height="${h.h}"/>`).join('')}${inc.shots[cur].masks.map(m => `<rect class="sh-h" x="${m.x}" y="${m.y}" width="${m.w}" height="${m.h}"/>`).join('')}</svg>`; };
       /* text covered by hand here that can still be read in another picture: said, and covered there with one click */
@@ -84,7 +87,7 @@ export async function shareView(box: HTMLElement, coll: string, inc: Incident, c
         since = performance.now();
         if (out) {
           box.innerHTML = `<div class="page sh"><div class="row"><h1 style="margin:0">This is what leaves</h1><span class="spacer"></span><label class="row"><input type="checkbox" data-pdf ${pdf ? 'checked' : ''}> PDF too</label><button class="btn" data-a="review">${icons.prev} Back to the pictures</button><button class="btn primary" data-a="save">${icons.save} Save package</button></div>
-            <p class="sub">A zip with this report, the pictures and a list of fingerprints. No originals, file names or folders. Read it through: hiding can miss things.</p><div class="surface sh-out"><style>${REPORT_CSS}</style><div class="rp">${reportBody(out, i => outUrls[i])}</div></div></div>`;
+            <p class="sub">A zip with this report, the pictures and a list of fingerprints. No originals, file names or folders. Read it through: hiding can miss things.</p>${typed.length ? `<div class="row"><span class="sub" style="margin:0">Hidden in your words:</span>${typed.map(t => `<label class="row chip"><input type="checkbox" data-say="${esc(t)}" ${told.has(t) ? '' : 'checked'}> <code>${esc(t)}</code></label>`).join('')}</div>` : ''}<div class="surface sh-out"><style>${REPORT_CSS}</style><div class="rp">${reportBody(out, i => outUrls[i])}</div></div></div>`;
           return;
         }
         box.innerHTML = `<div class="page sh"><div class="row"><h1 style="margin:0">Review and share</h1><div class="bar" style="width:120px"><i style="width:${(done() / pics.length) * 100}%"></i></div><span class="sub" style="margin:0">${done()} of ${pics.length} checked</span><span class="spacer"></span><button class="btn" data-a="back">${icons.close} Close</button></div>
@@ -105,7 +108,7 @@ export async function shareView(box: HTMLElement, coll: string, inc: Incident, c
           toast(`Reading picture ${++begun} of ${pics.length} again, as it will leave…`);
           const { png } = await flatten(p.png, all[i], marks[i]);
           /* read as a stranger would: anything still readable is brought back to the person */
-          const again = toHide([await wordsIn(png)], [[]], sec)[0]
+          const again = toHide([await wordsIn(png, true)], [[]], sec)[0]
             /* read the first time too, in its place and in full view of its label, and nothing private: a label whose value is
                covered now ("Token:") must not take the next line for it */
             .filter(h => h.by === 'own' || !readBefore(h, p.words))
@@ -118,7 +121,9 @@ export async function shareView(box: HTMLElement, coll: string, inc: Incident, c
         if (bad >= 0) { cur = bad; look(); render(); return toast('Something private could still be read. It is covered now: please check again.', true); }
         dropOut();
         outUrls = flats.map(f => blobUrl(f.png));
-        out = report({ ...inc, comparisons }, f => takenAt(item(f)), flats, sec, may);
+        typed = [...new Set([inc.title, ...FIELDS.map(([k]) => inc[k]), ...inc.shots.map(s => s.note)].flatMap(privateTyped))].filter(t => !places(t, sec).length && !may.includes(bare(t)));
+        write = () => report({ ...inc, comparisons }, f => takenAt(item(f)), flats, sec, [...may, ...[...told].flatMap(forms).map(bare)]);
+        out = write();
         render(); box.closest('main')?.scrollTo(0, 0);
       };
       const finish = async () => {
@@ -134,9 +139,9 @@ export async function shareView(box: HTMLElement, coll: string, inc: Incident, c
         const name = out!.title.replace(/[^\p{L}\p{N} ._-]+/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
         const path = await api.saveFile(zip, `${name && !leaks([name], sec) ? name : 'Incident'} report.zip`);
         if (!path) return toast('Not saved');
-        const shown = dialog('Package saved', `<p style="margin:0">${esc(path.split(/[\\/]/).pop()!)} opens on any PC, offline.</p>${finger(fingerprint)}<p class="sub" style="margin:0">Send the fingerprint another way, such as in a call. It is the SHA-256 of manifest.json in the zip, and shows the package was not changed on the way.</p>`, [['ok', 'OK', 'primary']]);
+        const shown = dialog('Package saved', `<p style="margin:0">${esc(path.split(/[\\/]/).pop()!)} opens on any PC, offline. Send it like any file.</p><details style="margin-top:10px"><summary>Prove it was not changed on the way</summary>${finger(fingerprint)}<p class="sub" style="margin:0">Send this fingerprint another way, such as in a call. It is the SHA-256 of manifest.json in the zip.</p></details>`, [['show', 'Show in folder'], ['ok', 'OK', 'primary']]);
         wireFinger(fingerprint);
-        await shown;
+        if ((await shown)?.value === 'show') await api.showSaved();
       };
 
       box.addEventListener('pointerdown', e => {
@@ -160,6 +165,7 @@ export async function shareView(box: HTMLElement, coll: string, inc: Incident, c
       const flip = (t: string) => { const s = inc.shots[cur]; s.shown = s.shown.includes(t) ? s.shown.filter(x => x !== t) : [...s.shown, t]; };
       /* one list for the whole app: an export hides the same words */
       box.addEventListener('change', e => { const t = e.target as HTMLTextAreaElement; if (t.matches('[data-terms]')) void saveSettings({ mcp_words: t.value }).then(() => { look(); part(); }, err => toast(errText(err), true)); });
+      box.addEventListener('change', e => { const t = (e.target as HTMLInputElement).dataset.say; if (t === undefined || !write) return; if (told.has(t)) told.delete(t); else told.add(t); out = write(); render(); box.querySelector<HTMLElement>(`[data-say="${CSS.escape(t)}"]`)?.focus(); });
       box.addEventListener('change', e => { if ((e.target as HTMLElement).matches('[data-pdf]')) { pdf = (e.target as HTMLInputElement).checked; return; } const t = (e.target as HTMLInputElement).dataset.t; if (t === undefined) return; flip(t); undo(); render(); box.querySelector<HTMLElement>(`[data-t="${CSS.escape(t)}"]`)?.focus(); void save(); });
       box.addEventListener('input', e => {
         const t = e.target as HTMLTextAreaElement;

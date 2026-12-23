@@ -66,7 +66,7 @@ export async function settingsPage(main: HTMLElement): Promise<void> {
     ${q('What do you do?', sel('job', JOBS, settings.job || 'everyday') + '<span>Draw shows these icons first.</span>')}
     ${q('Treat these words as private', `<textarea rows="3" data-words aria-label="Treat these words as private" placeholder="Customer, site… one a line">${esc(settings.mcp_words ?? '')}</textarea><span>Blacked out with the other private info: in exports, guides, Batch, incidents and for AI apps. In a capture, when you press Find private info.</span>`)}
     ${q('Text in pictures is in', sel('ocr_lang', OCR_LANGS, settings.ocr_lang || 'eng') + '<span>For Copy text and Find private info.</span>')}
-    ${q('Start with Windows?', sel('autostart', [['false', 'No'], ['true', 'Yes, in the tray']], String(settings.autostart)) + '<span>Your key works right after you sign in.</span>')}
+    ${q('Start with Windows?', sel('autostart', [['false', 'No'], ['true', 'Yes, in the tray']], String(settings.autostart)) + `<span>${settings.autostart ? 'Your key works right after you sign in.' : 'Your key works once you have opened SceneBrick.'}</span>`)}
     ${q('Open Studio faster?', sel('keep_warm', [['false', 'No, close it fully'], ['true', 'Yes, keep it ready']], String(settings.keep_warm)) + '<span>Keeping it ready uses more memory.</span>')}
     ${q('After a capture is saved', sel('note_after_save', [['true', 'Show a small note'], ['false', 'Nothing']], String(settings.note_after_save ?? true)) + '<span>Only when Studio is closed. Edit and Open are on it.</span>')}
     ${speedTile()}

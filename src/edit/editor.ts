@@ -132,7 +132,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
           <button data-t="line" title="Line" aria-label="Line">${I.line}</button><button data-t="pencil" title="Pencil" aria-label="Pencil">${I.pencil}</button>
           <button data-t="fill" title="Fill (G)" aria-label="Fill (G)">${I.fill}</button><button data-t="lasso" title="Lasso (L)" aria-label="Lasso (L)">${I.lasso}</button>
           <button data-t="magic" title="Magic select (W)" aria-label="Magic select (W)">${I.magic}</button>
-          <button data-t="pen" title="Curved selection" aria-label="Curved selection">${icons.pen}</button><button data-t="clone" title="Clone (Alt+click sets the source)" aria-label="Clone">${I.clone}</button>
+          <button data-t="pen" title="Curved selection" aria-label="Curved selection">${icons.curvesel}</button><button data-t="clone" title="Clone (Alt+click sets the source)" aria-label="Clone">${I.clone}</button>
           <button data-t="heal" title="Heal" aria-label="Heal">${I.heal}</button><button data-t="persp" title="Straighten: click the four corners" aria-label="Straighten">${I.persp}</button><button data-t="maskpaint" title="Paint the layer mask" aria-label="Paint the layer mask">${I.mask}</button>
         </div>
         <div class="ed-cols" role="group" aria-label="Colours">${COLORS.map((c, i) => `<button data-col="${c}" style="background:${c}" title="${COLOR_NAMES[i]}" aria-label="${COLOR_NAMES[i]}" aria-pressed="${c === color}"></button>`).join('')}</div>
@@ -684,6 +684,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
   });
   cv.addEventListener('dblclick', async () => {
     const m = tool === 'move' ? markPicked() : null;
+    if (m?.t === 'text') { down = null; return textAt({ x: m.x, y: m.y }, m); }
     if (m?.t !== 'num') return;
     const v = await ask('Step number', 'Number', String(m.n ?? 1)), n = Number(v);
     if (v === null || !Number.isInteger(n) || n < 0 || n > 999 || !active.marks.includes(m)) return;
@@ -876,12 +877,12 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
   }
   /** Keeps the text being typed; set while the text box is open. */
   let openText: ((keep: boolean) => void) | null = null;
-  function textAt(p: { x: number; y: number }): void {
+  function textAt(p: { x: number; y: number }, which?: Mark): void {
     /* a click elsewhere while typing keeps what was typed before starting the next text */
     if (!textInput.hidden) openText?.(true);
     const r = cv.getBoundingClientRect(), sr = stage.getBoundingClientRect();
     /* a click on text already there opens it again, with its own font, bold and italic, to change */
-    const old = textMarkAt(p);
+    const old = which ?? textMarkAt(p);
     if (old) {
       p = { x: old.x, y: old.y };
       bold = !!old.b; italic = !!old.i; font = old.f ?? 'Segoe UI'; color = old.color;
@@ -1183,6 +1184,10 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     if (t !== 'pen' && penPts.length) closePen();
     if (t !== 'persp' && persp.length) { persp = []; paint(); }
     main.querySelectorAll<HTMLElement>('[data-t]').forEach(b => { b.classList.toggle('on', b.dataset.t === t); b.setAttribute('aria-pressed', String(b.dataset.t === t)); });
+    /* a tool from the list shows on the list's button, so it is seen which one is on */
+    const more = main.querySelector<HTMLElement>('.ed-tools > [data-a="more"]')!, own = main.querySelector<HTMLElement>(`.ed-more-tools [data-t="${t}"]`);
+    more.innerHTML = own?.querySelector('svg')?.outerHTML ?? I.more; more.classList.toggle('on', !!own);
+    more.title = more.ariaLabel = own ? `More tools (now ${own.ariaLabel})` : 'More tools';
     main.querySelector<HTMLElement>('[data-tol]')!.hidden = !(t === 'fill' || t === 'magic');
     main.querySelector<HTMLElement>('[data-textstyle]')!.hidden = t !== 'text';
     if (!MARKS.has(t) && t !== 'move') picked = -1;
@@ -1362,7 +1367,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
         let copy = false;
         /* the first save over a screenshot asks once: there is no way back to it */
         if (!src.evidence && src.item && !src.item.kept && !src.item.made && !mine && !settings.replace_ok) {
-          const r = await dialog(`Save over ${src.name}?`, `<p style="margin:0 0 10px">The screenshot becomes this edited picture, and what you added can't be moved later. A copy leaves the screenshot as it is.</p><label class="row"><input type="checkbox" data-ok> Don't ask again</label>`, [['', 'Cancel'], ['copy', 'Save a copy'], ['over', 'Save over', 'primary']]);
+          const r = await dialog(`Save over ${src.name}?`, `<p style="margin:0 0 10px">The screenshot becomes this edited picture, and what you added can't be moved later. A copy leaves the screenshot as it is.</p><label class="row"><input type="checkbox" data-ok> Don't ask again</label>`, [['', 'Cancel'], ['over', 'Save over'], ['copy', 'Save a copy', 'primary']]);
           if (!r?.value) return;
           if (r.value === 'over' && r.root.querySelector<HTMLInputElement>('[data-ok]')!.checked) await saveSettings({ replace_ok: true });
           copy = r.value === 'copy';

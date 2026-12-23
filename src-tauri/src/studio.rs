@@ -360,7 +360,18 @@ pub async fn save_file(app: AppHandle, request: tauri::ipc::Request<'_>) -> Resu
         return Err("That file belongs to a collection. Pick another name or folder.".into());
     }
     crate::library::write_atomic(&path, bytes)?;
+    *LAST_SAVED.lock().unwrap() = Some(path.clone());
     Ok(path.to_string_lossy().to_string())
+}
+
+static LAST_SAVED: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::new(None);
+
+/// Opens the folder of the file `save_file` wrote last. The page names no path.
+#[tauri::command(async)]
+pub fn show_saved() -> Result<(), String> {
+    let last = LAST_SAVED.lock().unwrap().clone();
+    let dir = last.as_deref().and_then(std::path::Path::parent).ok_or("Nothing was saved yet.")?;
+    crate::library::open_path(dir)
 }
 
 /// One Batch result, written into a folder picked with `pick("output")`. Never over an existing file: "name (2).jpg"

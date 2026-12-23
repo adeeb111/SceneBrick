@@ -112,7 +112,7 @@ export async function incident(main: HTMLElement, arg: string): Promise<void> {
   const shots = () => inc.shots.map((s, i) => {
     const it = item(s.file), n = i + 1;
     return `<li class="tu-step" data-i="${i}"><span class="tu-n" aria-hidden="true">${n}</span>
-      <div class="in-th" data-th="${esc(s.file)}">${it ? '' : 'Missing'}</div>
+      <div class="in-th" data-th="${esc(s.file)}">${it ? '' : `<span style="text-align:center">Missing<br><button class="btn" data-a="find">Find it</button></span>`}</div>
       <div class="tu-text"><div class="row"><select data-k="role" aria-label="What picture ${n} shows">${ROLES.map(([v, l]) => `<option value="${v}" ${v === s.role ? 'selected' : ''}>${l}</option>`).join('')}</select>
         <input type="text" data-k="at" value="${esc(s.at ?? '')}" maxlength="60" placeholder="Happened at" title="When it happened, if not when the picture was taken" aria-label="When picture ${n} happened" style="width:130px">
         <span class="sub" style="margin:0">${it ? `${esc(it.label)} · ${esc(when(takenAt(it)))}` : esc(s.file.replace(/^\?/, ''))}</span>${it && s.sha && it.sha256 !== s.sha ? '<span class="chip">Edited since</span>' : ''}</div>
@@ -123,7 +123,7 @@ export async function incident(main: HTMLElement, arg: string): Promise<void> {
   const changes = () => inc.comparisons.map((c, k) => {
     const yes = c.finds.filter(f => f.state === 'yes' && f.kind === 'value'), wait = c.finds.filter(f => f.state === 'ask' && f.kind === 'value').length;
     const n = (f: string) => inc.shots.findIndex(s => s.file === f) + 1;
-    return `<li class="in-ch"><div class="row"><b>${n(c.a) || '?'} → ${n(c.b) || '?'}</b>${stale(c) ? '<span class="chip">Picture edited: compare again</span>' : ''}${wait ? `<span class="chip">${wait} not confirmed</span>` : ''}<span class="spacer"></span>
+    return `<li class="in-ch"><div class="row"><b>${n(c.a) || '?'} → ${n(c.b) || '?'}</b>${stale(c) ? `<span class="chip">${item(c.a) && item(c.b) ? 'Picture edited: compare again' : 'Picture missing'}</span>` : ''}${wait ? `<span class="chip">${wait} not confirmed</span>` : ''}<span class="spacer"></span>
       <button class="btn ghost" data-a="again" data-c="${k}">${icons.compare} Compare again</button><button class="btn ghost" data-a="drop" data-c="${k}" aria-label="Remove this comparison" title="Remove">${icons.close}</button></div>
       ${yes.length ? `<ul>${yes.map(f => `<li>${esc(changeText(f))}</li>`).join('')}</ul>` : '<p class="sub" style="margin:4px 0 0">No confirmed change.</p>'}</li>`;
   }).join('');
@@ -188,13 +188,25 @@ export async function incident(main: HTMLElement, arg: string): Promise<void> {
       if (a === 'cmp') return await redo(s[i - 1].file, s[i].file);
       if (a === 'again') { const c = inc.comparisons[Number(el.dataset.c)]; return await redo(c.a, c.b); }
       if (a === 'drop') { inc.comparisons.splice(Number(el.dataset.c), 1); render(); return void now(); }
+      if (a === 'find') {
+        const lost = s.filter(x => !item(x.file)), info = await api.info();
+        for (const c of info.collections.filter(x => x.name !== coll)) {
+          const got = (await api.items(c.name)).items.filter(i => !i.missing && lost.some(x => x.sha && x.sha === i.sha256));
+          if (!got.length) continue;
+          const r = await dialog(`${got.length === 1 ? 'It is' : `${got.length} are`} in ${c.name}`, `<p style="margin:0">An incident uses pictures of its own collection. Bring ${got.length === 1 ? 'it' : 'them'} back to ${esc(coll)}?</p>`, [['', 'Cancel'], ['ok', 'Bring back', 'primary']]);
+          if (r?.value !== 'ok') return;
+          await now(); await api.move(c.name, coll, got.map(i => i.file));
+          return void go('incident', `${coll}/${inc.id}`);
+        }
+        return toast('Not in any collection. Look in the Recycle bin (Collect, More).', true);
+      }
       if (a === 'delete') {
         const r = await dialog('Delete this incident?', '<p style="margin:0">Its notes and comparisons go. The pictures stay in Collect.</p>', [['', 'Cancel'], ['ok', 'Delete', 'primary']]);
         if (r?.value !== 'ok') return;
         list.splice(list.indexOf(inc), 1); await now(); return void go('collect', coll);
       }
       if (a === 'share') {
-        if (s.some(x => !item(x.file))) return toast('A picture is missing. Take it out first.', true);
+        if (s.some(x => !item(x.file))) return toast('A picture is missing. Choose Find it, or take it out.', true);
         await now();
         const { shareView } = await import('./share');
         const box = document.createElement('div'), page = main.querySelector<HTMLElement>('.page')!;
