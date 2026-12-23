@@ -66,7 +66,7 @@ function wrapText(g: Ctx, text: string, maxW: number): string[] {
 }
 
 /** Lines that fit in maxLines: the size goes down to `min`, then the last line ends in "…". */
-function fitLines(g: Ctx, text: string, weightCss: string, size: number, min: number, maxW: number, maxLines: number): { lines: string[]; size: number } {
+function fitLines(g: Ctx, text: string, weightCss: string, size: number, min: number, maxW: number, maxLines: number): { lines: string[]; size: number; cut: boolean } {
   const lo = Math.max(1, Math.round(min));
   let px = Math.max(lo, Math.round(size)), lines: string[] = [];
   for (;;) {
@@ -75,8 +75,9 @@ function fitLines(g: Ctx, text: string, weightCss: string, size: number, min: nu
     if (lines.length <= maxLines || px <= lo) break;
     px = Math.max(lo, Math.min(px - 1, Math.round(px * 0.9)));
   }
-  if (lines.length > maxLines) { lines = lines.slice(0, maxLines); lines[maxLines - 1] = `${lines[maxLines - 1].replace(/\s*\S?$/, '')}…`; }
-  return { lines, size: px };
+  const cut = lines.length > maxLines;
+  if (cut) { lines = lines.slice(0, maxLines); lines[maxLines - 1] = `${lines[maxLines - 1].replace(/\s*\S?$/, '')}…`; }
+  return { lines, size: px, cut };
 }
 
 /** Draws one frame of a scene at time t (0..1 of the scene) into W × H. */
@@ -110,7 +111,9 @@ export function drawScene(g: Ctx, s: Scene, W: number, H: number, theme: Story['
   /* the camera arrives before the scene ends and rests there, so what it shows can be read */
   const v = lerp(s.from, s.to, ease(Math.min(1, t / 0.65), s.ease));
   const sx = v.x * iw, sy = v.y * ih, sw = v.w * iw, sh = v.h * ih;
-  const capH = s.caption ? Math.round(H * 0.13) : 0;
+  /* two lines at most, or up to five smaller ones on a taller strip for a long note; laid out once so the typing never reflows */
+  let fit = s.caption ? fitLines(g, s.caption, '500', H * 0.047, H * 0.034, W * 0.92, 2) : null, capH = fit ? Math.round(H * 0.13) : 0;
+  if (fit?.cut) { fit = fitLines(g, s.caption, '500', H * 0.034, H * 0.028, W * 0.92, 5); capH = Math.round(fit.size * 1.2 * fit.lines.length + H * 0.05); }
   const k = Math.min(W / sw, (H - capH) / sh);
   const dx = (W - sw * k) / 2, dy = (H - capH - sh * k) / 2;
   g.save();
@@ -131,11 +134,10 @@ export function drawScene(g: Ctx, s: Scene, W: number, H: number, theme: Story['
   }
   if (s.cursor) { g.globalAlpha = 0.5 + 0.5 * Math.sin(t * Math.PI * 6); drawCursorRing(g, s.cursor[0], s.cursor[1], lw); g.globalAlpha = 1; }
   g.restore();
-  if (s.caption) {
+  if (fit) {
     g.fillStyle = theme === 'dark' ? '#1d1f29' : '#ffffff';
     g.fillRect(0, H - capH, W, capH);
-    /* wrapped to two lines at most (smaller type first, then "…"), laid out once so the typing never reflows */
-    const fit = fitLines(g, s.caption, '500', capH * 0.36, capH * 0.26, W * 0.92, 2);
+    g.font = `500 ${fit.size}px "Segoe UI", sans-serif`;
     const total = fit.lines.reduce((a, l) => a + l.length, 0);
     let left = Math.ceil(total * Math.min(1, t * 2.2));
     const lh = fit.size * 1.2, y0 = H - capH / 2 - (lh * (fit.lines.length - 1)) / 2;

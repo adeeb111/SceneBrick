@@ -70,7 +70,7 @@ export async function collect(main: HTMLElement, arg: string): Promise<void> {
       <button class="btn" data-sel data-a="delsel" title="Delete (Delete)">${icons.trash} <span class="wd">Delete</span></button>
       <button class="btn ghost" data-sel data-a="clear" title="Select nothing (Esc)" aria-label="Select nothing">${icons.close}</button>
       <button class="btn ${settings.steps ? 'on' : ''}" data-none data-a="steps" aria-pressed="${!!settings.steps}" title="Every capture becomes a numbered step of a guide">${icons.steps} ${settings.steps ? 'Steps are on' : 'Record steps'}</button>
-      <select data-none data-more data-menu aria-label="More" style="width:92px"><option value="">More…</option><option value="folder">Open folder</option><option value="pack">Save as a project file</option><option value="evidence">${meta.evidence ? 'Stop protecting new pictures…' : 'Make this Evidence…'}</option><option value="rename">Rename this collection</option><option value="delete">Delete this collection</option></select>
+      <select data-none data-more data-menu aria-label="More" style="width:92px"><option value="">More…</option><option value="folder">Open folder</option><optgroup label="Sort"><option value="sort:name">By name</option><option value="sort:old">Oldest first</option><option value="sort:new">Newest first</option></optgroup><option value="pack">Save as a project file</option><option value="evidence">${meta.evidence ? 'Stop protecting new pictures…' : 'Make this Evidence…'}</option><option value="rename">Rename this collection</option><option value="delete">Delete this collection</option></select>
       <span class="row" style="margin-left:auto;flex-wrap:nowrap;gap:2px"><button class="btn ghost ${settings.scatter ? '' : 'on'}" data-a="neat" title="Neat" aria-label="Neat" aria-pressed="${!settings.scatter}">${icons.grid}</button>
       <button class="btn ghost ${settings.scatter ? 'on' : ''}" data-a="scatter" title="Scatter" aria-label="Scatter" aria-pressed="${!!settings.scatter}">${icons.scatter}</button>
       <button class="btn ghost" data-a="recycle" title="Recycle bin" aria-label="Recycle bin${info.recycled ? ` (${info.recycled})` : ''}">${icons.bin} ${info.recycled || ''}</button></span>
@@ -104,7 +104,7 @@ function cloudWarning(info: LibInfo): string {
 
 /* The card icons are drawn once per page and each card points at them: 2,000 cards each holding copies of every
    icon made a big collection slow to open. */
-const CARD_ICONS = ['lock', 'copy', 'edit', 'dragout', 'more', 'check'] as const;
+const CARD_ICONS = ['lock', 'copy', 'edit', 'out', 'more', 'check'] as const;
 const ic = Object.fromEntries(CARD_ICONS.map(k => [k, `<svg><use href="#cic-${k}"/></svg>`])) as Record<typeof CARD_ICONS[number], string>;
 const cardSprite = () => `<svg class="cic" aria-hidden="true" width="0" height="0" style="position:absolute;width:0;height:0;overflow:hidden">${CARD_ICONS.map(k => {
   const svg = icons[k];
@@ -115,7 +115,7 @@ const cardSprite = () => `<svg class="cic" aria-hidden="true" width="0" height="
 const card = (meta: Meta) => (it: Item) => `<div class="card ${selected.has(it.file) ? 'sel' : ''} ${it.missing ? 'missing' : ''}" ${matches(it) ? '' : 'hidden'} draggable="true" tabindex="0" role="button" aria-pressed="${selected.has(it.file)}" aria-label="${esc(it.label)}" data-f="${esc(it.file)}">
   <div class="ph"></div><span class="tick">${ic.check}</span>
   <div class="strip">${it.protected || (meta.evidence && !it.edited) ? `<span class="lock" title="Evidence original: never changed">${ic.lock}</span>` : meta.evidence ? `<span class="lock" title="Edited copy, not an original">${ic.edit}</span>` : ''}<span class="lbl" title="${esc(it.label)}">${esc(it.label)}</span><span class="dt">${it.missing ? 'Missing' : esc(when(takenAt(it)))}</span></div>
-  <div class="acts"><button tabindex="-1" data-c="dragout" title="Drag out to another app or a folder" aria-label="Drag out: ${esc(it.label)}">${ic.dragout}</button><button tabindex="-1" data-c="copy" title="Copy" aria-label="Copy: ${esc(it.label)}">${ic.copy}</button><button tabindex="-1" data-c="edit" title="Edit" aria-label="Edit: ${esc(it.label)}">${ic.edit}</button><button tabindex="-1" data-c="more" title="More" aria-label="More: ${esc(it.label)}" aria-haspopup="menu">${ic.more}</button></div></div>`;
+  <div class="acts"><button tabindex="-1" data-c="dragout" title="Drag out to another app or a folder" aria-label="Drag out: ${esc(it.label)}">${ic.out}</button><button tabindex="-1" data-c="copy" title="Copy" aria-label="Copy: ${esc(it.label)}">${ic.copy}</button><button tabindex="-1" data-c="edit" title="Edit" aria-label="Edit: ${esc(it.label)}">${ic.edit}</button><button tabindex="-1" data-c="more" title="More" aria-label="More: ${esc(it.label)}" aria-haspopup="menu">${ic.more}</button></div></div>`;
 
 function loadThumbs(main: HTMLElement, name: string, items: Item[]): void {
   thumbsIo?.disconnect();
@@ -360,7 +360,7 @@ function wire(main: HTMLElement, name: string, meta: Meta): void {
   main.querySelector('[data-more]')?.addEventListener('change', e => {
     const s = e.target as HTMLSelectElement, v = s.value;
     s.value = '';
-    const done = v === 'pack' ? packProject(name) : v === 'folder' ? api.openFolder(name) : v === 'rename' ? renameThis(name) : v === 'delete' ? deleteThis(name, meta) : v === 'evidence' ? protect(name, meta) : null;
+    const done = v === 'pack' ? packProject(name) : v === 'folder' ? api.openFolder(name) : v === 'rename' ? renameThis(name) : v === 'delete' ? deleteThis(name, meta) : v === 'evidence' ? protect(name, meta) : v.startsWith('sort:') ? arrange(name, meta.items.map(i => i.file), sorted(meta.items, v.slice(5)), 'Sorted') : null;
     void done?.catch(err => toast(errText(err), true));
   });
   main.querySelector('.page')!.addEventListener('dblclick', e => {
@@ -419,8 +419,7 @@ function wire(main: HTMLElement, name: string, meta: Meta): void {
     /* it takes the place of the card it was dropped on: after that one when it comes from before it */
     const was = meta.items.map(i => i.file), files = was.filter(x => x !== from);
     files.splice(files.indexOf(to) + (was.indexOf(from) < was.indexOf(to) ? 1 : 0), 0, from);
-    await api.reorder(name, files).catch(e => toast(errText(e), true));
-    void rerender();
+    await arrange(name, was, files, 'Moved').catch(e => toast(errText(e), true));
   });
   /* pictures dropped from Explorer join the collection shown */
   main.addEventListener('dragover', ev => { if (hasFiles(ev)) ev.preventDefault(); });
@@ -445,7 +444,7 @@ function wire(main: HTMLElement, name: string, meta: Meta): void {
       return updateSel(main);
     }
     if (focused && ev.target === focused && (ev.key === 'ContextMenu' || (ev.shiftKey && ev.key === 'F10'))) { ev.preventDefault(); const b = focused.getBoundingClientRect(); return menuOf(focused, b.left + 20, b.top + 20); }
-    if (ev.ctrlKey && ev.key.toLowerCase() === 'z' && gone?.name === name) { ev.preventDefault(); return void undoDelete(); }
+    if (ev.ctrlKey && ev.key.toLowerCase() === 'z' && back?.name === name) { ev.preventDefault(); return void takeBack(); }
     if (ev.key === 'Escape' && selected.size) { selected.clear(); return updateSel(main); }
     if (focused && ev.target === focused && ev.key.startsWith('Arrow')) { ev.preventDefault(); return moveFocus(main, focused, ev.key); }
     if (focused && ev.target === focused && ev.key === 'F2') { ev.preventDefault(); return void run(focused, 'rename'); }
@@ -535,9 +534,22 @@ async function moveTo(name: string, meta: Meta): Promise<boolean> {
     if (!/[\p{L}\p{N}]/u.test(n)) { toast('Give the collection a name with letters or numbers.', true); return false; }
     to = await api.newCollection(n, false);
   }
+  const before = new Set((await api.items(to)).items.map(i => i.file)), order = meta.items.map(i => i.file);
   const n = await api.move(name, to, files);
   selected.clear();
-  toast(n < files.length ? `${n} moved to ${to}. ${files.length - n} stayed: Evidence is never moved.` : `${n} moved to ${to}`, n < files.length);
+  const there = await api.items(to);
+  /* Evidence keeps what it was given: that cannot be taken back */
+  back = there.evidence || !n ? null : { name, run: async () => {
+    try {
+      const mine = there.items.filter(i => !before.has(i.file)).map(i => i.file), now = new Set((await api.items(name)).items.map(i => i.file));
+      const got = await api.move(to, name, mine), came = (await api.items(name)).items.filter(i => !now.has(i.file)).map(i => i.file), gone = files.filter(f => !now.has(f));
+      /* back in their places, under the new numbers they get */
+      await api.reorder(name, order.map(f => (now.has(f) ? f : came[gone.indexOf(f)])).filter(Boolean));
+      toast(`${got} back`);
+    } catch (e) { toast(errText(e), true); }
+    if (stillShown(name)) await go('collect', name);
+  } };
+  toast(n < files.length ? `${n} moved to ${to}. ${files.length - n} stayed: Evidence is never moved.` : `${n} moved to ${to}`, n < files.length, back ? { label: 'Undo', run: () => void takeBack() } : undefined);
   return true;
 }
 
@@ -699,12 +711,18 @@ async function readAll(name: string, meta: Meta): Promise<void> {
   if (location.hash.slice(1).split('/')[0] === 'collect' && shownName === name) go('collect', name);
 }
 
-/* what the last Delete took, so Undo (or Ctrl+Z) can bring it back */
-let gone: { name: string; files: string[] } | null = null;
-async function undoDelete(): Promise<void> {
-  const g = gone;
-  gone = null;
-  if (!g) return;
+/* the last delete, move or sort, so Undo (or Ctrl+Z) can take it back */
+let back: { name: string; run: () => Promise<void> } | null = null;
+async function takeBack(): Promise<void> { const b = back; back = null; await b?.run(); }
+const sorted = (items: Item[], by: string): string[] => [...items].sort((a, b) => (by === 'name' ? a.label.localeCompare(b.label, undefined, { numeric: true, sensitivity: 'base' }) : (by === 'old' ? 1 : -1) * (takenAt(a) - takenAt(b)))).map(i => i.file);
+/** Another order for the pictures; guides and stories follow it too, so it says so and can be taken back. */
+async function arrange(name: string, was: string[], files: string[], said: string): Promise<void> {
+  const put = async (list: string[]) => { await api.reorder(name, list); if (stillShown(name)) await go('collect', name); };
+  await put(files);
+  back = { name, run: async () => { try { await put(was); toast('Back as it was'); } catch (e) { toast(errText(e), true); } } };
+  toast(`${said}, in the tutorial too`, false, { label: 'Undo', run: () => void takeBack() });
+}
+async function undoDelete(g: { name: string; files: string[] }): Promise<void> {
   try {
     /* the newest of each name: an older one deleted before stays where it is */
     const bin = (await api.recycle()).filter(x => x.collection === g.name).sort((a, b) => b.deleted - a.deleted);
@@ -729,8 +747,8 @@ async function remove(name: string, meta: Meta, files: string[]): Promise<void> 
   const next = order.slice(last + 1).find(f => !went.has(f)) ?? order.slice(0, Math.max(0, last)).reverse().find(f => !went.has(f));
   try {
     await api.remove(name, files);
-    gone = { name, files };
-    toast(`${files.length} moved to the Recycle bin`, false, { label: 'Undo', run: () => void undoDelete() });
+    back = { name, run: () => undoDelete({ name, files }) };
+    toast(`${files.length} moved to the Recycle bin`, false, { label: 'Undo', run: () => void takeBack() });
   } catch (e) { toast(errText(e), true); }
   finally {
     busy = false;
@@ -799,7 +817,7 @@ export async function viewer(name: string, meta: Meta, file: string, after: () =
     ta.addEventListener('change', () => void saveCaption(it, ta.value));
     /* the picture is there at once; the words searched for are outlined when they have been read */
     const q = query.trim().toLowerCase();
-    if (!q || !(it.text ?? '').toLowerCase().includes(q)) return;
+    if (!q || !q.split(/\s+/).some(w => (it.text ?? '').toLowerCase().includes(w))) return;
     const { wordsIn } = await import('../incident/compare');
     const parts = q.split(/\s+/), hits = (await wordsIn(bytes).catch(() => [] as Word[])).filter(w => parts.some(p => w.s.toLowerCase().includes(p)));
     const img = v.querySelector('img');

@@ -48,13 +48,12 @@ function frameControls(f: NonNullable<Extract<Adj, { kind: 'frame' }>['frame']>,
 /** The whole Adjust tab. `sel` is the chosen edit's id. */
 export function adjustHtml(list: Adj[], sel: string | null): string {
   const a = list.find(x => x.id === sel) ?? null;
-  const rows = list.map((x, i) => `<div class="ad-item ${x.id === sel ? 'on' : ''} ${x.on ? '' : 'off'}" data-id="${x.id}">
+  const rows = list.map(x => `<div class="ad-item ${x.id === sel ? 'on' : ''} ${x.on ? '' : 'off'}" data-id="${x.id}">
       <span class="ad-grip" data-act="grip" title="Drag to move" aria-hidden="true">${AI.grip}</span>
       <button class="ad-pick" data-act="pick" aria-pressed="${x.id === sel}" title="Alt+Up or Down moves it, Delete removes it">${AI[x.kind]}<span>${esc(adjName(x))}</span></button>
       ${x.kind === 'auto' ? `<span class="ad-amt" aria-hidden="true"><i style="width:${x.amount}%"></i></span>` : ''}
       <button class="ad-ic" data-act="eye" aria-label="${x.on ? 'Hide' : 'Show'} ${esc(adjName(x))}" aria-pressed="${!x.on}">${x.on ? AI.eye : AI.eyeOff}</button>
-      <button class="ad-ic" data-act="del" aria-label="Remove ${esc(adjName(x))}">${icons.close.replace('<svg', '<svg width="14" height="14"')}</button>
-      <span class="ad-n" aria-hidden="true">${i + 1}</span></div>`).join('');
+      <button class="ad-ic" data-act="del" aria-label="Remove ${esc(adjName(x))}">${icons.close.replace('<svg', '<svg width="14" height="14"')}</button></div>`).join('');
   let body = '';
   if (a?.kind === 'auto') {
     body = `<label class="ad-sl"><span>Strength<b data-val="amount">${Math.round(a.amount)}%</b></span><input type="range" min="0" max="100" step="1" value="${a.amount}" data-k="amount" aria-label="Strength"></label>

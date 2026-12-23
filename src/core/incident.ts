@@ -140,9 +140,16 @@ export function secrets(words: Word[][], found: Hide[][], shots: Pick<Shot, 'sho
 }
 
 /** The private details a text holds, as they are written there. */
-export function privateIn(text: string, kinds?: Kind[]): string[] {
+const privateFound = (text: string) => {
   const words: Word[] = text.split('\n').flatMap((l, line) => [...l.matchAll(/\S+/g)].map(m => ({ s: m[0], x: m.index * 8, y: line * 20, w: m[0].length * 8, h: 14, c: 99, line })));
-  return findPrivate(words).filter(f => !kinds || kinds.includes(f.kind)).map(f => f.text);
+  return findPrivate(words);
+};
+export const privateIn = (text: string, kinds?: Kind[]): string[] => privateFound(text).filter(f => !kinds || kinds.includes(f.kind)).map(f => f.text);
+/** The private details in a text the person typed. An instruction ("Password: ask your manager for it.") is no password:
+ *  in a sentence only what looks like a value goes, not the rest of the line. */
+export function privateTyped(text: string): string[] {
+  const value = (s: string) => (s.match(/\d/g)?.length ?? 0) > 2 || (/\d/.test(s) && /\p{L}/u.test(s)) || /[^\s][@#$%^&*+=_!][^\s]/.test(s);
+  return privateFound(text).flatMap(f => (f.kind !== 'secret' || !f.words.some(w => common(w.s)) ? [f.text] : f.words.map(w => w.s).filter(value)));
 }
 /** Passwords, keys, card and account numbers taken out; addresses and names stay. For what is told to the person themself,
  *  on their own screen. `known`: such texts found elsewhere ("password" can stand in another line than its value). */

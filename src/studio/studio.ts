@@ -44,14 +44,14 @@ export function saveSettings(patch: Partial<Settings>): Promise<void> {
 }
 
 /* A page with unsaved work registers a check; leaving it then asks first. */
-let leaveCheck: (() => boolean) | null = null, onLeave: (() => void) | null = null, saveFirst: (() => Promise<void>) | null = null;
-/** `save`: the page's own Save, offered when it is left with unsaved work. */
-export function guardLeave(check: (() => boolean) | null, left?: () => void, save?: () => Promise<void>): void { leaveCheck = check; onLeave = left ?? null; saveFirst = save ?? null; }
+let leaveCheck: (() => boolean) | null = null, onLeave: (() => void) | null = null, saveFirst: (() => Promise<void>) | null = null, unsaved: () => string = () => 'They are';
+/** `save`: the page's own Save, offered when it is left with unsaved work. `what`: what is not saved ("The story is"). */
+export function guardLeave(check: (() => boolean) | null, left?: () => void, save?: () => Promise<void>, what?: () => string): void { unsaved = what ?? (() => 'They are'); leaveCheck = check; onLeave = left ?? null; saveFirst = save ?? null; }
 /** Asks about unsaved work. True: go on (it was saved, or may be lost). */
 async function mayLeave(closing = false): Promise<boolean> {
   const save = saveFirst, check = leaveCheck;
   const r = await dialog(save ? 'Save your changes?' : closing ? 'Close without saving?' : 'Leave without saving?',
-    `<p style="margin:0" ${closing ? 'data-closing' : ''}>${save ? 'They are not saved yet.' : 'What is not done yet will be lost.'}</p>`,
+    `<p style="margin:0" ${closing ? 'data-closing' : ''}>${save ? `${unsaved()} not saved yet.` : 'What is not done yet will be lost.'}</p>`,
     save ? [['', 'Stay'], ['leave', "Don't save"], ['save', 'Save', 'primary']] : [['leave', closing ? 'Close' : 'Leave'], ['', 'Stay', 'primary']]);
   if (r?.value === 'save') {
     await save!();

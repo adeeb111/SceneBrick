@@ -128,13 +128,14 @@ const stamp = (ms: number) => (ms ? new Date(ms).toLocaleString() : '');
 // ------------------------------------------------------------------ Word (.docx), written by hand: no library needed
 const xesc = (s: string) => xmlText(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 const run = (t: string, rpr = '') => `<w:r>${rpr ? `<w:rPr>${rpr}</w:rPr>` : ''}<w:t xml:space="preserve">${xesc(t)}</w:t></w:r>`;
-const para = (inner: string, style = '') => `<w:p>${style ? `<w:pPr><w:pStyle w:val="${style}"/></w:pPr>` : ''}${inner}</w:p>`;
+/** `next`: stays on one page with what follows. */
+const para = (inner: string, style = '', next = false) => `<w:p>${style || next ? `<w:pPr>${style ? `<w:pStyle w:val="${style}"/>` : ''}${next ? '<w:keepNext/>' : ''}</w:pPr>` : ''}${inner}</w:p>`;
 
-function picXml(rid: string, id: number, w: number, h: number): string {
+function picXml(rid: string, id: number, w: number, h: number, next: boolean): string {
   const maxW = 6.0 * 914400, maxH = 7.6 * 914400;
   const k = Math.min(1, maxW / (w * 9525), maxH / (h * 9525));
   const cx = Math.round(w * 9525 * k), cy = Math.round(h * 9525 * k);
-  return `<w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/>`
+  return `<w:p><w:pPr>${next ? '<w:keepNext/>' : ''}<w:jc w:val="center"/></w:pPr><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/>`
     + `<wp:docPr id="${id}" name="Picture ${id}"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">`
     + `<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">`
     + `<pic:nvPicPr><pic:cNvPr id="${id}" name="image${id}.png"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${rid}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>`
@@ -158,8 +159,9 @@ export async function toDocx(shots: Shot[], o: Options): Promise<Uint8Array> {
     rels.push(`<Relationship Id="${rid}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image${i + 1}.png"/>`);
     await zip.add(`word/media/image${i + 1}.png`, png);
     body += para(run(ol.heading(i, s)), 'Heading2');
-    body += picXml(rid, i + 1, w, h);
-    if (o.captions) for (const l of noteLines(s.caption)) body += para(run(l));
+    const note = o.captions ? noteLines(s.caption) : [];
+    body += picXml(rid, i + 1, w, h, note.length > 0);
+    note.forEach((l, k) => { body += para(run(l), '', k < note.length - 1); });
     if (ol.meta) body += sec({ kind: 'meta', text: `${s.label} · ${stamp(s.created)}${s.sha256 ? ` · original SHA-256 ${s.sha256}` : ''}` });
   }
   body += ol.after.map(sec).join('');
@@ -231,7 +233,10 @@ export async function toPdf(shots: Shot[], o: Options, fonts?: FontLoader): Prom
     const iw = pw * k, ih = ph * k;
     /* the heading and the picture stay on one page: the heading's real height is measured first */
     const head = xmlText(ol.heading(i, s)), headH = kit.wrap(head, 13, true, W - 2 * M).length * lineH(13);
-    if (y - ih - headH - 12 < M) { page = pdf.addPage([W, H]); y = H - M; }
+    /* and the note with it, unless the three are taller than a page */
+    const noteH = o.captions ? noteLines(s.caption).reduce((n, l) => n + kit.wrap(xmlText(l), 11, false, W - 2 * M).length * lineH(11), 8) : 0;
+    const all3 = ih + headH + 12 + noteH;
+    if (y - (all3 > H - 2 * M ? ih + headH + 12 : all3) < M && y < H - M) { page = pdf.addPage([W, H]); y = H - M; }
     y -= 8;
     text(head, 13, true);
     y -= 4;

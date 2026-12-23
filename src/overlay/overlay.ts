@@ -6,7 +6,7 @@ import { accentColor, announce } from '../ui/dom';
 import { listen } from '@tauri-apps/api/event';
 import { api, toast, errText, type FrameInfo } from '../api';
 import { icons } from '../ui/icons';
-import { COLORS, COLOR_NAMES, shifted, markBox, cut, drawMarks, fitText, pngNow, pngOf, readyPng, weight, type Mark, type Tool } from '../core/marks';
+import { COLORS, COLOR_NAMES, lineHigh, MARKER, textDrop, shifted, markBox, cut, drawMarks, fitText, pngNow, pngOf, readyPng, weight, type Mark, type Tool } from '../core/marks';
 import { hiddenIn, join, type Area } from '../core/areas';
 
 type Rect = { x: number; y: number; w: number; h: number };
@@ -95,6 +95,10 @@ async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuff
   const priv: { to: Mark[]; m: Mark }[] = [];
   let tool: Tool | 'ruler' | null = null;
   let color = COLORS[0];
+  /* small, medium or large marks: kept for next time. Text and numbers are smaller than in Edit, so they don't cover a dialog */
+  const SIZES: [string, number][] = [['S', 0.7], ['M', 1], ['L', 1.5]];
+  let big = 1;
+  const kOf = (t: Tool) => big * (t === 'text' || t === 'num' ? 0.7 : 1);
   let ruler: { x: number; y: number; x2: number; y2: number } | null = null;
 
   /* within a pixel of the screen's edge counts as the edge, so a drag to the edge takes the last row and column */
@@ -140,6 +144,7 @@ async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuff
   /* only the colour carries over: a tool left on would make the next double-click draw instead of copy */
   const remember = () => { store('ov.color', color); };
   const savedColor = store('ov.color');
+  big = SIZES[Number(store('ov.size') ?? 1)]?.[1] ?? 1;
   if (savedColor && COLORS.includes(savedColor)) color = savedColor;
   /* the hint is for the first few captures only; after that the screen stays clear */
   const seen = Number(store('ov.hints') ?? 0);
@@ -306,8 +311,8 @@ async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuff
     const ci = COLORS.indexOf(color);
     side.innerHTML = TOOLS.map(([id, ic, tip]) => btn('data-tool', id, ic, tip, tool === id ? 'on' : '').replace('<button', `<button aria-pressed="${tool === id}"`)).join('')
       + `<button ${opener('color')}="color" title="Colour: ${COLOR_NAMES[ci] ?? ''}" aria-label="Colour: ${COLOR_NAMES[ci] ?? ''}" class="${menu === 'color' ? 'open' : ''}"><span class="sw" style="background:${color}"></span></button>`
-      + (menu === 'color' ? `<div class="ov-menu ov-colors">${COLORS.slice(0, 5).map((c, i) => `<button data-color="${c}" title="${COLOR_NAMES[i]}" aria-label="${COLOR_NAMES[i]}" aria-pressed="${c === color}" class="${c === color ? 'on' : ''}"><span class="sw" style="background:${c}"></span></button>`).join('')}</div>` : '')
-      + '<span class="sep"></span>' + btn('data-act', 'undo', icons.undo, 'Undo (Ctrl+Z)');
+      + (menu === 'color' ? `<div class="ov-menu ov-colors">${COLORS.map((c, i) => `<button data-color="${c}" title="${COLOR_NAMES[i]}" aria-label="${COLOR_NAMES[i]}" aria-pressed="${c === color}" class="${c === color ? 'on' : ''}"><span class="sw" style="background:${c}"></span></button>`).join('')}<span class="sep"></span>${SIZES.map(([n, v], i) => `<button data-size="${i}" title="Size ${n}" aria-label="Size ${n}" aria-pressed="${v === big}" class="${v === big ? 'on' : ''}"><b>${n}</b></button>`).join('')}</div>` : '')
+      + '<span class="sep"></span>' + btn('data-act', 'undo', icons.undo, 'Undo (Ctrl+Z). Redo: Ctrl+Y');
     tools.innerHTML = ACTS.map(([id, ic, tip]) => btn('data-act', id, ic, tip, id === 'tray' ? 'primary' : '')).join('')
       + btn(opener('more'), 'more', icons.more, 'More: another area, table, QR code, pin the text, live pin, private info, measure, scrolling, save as file', menu === 'more' ? 'open' : '')
       + (menu === 'more' ? `<div class="ov-menu ov-list">${MORE.map(([id, ic, tip]) => `<button data-${id === 'ruler' ? 'tool' : 'act'}="${id}" title="${tip}">${ic}<span>${tip}</span></button>`).join('')}</div>` : '')
@@ -361,6 +366,7 @@ async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuff
       const b = (e.target as HTMLElement).closest('button');
       if (!b) return;
       commitText();
+      if (b.dataset.size) { big = SIZES[Number(b.dataset.size)][1]; store('ov.size', b.dataset.size); menu = null; showTools(); return; }
       if (b.dataset.menu) { menu = menu === b.dataset.menu ? null : b.dataset.menu as 'more' | 'color'; showTools(); sideMenu(); if (menu && !e.detail) document.querySelector<HTMLElement>('.ov-menu button')?.focus(); return; }
       if (b.dataset.tool) { const t = b.dataset.tool as Tool | 'ruler'; tool = tool === t ? null : t; ruler = null; menu = null; remember(); showTools(); draw(); if (!e.detail && tool) { (document.activeElement as HTMLElement | null)?.blur(); tellTool(); } }
       if (b.dataset.color) { color = b.dataset.color; menu = null; remember(); showTools(); }
@@ -404,6 +410,8 @@ async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuff
   /* set while text is being read: saving now would leave out the black-outs that are about to be added */
   let reading = false;
   let scrollWarned = false;
+  /* what undo took, to bring back; good only while the marks are as undo left them */
+  const taken: { m: Mark; last?: Mark; sel: Rect | null }[] = [];
   async function act(a: string): Promise<void> {
     /* on its way out: the picture and what is said about it must stay the same */
     if (finishing && a !== 'cancel') return;
@@ -414,12 +422,17 @@ async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuff
     if (a === 'undo') {
       while (priv.length && !priv[priv.length - 1].to.includes(priv[priv.length - 1].m)) priv.pop();
       const p = priv[priv.length - 1];
-      if (marks.length) marks.pop();
+      if (marks.length) { const m = marks.pop()!; taken.push({ m, last: marks[marks.length - 1], sel }); }
       /* a black-out that Find private info put in an area picked before */
       else if (p) { p.to.splice(p.to.indexOf(p.m), 1); priv.pop(); }
       else if (replaced) bringBack();
       else lastArea();
       draw();
+      return;
+    }
+    if (a === 'redo') {
+      const t = taken.pop();
+      if (t && t.sel === sel && t.last === marks[marks.length - 1]) { marks.push(t.m); draw(); } else taken.length = 0;
       return;
     }
     if (a === 'more-area') { nextArea(); return; }
@@ -516,16 +529,18 @@ async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuff
     box.querySelector<HTMLElement>('button')?.focus();
   }
 
-  function textAt(p: { x: number; y: number }): void {
+  /** `old`: text already there, opened again. */
+  function textAt(p: { x: number; y: number }, old?: Mark): void {
     const inp = document.createElement('div');
+    const r = sel, k8 = old?.k ?? kOf('text'), col = old?.color ?? color, size = r ? weight(r.w, r.h) * 8 * k8 : 18, drop = textDrop({}, size) * k;
     inp.className = 'ov-text'; inp.contentEditable = 'true';
-    inp.style.left = `${p.x * k}px`; inp.style.top = `${p.y * k}px`; inp.style.color = color;
-    const r = sel, size = r ? weight(r.w, r.h) * 8 : 18;
+    inp.style.left = `${p.x * k}px`; inp.style.top = `${p.y * k + drop}px`; inp.style.color = col;
     if (r) { inp.style.fontSize = `${size * k}px`; inp.style.maxWidth = `${Math.max(size * 8, r.x + r.w - p.x) * k}px`; }
     document.body.append(inp);
-    setTimeout(() => inp.focus(), 0);
+    if (old) { inp.innerText = old.text ?? ''; marks.splice(marks.indexOf(old), 1); draw(); }
+    setTimeout(() => { inp.focus(); if (old) getSelection()?.selectAllChildren(inp), getSelection()?.collapseToEnd(); }, 0);
     /* near the bottom the box moves up as it grows, to where the text will stand */
-    if (r) inp.addEventListener('input', () => { inp.style.top = `${Math.max(r.y * k, Math.min(p.y * k, (r.y + r.h) * k - inp.offsetHeight))}px`; });
+    if (r) inp.addEventListener('input', () => { inp.style.top = `${Math.max(r.y * k, Math.min(p.y * k, (r.y + r.h) * k - inp.offsetHeight)) + drop}px`; });
     let ended = false;
     const done = (keep: boolean) => {
       /* Enter and the blur that follows must not add the text twice */
@@ -534,7 +549,7 @@ async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuff
       openText = null;
       const text = inp.innerText.trim();
       inp.remove();
-      if (keep && text) { const m: Mark = { t: 'text', color, x: p.x, y: p.y, x2: p.x, y2: p.y, text }; marks.push(r ? fitText(m, r, size) : m); draw(); }
+      if (keep && text) { const m: Mark = { t: 'text', color: col, x: p.x, y: p.y, x2: p.x, y2: p.y, text, k: k8 }; marks.push(r ? fitText(m, r, size) : m); draw(); }
     };
     inp.addEventListener('keydown', e => {
       e.stopPropagation();
@@ -574,9 +589,12 @@ async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuff
     /* the handles resize even while a tool is picked; marks start only inside the selection */
     if (h && h !== 'move' && sel) { drag = { from: p, h, start: { ...sel }, moved: false }; return; }
     if (tool && sel && inSel(p)) {
-      if (tool === 'num') { marks.push({ t: 'num', color, x: p.x, y: p.y, x2: p.x, y2: p.y, n: areas().flatMap(q => q.marks).filter(x => x.t === 'num').length + 1 }); draw(); return; }
-      if (tool === 'text') { const old = markAt(p, 'text'); if (old) drag = { from: p, moved: false, carry: old, was: { ...old } }; else textAt(p); return; }
-      drag = { from: p, moved: false, mark: { t: tool, color: tool === 'marker' && color === COLORS[0] ? '#ffe14d' : color, x: p.x, y: p.y, x2: p.x, y2: p.y, pts: tool === 'pen' ? [[p.x, p.y]] : undefined } };
+      /* a text or a number is moved, not covered by another */
+      const old = tool === 'text' || tool === 'num' ? markAt(p, tool) : null;
+      if (old) { drag = { from: p, moved: false, carry: old, was: { ...old } }; return; }
+      if (tool === 'num') { marks.push({ t: 'num', color, k: kOf('num'), x: p.x, y: p.y, x2: p.x, y2: p.y, n: areas().flatMap(q => q.marks).filter(x => x.t === 'num').length + 1 }); draw(); return; }
+      if (tool === 'text') return textAt(p);
+      drag = { from: p, moved: false, mark: { t: tool, k: kOf(tool), color: tool === 'marker' && color === COLORS[0] ? MARKER : color, x: p.x, y: p.y, x2: p.x, y2: p.y, pts: tool === 'pen' ? [[p.x, p.y]] : undefined } };
       return;
     }
     /* with no tool on, a mark under the mouse moves; elsewhere the whole area does */
@@ -626,6 +644,7 @@ async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuff
     else if (ruler) { ruler.x2 = mouse.x; ruler.y2 = mouse.y; }
     else if (drag.mark) {
       drag.mark.x2 = mouse.x; drag.mark.y2 = mouse.y;
+      if (sel) lineHigh(drag.mark, drag.from.y, weight(sel.w, sel.h));
       const lp = drag.mark.pts?.at(-1);
       if (drag.mark.pts && (!lp || Math.abs(lp[0] - mouse.x) + Math.abs(lp[1] - mouse.y) >= 1)) drag.mark.pts.push([mouse.x, mouse.y]);
     } else if (drag.h && drag.start && sel) {
@@ -670,6 +689,8 @@ async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuff
       else if (info.mode !== 'window') choose({ x: 0, y: 0, w: pw, h: ph });
       return;
     }
+    /* pressed, not moved: the text opens again */
+    if (d.carry?.t === 'text' && tool === 'text' && !d.moved) return textAt({ x: d.carry.x, y: d.carry.y }, d.carry);
     if (d.mark && (d.moved || d.mark.t === 'pen')) marks.push(d.mark);
     draw();
   }
@@ -729,7 +750,7 @@ async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuff
       const c = { x: sel.x + sel.w / 2, y: sel.y + sel.h / 2 }, w = sel.w / 8, h = sel.h / 8;
       if (tool === 'text') return textAt(c);
       const flat = tool === 'num';
-      byKey = { t: tool, color: tool === 'marker' && color === COLORS[0] ? '#ffe14d' : color, x: flat ? c.x : c.x - w, y: flat ? c.y : c.y - h, x2: flat ? c.x : c.x + w, y2: flat ? c.y : c.y + h,
+      byKey = { t: tool, k: kOf(tool), color: tool === 'marker' && color === COLORS[0] ? MARKER : color, x: flat ? c.x : c.x - w, y: flat ? c.y : c.y - h, x2: flat ? c.x : c.x + w, y2: flat ? c.y : c.y + h,
         ...(flat ? { n: areas().flatMap(q => q.marks).filter(x => x.t === 'num').length + 1 } : {}), ...(tool === 'pen' ? { pts: [[c.x - w, c.y], [c.x + w, c.y]] as [number, number][] } : {}) };
       marks.push(byKey); draw();
       if (told < 1) { told++; toast('Arrows move it, Ctrl+arrows size it, Enter saves'); } else announce('Added');
@@ -752,6 +773,7 @@ async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuff
       place(); draw();
       return;
     }
+    if (e.ctrlKey && (key === 'y' || (key === 'z' && e.shiftKey))) { e.preventDefault(); void act('redo'); return; }
     if (e.ctrlKey && key === 'z') { e.preventDefault(); void act('undo'); return; }
     if (e.ctrlKey && e.shiftKey && key === 'c') { e.preventDefault(); void act('ocr'); return; }
     if (e.ctrlKey && key === 'c') { e.preventDefault(); void act('copy'); return; }

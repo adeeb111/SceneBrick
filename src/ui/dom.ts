@@ -5,6 +5,13 @@ export function esc(s: string): string {
   return s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 }
 
+/** The keyboard goes back to `e` after typing: no focus frame around a whole picture until Tab is used. */
+export function quietFocus(e: HTMLElement | SVGElement): void {
+  e.dataset.quiet = '';
+  e.addEventListener('blur', () => { delete e.dataset.quiet; }, { once: true });
+  e.focus({ preventScroll: true });
+}
+
 export function el(html: string): HTMLElement {
   const t = document.createElement('template');
   t.innerHTML = html.trim();

@@ -215,9 +215,13 @@ export async function batch(main: HTMLElement): Promise<void> {
     if (a === 'forget') {
       const id = chosen;
       if (!id) return toast('Choose a preset first.');
+      const had = presets;
       presets = presets.filter(p => p.id !== id);
       chosen = '';
-      try { await saveSettings({ batch: presets }); } catch (err) { toast(errText(err), true); }
+      try {
+        await saveSettings({ batch: presets });
+        toast('Preset deleted', false, { label: 'Undo', run: () => { presets = had; chosen = id; void saveSettings({ batch: presets }).catch(err => toast(errText(err), true)); if (main.querySelector('.bt')) draw(); } });
+      } catch (err) { toast(errText(err), true); }
     }
     draw();
   });

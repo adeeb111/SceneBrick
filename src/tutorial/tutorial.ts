@@ -11,8 +11,10 @@ import { onClose } from '../studio/workspace';
 import { cut, drawCursorRing, weight } from '../core/marks';
 import { coverThese, privateFinder, wordCleaner, type Finder } from '../core/blackout';
 import { stepDialog, touch } from './step';
-import { boxesIn, clickIn, GUIDE, guideOf, partIn, type Box } from '../core/guide';
+import { boxesIn, clickIn, GUIDE, guideOf, partIn, staleIn, staleOk, type Box } from '../core/guide';
 import { fileBase } from '../core/names';
+import { pickFromCollect } from '../studio/picker';
+import { privateTyped } from '../core/incident';
 import type { Shot } from '../core/export';
 import type { Word } from '../core/ocr';
 import type { Finding } from '../core/private';
@@ -28,6 +30,10 @@ export async function tutorial(main: HTMLElement, arg: string): Promise<void> {
   const same = new Map<string, string>();
   const split = (c: string) => { const [a, ...b] = c.split('\n'); return [a ?? '', b.join('\n').trim()]; };
   const included = () => items.filter(i => !t.skip.includes(i.file));
+
+  /** What the exports leave out of this step's own words, said beside them. */
+  const hides = (it: Item) => { const p = t.hide ? privateTyped(it.caption) : []; return p.length ? `Hidden when exported: ${esc([...new Set(p)].join(', '))}` : ''; };
+  const hint = (li: HTMLElement, it: Item) => { li.querySelector('[data-hides]')!.innerHTML = hides(it); };
 
   /** Draws the page again. What is being typed is kept and saved (typing fires no change until the box is left), and the
    *  keyboard stays where it was. */
@@ -64,9 +70,12 @@ export async function tutorial(main: HTMLElement, arg: string): Promise<void> {
             <input type="text" data-k="title" value="${esc(title)}" placeholder="Step title, e.g. Open Settings" aria-label="Title of ${of}">
             <textarea data-k="note" rows="2" placeholder="What to do or notice (optional)" aria-label="Note for ${of}">${esc(note)}</textarea>
             ${!skip && prevN ? `<button class="btn ghost tu-warn" data-a="unuse" title="Leave this step out">${icons.same} Same as step ${prevN}: skip it?</button>` : ''}
+            ${t.hide && staleIn(t, it) ? '<button class="btn ghost tu-warn" data-a="look">Cropped or resized: black it out again</button>' : ''}
+            <span class="tu-hint" data-hides>${hides(it)}</span>
             ${clickOf(it) ? '' : '<span class="tu-hint">No click here. Open the picture to show one.</span>'}
           </div>
           <div class="tu-acts">
+            <button class="btn ghost" data-a="swap" aria-label="Use another picture for ${of}" title="Use another picture for this step">${icons.repeat}</button>
             <button class="btn ghost" data-a="up" aria-label="Move ${of} up" title="Move up" ${i ? '' : 'disabled'}>↑</button>
             <button class="btn ghost" data-a="down" aria-label="Move ${of} down" title="Move down" ${i < items.length - 1 ? '' : 'disabled'}>↓</button>
             <label class="row" title="Leave this step out"><input type="checkbox" data-a="skip" aria-label="Use ${skip ? `picture ${i + 1}` : `step ${num}`}" ${skip ? '' : 'checked'}> Use</label>
@@ -138,6 +147,30 @@ export async function tutorial(main: HTMLElement, arg: string): Promise<void> {
     if (kept && cv.isConnected) drawThumb(cv, it, kept);
   }
 
+  let moving = false;
+  /* one Undo for everything on this page: the guide, the order and the words, as they were before each change */
+  const state = () => JSON.stringify({ t, order: items.map(i => i.file), said: items.map(i => i.caption) });
+  const undone: string[] = [], redone: string[] = [];
+  let last = '';
+  /** Called after a change: what was there before it can come back. */
+  const changed = () => { const now = state(); if (last && now !== last) { undone.push(last); redone.length = 0; if (undone.length > 100) undone.shift(); } last = now; };
+  async function takeBack(from: string[], to: string[]): Promise<void> {
+    if (moving) return;
+    changed();
+    const was = from.pop();
+    if (!was) return;
+    to.push(state());
+    document.querySelectorAll('.toast:not(.keep)').forEach(x => x.remove());
+    const s = JSON.parse(was) as { t: typeof t; order: string[]; said: string[] };
+    moving = true;
+    try {
+      Object.assign(t, s.t); await saveT();
+      for (const [i, f] of s.order.entries()) { const it = items.find(x => x.file === f); if (it && it.caption !== s.said[i]) { it.caption = s.said[i]; await api.caption(coll, f, it.caption); } }
+      if (items.some((x, i) => x.file !== s.order[i])) { items.sort((a, b) => s.order.indexOf(a.file) - s.order.indexOf(b.file)); same.clear(); await api.reorder(coll, items.map(x => x.file)); }
+    } catch (e) { toast(errText(e), true); }
+    moving = false; last = state();
+    draw();
+  }
   const saveT = () => api.sceneWrite(coll, GUIDE, JSON.stringify(t)).catch(e => toast(errText(e), true));
   /* titles and notes are the pictures' captions, so Collect, exports and Story all see them */
   const saveCaption = (file: string) => {
@@ -146,24 +179,24 @@ export async function tutorial(main: HTMLElement, arg: string): Promise<void> {
     const note = li.querySelector<HTMLTextAreaElement>('[data-k="note"]')!.value.trim();
     const it = items.find(i => i.file === file)!;
     it.caption = note ? `${title}\n${note}` : title;
+    changed(); hint(li, it);
     return api.caption(coll, file, it.caption).catch(e => toast(errText(e), true));
   };
 
   main.addEventListener('change', e => {
     const el = e.target as HTMLElement;
-    if (el.classList.contains('tu-title')) { t.title = (el as HTMLInputElement).value.trim() || coll; void saveT(); return; }
+    if (el.classList.contains('tu-title')) { t.title = (el as HTMLInputElement).value.trim() || coll; void saveT(); changed(); return; }
     const li = el.closest<HTMLElement>('.tu-step');
     if (li && el.matches('[data-k]')) void saveCaption(li.dataset.f!);
     if (li && el.matches('[data-a="skip"]')) {
       const f = li.dataset.f!;
       t.skip = (el as HTMLInputElement).checked ? t.skip.filter(x => x !== f) : [...t.skip, f];
-      void saveT(); render();
+      void saveT(); changed(); render();
       main.querySelector<HTMLElement>(`.tu-step[data-f="${CSS.escape(f)}"] [data-a="skip"]`)?.focus();
     }
     if (el.classList.contains('tu-export')) { const v = (el as HTMLSelectElement).value; (el as HTMLSelectElement).value = ''; if (v) void exportAs(v); }
   });
-  let moving = false, undoMove: (() => void) | null = null;
-  async function move(file: string, a: 'up' | 'down', tell: boolean): Promise<void> {
+  async function move(file: string, a: 'up' | 'down'): Promise<void> {
     const i = items.findIndex(x => x.file === file), j = i + (a === 'up' ? -1 : 1);
     /* the second click of a double-click waits for nothing: one move at a time */
     if (moving || !items[i] || !items[j]) return;
@@ -177,12 +210,14 @@ export async function tutorial(main: HTMLElement, arg: string): Promise<void> {
     /* at the top (or the bottom) that button is off: the other one takes the focus */
     const now = `.tu-step[data-f="${CSS.escape(file)}"] `;
     (main.querySelector<HTMLElement>(`${now}[data-a="${a}"]:not(:disabled)`) ?? main.querySelector<HTMLElement>(`${now}[data-a="${a === 'up' ? 'down' : 'up'}"]`))?.focus();
-    undoMove = tell ? () => { undoMove = null; void move(file, a === 'up' ? 'down' : 'up', false); } : null;
-    if (undoMove) toast('Moved, in Collect too', false, { label: 'Undo', run: undoMove });
+    changed();
+    toast('Moved, in Collect too', false, { label: 'Undo', run: () => void takeBack(undone, redone) });
   }
   const undoKey = (e: KeyboardEvent) => {
-    if (!undoMove || !e.ctrlKey || e.key.toLowerCase() !== 'z' || (e.target as HTMLElement).closest?.('input[type=text],textarea') || document.querySelector('.dlg-back')) return;
-    e.preventDefault(); undoMove();
+    const k = e.key.toLowerCase();
+    if (!e.ctrlKey || (k !== 'z' && k !== 'y') || (e.target as HTMLElement).closest?.('input[type=text],textarea') || document.querySelector('.dlg-back')) return;
+    e.preventDefault();
+    void (k === 'y' || e.shiftKey ? takeBack(redone, undone) : takeBack(undone, redone));
   };
   addEventListener('keydown', undoKey);
   onClose(() => removeEventListener('keydown', undoKey));
@@ -190,18 +225,40 @@ export async function tutorial(main: HTMLElement, arg: string): Promise<void> {
     const b = (e.target as HTMLElement).closest<HTMLElement>('button[data-a]');
     if (!b) return;
     const a = b.dataset.a, li = b.closest<HTMLElement>('.tu-step');
-    if ((a === 'up' || a === 'down') && li) await move(li.dataset.f!, a, true);
-    if (a === 'hide' || a === 'zoom') { t[a] = !t[a]; void saveT(); render(); main.querySelector<HTMLElement>(`[data-a="${a}"]`)?.focus(); }
+    if ((a === 'up' || a === 'down') && li) await move(li.dataset.f!, a);
+    if (a === 'hide' || a === 'zoom') { t[a] = !t[a]; void saveT(); changed(); render(); main.querySelector<HTMLElement>(`[data-a="${a}"]`)?.focus(); }
     if (a === 'unuse' && li) {
       const f = li.dataset.f!;
       if (!t.skip.includes(f)) t.skip = [...t.skip, f];
-      void saveT(); render();
+      void saveT(); changed(); render();
       main.querySelector<HTMLElement>(`.tu-step[data-f="${CSS.escape(f)}"] [data-a="skip"]`)?.focus();
     }
     if (a === 'look' && li) await look(items.find(x => x.file === li.dataset.f)!);
+    if (a === 'swap' && li) await swap(li.dataset.f!);
     if (a === 'titles') await suggestTitles();
     if (a === 'dupes') await findRepeats();
   });
+
+  /** Another picture for a step: it takes the step's place and words; the one it had stays in the collection, left out. */
+  async function swap(file: string): Promise<void> {
+    const got = await pickFromCollect({ coll, not: file });
+    if (!got || left || moving) return;
+    /* a capture made since the page opened is new here */
+    if (!items.some(i => i.file === got.items[0].file)) items.push(got.items[0]);
+    const old = items.find(i => i.file === file)!, now = items.find(i => i.file === got.items[0].file)!;
+    moving = true;
+    try {
+      [old.caption, now.caption] = [now.caption, old.caption];
+      await api.caption(coll, now.file, now.caption); await api.caption(coll, old.file, old.caption);
+      items.splice(items.indexOf(now), 1); items.splice(items.indexOf(old), 0, now);
+      same.clear(); await api.reorder(coll, items.map(x => x.file));
+      if (!t.skip.includes(old.file)) t.skip = [...t.skip, old.file];
+      t.skip = t.skip.filter(x => x !== now.file);
+      await saveT();
+    } catch (e) { toast(errText(e), true); }
+    moving = false; changed(); draw();
+    toast('Picture changed', false, { label: 'Undo', run: () => void takeBack(undone, redone) });
+  }
 
   /** For each step with a recorded click, the words on the line under it become "Click …". Titles typed already stay.
    *  One run at a time: pressing the button while the run made on opening is going joins it. */
@@ -255,7 +312,7 @@ export async function tutorial(main: HTMLElement, arg: string): Promise<void> {
         got++;
       } catch { /* a picture that cannot be read keeps its empty title */ }
     }
-    void saveT();
+    void saveT(); changed();
     if (!main.isConnected) return;
     toast((got ? `${got} title${got === 1 ? '' : 's'} suggested. Change any you like.` : 'No words found where the mouse was. Type a title for each step.')
       + (off ? ` ${off} ring${off === 1 ? '' : 's'} taken away: the mouse was on nothing there. Open a picture to show the click.` : ''));
@@ -341,10 +398,10 @@ export async function tutorial(main: HTMLElement, arg: string): Promise<void> {
       } : null;
       const r = await stepDialog(split(it.caption)[0] || it.label, pic, { boxes: own ?? [], click: had, part: partOf(it) }, find);
       if (!r || left) return;
-      if (own || find || r.boxes.length) { t.own[it.file] = { sha: it.sha256, boxes: r.boxes }; if (r.boxes.length) t.hide = true; }
-      if (String(r.click) !== String(had)) t.click[it.file] = r.click;
-      if (r.part) t.part[it.file] = { sha: it.sha256, box: r.part }; else delete t.part[it.file];
-      void saveT(); render();
+      if (own || find || r.boxes.length) { t.own[it.file] = { sha: it.sha256, w: it.w, h: it.h, boxes: r.boxes }; if (r.boxes.length) t.hide = true; }
+      if (String(r.click) !== String(had)) { t.click[it.file] = r.click; t.size[it.file] = [it.w, it.h]; }
+      if (r.part) t.part[it.file] = { sha: it.sha256, w: it.w, h: it.h, box: r.part }; else delete t.part[it.file];
+      void saveT(); changed(); render();
       main.querySelector<HTMLElement>(`.tu-step[data-f="${CSS.escape(it.file)}"] [data-a="look"]`)?.focus();
     } catch (e) { toast(errText(e), true); }
     finally { looking = false; bmp?.close(); }
@@ -356,6 +413,7 @@ export async function tutorial(main: HTMLElement, arg: string): Promise<void> {
     const steps = included();
     if (!steps.length) return toast('Use at least one step.');
     if (exporting) return toast('An export is still running');
+    if (t.hide && !await staleOk(t, steps)) return;
     exporting = true;
     const pics = new Map<number, Promise<ImageBitmap>>();
     const bar = document.createElement('div'); bar.className = 'toast keep'; bar.setAttribute('role', 'status');
@@ -430,12 +488,13 @@ export async function tutorial(main: HTMLElement, arg: string): Promise<void> {
         if (h > 1) { h = 1; w = ar; }
         to = { x: Math.min(1 - w, Math.max(0, at[0] / s.w - w / 2)), y: Math.min(1 - h, Math.max(0, at[1] / s.h - h / 2)), w, h };
       }
-      st.scenes.push({ id: sid(), kind: 'picture', ref: { collection: '', file: '' }, title: '', caption: sceneCaption(i, title || s.label, note), seconds: 4, ease: 'ease', from: { ...FULL }, to, marks: [] });
+      st.scenes.push({ id: sid(), kind: 'picture', ref: { collection: '', file: '' }, title: '', caption: sceneCaption(i, title, note), seconds: Math.min(14, Math.max(4, 1.5 + `${title} ${note}`.split(/\s+/).length / 3)), ease: 'ease', from: { ...FULL }, to, marks: [] });
     });
     return st;
   }
 
   render();
+  changed();
   /* new steps with a click and no title get a suggested title, and repeats are found, as the page opens: each step is
      tried once (a title cleared on purpose is not suggested again) */
   const fresh = items.filter(i => i.cursor && !split(i.caption)[0] && !t.tried.includes(i.file));
@@ -501,9 +560,8 @@ function accent(): string {
 
 /** A step's caption in the video and web page: its number and title, then its note on the same line. */
 export function sceneCaption(i: number, title: string, note: string): string {
-  const n = note.replace(/\s+/g, ' ').trim();
-  const cut = n.length > 160 ? `${n.slice(0, 159).trimEnd()}…` : n;
-  return `${i + 1}. ${title}${cut ? ` · ${cut}` : ''}`;
+  const said = [title, note.replace(/\s+/g, ' ').trim()].filter(Boolean).join(' · ');
+  return said ? `${i + 1}. ${said}` : `Step ${i + 1}`;
 }
 
 const LABEL = /^\W*(pass(word|wd|code|phrase)?|pwd|pin|key|secret|token|psk|otp|api[-_]?key)\W*([:=].*)?$/i;

@@ -26,6 +26,9 @@ export const fontOf = (f?: string) => (f && FONTS.some(([v]) => v === f) ? `"${f
 export const COLORS = ['#e5484d', '#f2a33a', '#30a46c', '#3e63dd', '#1d1f29', '#ffffff'];
 export const COLOR_NAMES = ['Red', 'Orange', 'Green', 'Blue', 'Black', 'White'];
 
+/** The highlighter, until a colour is chosen. */
+export const MARKER = '#ffe14d';
+
 /** Line width for a picture of this size, so marks look the same on a small crop and a 4K screen. */
 export function weight(w: number, h: number): number {
   /* a little bolder than a hairline, so a mark reads at a glance even on a small capture */
@@ -35,6 +38,22 @@ export function weight(w: number, h: number): number {
 /** The font string of a text mark. */
 export const textFont = (m: Pick<Mark, 'b' | 'i' | 'f'>, size: number) => `${m.i ? 'italic ' : ''}${m.b === undefined ? 600 : m.b ? 800 : 500} ${size}px ${fontOf(m.f)}"Segoe UI", sans-serif`;
 let ruler: OffscreenCanvasRenderingContext2D | null = null;
+/** How far a typing box (line height 1.25) must move down for its letters to stand where drawMarks puts them. */
+export function textDrop(m: Pick<Mark, 'b' | 'i' | 'f'>, size: number): number {
+  ruler ??= new OffscreenCanvas(1, 1).getContext('2d')!;
+  ruler.font = textFont(m, size);
+  ruler.textBaseline = 'top';
+  const drawn = -ruler.measureText('Hg').alphabeticBaseline;
+  ruler.textBaseline = 'alphabetic';
+  const t = ruler.measureText('Hg'), up = t.fontBoundingBoxAscent, down = t.fontBoundingBoxDescent;
+  return Number.isFinite(drawn) ? drawn - ((size * 1.25 - up - down) / 2 + up) : 0;
+}
+/** A highlighter pulled straight along a line of text: it gets the height of the line, not none. */
+export function lineHigh(m: Mark, y: number, lw: number): void {
+  if (m.t !== 'marker') return;
+  if (Math.abs(m.y2 - y) >= lw * 5) { m.y = y; return; }
+  m.y = y - lw * 3; m.y2 = y + lw * 3;
+}
 /** A new text as it fits the area: broken into lines at the right edge, and moved in only as far as it must. */
 export function fitText(m: Mark, area: { x: number; y: number; w: number; h: number }, size: number): Mark {
   ruler ??= new OffscreenCanvas(1, 1).getContext('2d')!;

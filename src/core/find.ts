@@ -11,7 +11,11 @@ export function matches(it: Item, f: Filter, now = Date.now()): boolean {
   if (f.app && (it.shot?.app || NO_APP) !== f.app) return false;
   if (f.days) { const d = new Date(now); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - (f.days - 1)); if (takenAt(it) < d.getTime()) return false; }
   const q = f.q.trim().toLowerCase();
-  return !q || [it.label, it.caption, it.shot?.app ?? '', it.shot?.version ?? '', it.text ?? ''].join('\n').toLowerCase().includes(q);
+  if (!q) return true;
+  /* every word has to be there, in any order; "in quotes" is the exact words */
+  const words = [...q.matchAll(/"([^"]+)"|(\S+)/g)].map(m => m[1] ?? m[2]);
+  const said = [it.label, it.caption, it.shot?.app ?? '', it.shot?.version ?? '', it.text ?? ''].join('\n').toLowerCase();
+  return words.every(w => said.includes(w));
 }
 
 /* ------------------------------------------------------------------ errors */
