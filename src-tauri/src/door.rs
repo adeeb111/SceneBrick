@@ -9,6 +9,7 @@
 use appdoor::{Call, Door, Said};
 use serde::Serialize;
 use serde_json::{json, Value};
+use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 use tauri::AppHandle;
@@ -62,9 +63,13 @@ fn yes_off_windows(_: appdoor::Ask) -> Said {
     Said::CantAsk
 }
 
+/// Counts what the person changed of what they share or hide: an answer begun before that is not given.
+static CHANGED: AtomicU64 = AtomicU64::new(0);
+
 /// Answers kept for AI apps (a job's, or a request sent again) go: what the person shares or hides has changed, and they
 /// were made before that.
 pub fn forget_answers() {
+    CHANGED.fetch_add(1, SeqCst);
     if let Some(d) = DOOR.get() {
         d.forget_answers();
     }
@@ -245,7 +250,7 @@ fn abilities() -> Value {
                 "caption": { "type": "string", "maxLength": 2000 } })),
             ability("P2", "set_caption", 20, "Sets the caption line under a picture.", &["collection", "file", "caption"], json!({ "collection": into, "file": file, "caption": { "type": "string", "maxLength": 2000 } })),
             /* (the first sentence is the yes card's headline: it is for the person) */
-            ability("P2", "capture_screen", 170, "Takes one picture of your screen, saves it and shows it to the AI app. The person says yes to each one; a yes for several calls does not count. It goes into the collection new captures go into, if that one is shared, and its text comes back, private details covered; get_picture with its file shows it, without another yes. on_screen in the answer turns places in the picture into show_on_screen's. To see what is different from a saved picture, capture the same area and use compare_pictures on the two files.", &[], json!({
+            ability("P2", "capture_screen", 170, "Takes one picture of your screen, saves it and shows it to the AI app. The person says yes to each one; a yes for several calls does not count. It goes into the collection new captures go into, if that one is shared, and its text comes back, private details covered (with area, in the saved picture itself); get_picture with its file shows it, without another yes. on_screen in the answer turns places in the picture into show_on_screen's. To see what is different from a saved picture, capture the same area and use compare_pictures on the two files.", &[], json!({
                 "monitor": monitor,
                 "area": { "type": "array", "items": { "type": "number" }, "minItems": 4, "maxItems": 4, "description": "x, y, width, height in the monitor's pixels. Leave out for all of it." } })),
             ability("P2", "show_on_screen", 20, "Points things out on your screen for a moment. Drawn over whatever is there, with the AI app's name; clicks nothing. Everything in one call, as each call asks the person. Places are the monitor's pixels: take them from capture_screen (on_screen).", &["items"], json!({
@@ -326,7 +331,8 @@ fn told_names(app: &AppHandle) -> Vec<(String, String, bool)> {
 
 fn meant(all: &[(String, String, bool)], told: &str) -> Result<String, String> {
     /* a copied folder has the same date: the one that is shared is meant */
-    let same = || all.iter().filter(|c| c.0 == told);
+    let exact = all.iter().any(|c| c.0 == told);
+    let same = || all.iter().filter(|c| if exact { c.0 == told } else { c.0.to_lowercase() == told.to_lowercase() });
     same().find(|c| c.2).or_else(|| same().next()).map(|c| c.1.clone()).ok_or_else(|| NOT_SHARED.to_string())
 }
 
@@ -372,6 +378,7 @@ fn folder(app: &AppHandle, name: &str, items: &[library::Item]) -> Value {
 
 /// Asks the page, with what the person set about hiding.
 fn work(app: &AppHandle, go: &dyn Fn() -> Result<(), String>, kind: &str, args: &Value, folders: Vec<Value>, pics: Vec<Pic>) -> Result<(Value, Option<String>), String> {
+    let as_it_was = CHANGED.load(SeqCst);
     let s = crate::settings::load(app);
     let lang = if s.ocr_lang.is_empty() { "eng".into() } else { s.ocr_lang };
     /* a password read beside its label in one picture must be known when another picture shows it alone */
@@ -379,6 +386,9 @@ fn work(app: &AppHandle, go: &dyn Fn() -> Result<(), String>, kind: &str, args: 
     let q = json!({ "salt": since::salt(app)?, "texts": texts, "hide": s.mcp_hide, "words": s.mcp_words, "lang": lang, "folders": folders, "args": args, "now": library::now_ms() });
     let names: Vec<String> = folders.iter().filter_map(|f| f["name"].as_str().map(str::to_string)).collect();
     let got = crate::agent::ask(app, kind, q, pics, Duration::from_secs(180), go)?;
+    if CHANGED.load(SeqCst) != as_it_was {
+        return Err("The person changed what they share or hide meanwhile. Ask again.".into());
+    }
     /* unticked, or made Evidence, while it was worked out: the answer stays here, and nothing is drafted from it */
     let all = told_names(app);
     for n in names {
@@ -466,14 +476,19 @@ fn call(app: &AppHandle, name: &str, args: &Value, go: &dyn Fn() -> Result<(), S
             let to = json!({});
             /* asked before the picture is taken, and again before it is saved */
             shared(app, &to).map_err(|_| NOT_INTO)?;
-            let screen::Taken { png, about: mut at, shown, around } = screen::take(app, args, jobs, go)?;
+            let screen::Taken { mut png, about: at, shown, around } = screen::take(app, args, jobs, go)?;
             let (coll, _) = shared(app, &to).map_err(|_| NOT_INTO)?;
+            let mut covered = 0;
             /* before it is saved: from then on any AI app can ask for it. No answer: nothing is saved */
             if let Some((all, area)) = around {
                 let whole = Pic { collection: coll.clone(), file: String::new(), thumb: false, bytes: Some(all) };
                 let (v, _) = work(app, go, "look_around", &json!({ "area": area }), vec![folder(app, &coll, &[])], vec![whole])?;
                 let found: Vec<[f64; 4]> = serde_json::from_value(v["covers"].clone()).map_err(|_| "Private details could not be looked for, so nothing was saved.")?;
-                at.covers = (!found.is_empty()).then(|| library::Covers { sha: library::sha(&png), at: found });
+                /* into the pixels: wherever the picture goes from here, and whatever is cut out of it, it stays covered */
+                if !found.is_empty() {
+                    png = screen::cover(&png, &found)?;
+                    covered = found.len();
+                }
             }
             shared(app, &json!({})).ok().filter(|s| s.0 == coll).ok_or(NOT_INTO)?;
             go()?;
@@ -487,6 +502,9 @@ fn call(app: &AppHandle, name: &str, args: &Value, go: &dyn Fn() -> Result<(), S
             may_see(&m)?;
             let it = shared_item(&m, &it.file)?;
             let mut about = picture(app, go, &to, &coll, it)?;
+            if covered > 0 {
+                about["covered_in_the_file"] = json!(covered);
+            }
             let sent = |n: usize| about["sent"][n].as_u64().unwrap_or(0) as u32;
             about["on_screen"] = shown.told((sent(0), sent(1)));
             /* AppDoor hands no image on with an answer that has a receipt, so the picture itself is asked for next: covered
@@ -545,8 +563,10 @@ fn call(app: &AppHandle, name: &str, args: &Value, go: &dyn Fn() -> Result<(), S
             let file = arg(args, "file").ok_or("Say which picture (file).")?;
             let it = shared_item(&m, file)?;
             let caption = args.get("caption").and_then(Value::as_str).unwrap_or("").to_string();
+            /* (a picture told of by its number does not answer to its name: a guess at it would be told right or wrong) */
+            work(app, go, "named", args, vec![folder(app, &coll, std::slice::from_ref(&it))], vec![])?;
             go()?;
-            since::written(app, &coll, &it.file)?;
+            since::written(app, &coll, &it.file, it.num)?;
             library::lib_caption(app.clone(), coll, it.file, caption)?;
             /* as the AI app named it: the real name may hold something it was not told */
             Ok(json!({ "captioned": file }))
@@ -757,7 +777,7 @@ mod tests {
     fn a_guess_at_a_hidden_name_is_refused_like_any_other() {
         let all = [("#77".to_string(), "Visit Sample Customer".to_string(), true), ("Lab".into(), "Lab".into(), true)];
         assert_eq!(meant(&all, "#77").unwrap(), "Visit Sample Customer");
-        assert_eq!(meant(&all, "Lab").unwrap(), "Lab");
+        assert_eq!((meant(&all, "Lab").unwrap(), meant(&all, "lab").unwrap()), ("Lab".to_string(), "Lab".to_string()));
         assert_eq!(meant(&all, "Visit Sample Customer"), meant(&all, "Visit Sample Shop"));
         assert!(meant(&all, "Visit Sample Customer").is_err());
     }

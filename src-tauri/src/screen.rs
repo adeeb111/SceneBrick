@@ -184,6 +184,20 @@ fn png_of(img: image::RgbaImage) -> Result<Vec<u8>, String> {
     Ok(png)
 }
 
+/// Places covered for good, in whole pixels, outwards: no half-covered edge is left to read.
+pub fn cover(png: &[u8], at: &[[f64; 4]]) -> Result<Vec<u8>, String> {
+    let mut img = crate::library::decode(png)?.into_rgba8();
+    let (w, h) = (f64::from(img.width()), f64::from(img.height()));
+    for [x, y, bw, bh] in at {
+        let (l, t) = (x.floor().clamp(0.0, w) as u32, y.floor().clamp(0.0, h) as u32);
+        let (r, b) = ((x + bw).ceil().clamp(0.0, w) as u32, (y + bh).ceil().clamp(0.0, h) as u32);
+        for (px, py) in (t..b).flat_map(|py| (l..r).map(move |px| (px, py))) {
+            img.put_pixel(px, py, image::Rgba([0x1d, 0x1f, 0x29, 255]));
+        }
+    }
+    png_of(img)
+}
+
 /// The area in the pixels of a picture of all of the monitor (`size`), which can be another number than the monitor's own.
 fn cut(at: &Place, on: Screen, size: (u32, u32)) -> [u32; 4] {
     let (kx, ky) = (f64::from(size.0) / f64::from(on.w.max(1)), f64::from(size.1) / f64::from(on.h.max(1)));
@@ -254,6 +268,14 @@ mod tests {
 
     fn one(l: &str) -> Result<Guide, String> {
         guides(&json!({ "monitor": 0, "items": [l] }), &TWO).map(|mut g| g.remove(0))
+    }
+
+    #[test]
+    fn a_cover_is_in_the_pixels_and_reaches_over_its_edges() {
+        let png = png_of(image::RgbaImage::from_pixel(10, 6, image::Rgba([255; 4]))).unwrap();
+        let img = crate::library::decode(&cover(&png, &[[1.6, 1.2, 2.0, 1.5], [8.0, 4.0, 99.0, 99.0], [-5.0, -5.0, 5.5, 5.5]]).unwrap()).unwrap().into_rgba8();
+        let dark: Vec<_> = img.enumerate_pixels().filter(|p| p.2[0] != 255).map(|p| (p.0, p.1)).collect();
+        assert_eq!(dark, [(0, 0), (1, 1), (2, 1), (3, 1), (1, 2), (2, 2), (3, 2), (8, 4), (9, 4), (8, 5), (9, 5)]);
     }
 
     #[test]

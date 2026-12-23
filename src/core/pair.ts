@@ -32,9 +32,9 @@ export async function pairUp(a: Uint8Array, b: Uint8Array) {
 /** A picture's words, read once while the page is open. Known by the bytes themselves: the fingerprint in the list can be an
  *  older one, when another program changed the file, and what is private is looked for in these words. */
 const read = new Map<string, Word[]>();
+export const shaOf = async (b: Uint8Array) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', b as BufferSource))].map(v => v.toString(16).padStart(2, '0')).join('');
 export async function wordsOf(png: Uint8Array, lang: string): Promise<Word[]> {
-  const sha = [...new Uint8Array(await crypto.subtle.digest('SHA-256', png as BufferSource))].map(v => v.toString(16).padStart(2, '0')).join('');
-  const k = `${sha} ${lang}`, had = read.get(k);
+  const k = `${await shaOf(png)} ${lang}`, had = read.get(k);
   if (had) return had;
   const bmp = await open(png);
   try {

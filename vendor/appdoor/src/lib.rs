@@ -435,7 +435,7 @@ fn start(i: &Arc<Inner>, who: Who, name: String, mut args: Value, meta: &Value, 
                 let was_job = o.find(&id).is_some_and(|x| x.job);
                 let receipt = o.end(&id, state, by, Some(keep));
                 let r = match (r, receipt) { (Ok(mut v), Some((x, written))) => { let mut e = v["structuredContent"].take(); e["receipt"] = x; if !written { e["receipt_written"] = json!(false); } Ok(result(e, v["isError"] == true)) } (r, _) => r };
-                if let (Ok(v), Some(x)) = (&r, o.change(&id)) { x.answer = Some(Ok(v.clone())); }
+                if let (Ok(v), Some(x)) = (&r, o.change(&id).filter(|x| x.answer.is_some())) { x.answer = Some(Ok(v.clone())); }
                 (r, was_job)
             };
             if job { i.events.add("appdoor.job_ended", "general", json!({ "job_id": id, "tool": name, "state": state.name() }), Some(events::To { session: who.session, far: who.far.as_ref().map(|f| f.key.clone()) })); i.nudge(Some(who.session)); }

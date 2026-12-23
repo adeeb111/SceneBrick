@@ -6,7 +6,7 @@ import { covered, type Box } from '../core/compare';
 import { alike, errorsIn, lookOf, matches, repeats, takenAt, type Ref } from '../core/find';
 import { changeText, HIDDEN, hidesOf, itemOf, newIncident, ownTerms, privateIn, readIncidents, scrub, secrets, settle, toHide, withDrafts, FIELDS, ROLES, type Comparison, type Hide, type Incident } from '../core/incident';
 import { forms } from '../core/match';
-import { both, flatten, wordsOf } from '../core/pair';
+import { both, flatten, shaOf, wordsOf } from '../core/pair';
 import { findQr } from '../core/qr';
 import { zoned } from '../core/time';
 import type { Word } from '../core/ocr';
@@ -64,9 +64,23 @@ function masksOf(q: Ask): (i: Item) => Box[] {
     const now = itemOf(f.items, s);
     if (now && now.sha256 !== s.sha) add(now.file, now.sha256, [{ x: 0, y: 0, w: now.w, h: now.h }]);
   }
-  /* and what stood beside its label only on the whole screen (`around`), as long as private details are hidden */
-  const seen = (i: Item): Box[] => (!q.hide || !i.covers?.at.length ? [] : i.covers.sha !== i.sha256 ? [{ x: 0, y: 0, w: i.w, h: i.h }] : i.covers.at.map(([x, y, w, h]) => ({ x, y, w, h })));
-  return i => [...all.get(key(i.file, i.sha256)) ?? [], ...seen(i)];
+  return i => all.get(key(i.file, i.sha256)) ?? [];
+}
+/** The n-th picture's bytes. One with a part covered by hand, and changed by another program since, is not given: where
+ *  that part stands now is not known. */
+async function bytes(q: Ask, read: Read, n: number, i: Item): Promise<Uint8Array> {
+  const png = await read(n);
+  if (masksOf(q)(i).length && await shaOf(png) !== i.sha256) throw new Error(MOVED);
+  return png;
+}
+const MOVED = 'This picture is hidden: it was changed after a part of it was covered by hand. The person can look it over again in SceneBrick (the incident, Review and share).';
+/** A picture told of by its number answers to nothing else: saying that its real name is right would tell the name. The
+ *  same words as for one that is not there (door.rs). */
+function named(q: Ask) {
+  const a = q.args, clean = cleaner(q);
+  for (const n of [a.file, a.before, a.after, a.like, ...(Array.isArray(a.pictures) ? a.pictures : [])]) {
+    if (typeof n === 'string' && q.folders.some(f => f.items.some(i => i.file === n && fileOf(i, clean) !== n))) throw new Error(`There is no picture ${n} there.`);
+  }
 }
 const box = (b?: Box | null) => (b ? [b.x, b.y, b.w, b.h].map(Math.round) : null);
 const incidents = (f: Folder) => withDrafts(readIncidents(f.told), f.drafts).map(i => { settle(i, f.items); return i; });
@@ -189,8 +203,8 @@ async function small({ png, w, h }: { png: Uint8Array; w: number; h: number }): 
 }
 
 async function picture(q: Ask, read: Read): Promise<Answer> {
-  const f = q.folders[0], i = f.items[0], png = await read(0);
-  if (masksOf(q)(i).some(m => m.x === 0 && m.y === 0 && m.w >= i.w && m.h >= i.h)) throw new Error('This picture is hidden: it was edited after a part of it was covered. Where it was covered by hand, the person can look it over again in SceneBrick (the incident, Review and share).');
+  const f = q.folders[0], i = f.items[0], png = await bytes(q, read, 0, i);
+  if (masksOf(q)(i).some(m => m.x === 0 && m.y === 0 && m.w >= i.w && m.h >= i.h)) throw new Error(MOVED);
   const words = await wordsOf(png, q.lang);
   const { hides, secret } = await covers(q, [{ png, words, item: i }]);
   const a = Array.isArray(q.args.area) && q.args.area.length === 4 && q.args.area.every(n => typeof n === 'number' && Number.isFinite(n)) ? q.args.area as number[] : null;
@@ -203,17 +217,17 @@ async function picture(q: Ask, read: Read): Promise<Answer> {
   return { image, data: { ...about(f, i, clean), sent, hidden_areas: hides[0].length, text: text.slice(0, 12000), ...(text.length > 12000 ? { text_cut: true, hint: 'There is more text. Use get_picture with an area for the rest.' } : {}), note: NOTE } };
 }
 
-/** What to cover in an area of a picture, found with all of it in view: a password whose label is outside the area. Always
- *  looked for, also while nothing is hidden: the person may turn hiding on again. */
+/** What to cover in an area of a picture, found with all of it in view: a password whose label is outside the area. Rust
+ *  burns it into the picture before it is saved. */
 async function around(q: Ask, read: Read): Promise<Answer> {
   const png = await read(0), [x, y, w, h] = q.args.area as number[];
-  const { hides } = await covers({ ...q, hide: true }, [{ png, words: await wordsOf(png, q.lang), item: { file: '', sha256: '' } as Item }]);
+  const { hides } = await covers(q, [{ png, words: await wordsOf(png, q.lang), item: { file: '', sha256: '' } as Item }]);
   const at = hides[0].map(b => ({ l: Math.max(b.x, x), t: Math.max(b.y, y), r: Math.min(b.x + b.w, x + w), b: Math.min(b.y + b.h, y + h) })).filter(b => b.r > b.l && b.b > b.t);
   return { data: { covers: at.map(b => [b.l - x, b.t - y, b.r - b.l, b.b - b.t]) } };
 }
 
 async function compared(q: Ask, read: Read): Promise<Answer> {
-  const f = q.folders[0], [a, b] = f.items, [ba, bb] = [await read(0), await read(1)];
+  const f = q.folders[0], [a, b] = f.items, [ba, bb] = [await bytes(q, read, 0, a), await bytes(q, read, 1, b)];
   const { wa, w2, res, finds } = await both(ba, bb, q.lang);
   const { hides, secret } = await covers(q, [{ png: ba, words: wa, item: a }, { png: bb, words: w2, item: b }]);
   const clean = (t: string) => scrub(t, secret, [], q.hide);
@@ -290,7 +304,7 @@ async function draft(q: Ask, read: Read): Promise<Answer> {
   const items = f.items.map((i, n) => ({ i, n })).sort((x, y) => takenAt(x.i) - takenAt(y.i));
   inc.shots = items.map(({ i }) => ({ file: i.file, sha: i.sha256, num: i.num, role: 'other', note: '', masks: [], shown: [] }));
   if (a.compare === true) for (let k = 1; k < Math.min(items.length, 6); k++) {
-    const [x, y] = [items[k - 1], items[k]], r = await both(await read(x.n), await read(y.n), q.lang);
+    const [x, y] = [items[k - 1], items[k]], r = await both(await bytes(q, read, x.n, x.i), await bytes(q, read, y.n, y.i), q.lang);
     const c: Comparison = { a: x.i.file, b: y.i.file, sa: x.i.sha256, sb: y.i.sha256, made: q.now, share: r.res.share, ignored: 0, doubt: r.res.doubt, masks: [], by: null, finds: r.finds.map(v => ({ ...v, state: 'ask' as const })) };
     inc.comparisons.push(c);
   }
@@ -299,7 +313,8 @@ async function draft(q: Ask, read: Read): Promise<Answer> {
 }
 
 export async function answer(kind: string, q: Ask, read: Read): Promise<Answer> {
-  const out = await (kind === 'list_pictures' ? list(q) : kind === 'find' ? find(q, read) : kind === 'get_picture' ? picture(q, read) : kind === 'compare_pictures' ? compared(q, read)
+  named(q);
+  const out = await (kind === 'named' ? { data: {} } : kind === 'list_pictures' ? list(q) : kind === 'find' ? find(q, read) : kind === 'get_picture' ? picture(q, read) : kind === 'compare_pictures' ? compared(q, read)
     : kind === 'read_incident' ? told(q) : kind === 'changes_since' ? changed(q) : kind === 'draft_incident' ? draft(q, read) : kind === 'look_around' ? around(q, read) : Promise.reject(new Error(`SceneBrick has no tool called ${kind}.`)));
   return { ...out, data: { schema_version: 1, ...out.data } };
 }
