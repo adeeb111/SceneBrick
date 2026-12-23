@@ -386,7 +386,7 @@ function home(main: HTMLElement): void {
 async function quit(): Promise<void> {
   if (leaveCheck?.() && !await mayLeave()) return;
   const pins = (await api.pinsList().catch(() => [])).length;
-  const r = await dialog('Quit SceneBrick?', `${pins ? `<p style="margin:0 0 8px"><b>${pins} pin${pins === 1 ? ' closes and is' : 's close and are'} not kept.</b></p>` : ''}${jobs ? '<p style="margin:0 0 8px"><b>An export or a recipe is still running. Quitting stops it.</b></p>' : ''}<p style="margin:0">The tray icon closes too, so ${esc(captureKey())} stops taking screenshots until you open SceneBrick again.</p>`,
+  const r = await dialog('Quit SceneBrick?', `${pins ? `<p style="margin:0 0 8px"><b>${pins} pin${pins === 1 ? ' closes and is' : 's close and are'} not kept.</b></p>` : ''}${jobs ? '<p style="margin:0 0 8px"><b>An export or a recipe is still running. Quitting stops it.</b></p>' : ''}<p style="margin:0">The tray icons close too, so ${esc(captureKey())} stops taking screenshots until you open SceneBrick again.</p>`,
     [['', 'Cancel'], ['ok', 'Quit', 'primary']]);
   if (r?.value === 'ok') { await letGo(); await api.quit(); }
 }

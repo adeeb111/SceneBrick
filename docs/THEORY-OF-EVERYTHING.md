@@ -13,8 +13,8 @@ and keeps them safe as evidence.
 
 It lives in two places:
 
-- **Outside: the tray.** A tray icon and a hotkey. Left-click or Print Screen takes a screenshot. Nothing else runs.
-- **Inside: Studio.** A window you open by right-clicking the tray. Home, Collect, Edit, Draw, Story, Tutorial,
+- **Outside: the tray.** Two icons and the hotkeys. The bird or Print Screen takes a screenshot, the pen starts Live Draw. Nothing else runs.
+- **Inside: Studio.** A window you open by right-clicking either icon. Home, Collect, Edit, Draw, Story, Tutorial,
   Automate, Settings and the Recycle bin. It is made when you open it and destroyed when you close it.
 
 Everything else in this document is detail behind those two.
@@ -40,7 +40,7 @@ Everything else in this document is detail behind those two.
 
 ```
    ┌──────────── always running (the penny part) ────────────┐
-   │  tray.rs    left-click: capture · right-click: Studio   │
+   │  tray.rs    bird: capture · pen: Live Draw              │
    │  hotkey.rs  Print Screen (and Ctrl+Shift+X if needed)   │
    └──────────────────────────┬──────────────────────────────┘
                               │ capture::start
@@ -91,7 +91,7 @@ window's code: the overlay must not wait for Studio's code to load.
 1. **Start** (`main.rs`). Windows starts `SceneBrick.exe`: from the Start menu, from "Edit with SceneBrick" on a
    picture, or at sign-in with `--tray` when "Start with Windows" is on.
    - Only one copy runs. A second start hands its files to the first one (single-instance plugin) and exits.
-   - The tray icon is built and the hotkey registered.
+   - The two tray icons are built and the hotkey registered.
    - Housekeeping runs on its own thread: the Recycle bin drops what is older than 30 days (never Evidence), the
      optional auto clean-up moves old unnamed captures to the bin, half-written `.tmp` files older than an hour are
      removed, stale recordings and the last Share copies are cleared.
@@ -124,8 +124,9 @@ Each part follows the same pattern: **what it is · how it works · why it's the
 - **Why:** one place that decides what runs at start and what a closed window must give back.
 
 #### `tray.rs` — the only thing always running
-- Left-click takes a region capture. Right-click opens Studio.
-- The tooltip says which key captures ("click or Print Screen to capture").
+- Two icons. The bird's left-click takes a region capture, the pen's starts Live Draw. Right-click on either opens Studio.
+- Their tooltips say which key does the same.
+- Live Draw loads, unseen, while the mouse rests on the pen, and goes again without a click (`livedraw::near`).
 - `quit_app` is the only way out. `set_steps` turns Steps mode on and off. `repeat_last` takes the last region again.
 
 #### `hotkey.rs` — Print Screen without a hook

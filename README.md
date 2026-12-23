@@ -32,7 +32,7 @@
 - **Offline.** No network code, no telemetry, no account. Nothing uploads. AI apps and AI tools (MCP) talk to SceneBrick
   through a program's own input and output on your PC, never the network; a tool you add may go online itself.
 - **No admin.** Per-user install. The hotkey is a normal Windows hotkey, not a keyboard hook.
-- **Light.** Only the tray runs between captures.
+- **Light.** Only the tray runs between captures: one icon for a screenshot, one for Live Draw.
 - **Private.** Black-outs are burned into the pixels before anything is written. Exports and Send to phone carry pixels
   only, never a picture's notes (date, place, camera).
 - **Keyboard.** The basics work without a mouse: Tab, arrows, Enter, Esc.

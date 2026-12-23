@@ -177,6 +177,8 @@ struct Live {
     /// The monitors that have a window. Empty: closed.
     screens: Vec<Screen>,
     made: Option<Instant>,
+    /// Loading since then, unseen, because the mouse rests on the pen in the tray.
+    early: Option<Instant>,
     ready: Vec<usize>,
     bar_ready: bool,
     /// A capture is going on: the toolbar stays away.
@@ -195,6 +197,7 @@ static LIVE: Mutex<Live> = Mutex::new(Live {
     gen: 0,
     screens: Vec::new(),
     made: None,
+    early: None,
     ready: Vec::new(),
     bar_ready: false,
     quiet: false,
@@ -243,8 +246,19 @@ impl Live {
         self.screens.iter().all(|s| self.ready.contains(&s.m)) && (self.bar_ready || !self.view.person)
     }
 
+    /// Loaded, or loading, for a click that may come.
+    fn waits(&self) -> bool {
+        !self.view.person && self.early.is_some_and(|t| t.elapsed() < HOLD)
+    }
+
+    /// Nothing to show and nobody to wait for: its windows go.
+    fn over(&self) -> bool {
+        self.view.guides.is_empty() && !self.view.person && !self.waits()
+    }
+
     /// The person opened it: the pen, on the live screen. The colour, how long ink stays and the sizes are kept.
     fn begin(&mut self) {
+        self.early = None;
         let v = &mut self.view;
         v.person = true;
         v.draw = true;
@@ -262,6 +276,7 @@ impl Live {
         self.ready.clear();
         self.bar_ready = false;
         self.quiet = false;
+        self.early = None;
         self.grab = None;
         self.stills = vec![];
         self.steps = vec![];
@@ -486,7 +501,7 @@ fn builder<'a>(app: &'a AppHandle, label: &str, view: &str, title: &str) -> Webv
 
 /// Makes the windows that are missing. With MAKE held.
 fn make(app: &AppHandle) -> Result<(), String> {
-    let (screens, person, fresh, gen) = {
+    let (screens, bar, fresh, gen) = {
         let mut s = live();
         let fresh = !s.open();
         if fresh {
@@ -497,7 +512,7 @@ fn make(app: &AppHandle) -> Result<(), String> {
             s.gen = s.gen.wrapping_add(1);
         }
         s.made = Some(Instant::now());
-        (s.screens.clone(), s.view.person, fresh, s.gen)
+        (s.screens.clone(), s.view.person || s.waits(), fresh, s.gen)
     };
     if screens.is_empty() {
         return Err("no monitor answered.".into());
@@ -512,7 +527,7 @@ fn make(app: &AppHandle) -> Result<(), String> {
         capture::still(&w);
         capture::watch_page(&w, s.m, page_failed);
     }
-    if person && app.get_webview_window("livebar").is_none() {
+    if bar && app.get_webview_window("livebar").is_none() {
         let w = builder(app, "livebar", "livebar", BAR_TITLE)
             /* its buttons leave the keyboard where it is, and it is not in anyone's picture of the screen */
             .focusable(false)
@@ -562,7 +577,9 @@ fn apply(app: &AppHandle, put: Put) {
     for l in screens.iter().map(|s| label(s.m)).chain(["livebar".to_string()]) {
         let _ = app.emit_to(l.as_str(), "livedraw", &view);
     }
-    if !quiet && put != Put::Stay {
+    /* loaded ahead: nothing is shown before the click */
+    let any = view.person || !view.guides.is_empty();
+    if any && !quiet && put != Put::Stay {
         let at = mouse_screen(app, &screens).filter(|_| put == Put::Focus);
         for s in screens.iter().filter(|s| ready.contains(&s.m)) {
             show(app, &label(s.m), if !view.draw { How::Through } else if at.is_some_and(|a| a.m == s.m) { How::Focus } else { How::Solid });
@@ -578,7 +595,7 @@ fn apply(app: &AppHandle, put: Put) {
 fn raise_bar(app: &AppHandle) {
     let (bar, guides) = {
         let s = live();
-        (s.bar_ready && !s.quiet, !s.view.guides.is_empty())
+        (s.bar_ready && s.view.person && !s.quiet, !s.view.guides.is_empty())
     };
     if bar {
         show(app, "livebar", How::Raise);
@@ -612,6 +629,64 @@ pub fn key(app: &AppHandle) {
             Some(draw) => set(&a, Change { draw: Some(draw), ..Default::default() }),
             None => open(&a),
         }
+    });
+}
+
+/// The pen in the tray: opens it, or gives the pen back. Never the mouse, or a double-click would.
+pub fn pen(app: &AppHandle) {
+    let a = app.clone();
+    std::thread::spawn(move || {
+        if capture::is_busy(&a) {
+            return;
+        }
+        let on = live().view.person;
+        if on {
+            set(&a, Change { draw: Some(true), ..Default::default() });
+        } else {
+            open(&a);
+        }
+    });
+}
+
+/// The mouse is on the pen in the tray.
+static OVER_PEN: AtomicBool = AtomicBool::new(false);
+static WARMING: AtomicBool = AtomicBool::new(false);
+/// How long the mouse has to stay there, so that passing over it loads nothing.
+const REST: Duration = Duration::from_millis(60);
+/// How long it waits loaded. Windows does not always say that the mouse has left.
+const HOLD: Duration = Duration::from_secs(6);
+
+/// The mouse came to the pen in the tray, moves on it, or left it: its windows load before the click, unseen, and go
+/// again when no click comes. Called on the main thread.
+pub fn near(app: &AppHandle, on: bool) {
+    OVER_PEN.store(on, Ordering::SeqCst);
+    if !on {
+        live().early = None;
+        WAKE.notify_all();
+        return;
+    }
+    if live().open() || WARMING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let a = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(REST);
+        if OVER_PEN.load(Ordering::SeqCst) && !capture::is_busy(&a) {
+            let _one = MAKE.lock().unwrap_or_else(|e| e.into_inner());
+            let free = {
+                let mut s = live();
+                let free = !s.open() && !s.view.person;
+                if free {
+                    s.early = Some(Instant::now());
+                }
+                free
+            };
+            /* a click tries again, and says so if it can't */
+            if free && make(&a).is_err() {
+                shut(&a);
+            }
+        }
+        WARMING.store(false, Ordering::SeqCst);
     });
 }
 
@@ -681,7 +756,7 @@ fn tick(app: &AppHandle, gen: u32) {
         s.view.guides.retain(|g| g.until > now);
         let gone = s.view.guides.len() < had;
         let none = s.view.guides.is_empty();
-        let over = none && !s.view.person;
+        let over = s.over();
         let late = !s.loaded() && s.made.is_some_and(|t| t.elapsed() > LOAD);
         let follow = s.view.person && s.view.spot && !s.view.draw;
         let screens = s.screens.clone();
@@ -694,7 +769,7 @@ fn tick(app: &AppHandle, gen: u32) {
             let _one = MAKE.lock().unwrap_or_else(|e| e.into_inner());
             let still = {
                 let s = live();
-                s.gen == gen && s.view.guides.is_empty() && !s.view.person
+                s.gen == gen && s.over()
             };
             if still {
                 shut(app);
@@ -1060,7 +1135,7 @@ pub fn livedraw_ready(app: AppHandle, m: usize) -> Result<Start, String> {
 #[tauri::command(async)]
 pub fn livebar_ready() -> Result<Start, String> {
     let s = live();
-    if s.view.person { Ok(Start { screen: None, view: s.view.clone() }) } else { Err("Live Draw is closed.".into()) }
+    if s.view.person || s.waits() { Ok(Start { screen: None, view: s.view.clone() }) } else { Err("Live Draw is closed.".into()) }
 }
 
 /// The still of one monitor: 8 bytes (width, height, little-endian) then RGBA, as `capture_frame`.
@@ -1235,7 +1310,7 @@ mod tests {
         let mut l = live();
         let v = l.view.clone();
         l.view.guides.clear();
-        Live { gen: 1, screens: two(), made: None, ready: vec![], bar_ready: false, quiet: false, view: View { guides: vec![], ..v }, stills: vec![], still_no: 0, steps: vec![], guide_no: 0, grab: None }
+        Live { gen: 1, screens: two(), made: None, early: None, ready: vec![], bar_ready: false, quiet: false, view: View { guides: vec![], ..v }, stills: vec![], still_no: 0, steps: vec![], guide_no: 0, grab: None }
     }
 
     #[test]
@@ -1269,6 +1344,22 @@ mod tests {
         assert!(l.view.draw && l.view.spot);
         l.change(Change { lens: Some(true), ..Default::default() }, 0);
         assert!(l.view.spot && !l.view.lens, "the lens needs a still");
+    }
+
+    #[test]
+    fn loaded_ahead_it_waits_for_the_click_and_no_longer() {
+        let mut l = fresh();
+        l.view.person = false;
+        assert!(l.over());
+        l.early = Some(Instant::now());
+        assert!(l.waits() && !l.over());
+        l.early = Instant::now().checked_sub(HOLD);
+        assert!(l.over() && !l.waits(), "no click came");
+        l.early = Some(Instant::now());
+        l.begin();
+        assert!(l.early.is_none() && !l.over(), "the click made it the person's");
+        l.end();
+        assert!(l.over());
     }
 
     #[test]
