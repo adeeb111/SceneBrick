@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-lib-move"
+description = "Enables the lib_move command without any pre-configured scope."
+commands.allow = ["lib_move"]
+
+[[permission]]
+identifier = "deny-lib-move"
+description = "Denies the lib_move command without any pre-configured scope."
+commands.deny = ["lib_move"]

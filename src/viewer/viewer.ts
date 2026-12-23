@@ -95,10 +95,14 @@ export async function viewer(): Promise<void> {
   const step = (d: number) => { if (list.length > 1) { const i = list.indexOf(path); void show(list[(i + d + list.length) % list.length]); } };
 
   async function copy(): Promise<void> {
+    /* a picture that could not be shown has nothing to copy: said plainly, not as the browser's words */
+    if (img.hidden || !img.naturalWidth || !img.naturalHeight) { toast('Nothing to copy.', true); return; }
     try {
       const c = new OffscreenCanvas(img.naturalWidth, img.naturalHeight);
       c.getContext('2d')!.drawImage(img, 0, 0);
-      await navigator.clipboard.write([new ClipboardItem({ 'image/png': c.convertToBlob({ type: 'image/png' }) })]);
+      const blob = c.convertToBlob({ type: 'image/png' });
+      blob.catch(() => undefined);
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
       toast('Copied');
     } catch (e) { toast(errText(e), true); }
   }
@@ -110,14 +114,14 @@ export async function viewer(): Promise<void> {
     reading = true;
     toast('Reading…');
     try {
-      const { readWords, wordsToText } = await import('../core/ocr');
+      const { readWords, toCheck, wordsToText, worthCopying } = await import('../core/ocr');
       const s = await api.settings().catch(() => null);
       const c = new OffscreenCanvas(img.naturalWidth, img.naturalHeight);
       c.getContext('2d')!.drawImage(img, 0, 0);
-      const text = wordsToText(await readWords(c, s?.ocr_lang || 'eng'));
+      const words = worthCopying(await readWords(c, s?.ocr_lang || 'eng', 0)), text = wordsToText(words);
       if (!text.trim()) return toast('No text found here.');
       await navigator.clipboard.writeText(text);
-      toast(`${text.split(/\s+/).length} words copied`);
+      toast(`${text.split(/\s+/).length} words copied${toCheck(words)}`);
     } catch (e) { toast(errText(e), true); }
     finally { reading = false; }
   }
@@ -162,6 +166,8 @@ export async function viewer(): Promise<void> {
       return;
     }
     const k = e.key.toLowerCase();
+    /* Space presses the button it is on */
+    if (k === ' ' && (e.target as HTMLElement).closest?.('button')) return;
     if (k === 'arrowright' || k === 'pagedown' || k === ' ') { e.preventDefault(); step(1); }
     else if (k === 'arrowleft' || k === 'pageup') { e.preventDefault(); step(-1); }
     else if (k === 'home' && list.length) void show(list[0]);

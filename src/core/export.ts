@@ -1,5 +1,6 @@
 // Turning a collection into one file: a Word document, a PDF, a Markdown folder (zipped), one long picture or a contact
 // sheet. Pictures are re-drawn through a canvas, so the exported files carry no metadata from the originals.
+import { captionTitle, noteLines } from './names';
 import { strToU8 } from 'fflate';
 import { zipWriter } from './zip';
 import { textKit, type FontLoader } from './pdftext';
@@ -11,6 +12,10 @@ export interface Options {
   title: string; template: Template; captions: boolean; rings: boolean; numbered: boolean;
   /** Pages added at the end (the Evidence report), in Word, PDF and Markdown. */
   report?: Section[];
+  /** The words around the pictures, instead of a template's (an incident's report). */
+  words?: { before: Section[]; after: Section[] };
+  /** What was typed for the template's own parts (ASKED), by their title. */
+  said?: Record<string, string>;
 }
 
 export const TEMPLATES: [Template, string][] = [['howto', 'How-to guide'], ['bug', 'Bug report'], ['case', 'Case report'], ['lesson', 'Lesson handout']];
@@ -54,9 +59,6 @@ export const xmlText = (s: string) => s.replace(/[\u0000-\u0008\u000B\u000C\u000
 
 export interface Section { kind: 'h1' | 'h2' | 'p' | 'hint' | 'meta' | 'code'; text: string }
 
-/** A caption's note: every line after the first, each kept as its own line; blank lines are dropped. */
-export const noteLines = (caption: string): string[] => caption.trim().split('\n').slice(1).map(l => l.trim()).filter(Boolean);
-
 /** User text made safe for Markdown: shown as typed, never turned into headings, lists, links or HTML. */
 export function mdText(t: string): string {
   return t.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').replace(/\r\n?/g, '\n')
@@ -71,36 +73,49 @@ export function mdText(t: string): string {
 /** A note in Markdown: its lines kept apart (a backslash at the end of a line is a line break). */
 const mdNote = (lines: string[]) => lines.map(mdText).join('\\\n');
 
+/** A picture's heading as the documents write it, for slides too. */
+export const headingOf = (o: Options, n: number) => outline(o, n).heading;
+
+/** What each template asks for besides the pictures. A part left empty is left out of the document. */
+export const ASKED: Partial<Record<Template, [string, string][]>> = {
+  bug: [['Summary', 'What goes wrong, in one line'], ['Expected result', 'What should happen'], ['Actual result', 'What happens instead'], ['Environment', 'Version, computer, network']],
+  case: [['Summary', 'What was seen and where'], ['Notes', 'Anything else the reader needs']],
+  lesson: [['What you will learn', 'One or two lines'], ['Try it yourself', 'A short exercise']],
+};
+const told = (o: Options, title: string): Section[] => { const t = o.said?.[title]?.trim(); return t ? [{ kind: 'h2', text: title }, { kind: 'p', text: t }] : []; };
+
 /** The words around the pictures for each template. `shot` is called for every picture in order. */
 function outline(o: Options, n: number): { before: Section[]; heading: (i: number, s: Shot) => string; after: Section[]; meta: boolean } {
+  /* with captions off, no part of one is written, the heading included */
+  const first = (s: Shot) => (o.captions ? captionTitle(s.caption) : '');
   const step = (i: number, s: Shot) => {
-    const cap = s.caption.trim().split('\n')[0];
+    const cap = first(s);
     return o.numbered ? `Step ${i + 1}${cap ? `: ${cap}` : ''}` : (cap || s.label);
   };
+  if (o.words) return { ...o.words, heading: (_, s) => first(s), meta: false };
   switch (o.template) {
     case 'bug':
       return {
-        before: [{ kind: 'h1', text: o.title || 'Bug report' }, { kind: 'h2', text: 'Summary' }, { kind: 'hint', text: 'What goes wrong, in one line.' },
+        before: [{ kind: 'h1', text: o.title || 'Bug report' }, ...told(o, 'Summary'),
           { kind: 'h2', text: 'Steps to reproduce' }],
         heading: step,
-        after: [{ kind: 'h2', text: 'Expected result' }, { kind: 'hint', text: 'What should happen.' }, { kind: 'h2', text: 'Actual result' },
-          { kind: 'hint', text: 'What happens instead.' }, { kind: 'h2', text: 'Environment' }, { kind: 'hint', text: 'Version, computer, network.' }],
+        after: [...told(o, 'Expected result'), ...told(o, 'Actual result'), ...told(o, 'Environment')],
         meta: false,
       };
     case 'case':
       return {
-        before: [{ kind: 'h1', text: o.title || 'Case report' }, { kind: 'h2', text: 'Summary' }, { kind: 'hint', text: 'What was seen and where.' },
+        before: [{ kind: 'h1', text: o.title || 'Case report' }, ...told(o, 'Summary'),
           { kind: 'h2', text: `Evidence (${n} picture${n === 1 ? '' : 's'})` }],
-        heading: (i, s) => `${i + 1}. ${s.caption.trim().split('\n')[0] || s.label}`,
-        after: [{ kind: 'h2', text: 'Notes' }, { kind: 'hint', text: 'Anything else the reader needs.' }],
+        heading: (i, s) => `${i + 1}. ${first(s) || s.label}`,
+        after: [...told(o, 'Notes')],
         meta: true,
       };
     case 'lesson':
       return {
-        before: [{ kind: 'h1', text: o.title || 'Lesson' }, { kind: 'h2', text: 'What you will learn' }, { kind: 'hint', text: 'One or two lines.' },
+        before: [{ kind: 'h1', text: o.title || 'Lesson' }, ...told(o, 'What you will learn'),
           { kind: 'h2', text: 'Steps' }],
         heading: step,
-        after: [{ kind: 'h2', text: 'Try it yourself' }, { kind: 'hint', text: 'A short exercise.' }],
+        after: [...told(o, 'Try it yourself')],
         meta: false,
       };
     default:
@@ -113,13 +128,14 @@ const stamp = (ms: number) => (ms ? new Date(ms).toLocaleString() : '');
 // ------------------------------------------------------------------ Word (.docx), written by hand: no library needed
 const xesc = (s: string) => xmlText(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 const run = (t: string, rpr = '') => `<w:r>${rpr ? `<w:rPr>${rpr}</w:rPr>` : ''}<w:t xml:space="preserve">${xesc(t)}</w:t></w:r>`;
-const para = (inner: string, style = '') => `<w:p>${style ? `<w:pPr><w:pStyle w:val="${style}"/></w:pPr>` : ''}${inner}</w:p>`;
+/** `next`: stays on one page with what follows. */
+const para = (inner: string, style = '', next = false) => `<w:p>${style || next ? `<w:pPr>${style ? `<w:pStyle w:val="${style}"/>` : ''}${next ? '<w:keepNext/>' : ''}</w:pPr>` : ''}${inner}</w:p>`;
 
-function picXml(rid: string, id: number, w: number, h: number): string {
+function picXml(rid: string, id: number, w: number, h: number, next: boolean): string {
   const maxW = 6.0 * 914400, maxH = 7.6 * 914400;
   const k = Math.min(1, maxW / (w * 9525), maxH / (h * 9525));
   const cx = Math.round(w * 9525 * k), cy = Math.round(h * 9525 * k);
-  return `<w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/>`
+  return `<w:p><w:pPr>${next ? '<w:keepNext/>' : ''}<w:jc w:val="center"/></w:pPr><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/>`
     + `<wp:docPr id="${id}" name="Picture ${id}"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">`
     + `<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">`
     + `<pic:nvPicPr><pic:cNvPr id="${id}" name="image${id}.png"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${rid}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>`
@@ -143,8 +159,9 @@ export async function toDocx(shots: Shot[], o: Options): Promise<Uint8Array> {
     rels.push(`<Relationship Id="${rid}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image${i + 1}.png"/>`);
     await zip.add(`word/media/image${i + 1}.png`, png);
     body += para(run(ol.heading(i, s)), 'Heading2');
-    body += picXml(rid, i + 1, w, h);
-    if (o.captions) for (const l of noteLines(s.caption)) body += para(run(l));
+    const note = o.captions ? noteLines(s.caption) : [];
+    body += picXml(rid, i + 1, w, h, note.length > 0);
+    note.forEach((l, k) => { body += para(run(l), '', k < note.length - 1); });
     if (ol.meta) body += sec({ kind: 'meta', text: `${s.label} · ${stamp(s.created)}${s.sha256 ? ` · original SHA-256 ${s.sha256}` : ''}` });
   }
   body += ol.after.map(sec).join('');
@@ -212,11 +229,14 @@ export async function toPdf(shots: Shot[], o: Options, fonts?: FontLoader): Prom
     if (performance.now() - turn > 50) { await new Promise(r => setTimeout(r)); turn = performance.now(); }
     const { png, w: pw, h: ph } = await cleanPng(s.bytes, s.cursor, o.rings);
     const img = await pdf.embedPng(png);
-    const k = Math.min(1, (W - 2 * M) / pw, (H - 2 * M - 60) / ph, 0.75);
+    const k = Math.min(1, (W - 2 * M) / pw, (H - 2 * M - 60) / ph, 0.75, /* two wide pictures to a page */ pw > ph * 1.2 ? 262 / ph : 1);
     const iw = pw * k, ih = ph * k;
     /* the heading and the picture stay on one page: the heading's real height is measured first */
     const head = xmlText(ol.heading(i, s)), headH = kit.wrap(head, 13, true, W - 2 * M).length * lineH(13);
-    if (y - ih - headH - 12 < M) { page = pdf.addPage([W, H]); y = H - M; }
+    /* and the note with it, unless the three are taller than a page */
+    const noteH = o.captions ? noteLines(s.caption).reduce((n, l) => n + kit.wrap(xmlText(l), 11, false, W - 2 * M).length * lineH(11), 8) : 0;
+    const all3 = ih + headH + 12 + noteH;
+    if (y - (all3 > H - 2 * M ? ih + headH + 12 : all3) < M && y < H - M) { page = pdf.addPage([W, H]); y = H - M; }
     y -= 8;
     text(head, 13, true);
     y -= 4;
@@ -254,6 +274,25 @@ export async function toMarkdownZip(shots: Shot[], o: Options): Promise<Uint8Arr
   return zip.finish();
 }
 
+// ------------------------------------------------------------------ one web page with the pictures inside
+export async function toPage(shots: Shot[], o: Options): Promise<Uint8Array> {
+  const ol = outline(o, shots.length), { bytesToBase64 } = await import('./base64');
+  const tag = (s: Section) => s.kind === 'h1' ? `<h1>${xesc(s.text)}</h1>` : s.kind === 'h2' ? `<h2>${xesc(s.text)}</h2>` : `<p class="${s.kind}">${xesc(s.text)}</p>`;
+  const parts: string[] = [`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${xesc(o.title)}</title><style>`
+    + `body{font:16px/1.5 "Segoe UI",system-ui,sans-serif;color:#161824;background:#fff;max-width:900px;margin:32px auto;padding:0 20px}h1{font-size:30px}h3{margin:32px 0 10px}`
+    + `img{display:block;max-width:100%;height:auto;border:1px solid #d0d3dc;border-radius:8px}.hint,.meta{color:#666b7e}.meta{font-size:13px;overflow-wrap:anywhere}section{break-inside:avoid}</style></head><body>`, ...ol.before.map(tag)];
+  for (const [i, s] of shots.entries()) {
+    onProgress?.(i + 1, shots.length);
+    const { png, w, h } = await cleanPng(s.bytes, s.cursor, o.rings), head = ol.heading(i, s);
+    parts.push(`<section><h3>${xesc(head)}</h3><img width="${w}" height="${h}" alt="${xesc(head || s.label)}" src="data:image/png;base64,${bytesToBase64(png)}">`);
+    if (o.captions) for (const l of noteLines(s.caption)) parts.push(`<p>${xesc(l)}</p>`);
+    if (ol.meta) parts.push(tag({ kind: 'meta', text: `${s.label} · ${stamp(s.created)}${s.sha256 ? ` · original SHA-256 ${s.sha256}` : ''}` }));
+    parts.push('</section>');
+  }
+  parts.push(...ol.after.map(tag), ...(o.report ?? []).map(tag), '</body></html>');
+  return strToU8(parts.join('\n'));
+}
+
 // ------------------------------------------------------------------ pictures
 const MAX_SIDE = 16000;
 
@@ -274,10 +313,26 @@ export async function toStrip(shots: Shot[], vertical: boolean, rings: boolean, 
   return new Uint8Array(await (await c.convertToBlob({ type: 'image/png' })).arrayBuffer());
 }
 
+/** A name on one line, or two; what does not fit ends in "…". */
+export function twoLines(text: string, room: number, wide: (t: string) => number): string[] {
+  const cut = (t: string) => { let n = t.length; while (n > 1 && wide(`${t.slice(0, n).trimEnd()}…`) > room) n--; return n < t.length ? `${t.slice(0, n).trimEnd()}…` : t; };
+  if (wide(text) <= room) return [text];
+  const words = text.split(' ');
+  let n = words.length;
+  while (n > 1 && wide(words.slice(0, n).join(' ')) > room) n--;
+  const first = words.slice(0, n).join(' '), rest = words.slice(n).join(' ');
+  return rest && wide(first) <= room ? [first, wide(rest) <= room ? rest : cut(rest)] : [cut(text)];
+}
+
 /** A contact sheet: the same instant-photo cards as the folder, with name and date under each picture. */
 export async function toSheet(shots: Shot[], cols: number, rings: boolean, title = ''): Promise<Uint8Array> {
   const pics = await prepared(shots, rings);
-  const cw = 420, ph = 300, pad = 16, strip = 54, gap = 36, top = title ? 90 : 40;
+  const cw = 420, ph = 300, pad = 16, gap = 36, top = title ? 90 : 40;
+  const NAME = '600 19px "Segoe UI", sans-serif', day = (ms: number) => (ms ? new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '');
+  /* a long name takes a second line */
+  const rule = new OffscreenCanvas(1, 1).getContext('2d')!; rule.font = NAME;
+  const names = pics.map(({ s }) => twoLines(s.label, cw - 2 * pad - (s.created ? 60 : 0), t => rule.measureText(t).width));
+  const strip = names.some(n => n.length > 1) ? 80 : 54;
   const rows = Math.ceil(pics.length / cols);
   const W = cols * (cw + gap) + gap, H = top + rows * (ph + 2 * pad + strip + gap);
   /* a very long sheet is drawn smaller rather than past what a picture can hold */
@@ -296,10 +351,10 @@ export async function toSheet(shots: Shot[], cols: number, rings: boolean, title
     const k = Math.min(iw / bw, ph / bh);
     g.fillStyle = '#e9ebf0'; g.fillRect(x + pad, y + pad, iw, ph);
     await drawPng(g, png, x + pad + (iw - bw * k) / 2, y + pad + (ph - bh * k) / 2, bw * k, bh * k);
-    g.fillStyle = '#161824'; g.font = '600 19px "Segoe UI", sans-serif';
-    g.fillText(s.label.slice(0, 28), x + pad, y + pad + ph + 34);
+    g.fillStyle = '#161824'; g.font = NAME;
+    names[i].forEach((l, k) => g.fillText(l, x + pad, y + pad + ph + 34 + k * 25));
     g.fillStyle = '#7a7f91'; g.font = '14px "Segoe UI", sans-serif'; g.textAlign = 'right';
-    g.fillText(s.created ? new Date(s.created).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '', x + cw - pad, y + pad + ph + 34);
+    g.fillText(day(s.created), x + cw - pad, y + pad + ph + 34);
     g.textAlign = 'left';
   }
   return new Uint8Array(await (await c.convertToBlob({ type: 'image/png' })).arrayBuffer());

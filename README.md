@@ -22,7 +22,8 @@
 | **Tutorial Studio** | A collection becomes numbered steps: titles from the click, private text hidden, zoom on the click. PDF, document (.docx), Markdown, web page, video. |
 | **Export** | Documents (.docx), PDF, slides (.pptx), Markdown, long strips, contact sheets, framed pictures. PDFs show Chinese, Japanese, Korean and other scripts with Windows' own fonts. Metadata always stripped. |
 | **Automate** | Recipes over a whole collection: black out private info, shrink, number, frame, export. |
-| **AI apps (MCP)** | Off until you turn it on. An AI app on your PC can look at, add and caption pictures and open diagrams in Draw (`scenebrick.exe --mcp`); Evidence stays hidden. Draw can use tool programs you add to make pictures and diagrams. |
+| **Ask** | Ask what is on your screenshots, which ones you have, what changed between two, or how to do something. Each answer shows its picture. On your PC, with no AI model.
+| **AI apps (MCP)** | Off until you turn it on. An AI app on your PC sees only the collections you tick: it can search, compare, read tables, see what changed and draft incidents, and asks you before it adds a picture or a caption, makes a marked copy or a story, takes a picture of your screen, watches a part of it for a text or points something out on it (`scenebrick.exe --mcp`). Evidence stays hidden. Draw can use tool programs you add to make pictures and diagrams.
 
 ![Capture](site/img/capture.webp)
 
@@ -31,7 +32,7 @@
 - **Offline.** No network code, no telemetry, no account. Nothing uploads. AI apps and AI tools (MCP) talk to SceneBrick
   through a program's own input and output on your PC, never the network; a tool you add may go online itself.
 - **No admin.** Per-user install. The hotkey is a normal Windows hotkey, not a keyboard hook.
-- **Light.** Only the tray runs between captures.
+- **Light.** Only the tray runs between captures: one icon for a screenshot, one for Live Draw.
 - **Private.** Black-outs are burned into the pixels before anything is written. Exports and Send to phone carry pixels
   only, never a picture's notes (date, place, camera).
 - **Keyboard.** The basics work without a mouse: Tab, arrows, Enter, Esc.
@@ -44,8 +45,9 @@
 3. Press **Print Screen**. If SceneBrick asks to take the key from Windows' own tool, it works after you sign out and in
    once; Ctrl+Shift+X works until then.
 
-Needs Windows 10 or 11 with WebView2. It's already on almost every PC. If it isn't, the installer carries it and puts
-it in, with no internet. Neither the setup nor the app ever goes online. That is why the setup file is about 330 MB.
+Needs Windows 10 or 11 with Microsoft's WebView2 Runtime. Windows 11 has it, and so do most Windows 10 PCs. If yours
+doesn't, SceneBrick says so when it opens: get it from Microsoft, then open SceneBrick again. Neither the setup nor the
+app ever goes online.
 
 ## How it works
 
@@ -85,6 +87,8 @@ src/              the app (TypeScript): overlay, pin, studio pages, edit, draw, 
 src/core/         shared engines: marks, export, PDF text, private-info finder, OCR, drawing model
 src-tauri/src/    the Rust side: capture, library, tray, hotkey, video files
 site/             the website
+store/            the Microsoft Store package and its listing
+licences/         licence texts that packages leave out
 tests/            unit tests and UI tests
 docs/             how it works (Theory of Everything, Markdown and PDF)
 scripts/          small build and check scripts
@@ -92,4 +96,4 @@ scripts/          small build and check scripts
 
 ## License
 
-Apache-2.0. See [LICENSE](LICENSE) and [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+Apache-2.0. See [LICENSE](LICENSE), [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) and the [privacy policy](https://scenebrick.com/privacy.html).

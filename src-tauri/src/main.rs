@@ -4,6 +4,7 @@
 mod capture;
 mod clip;
 mod extra;
+mod freeze;
 mod scroll;
 mod hotkey;
 mod library;
@@ -14,8 +15,18 @@ mod tray;
 mod viewer;
 mod launch;
 mod note;
+mod packaged;
 mod jumplist;
 mod mcp;
+mod door;
+mod screen;
+mod since;
+mod pins;
+mod live;
+mod mp4;
+mod livedraw;
+mod desk;
+mod agent;
 
 use tauri::{Emitter, Manager};
 
@@ -25,15 +36,21 @@ use tauri::{Emitter, Manager};
 pub const APP_ID: &str = "io.github.adeeb111.scenebrick";
 
 fn main() {
-    let ctx = tauri::generate_context!();
-    /* an AI app's SceneBrick: no window, no tray, no hotkey; it answers on its input and output and ends with them */
+    /* what an AI app starts: a relay to the running SceneBrick, no window; it ends with the AI app */
     if std::env::args().nth(1).as_deref() == Some("--mcp") {
-        return mcp::run(ctx);
+        std::process::exit(door::relay());
     }
-    /* set before any window, so the taskbar button, the pinned icon and the jump list are one */
+    if packaged::webview_missing() {
+        return;
+    }
+    let ctx = tauri::generate_context!();
+    /* set before any window, so the taskbar button, the pinned icon and the jump list are one (a Store copy has its
+       package's id, and its shortcuts carry that one) */
     #[cfg(windows)]
-    unsafe {
-        let _ = windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(&windows::core::HSTRING::from(APP_ID));
+    if !packaged::yes() {
+        unsafe {
+            let _ = windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(&windows::core::HSTRING::from(APP_ID));
+        }
     }
     tauri::Builder::default()
         // A second launch (Explorer's right-click entries, Send to, the jump list, a double-clicked picture, the Start
@@ -48,16 +65,27 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .manage(capture::State::default())
         .manage(scroll::State::default())
+        .manage(agent::Engine::default())
         // "Open faster": closing Studio only hides it
-        .on_window_event(|w, ev| match ev {
+        .on_window_event(|w, ev| { livedraw::window_event(w, ev); match ev {
             tauri::WindowEvent::CloseRequested { api, .. } => {
+                /* Alt+F4 on a capture overlay ends the capture but keeps the overlay loaded for the next one */
+                if w.label().starts_with("overlay-") {
+                    api.prevent_close();
+                    capture::cancel(w.app_handle());
+                    return;
+                }
                 if w.label() == "studio" && settings::load(w.app_handle()).keep_warm {
                     api.prevent_close();
                     let _ = w.hide();
                     /* the page lets go of a picture with nothing unsaved, so the hidden window stays small */
                     let _ = w.emit("parked", ());
+                } else if w.label() == "studio" {
+                    api.prevent_close();
+                    studio::ask_close(w.app_handle());
                 }
             }
+            tauri::WindowEvent::Moved(p) => pins::moved(w.app_handle(), w.label(), p.x, p.y),
             /* an overlay or pin closed some other way (Alt+F4, a crash) still frees its picture and the hotkey */
             tauri::WindowEvent::Destroyed => {
                 capture::window_gone(w.app_handle(), w.label());
@@ -68,31 +96,51 @@ fn main() {
                 if w.label() == "studio" {
                     clip::studio_gone();
                 }
+                /* the viewer, Desk, pins, Live Draw and the rest leave memory in the browser underneath as Studio does */
+                if !w.label().starts_with("overlay-") {
+                    capture::fresh_soon(w.app_handle());
+                }
             }
             _ => {}
-        })
+        } })
         .setup(|app| {
             let h = app.handle().clone();
             tray::build(&h)?;
             hotkey::register(&h);
+            capture::recall_last(&h);
             hotkey::ask_once(&h);
             // the Recycle bin's 30 days and the optional clean-up, off the main thread
             let h2 = h.clone();
             std::thread::spawn(move || {
-                library::housekeeping(&h2);
-                clip::cleanup(&h2);
-                extra::cleanup_temp();
+                clip::rescue(&h2);
+                /* not while Windows is still signing in; then once a day, as SceneBrick can stay open for weeks */
+                std::thread::sleep(std::time::Duration::from_secs(45));
+                loop {
+                    library::housekeeping(&h2);
+                    extra::cleanup_temp();
+                    std::thread::sleep(std::time::Duration::from_secs(86_400));
+                }
+            });
+            // the door for AI apps: closed inside until Settings opens it; one waiting thread
+            let h3 = h.clone();
+            std::thread::spawn(move || {
+                let _ = door::open(&h3);
             });
             // a double-clicked picture: Quick view only; a right-click entry: what it says; by hand: Studio; started with
             // Windows: the tray only
-            let args: Vec<String> = std::env::args().skip(1).collect();
+            let mut args: Vec<String> = std::env::args().skip(1).collect();
+            if packaged::at_sign_in() {
+                args.push("--tray".into());
+            }
             launch::run(&h, launch::parse(&args));
             jumplist::set(&h);
+            capture::warm(&h);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             settings::get_settings,
             hotkey::printscreen_state,
+            hotkey::capture_keys,
             hotkey::printscreen_take,
             hotkey::printscreen_give_back,
             settings::set_settings,
@@ -101,11 +149,23 @@ fn main() {
             library::lib_read,
             library::lib_new_collection,
             library::lib_set_active,
+            library::lib_set_texts,
             library::lib_set_evidence,
+            library::lib_set_ai,
+            library::lib_drafts,
+            library::lib_draft_done,
+            door::ai_log,
+            door::ai_mode,
+            door::ai_set_mode,
+            agent::agent_next,
+            agent::agent_picture,
+            agent::agent_done,
             library::lib_rename,
+            library::lib_move,
+            library::lib_rename_collection,
+            library::lib_delete_collection,
             library::lib_caption,
             library::lib_reorder,
-            library::lib_set_text,
             library::lib_history,
             library::lib_verify,
             library::lib_edits_base,
@@ -118,6 +178,7 @@ fn main() {
             extra::recovery_write,
             extra::recovery_list,
             extra::recovery_read,
+            extra::recovery_take,
             extra::recovery_clear,
             extra::set_autostart,
             extra::open_in_pdfbrick,
@@ -140,19 +201,40 @@ fn main() {
             share::lib_import_bytes,
             library::lib_scene_write,
             library::lib_scene_read,
+            capture::capture_armed,
             capture::capture_info,
             capture::capture_frame,
             capture::capture_ready,
             capture::capture_cancel,
             capture::capture_finish,
+            capture::capture_marks,
             capture::capture_start,
-            capture::pin_image,
-            capture::pin_close,
-            capture::pin_bytes,
+            pins::pin_image,
+            pins::pin_close,
+            pins::pin_bytes,
+            pins::pin_info,
+            pins::pin_text,
+            pins::pin_clipboard,
+            pins::pin_set,
+            pins::pins_list,
+            desk::desk_open,
+            desk::desk_close,
+            desk::open_link,
+            livedraw::livedraw_open,
+            livedraw::livedraw_ready,
+            livedraw::livedraw_still,
+            livedraw::livedraw_set,
+            livedraw::livedraw_did,
+            livedraw::livedraw_act,
+            livedraw::livebar_ready,
+            livedraw::livebar_fit,
+            livedraw::livebar_drag,
+            livedraw::livefrom_close,
             capture::copy_bytes,
             tray::set_steps,
             tray::quit_app,
             tray::repeat_last,
+            studio::studio_close,
             studio::open_studio,
             studio::read_start_file,
             studio::start_files,
@@ -168,12 +250,13 @@ fn main() {
             viewer::view_trash,
             studio::batch_write,
             studio::save_file,
+            studio::show_saved,
             studio::write_start_file,
             studio::read_audio,
             studio::pick,
             studio::take_notices,
             launch::diagram_take,
-            mcp::mcp_command,
+            door::mcp_command,
             mcp::mcp_tools,
             mcp::mcp_call,
             mcp::mcp_set_servers,

@@ -9,6 +9,7 @@ const mid = (b: BB): Pt => ({ x: (b.left + b.right) / 2, y: (b.top + b.bottom) /
 export function portPoint(b: DBox, j: Port): Pt {
   // on a circle the spot is on the outline, not on its bounding square's corner
   if (b.shape === 'circle' && (j.u || j.v)) { const n = Math.hypot(j.u, j.v); return { x: b.x + (j.u / n * b.w) / 2, y: b.y + (j.v / n * b.h) / 2 }; }
+  if (b.shape === 'diamond' && (j.u || j.v)) { const n = Math.abs(j.u) + Math.abs(j.v); return { x: b.x + (j.u / n * b.w) / 2, y: b.y + (j.v / n * b.h) / 2 }; }
   return { x: b.x + (j.u * b.w) / 2, y: b.y + (j.v * b.h) / 2 };
 }
 
@@ -20,12 +21,14 @@ export function edgePoint(b: DBox, toward: Pt): Pt {
     const t = 1 / Math.sqrt((dx * dx) / ((b.w / 2) ** 2) + (dy * dy) / ((b.h / 2) ** 2));
     return { x: b.x + dx * t, y: b.y + dy * t };
   }
+  /* a decision's sides slant between its four points */
+  if (b.shape === 'diamond') { const t = 1 / (Math.abs(dx) / (b.w / 2) + Math.abs(dy) / (b.h / 2)); return { x: b.x + dx * t, y: b.y + dy * t }; }
   const t = Math.min(dx ? b.w / 2 / Math.abs(dx) : Infinity, dy ? b.h / 2 / Math.abs(dy) : Infinity);
   return { x: b.x + dx * t, y: b.y + dy * t };
 }
 
 const sideOf = (j: Port) => (Math.abs(j.u) >= 0.999 ? (j.u > 0 ? 'r' : 'l') : j.v > 0 ? 'b' : 't');
-type Side = 'r' | 'l' | 't' | 'b';
+export type Side = 'r' | 'l' | 't' | 'b';
 interface SidePt extends Pt { d: [number, number]; k: Side }
 function sides(bb: BB): Record<Side, SidePt> {
   const c = mid(bb);
@@ -35,18 +38,25 @@ function sides(bb: BB): Record<Side, SidePt> {
   };
 }
 
-export interface Route { pts: Pt[]; mid: Pt; axis: 'x' | 'y' | null }
+export interface Route { pts: Pt[]; mid: Pt; axis: 'x' | 'y' | null; /** its words stand on the left, another line runs on its right */ left?: boolean }
+/** Where on a side a line leaves when others leave there too: the side, and how far from its middle (-1 to 1). */
+export interface Lane { k: Side; off: number }
 
 /**
  * Right-angle route between two boxes (TopoDraw 2.9.2, review DR292-015): every side of each box
  * (a port keeps its own side), routes through the middle and routes round everything in between.
  * A route leaving or entering a box the wrong way, or crossing a box, scores worse.
  */
-export function elbowRoute(A: DBox, B: DBox, link: Pick<DLink, 'em' | 'ja' | 'jb'>, obstacles: BB[]): Route {
+export function elbowRoute(A: DBox, B: DBox, link: Pick<DLink, 'em' | 'ja' | 'jb'>, obstacles: BB[], la?: Lane | null, lb?: Lane | null): Route {
   const a = bbOf(A), b = bbOf(B), SA = sides(a), SB = sides(b), em = link.em || 0, g = 24;
-  const pick = (j: Port | undefined, box: DBox, S: Record<Side, SidePt>): SidePt[] =>
-    j ? [{ ...S[sideOf(j)], ...portPoint(box, j) }] : (['r', 'l', 't', 'b'] as Side[]).map(k => S[k]);
-  const starts = pick(link.ja, A, SA), ends = pick(link.jb, B, SB);
+  const lane = (box: DBox, S: Record<Side, SidePt>, l: Lane): SidePt => {
+    const s = S[l.k], up = s.d[0] !== 0;
+    if (box.shape === 'circle' || box.shape === 'diamond') return { ...s, ...portPoint(box, up ? { u: s.d[0], v: l.off } : { u: l.off, v: s.d[1] }) };
+    return up ? { ...s, y: s.y + (l.off * box.h) / 2 } : { ...s, x: s.x + (l.off * box.w) / 2 };
+  };
+  const pick = (j: Port | undefined, box: DBox, S: Record<Side, SidePt>, l?: Lane | null): SidePt[] =>
+    l && !j ? [lane(box, S, l)] : j ? [{ ...S[sideOf(j)], ...portPoint(box, j) }] : (['r', 'l', 't', 'b'] as Side[]).map(k => S[k]);
+  const starts = pick(link.ja, A, SA, la), ends = pick(link.jb, B, SB, lb);
   const hits = (pts: Pt[]) => {
     let n = 0;
     for (let i = 1; i < pts.length; i++) {
@@ -114,4 +124,10 @@ export function smooth(P: [number, number, number][], level: 'off' | 'low' | 'hi
     for (let j = Math.max(0, i - n); j <= Math.min(P.length - 1, i + n); j++) { sx += P[j][0]; sy += P[j][1]; c++; }
     return [+(sx / c).toFixed(1), +(sy / c).toFixed(1), q[2]];
   });
+}
+
+/** The side of a box a route's end lies on. */
+export function sideAt(b: DBox, p: Pt): Side {
+  const bb = bbOf(b), far: [Side, number][] = [['r', Math.abs(p.x - bb.right)], ['l', Math.abs(p.x - bb.left)], ['t', Math.abs(p.y - bb.top)], ['b', Math.abs(p.y - bb.bottom)]];
+  return far.reduce((a, c) => (c[1] < a[1] ? c : a))[0];
 }

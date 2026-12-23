@@ -87,13 +87,21 @@ describe('a drawing file cannot break the page', () => {
 });
 
 describe('a project file is read with care', async () => {
-  const { projectItems, wellFormed } = await import('../src/studio/tools');
+  const { moveTutorial, projectItems, wellFormed } = await import('../src/studio/tools');
   const pic = new Uint8Array([1, 2, 3]);
   it('one picture listed 100,000 times is brought in once', () => {
     const list = Array.from({ length: 100000 }, (_, i) => ({ file: 'a.png', label: `x${i}` }));
     const r = projectItems(list, { 'pictures/a.png': pic });
     expect(r.items.length).toBe(1);
     expect(r.missing).toBe(99999);
+  });
+  it('clicks and tutorial settings come along, checked', () => {
+    const got = (cursor: unknown) => projectItems([{ file: 'a.png', label: 'a', cursor }], { 'pictures/a.png': pic }).items[0].cursor;
+    expect(got([20, 30])).toEqual([20, 30]);
+    for (const c of [null, [1], [1.5, 2], ['1', '2'], '1,2']) expect(got(c)).toBeUndefined();
+    const t = JSON.parse(moveTutorial(JSON.stringify({ kind: 'tutorial', title: 'Guide', skip: ['a.png', 'gone.png'], tried: 5, zoom: false, extra: 1 }), f => (f === 'a.png' ? 'b.png' : '')));
+    expect(t).toEqual({ kind: 'tutorial', v: 1, title: 'Guide', skip: ['b.png'], tried: [], zoom: false, hide: true });
+    expect(moveTutorial('{"kind":"story"}', f => f) + moveTutorial('broken', f => f) + moveTutorial('null', f => f)).toBe('');
   });
   it('empty entries and broken labels are skipped or made safe', () => {
     const r = projectItems([null, 5, { file: 'a.png', label: 'ok\uD800' }, { file: 'b.png', label: 'ok\uD800' }, { file: 'c.png' }], { 'pictures/a.png': pic, 'pictures/b.png': pic, 'pictures/c.png': pic, 'scenes/ok\uD800.scene': pic });
@@ -102,5 +110,14 @@ describe('a project file is read with care', async () => {
     expect(r.items[0].scene).toBe(pic);
     for (const i of r.items) expect(() => encodeURIComponent(i.label)).not.toThrow();
     expect(wellFormed('a\uDC00b😀')).toBe('a�b😀');
+  });
+});
+
+describe('a saved drawing', () => {
+  it('keeps its links, both ends of them, when it is opened again', () => {
+    const p = sanitizePage({ boxes: [{ id: 'DB:a', text: 'A', shape: 'box', x: 1, y: 1, w: 9, h: 9 }, { id: 'DB:b', text: 'B', shape: 'box', x: 90, y: 1, w: 9, h: 9 }],
+      links: [{ id: 'DL:c', a: 'DB:a', b: 'DB:b', label: 'Gi0/1', lt: 'lag' }], texts: [{ id: 'DT:t', text: 'x', x: 1, y: 1, b: 'evil' }] });
+    expect(p.links[0]).toMatchObject({ a: 'DB:a', b: 'DB:b', label: 'Gi0/1', lt: 'lag' });
+    expect(p.texts[0].b).toBeUndefined();
   });
 });

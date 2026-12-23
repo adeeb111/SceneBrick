@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-pin-clipboard"
+description = "Enables the pin_clipboard command without any pre-configured scope."
+commands.allow = ["pin_clipboard"]
+
+[[permission]]
+identifier = "deny-pin-clipboard"
+description = "Denies the pin_clipboard command without any pre-configured scope."
+commands.deny = ["pin_clipboard"]

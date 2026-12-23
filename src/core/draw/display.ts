@@ -2,7 +2,7 @@
 // flattener writes the same primitives as vector PDF, so what you see is what gets saved.
 import { styled, bow, usedTypes } from './linktypes';
 import { bbOf, type DPage, type DBox, type DLink, type DTable } from './model';
-import { elbowRoute, straightRoute, type Pt, type Route } from './geometry';
+import { elbowRoute, sideAt, straightRoute, type Lane, type Pt, type Route } from './geometry';
 import { GLYPH, GFILL, GHOLE, GTOP } from './glyphs';
 import './device-sets'; /* the Developer pack's icons join GLYPH */
 
@@ -10,7 +10,7 @@ export type Prim =
   | { t: 'rect'; id: string; x: number; y: number; w: number; h: number; r: number; stroke: string; fill: string | null; sw: number; double?: boolean }
   | { t: 'ellipse'; id: string; cx: number; cy: number; rx: number; ry: number; stroke: string; fill: string | null; sw: number }
   | { t: 'poly'; id: string; pts: Pt[]; stroke: string; sw: number; dash?: 'dash' | 'dot'; arrowEnd?: boolean; arrowStart?: boolean; alpha?: number; smooth?: boolean; fill?: string }
-  | { t: 'text'; id: string; x: number; y: number; s: string; size: number; color: string; bold?: boolean; anchor: 'start' | 'middle'; mono?: boolean }
+  | { t: 'text'; id: string; x: number; y: number; s: string; size: number; color: string; bold?: boolean; anchor: 'start' | 'middle' | 'end'; mono?: boolean; /** a white edge, so a line behind it leaves it readable */ halo?: boolean; /** which of a link's words: m, a or b */ part?: 'm' | 'a' | 'b' }
   | { t: 'image'; id: string; x: number; y: number; w: number; h: number; src: string }
   /** a shaped word of rich text, laid out by the browser (Edit text boxes); y is the baseline */
   | { t: 'run'; id: string; x: number; y: number; s: string; size: number; color: string; font: string; spacing?: number }
@@ -41,9 +41,32 @@ export function linkRoute(p: DPage, l: DLink, ix?: Map<string, DBox>): Route | n
     // routed round boxes, and round tables, pictures and text frames on the page too
     const rect = (x: number, y: number, w: number, h: number) => ({ left: x, right: x + w, top: y, bottom: y + h });
     const obstacles = [...p.boxes.filter(b => b.id !== A.id && b.id !== B.id).map(bbOf),
-      ...p.tables.map(t => rect(t.x, t.y, t.cols.reduce((a, c) => a + c, 0), ROW_H(t) * t.rows.length)),
+      ...p.tables.map(t => rect(t.x, t.y, t.cols.reduce((a, c) => a + c, 0), tableH(t))),
       ...p.pics.map(i => rect(i.x, i.y, i.w, i.h)), ...(p.frames ?? []).map(f => rect(f.x, f.y, f.w, f.h))];
-    return elbowRoute(A, B, l, obstacles);
+    const alone = (x: DLink, a: DBox, b: DBox) => elbowRoute(a, b, x, x === l ? obstacles : []);
+    const box = (id: string) => (ix ? ix.get(id) : p.boxes.find(b => b.id === id));
+    /* lines that would leave a box at one spot are spread over that side, in the order of where they go */
+    const laneAt = (me: DBox, mine: Route, first: boolean): Lane | null => {
+      if (first ? l.ja : l.jb) return null;
+      const others = p.links.filter(x => x !== l && x.curve === 'elbow' && !x.radio && x.a !== x.b && (x.a === me.id ? !x.ja : x.b === me.id && !x.jb));
+      if (!others.length || others.length > 16) return null;
+      const k = sideAt(me, first ? mine.pts[0] : mine.pts[mine.pts.length - 1]), up = k === 'r' || k === 'l';
+      const at = (x: DLink, o: DBox) => ({ x, v: up ? o.y : o.x });
+      const all = [at(l, first ? B : A)];
+      for (const x of others) {
+        const a = box(x.a), b = box(x.b);
+        if (!a || !b) continue;
+        const r = alone(x, a, b), mineFirst = x.a === me.id;
+        if (sideAt(me, mineFirst ? r.pts[0] : r.pts[r.pts.length - 1]) === k) all.push(at(x, mineFirst ? b : a));
+      }
+      if (all.length < 2) return null;
+      all.sort((m, n) => m.v - n.v || (m.x.id < n.x.id ? -1 : 1));
+      return { k, off: ((all.findIndex(q => q.x === l) + 1) / (all.length + 1)) * 2 - 1 };
+    };
+    const base = alone(l, A, B), la = laneAt(A, base, true), lb = laneAt(B, base, false);
+    if (!la && !lb) return base;
+    const flat = [la, lb].find(x => x && (x.k === 't' || x.k === 'b'));
+    return { ...elbowRoute(A, B, l, obstacles, la, lb), left: !!flat && flat.off < 0 };
   }
   return straightRoute(A, B, l);
 }
@@ -61,7 +84,7 @@ function boxPrims(b: DBox): Prim[] {
     out.push({ t: 'glyph', id: b.id, x: b.x - size / 2, y: b.y - size / 2, size, d: GLYPH[b.icon], hole: GHOLE[b.icon], top: GTOP[b.icon], filled: GFILL.has(b.icon), color: stroke });
     // up to three lines under the icon; a longer name ends its third line with …
     const nl = (b.text || '').split('\n').filter(Boolean), shown = nl.length > 3 ? [...nl.slice(0, 2), `${nl[2]}…`] : nl;
-    shown.forEach((s, i) => out.push({ t: 'text', id: b.id, x: b.x, y: b.y + b.h / 2 + fs * 1.15 + i * fs * 1.25, s, size: fs, color: INK, bold: b.b ?? true, anchor: 'middle' }));
+    shown.forEach((s, i) => out.push({ t: 'text', id: b.id, x: b.x, y: b.y + b.h / 2 + fs * 1.15 + i * fs * 1.25, s, size: fs, color: INK, bold: b.b ?? true, anchor: 'middle', halo: true }));
     return out;
   }
   if (b.shape === 'circle') out.push({ t: 'ellipse', id: b.id, cx: b.x, cy: b.y, rx: b.w / 2, ry: b.h / 2, stroke, fill, sw });
@@ -190,12 +213,33 @@ export function toPrims(p: DPage, opts: { notes?: boolean; drawing?: boolean } =
       out.push({ t: 'poly', id: l.id, pts, stroke: '#FFFFFF', sw: 2 });
     } else out.push({ t: 'poly', id: l.id, pts, stroke: st.color || INK, sw: st.width || 1.5, dash: st.dash || undefined, ...arrows });
     const mid = pts !== r.pts ? pts[8] : r.mid;   /* a curved line's words sit on its curve */
+    const words = (part: 'm' | 'a' | 'b', s: string, x: number, y: number, anchor: 'start' | 'middle' | 'end') => {
+      const by = l.ld?.[part] ?? [0, 0];
+      out.push({ t: 'text', id: l.id, x: x + by[0], y: y + by[1], s, size: 11, color: '#3F4652', anchor, halo: true, part });
+    };
     // a slanted straight line: its words beside it, on its upper side, not across it
     const slant = pts.length === 2 && Math.abs(pts[1].x - pts[0].x) > 8 && Math.abs(pts[1].y - pts[0].y) > 8;
     if (l.label && slant) {
       const a = pts[0], b = pts[1], up = (b.x - a.x) * (b.y - a.y) > 0;   /* falling to the right: words to its upper right */
-      out.push({ t: 'text', id: l.id, x: mid.x + (up ? 6 : -6 - l.label.length * 5.2), y: mid.y - 6, s: l.label, size: 10, color: '#3F4652', anchor: 'start' });
-    } else if (l.label) out.push({ t: 'text', id: l.id, x: mid.x + (r.axis === 'x' ? 6 : 0), y: mid.y - 5, s: l.label, size: 10, color: '#3F4652', anchor: r.axis === 'x' ? 'start' : 'middle' });
+      words('m', l.label, mid.x + (up ? 6 : -6), mid.y - 6, up ? 'start' : 'end');
+    } else if (l.label) {
+      // where the line runs up and down, its words stand beside it
+      const down = pts.some((q, i) => i > 0 && Math.abs(q.x - pts[i - 1].x) < Math.abs(q.y - pts[i - 1].y) && Math.abs((q.x + pts[i - 1].x) / 2 - mid.x) < 1 && Math.abs((q.y + pts[i - 1].y) / 2 - mid.y) < 1);
+      /* a step too small to stand beside: above it all */
+      const jog = down && pts.length > 2 && Math.max(...pts.map(q => q.y)) - Math.min(...pts.map(q => q.y)) < 20;
+      if (jog) words('m', l.label, mid.x, Math.min(...pts.map(q => q.y)) - 5, 'middle');
+      else words('m', l.label, mid.x + (down ? (r.left ? -6 : 6) : 0), mid.y + (down ? 3 : -5), down ? (r.left ? 'end' : 'start') : 'middle');
+    }
+    // the words at an end stand beside the line, a little way out of the box (further where its name is in the way)
+    for (const [part, s, q, next, box] of [['a', l.la, pts[0], pts[1], ix.get(l.a)], ['b', l.lb, pts[pts.length - 1], pts[pts.length - 2], ix.get(l.b)]] as const) {
+      if (!s) continue;
+      const dx = next.x - q.x, dy = next.y - q.y, L = Math.hypot(dx, dy) || 1;
+      const names = box?.icon && dy > 0 ? (box.text || '').split('\n').length * (box.fs || 10) * 1.3 : 0;
+      const far = Math.min(L * 0.4, 14 + (names ? names / Math.max(0.35, dy / L) : 0)), x = q.x + (dx / L) * far, y = q.y + (dy / L) * far;
+      if (Math.abs(dy) < L * 0.3) words(part, s, x, y - 5, dx >= 0 ? 'start' : 'end');
+      /* a steep line: beside it, on the side away from where the line goes */
+      else words(part, s, x + (dx * dy > 0 ? -6 : 6), y + (dy > 0 ? 9 : -2), dx * dy > 0 ? 'end' : 'start');
+    }
   }
   for (const b of p.boxes) if (on(b.layer)) out.push(...boxPrims(b));
   for (const tb of p.tables || []) if (on(tb.layer)) out.push(...tablePrims(tb));
@@ -205,32 +249,40 @@ export function toPrims(p: DPage, opts: { notes?: boolean; drawing?: boolean } =
   for (const k of p.ink) if (k.kind !== 'hl' && on(k.layer)) out.push({ t: 'poly', id: k.id, pts: k.pts.map(q => ({ x: q[0], y: q[1] })), stroke: k.col, sw: avgW(k.pts) * (k.kind === 'marker' ? 2 : 1), smooth: !k.straight, arrowEnd: k.kind === 'arrow' });
   if (showNotes) for (const n of p.notes) {
     const lines = wrap(n.text || ' ', 26);
-    const h = 16 + lines.length * 14;
-    out.push({ t: 'rect', id: n.id, x: n.x, y: n.y, w: 170, h, r: 4, stroke: '#E8D9A0', fill: NOTE_FILL, sw: 0.75 });
-    lines.forEach((s, i) => out.push({ t: 'text', id: n.id, x: n.x + 10, y: n.y + 19 + i * 14, s, size: 10.5, color: NOTE_INK, anchor: 'start' }));
+    /* everything grows with the letters */
+    const fs = n.fs || 10.5, q = fs / 10.5, h = (16 + lines.length * 14) * q;
+    out.push({ t: 'rect', id: n.id, x: n.x, y: n.y, w: 170 * q, h, r: 4, stroke: '#E8D9A0', fill: NOTE_FILL, sw: 0.75 });
+    lines.forEach((s, i) => out.push({ t: 'text', id: n.id, x: n.x + 10 * q, y: n.y + (19 + i * 14) * q, s, size: fs, color: NOTE_INK, anchor: 'start' }));
   }
   return out;
 }
 
-export const ROW_H = (t: DTable) => Math.round((t.fs || 10) * 2.1);
+/** A cell's text in lines of its column's width. */
+const cellLines = (t: DTable, r: number, c: number) => wrap(t.rows[r][c] ?? '', Math.max(1, Math.floor((t.cols[c] - 8) / ((t.fs || 10) * 0.55))));
+/** How high a row is: its longest cell, wrapped. */
+export const rowH = (t: DTable, r: number) => Math.round((t.fs || 10) * (0.8 + 1.3 * Math.max(1, ...t.cols.map((_, c) => cellLines(t, r, c).length))));
+export const tableH = (t: DTable) => t.rows.reduce((a, _, r) => a + rowH(t, r), 0);
 
 /** Cell box of a table in page points. */
 export function cellRect(t: DTable, r: number, c: number) {
   const x = t.x + t.cols.slice(0, c).reduce((a, b) => a + b, 0);
-  return { x, y: t.y + r * ROW_H(t), w: t.cols[c], h: ROW_H(t) };
+  let y = t.y;
+  for (let k = 0; k < r; k++) y += rowH(t, k);
+  return { x, y, w: t.cols[c], h: rowH(t, r) };
 }
 
 function tablePrims(t: DTable): Prim[] {
-  const out: Prim[] = [], rh = ROW_H(t), W = t.cols.reduce((a, b) => a + b, 0), H = rh * t.rows.length, fs = t.fs || 10;
+  const out: Prim[] = [], highs = t.rows.map((_, r) => rowH(t, r)), tops = highs.map((_, r) => t.y + highs.slice(0, r).reduce((a, b) => a + b, 0)), W = t.cols.reduce((a, b) => a + b, 0), H = highs.reduce((a, b) => a + b, 0), fs = t.fs || 10;
   out.push({ t: 'rect', id: t.id, x: t.x, y: t.y, w: W, h: H, r: 0, stroke: '#9AA3AF', fill: '#FFFFFF', sw: 0.75 });
-  if (t.header && t.rows.length) out.push({ t: 'rect', id: t.id, x: t.x, y: t.y, w: W, h: rh, r: 0, stroke: '#9AA3AF', fill: '#EEF1F5', sw: 0.75 });
-  for (let r = 1; r < t.rows.length; r++) out.push({ t: 'poly', id: t.id, pts: [{ x: t.x, y: t.y + r * rh }, { x: t.x + W, y: t.y + r * rh }], stroke: '#C5CCD6', sw: 0.5 });
+  if (t.header && t.rows.length) out.push({ t: 'rect', id: t.id, x: t.x, y: t.y, w: W, h: highs[0], r: 0, stroke: '#9AA3AF', fill: '#EEF1F5', sw: 0.75 });
+  for (let r = 1; r < t.rows.length; r++) out.push({ t: 'poly', id: t.id, pts: [{ x: t.x, y: tops[r] }, { x: t.x + W, y: tops[r] }], stroke: '#C5CCD6', sw: 0.5 });
   let x = t.x;
   for (let c = 0; c < t.cols.length - 1; c++) { x += t.cols[c]; out.push({ t: 'poly', id: t.id, pts: [{ x, y: t.y }, { x, y: t.y + H }], stroke: '#C5CCD6', sw: 0.5 }); }
+  const lefts = t.cols.map((_, c) => t.x + t.cols.slice(0, c).reduce((a, b) => a + b, 0));
   t.rows.forEach((row, r) => row.forEach((cell, c) => {
     if (!cell) return;
-    const box = cellRect(t, r, c), max = Math.max(1, Math.floor((box.w - 8) / (fs * 0.55)));
-    out.push({ t: 'text', id: t.id, x: box.x + 4, y: box.y + rh / 2 + fs * 0.35, s: cell.length > max ? cell.slice(0, max - 1) + '…' : cell, size: fs, color: INK, bold: t.header && r === 0, anchor: 'start' });
+    const lines = cellLines(t, r, c), y0 = tops[r] + highs[r] / 2 + fs * 0.35 - (lines.length - 1) * fs * 0.65;
+    lines.forEach((s, i) => out.push({ t: 'text', id: t.id, x: lefts[c] + 4, y: y0 + i * fs * 1.3, s, size: fs, color: INK, bold: t.header && r === 0, anchor: 'start' }));
   }));
   return out;
 }
@@ -291,7 +343,7 @@ export function toSvg(prims: Prim[], selected: Set<string> = new Set()): string 
     if (p.t === 'image') return `<image ${data} x="${p.x}" y="${p.y}" width="${p.w}" height="${p.h}" href="${esc(p.src)}" preserveAspectRatio="none"/>${sel ? `<rect x="${p.x}" y="${p.y}" width="${p.w}" height="${p.h}" fill="none" class="sel" pointer-events="none"/>` : ''}`;
     if (p.t === 'frame') return `<foreignObject ${data} x="${p.x}" y="${p.y}" width="${p.w}" height="${Math.max(p.h, 10)}"><div xmlns="http://www.w3.org/1999/xhtml" class="ork-frame" style="width:${p.w}px;${p.fill ? `background:${p.fill};` : ''}${p.border ? `outline:0.75px solid ${p.border};` : ''}">${p.html.replace(xmlBad, '')}</div></foreignObject>${sel ? `<rect x="${p.x}" y="${p.y}" width="${p.w}" height="${p.h}" fill="none" class="sel" pointer-events="none"/>` : ''}`;
     if (p.t === 'run') return `<text ${data} x="${p.x}" y="${p.y}" font-size="${p.size}" fill="${p.color}" font-family="${esc(p.font.split('|')[0])}">${esc(p.s)}</text>`;
-    if (p.t === 'text') return `<text ${data} x="${p.x.toFixed(1)}" y="${p.y.toFixed(1)}" font-size="${p.size}" fill="${p.color}" text-anchor="${p.anchor}"${p.bold ? ' font-weight="600"' : ''}${p.mono ? ' font-family="Consolas, monospace"' : ''}${p.mono || /\s\s|^\s/.test(p.s) ? ' xml:space="preserve" style="white-space:pre"' : ''}>${esc(p.s)}</text>`;   /* spaces kept as typed, as the PDF keeps them */
+    if (p.t === 'text') return `<text ${data} x="${p.x.toFixed(1)}" y="${p.y.toFixed(1)}" font-size="${p.size}" fill="${p.color}" text-anchor="${p.anchor}"${p.halo ? ' paint-order="stroke" stroke="#fff" stroke-width="3" stroke-linejoin="round"' : ''}${p.part ? ` data-part="${p.part}"` : ''}${p.bold ? ' font-weight="600"' : ''}${p.mono ? ' font-family="Consolas, monospace"' : ''}${p.mono || /\s\s|^\s/.test(p.s) ? ' xml:space="preserve" style="white-space:pre"' : ''}>${esc(p.s)}</text>`;   /* spaces kept as typed, as the PDF keeps them */
     const dash = p.dash === 'dash' ? ' stroke-dasharray="6 4"' : p.dash === 'dot' ? ' stroke-dasharray="1.5 3"' : '';
     const heads = [p.arrowEnd && p.pts.length > 1 ? arrowHead(p.pts[p.pts.length - 2], p.pts[p.pts.length - 1], 7 + p.sw) : null, p.arrowStart && p.pts.length > 1 ? arrowHead(p.pts[1], p.pts[0], 7 + p.sw) : null]
       .filter(Boolean).map(h => `<path d="${polyPath(h!)}" fill="none" stroke="${p.stroke}" stroke-width="${p.sw}" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>`).join('');

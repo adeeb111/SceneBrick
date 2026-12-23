@@ -1,0 +1,16 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "livebar",
+  "description": "Live Draw's toolbar: pick a tool, undo, clear, capture, close, and its own size and place.",
+  "windows": [
+    "livebar"
+  ],
+  "permissions": [
+    "core:default",
+    "allow-livebar-ready",
+    "allow-livebar-fit",
+    "allow-livebar-drag",
+    "allow-livedraw-set",
+    "allow-livedraw-act"
+  ]
+}

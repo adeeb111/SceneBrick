@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SceneBrick for the Microsoft Store. store\pack.ps1 fills in __VERSION__ and builds the .msix; Microsoft signs it after review.
+     Identity: Publisher and PublisherDisplayName are Adeeb's Partner Center account (the same for all his apps). Name is what Partner
+     Center gives once the name is reserved: compare all three with Product management > Product identity before the first upload.
+     The program knows the application's Id, the task and the alias by name (src-tauri\src\packaged.rs, a test compares them). -->
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+         xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+         xmlns:uap2="http://schemas.microsoft.com/appx/manifest/uap/windows10/2"
+         xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3"
+         xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
+         xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+         IgnorableNamespaces="uap uap2 uap3 desktop rescap">
+  <Identity Name="AdeebKhan.SceneBrick" Publisher="CN=0FFED5C5-A469-4C68-9855-2168DBCE607F" Version="__VERSION__" ProcessorArchitecture="x64" />
+  <Properties>
+    <DisplayName>SceneBrick</DisplayName>
+    <PublisherDisplayName>Adeeb Khan</PublisherDisplayName>
+    <Logo>images\StoreLogo.png</Logo>
+  </Properties>
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+  <Resources>
+    <Resource Language="en-us" />
+  </Resources>
+  <Applications>
+    <Application Id="SceneBrick" Executable="scenebrick.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements DisplayName="SceneBrick" Description="Capture. Create. Animate. Screenshots, drawings and guides, offline on your own PC."
+                          BackgroundColor="transparent" Square150x150Logo="images\Square150x150Logo.png" Square44x44Logo="images\Square44x44Logo.png">
+        <uap:DefaultTile Wide310x150Logo="images\Wide310x150Logo.png" />
+      </uap:VisualElements>
+      <Extensions>
+        <!-- pictures: Open with SceneBrick, and the right-click entries setup's copy has -->
+        <uap3:Extension Category="windows.fileTypeAssociation">
+          <uap3:FileTypeAssociation Name="picture" MultiSelectModel="Player">
+            <uap:DisplayName>Picture</uap:DisplayName>
+            <uap:SupportedFileTypes>
+              <uap:FileType>.png</uap:FileType>
+              <uap:FileType>.jpg</uap:FileType>
+              <uap:FileType>.jpeg</uap:FileType>
+              <uap:FileType>.bmp</uap:FileType>
+              <uap:FileType>.gif</uap:FileType>
+              <uap:FileType>.webp</uap:FileType>
+            </uap:SupportedFileTypes>
+            <uap2:SupportedVerbs>
+              <uap3:Verb Id="editsb" Parameters="--edit &quot;%1&quot;">Edit with SceneBrick</uap3:Verb>
+              <uap3:Verb Id="addsb" Parameters="--add &quot;%1&quot;">Add to SceneBrick</uap3:Verb>
+              <uap3:Verb Id="batchsb" Parameters="--batch &quot;%1&quot;">Batch with SceneBrick</uap3:Verb>
+            </uap2:SupportedVerbs>
+          </uap3:FileTypeAssociation>
+        </uap3:Extension>
+        <uap:Extension Category="windows.fileTypeAssociation">
+          <uap:FileTypeAssociation Name="scenebrick">
+            <uap:DisplayName>SceneBrick project</uap:DisplayName>
+            <uap:SupportedFileTypes>
+              <uap:FileType>.scenebrick</uap:FileType>
+            </uap:SupportedFileTypes>
+          </uap:FileTypeAssociation>
+        </uap:Extension>
+        <!-- "Start with Windows": off until the person turns it on in SceneBrick's Settings -->
+        <desktop:Extension Category="windows.startupTask" Executable="scenebrick.exe" EntryPoint="Windows.FullTrustApplication">
+          <desktop:StartupTask TaskId="SceneBrick" Enabled="false" DisplayName="SceneBrick" />
+        </desktop:Extension>
+        <!-- what an AI app starts (scenebrick.exe - -mcp) and the jump list: this package's folder is named by its version, the alias isn't -->
+        <uap3:Extension Category="windows.appExecutionAlias" Executable="scenebrick.exe" EntryPoint="Windows.FullTrustApplication">
+          <uap3:AppExecutionAlias>
+            <desktop:ExecutionAlias Alias="scenebrick.exe" />
+          </uap3:AppExecutionAlias>
+        </uap3:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+  <Capabilities>
+    <!-- a classic desktop program: it takes screenshots and keeps them in the person's Pictures. No other capability, and no internet one -->
+    <rescap:Capability Name="runFullTrust" />
+  </Capabilities>
+</Package>

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-studio-close"
+description = "Enables the studio_close command without any pre-configured scope."
+commands.allow = ["studio_close"]
+
+[[permission]]
+identifier = "deny-studio-close"
+description = "Denies the studio_close command without any pre-configured scope."
+commands.deny = ["studio_close"]

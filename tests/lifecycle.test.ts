@@ -2,7 +2,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 
 vi.mock('../src/studio/studio', () => ({ guardLeave: () => undefined }));
-const made: { terminate: ReturnType<typeof vi.fn> }[] = [];
+const made: { recognize: ReturnType<typeof vi.fn>; terminate: ReturnType<typeof vi.fn> }[] = [];
 vi.mock('tesseract.js', () => ({
   createWorker: vi.fn(async () => {
     const w = { recognize: vi.fn(async () => ({ data: { blocks: [] } })), terminate: vi.fn(async () => undefined) };
@@ -26,20 +26,28 @@ describe('pages let go when they close', () => {
 
 describe('text reading', () => {
   afterEach(() => { vi.useRealTimers(); });
-  it('reads a run of pictures with one worker and shuts it down when idle', async () => {
+  it('reads a run of pictures with one worker, never uses more than two, and shuts them down when idle', async () => {
     vi.useFakeTimers();
-    const { readWords } = await import('../src/core/ocr');
-    const pic = new Blob([new Uint8Array([1])]);
+    HTMLCanvasElement.prototype.getContext = (() => ({ drawImage: () => undefined, getImageData: () => ({ data: new Uint8ClampedArray(4) }) })) as never;
+    const { readWords, readScale, twoByTwo } = await import('../src/core/ocr');
+    /* small text is read bigger, a very big picture not */
+    expect([readScale(400, 300), readScale(1920, 1080), readScale(8000, 4000)]).toEqual([2, 2, 1]);
+    const pic = Object.assign(document.createElement('canvas'), { width: 4, height: 4 });
     await readWords(pic, 'eng');
     await readWords(pic, 'eng');
-    await Promise.all([readWords(pic, 'eng'), readWords(pic, 'eng')]);
     expect(made.length).toBe(1);
+    await Promise.all([1, 2, 3, 4, 5].map(() => readWords(pic, 'eng')));
+    expect(made.length).toBe(2);
+    expect(made.reduce((n, w) => n + w.recognize.mock.calls.length, 0)).toBe(7);
     expect(made[0].terminate).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(16_000);
-    expect(made[0].terminate).toHaveBeenCalledTimes(1);
+    for (const w of made) expect(w.terminate).toHaveBeenCalledTimes(1);
     /* the next job starts a fresh one */
     await readWords(pic, 'eng');
-    expect(made.length).toBe(2);
+    expect(made.length).toBe(3);
+    let now = 0, most = 0;
+    expect(await twoByTwo([1, 2, 3, 4, 5], async x => { most = Math.max(most, ++now); await Promise.resolve(); now--; return x * 2; })).toEqual([2, 4, 6, 8, 10]);
+    expect(most).toBe(2);
   });
 });
 

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-livedraw-ready"
+description = "Enables the livedraw_ready command without any pre-configured scope."
+commands.allow = ["livedraw_ready"]
+
+[[permission]]
+identifier = "deny-livedraw-ready"
+description = "Denies the livedraw_ready command without any pre-configured scope."
+commands.deny = ["livedraw_ready"]

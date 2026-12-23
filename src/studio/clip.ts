@@ -1,6 +1,7 @@
 // Screen video, no sound: pick a screen or window, pick the frame (free, reel, square or wide), count down, record,
 // pause when needed, stop. Pieces go straight to a file each second, so long takes don't fill memory. MP4 where
 // WebView2 can, otherwise WebM. Windows shows its own "sharing" border the whole time.
+import { zoned } from '../core/time';
 import { api, toast, errText } from '../api';
 import { icons } from '../ui/icons';
 
@@ -24,10 +25,12 @@ export async function recordClip(): Promise<void> {
 async function take(): Promise<void> {
   let stream: MediaStream;
   try { stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 60, cursor: 'always' } as MediaTrackConstraints, audio: false }); }
-  catch { return; }
+  /* cancelled in Windows' picker: nothing to say; anything else is said, or the tile seemed to do nothing */
+  catch (e) { if ((e as DOMException)?.name !== 'NotAllowedError') toast(`The screen could not be recorded: ${(e as Error)?.message || e}`, true); return; }
   const src = stream.getVideoTracks()[0];
   const stopAll = () => stream.getTracks().forEach(t => t.stop());
-  const pick = await pickArea(stream);
+  let pick: Awaited<ReturnType<typeof pickArea>>;
+  try { pick = await pickArea(stream); } catch (e) { stopAll(); throw e; }
   /* Windows' "Stop sharing" during the picker or the countdown ends the take before it starts */
   if (!pick || src.readyState !== 'live') { stopAll(); return; }
   const cropped = crop(stream, pick.box, pick.fps);
@@ -143,7 +146,7 @@ async function record(source: MediaStream, cropped: { stream: MediaStream; stop:
         await writing;
         if (failed) toast(failed, true);
         if (!wrote) { await api.clipAbort().catch(() => undefined); return; }
-        const saved = await api.clipFinish(`video ${new Date().toISOString().slice(0, 16).replace(/[T:]/g, '-')}`);
+        const saved = await api.clipFinish(`video ${zoned(Date.now()).slice(0, 16).replace(/[ :]/g, '-')}`);
         toast(saved.kept ? `Kept in ${saved.path}` : 'Video saved');
       } catch (e) { toast(errText(e), true); }
       finally { done(); }

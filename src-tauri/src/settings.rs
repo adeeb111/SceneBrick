@@ -16,6 +16,10 @@ pub struct Settings {
     pub autoclean_days: u32,
     /// The capture hotkey, in Tauri's shortcut words.
     pub hotkey: String,
+    /// The key that opens Desk; empty: none.
+    pub desk_hotkey: String,
+    /// The key that starts Live Draw; empty: none.
+    pub draw_hotkey: String,
     /// "What do you do?" from the first run: decides which device icons Draw shows first.
     pub job: String,
     /// New projects start in Evidence or Creative mode.
@@ -42,12 +46,16 @@ pub struct Settings {
     pub open_with: String,
     /// A small note in the corner after a capture is saved while Studio is not on screen.
     pub note_after_save: bool,
+    /// Save in Edit no longer asks before it writes over a screenshot for the first time.
+    pub replace_ok: bool,
     /// The first-start question about Print Screen has been answered (it is asked once).
     pub prtsc_asked: bool,
     /// SceneBrick took Print Screen from Windows (so a reinstall that gave it back can ask again).
     pub prtsc_taken: bool,
-    /// AI apps on this PC may use SceneBrick (`scenebrick.exe --mcp`). Off until the person turns it on.
-    pub mcp_server: bool,
+    /// Private details are covered in pictures and taken out of text before an AI app gets them.
+    pub mcp_hide: bool,
+    /// Words never shown to AI apps, one a line, whatever `mcp_hide` says.
+    pub mcp_words: String,
     /// Draw offers the tools of the programs below. Off until the person turns it on.
     pub mcp_client: bool,
     /// The tool programs the person added (only `mcp_set_servers` changes them).
@@ -62,6 +70,8 @@ impl Default for Settings {
             steps: false,
             autoclean_days: 0,
             hotkey: "PrintScreen".into(),
+            desk_hotkey: "Shift+PrintScreen".into(),
+            draw_hotkey: "Ctrl+Shift+D".into(),
             job: String::new(),
             default_mode: "creative".into(),
             scatter: false,
@@ -75,10 +85,12 @@ impl Default for Settings {
             keep_warm: false,
             open_with: "view".into(),
             note_after_save: true,
+            replace_ok: false,
             prtsc_asked: false,
             prtsc_taken: false,
             autostart: false,
-            mcp_server: false,
+            mcp_hide: true,
+            mcp_words: String::new(),
             mcp_client: false,
             mcp_servers: vec![],
         }
@@ -97,7 +109,28 @@ pub fn load(app: &AppHandle) -> Settings {
 }
 
 fn load_from(f: &Path) -> Settings {
-    std::fs::read(f).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    read(f).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+/// A backup or sync program can hold the file for a moment: a few quick tries.
+fn read(f: &Path) -> std::io::Result<Vec<u8>> {
+    let mut tries = 0;
+    loop {
+        match std::fs::read(f) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound && tries < 5 => tries += 1,
+            r => return r,
+        }
+        std::thread::sleep(std::time::Duration::from_millis(30));
+    }
+}
+
+/// For Studio, which saves what it was given with one thing changed: never the defaults in place of a file that is there.
+fn for_studio(f: &Path) -> Result<Settings, String> {
+    match read(f) {
+        Ok(b) => Ok(serde_json::from_slice(&b).unwrap_or_default()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Settings::default()),
+        Err(e) => Err(format!("The settings could not be read: {e}")),
+    }
 }
 
 /// Loads the settings, changes them and saves them, under one lock. Returns what was saved.
@@ -111,17 +144,32 @@ fn update_at(f: &Path, change: impl FnOnce(&mut Settings)) -> Result<Settings, S
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
     /* a settings file that can't be read is kept beside it before it is ever written over */
-    if let Ok(old) = std::fs::read(f) {
-        if serde_json::from_slice::<Settings>(&old).is_err() {
-            crate::library::keep_damaged(f, &old)?;
-        }
-    }
-    let mut s = load_from(f);
+    let mut s = match read(f) {
+        Ok(old) => match serde_json::from_slice(&old) {
+            Ok(s) => s,
+            Err(_) => {
+                crate::library::keep_damaged(f, &old)?;
+                Settings::default()
+            }
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Settings::default(),
+        /* there, but held by another program for a moment: the defaults must not be written over it */
+        Err(e) => return Err(format!("The settings could not be read, so nothing was changed: {e}")),
+    };
     change(&mut s);
     /* a name of its own, so a second SceneBrick saving at the same moment never shares the file */
     let tmp = f.with_file_name(format!(".settings.{}-{}.tmp", std::process::id(), crate::library::now_ms()));
-    std::fs::write(&tmp, serde_json::to_vec_pretty(&s).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, f).map_err(|e| {
+    let bytes = serde_json::to_vec_pretty(&s).map_err(|e| e.to_string())?;
+    let put = || -> std::io::Result<()> {
+        use std::io::Write;
+        let mut t = std::fs::File::create(&tmp)?;
+        t.write_all(&bytes)?;
+        /* on the disk before the rename, or a power cut can leave an empty file under the right name */
+        t.sync_all()?;
+        drop(t);
+        std::fs::rename(&tmp, f)
+    };
+    put().map_err(|e| {
         let _ = std::fs::remove_file(&tmp);
         e.to_string()
     })?;
@@ -129,20 +177,26 @@ fn update_at(f: &Path, change: impl FnOnce(&mut Settings)) -> Result<Settings, S
 }
 
 #[tauri::command]
-pub fn get_settings(app: AppHandle) -> Settings {
-    load(&app)
+pub fn get_settings(app: AppHandle) -> Result<Settings, String> {
+    let s = for_studio(&file(&app).ok_or("no settings folder")?)?;
+    /* what Windows has, not what was picked once: an uninstall or another program can have taken it out */
+    Ok(Settings { autostart: crate::extra::autostart_on().unwrap_or(s.autostart), ..s })
 }
 
 #[tauri::command]
 pub fn set_settings(app: AppHandle, settings: Settings) -> Result<(), String> {
-    let mut old_hotkey = String::new();
+    let (mut old, mut hid) = ((String::new(), String::new(), String::new()), (false, String::new()));
     let saved = update(&app, |s| {
-        old_hotkey = s.hotkey.clone();
+        old = (s.hotkey.clone(), s.desk_hotkey.clone(), s.draw_hotkey.clone());
+        hid = (s.mcp_hide, s.mcp_words.clone());
         /* the page's copy can be out of date on what other commands own: the folder, the active collection, Steps and the
            AI tool programs */
         *s = Settings { root: s.root.clone(), active: s.active.clone(), steps: s.steps, mcp_servers: s.mcp_servers.clone(), ..settings };
     })?;
-    if old_hotkey != saved.hotkey {
+    if hid != (saved.mcp_hide, saved.mcp_words) {
+        crate::door::forget_answers();
+    }
+    if old != (saved.hotkey, saved.desk_hotkey, saved.draw_hotkey) {
         crate::hotkey::register(&app);
     }
     Ok(())
@@ -151,6 +205,17 @@ pub fn set_settings(app: AppHandle, settings: Settings) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_that_cannot_be_read_are_never_replaced_by_defaults() {
+        /* a folder in its place: there, and not readable as a file */
+        let f = std::env::temp_dir().join(format!("sb-held-{}", crate::library::now_ms())).join("settings.json");
+        std::fs::create_dir_all(&f).unwrap();
+        assert!(update_at(&f, |s| s.steps = true).unwrap_err().contains("nothing was changed"));
+        assert!(f.is_dir());
+        assert!(for_studio(&f).is_err() && for_studio(&f.with_file_name("none")).is_ok());
+        let _ = std::fs::remove_dir_all(f.parent().unwrap());
+    }
 
     #[test]
     fn a_damaged_settings_file_is_kept_before_it_is_written_over() {

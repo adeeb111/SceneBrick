@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-livebar-ready"
+description = "Enables the livebar_ready command without any pre-configured scope."
+commands.allow = ["livebar_ready"]
+
+[[permission]]
+identifier = "deny-livebar-ready"
+description = "Denies the livebar_ready command without any pre-configured scope."
+commands.deny = ["livebar_ready"]

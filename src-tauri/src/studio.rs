@@ -15,14 +15,24 @@ pub fn open(app: &AppHandle, route: Option<String>) {
     }
     let r = route.unwrap_or_default();
     let url = WebviewUrl::App(format!("index.html?view=studio#{r}").into());
+    let (w, h) = fits(app);
     let _ = WebviewWindowBuilder::new(app, "studio", url)
         .title("SceneBrick")
-        .inner_size(1280.0, 800.0)
+        .inner_size(w, h)
         .min_inner_size(900.0, 600.0)
         .center()
         /* the page handles drops itself: Windows' file-drop handler would also stop dragging scenes and cards */
         .disable_drag_drop_handler()
         .build();
+}
+
+/// Studio's size: 1280 × 800, or what the screen has room for. A laptop at 125 or 150% has less than that, and the
+/// bottom of the window (Quit) would be under the taskbar.
+fn fits(app: &AppHandle) -> (f64, f64) {
+    let Some(m) = app.cursor_position().ok().and_then(|p| app.monitor_from_point(p.x, p.y).ok().flatten()).or_else(|| app.primary_monitor().ok().flatten()) else { return (1280.0, 800.0) };
+    let area = m.work_area().size.to_logical::<f64>(m.scale_factor());
+    /* 40: the title bar and a little air */
+    (1280f64.min(area.width - 16.0).max(900.0), 800f64.min(area.height - 40.0).max(600.0))
 }
 
 /// Window creation from a command must not run on the main thread (WebView2 can deadlock), hence `async`.
@@ -36,8 +46,17 @@ pub fn open_studio(app: AppHandle, route: Option<String>) {
 static NOTICES: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 pub fn notify(app: &AppHandle, msg: String) {
-    if app.get_webview_window("studio").is_some() {
-        let _ = app.emit("toast", msg);
+    if let Some(w) = app.get_webview_window("studio") {
+        /* hidden ("Open faster") or minimized for the capture: it comes back first, or nobody would see the message */
+        if w.is_visible().unwrap_or(true) && !w.is_minimized().unwrap_or(false) {
+            let _ = app.emit("toast", msg);
+        } else {
+            let a = app.clone();
+            let _ = app.run_on_main_thread(move || {
+                open(&a, None);
+                let _ = a.emit("toast", msg);
+            });
+        }
         return;
     }
     NOTICES.lock().unwrap().push(msg);
@@ -45,8 +64,34 @@ pub fn notify(app: &AppHandle, msg: String) {
     let _ = app.run_on_main_thread(move || open(&a, None));
 }
 
+/// Something the person should know, but not worth opening Studio for: shown now if it is there, else when it next opens.
+pub fn tell(app: &AppHandle, msg: String) {
+    if app.get_webview_window("studio").is_some() {
+        let _ = app.emit("toast", msg);
+        return;
+    }
+    let mut n = NOTICES.lock().unwrap();
+    if !n.contains(&msg) {
+        n.push(msg);
+    }
+}
+
+/// The same for the keys, all in one: only the last message is seen. What was said of them before counts no more.
+pub fn tell_keys(app: &AppHandle, msgs: &[String]) {
+    let mut last = KEYS_SAID.lock().unwrap();
+    NOTICES.lock().unwrap().retain(|n| *n != *last);
+    *last = msgs.join(" ");
+    if !msgs.is_empty() {
+        tell(app, last.clone());
+    }
+}
+static KEYS_SAID: Mutex<String> = Mutex::new(String::new());
+
+/// Asked once by each Studio page as it opens.
 #[tauri::command]
 pub fn take_notices() -> Vec<String> {
+    /* a page that was there before and is not now (it crashed, or was loaded anew) can't end its recording: it is kept */
+    crate::clip::studio_gone();
     std::mem::take(&mut *NOTICES.lock().unwrap())
 }
 
@@ -60,6 +105,14 @@ pub static PENDING: Mutex<Vec<String>> = Mutex::new(Vec::new());
 /* a set: stepping through a folder of thousands allows the same names again and again */
 static ALLOWED: Mutex<std::collections::BTreeSet<String>> = Mutex::new(std::collections::BTreeSet::new());
 static OPENED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Remembers a file opened here, once: opened again and again it stays one entry.
+fn opened(path: String) {
+    let mut o = OPENED.lock().unwrap();
+    if !o.contains(&path) {
+        o.push(path);
+    }
+}
 /// Folders picked in the app's own dialog as somewhere Batch may write its results.
 static OUT_DIRS: Mutex<Vec<std::path::PathBuf>> = Mutex::new(Vec::new());
 
@@ -172,7 +225,7 @@ pub async fn pick(app: AppHandle, kind: String, multiple: bool) -> Vec<String> {
             app.dialog().message("Pick a folder outside the screenshots folder: results there would mix with collections.").title("Batch").blocking_show();
             return vec![];
         }
-        OUT_DIRS.lock().unwrap().push(d.clone());
+        { let mut o = OUT_DIRS.lock().unwrap(); if !o.contains(&d) { o.push(d.clone()); } }
         return vec![d.to_string_lossy().to_string()];
     }
     let (title, name, ext): (&str, &str, &[&str]) = match kind.as_str() {
@@ -211,7 +264,7 @@ pub fn read_start_file(path: String) -> Result<tauri::ipc::Response, String> {
     if ![".scene", ".scenebrick", ".svg"].iter().any(|e| lower.ends_with(e)) {
         /* fully read once, so a damaged file is turned away here with a plain message */
         crate::library::decode(&bytes)?;
-        OPENED.lock().unwrap().push(path);
+        opened(path);
     }
     Ok(tauri::ipc::Response::new(bytes))
 }
@@ -237,7 +290,7 @@ pub async fn write_start_file(app: AppHandle, request: tauri::ipc::Request<'_>) 
         let t = crate::library::edited_beside(p);
         crate::library::write_atomic(&t, &crate::library::as_png(png)?)?;
         let s = t.to_string_lossy().to_string();
-        OPENED.lock().unwrap().push(s.clone());
+        opened(s.clone());
         /* saving again updates this copy, not a new one each time */
         EDITED.lock().unwrap().push(s.clone());
         return Ok(s);
@@ -246,10 +299,7 @@ pub async fn write_start_file(app: AppHandle, request: tauri::ipc::Request<'_>) 
     let (target, bytes) = if lower.ends_with(".png") {
         (p.to_path_buf(), crate::library::as_png(png)?)
     } else if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
-        let img = crate::library::decode(png)?.to_rgb8();
-        let mut out = vec![];
-        image::DynamicImage::ImageRgb8(img).write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Jpeg).map_err(|e| e.to_string())?;
-        (p.to_path_buf(), out)
+        (p.to_path_buf(), crate::library::to_jpeg(png)?)
     } else {
         let stem = p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or("picture".into());
         let mut t = p.with_file_name(format!("{stem}.png"));
@@ -262,8 +312,40 @@ pub async fn write_start_file(app: AppHandle, request: tauri::ipc::Request<'_>) 
     };
     crate::library::write_atomic(&target, &bytes)?;
     let s = target.to_string_lossy().to_string();
-    OPENED.lock().unwrap().push(s.clone());
+    opened(s.clone());
     Ok(s)
+}
+
+/// How often X was pressed, and the last press the page has answered.
+static ASKED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static ANSWERED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// The window's X: the page closes it, or asks first when there is unsaved work. A page that does not answer (it hangs,
+/// or never loaded) does not keep the window open.
+pub fn ask_close(app: &AppHandle) {
+    use std::sync::atomic::Ordering;
+    let mine = ASKED.fetch_add(1, Ordering::SeqCst) + 1;
+    let _ = app.emit_to("studio", "closing", ());
+    let a = app.clone();
+    std::thread::spawn(move || {
+        /* long enough for a page that is only busy: its unsaved work would be lost */
+        std::thread::sleep(std::time::Duration::from_secs(8));
+        /* pressed again meanwhile: that press has its own 8 seconds */
+        if ASKED.load(Ordering::SeqCst) == mine && ANSWERED.load(Ordering::SeqCst) != mine {
+            if let Some(w) = a.get_webview_window("studio") {
+                let _ = w.destroy();
+            }
+        }
+    });
+}
+
+#[tauri::command]
+pub fn studio_close(app: AppHandle, now: bool) {
+    use std::sync::atomic::Ordering::SeqCst;
+    ANSWERED.store(ASKED.load(SeqCst), SeqCst);
+    if let Some(w) = app.get_webview_window("studio").filter(|_| now) {
+        let _ = w.destroy();
+    }
 }
 
 /// Saves an export the page made (a Word file, a PDF, a long picture …) where the person picks. Returns the path, or
@@ -282,8 +364,22 @@ pub async fn save_file(app: AppHandle, request: tauri::ipc::Request<'_>) -> Resu
         d = d.add_filter(ext.to_uppercase(), &[ext.as_str()]);
     }
     let Some(path) = d.blocking_save_file().and_then(|p| p.into_path().ok()) else { return Ok(String::new()) };
+    if crate::library::is_kept(&app, &path) {
+        return Err("That file belongs to a collection. Pick another name or folder.".into());
+    }
     crate::library::write_atomic(&path, bytes)?;
+    *LAST_SAVED.lock().unwrap() = Some(path.clone());
     Ok(path.to_string_lossy().to_string())
+}
+
+static LAST_SAVED: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::new(None);
+
+/// Opens the folder of the file `save_file` wrote last. The page names no path.
+#[tauri::command(async)]
+pub fn show_saved() -> Result<(), String> {
+    let last = LAST_SAVED.lock().unwrap().clone();
+    let dir = last.as_deref().and_then(std::path::Path::parent).ok_or("Nothing was saved yet.")?;
+    crate::library::open_path(dir)
 }
 
 /// One Batch result, written into a folder picked with `pick("output")`. Never over an existing file: "name (2).jpg"

@@ -5,6 +5,13 @@ export function esc(s: string): string {
   return s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 }
 
+/** The keyboard goes back to `e` after typing: no focus frame around a whole picture until Tab is used. */
+export function quietFocus(e: HTMLElement | SVGElement): void {
+  e.dataset.quiet = '';
+  e.addEventListener('blur', () => { delete e.dataset.quiet; }, { once: true });
+  e.focus({ preventScroll: true });
+}
+
 export function el(html: string): HTMLElement {
   const t = document.createElement('template');
   t.innerHTML = html.trim();
@@ -40,6 +47,33 @@ const openDialogs = new Set<() => void>();
 export function closeDialogs(): void { for (const cancel of [...openDialogs]) cancel(); }
 /** Another full-window layer (the picture viewer) joins the dialogs closed on leaving the page. Returns the way out. */
 export function trackDialog(cancel: () => void): () => void { openDialogs.add(cancel); return () => openDialogs.delete(cancel); }
+/** Rebuilds a part of a page and puts the keyboard back on the control it was on (known by its data attributes). */
+/** The text of an element, with a line break wherever the page shows one. */
+export function shownLines(el: HTMLElement): string {
+  const out: string[] = [], r = document.createRange(), walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  let line = '', y = NaN;
+  for (let n = walk.nextNode() as Text | null; n; n = walk.nextNode() as Text | null) for (let i = 0; i < n.data.length; i++) {
+    if (n.data[i] === '\n') continue;
+    r.setStart(n, i); r.setEnd(n, i + 1);
+    const b = r.getBoundingClientRect();
+    if (b.height && b.top > y + b.height / 2) { out.push(line.trimEnd()); line = ''; }
+    if (b.height) y = b.top;
+    line += n.data[i];
+  }
+  if (line) out.push(line.trimEnd());
+  /* nothing wrapped: as typed, with its empty lines */
+  const typed = el.innerText.trim(), lines = typed.split('\n');
+  return out.length > lines.filter(l => l.trim()).length ? out.join('\n').trim() : typed;
+}
+
+export function keepFocus(root: HTMLElement, rebuild: () => void): void {
+  const on = document.activeElement as HTMLElement | null, had = !!on && root.contains(on);
+  const sel = had ? Object.entries(on.dataset).map(([k, v]) => `[data-${k.replace(/[A-Z]/g, c => `-${c.toLowerCase()}`)}="${CSS.escape(v ?? '')}"]`).join('') : '';
+  rebuild();
+  if (!had || root.contains(document.activeElement)) return;
+  const to = sel ? root.querySelector<HTMLElement>(sel) : null;
+  (to && !(to as HTMLButtonElement).disabled ? to : root.querySelector<HTMLElement>('button:not(:disabled)'))?.focus();
+}
 /** Tab and Shift+Tab stay inside `root`, going round from the last control to the first. */
 export function trapTab(root: HTMLElement, e: KeyboardEvent): void {
   if (e.key !== 'Tab') return;
@@ -58,15 +92,25 @@ export function dialog(title: string, body: string, buttons: [string, string, st
       <div class="row"><span class="spacer"></span>${buttons.map(([v, label, cls]) => `<button class="btn ${cls ?? ''}" data-v="${v}">${esc(label)}</button>`).join('')}</div></div></div>`);
     document.body.append(back);
     /* the focus goes back where it was, so a keyboard user carries on from the same place */
-    const done = (v: string | null) => { openDialogs.delete(cancel); back.remove(); resolve(v === null ? null : { value: v, root: back }); if (before?.isConnected) before.focus(); };
+    const done = (v: string | null) => { openDialogs.delete(cancel); removeEventListener('keydown', early, true); back.remove(); resolve(v === null ? null : { value: v, root: back }); if (before?.isConnected) before.focus(); };
     const cancel = () => done(null);
     openDialogs.add(cancel);
+    const first = () => back.querySelector<HTMLElement>('input:not([type=checkbox]),select,textarea,button.primary') ?? back.querySelector<HTMLElement>('button');
+    /* a key pressed before the dialog has the focus is for the dialog, not for the page behind it */
+    const early = (e: KeyboardEvent) => {
+      if (back.contains(e.target as Node) || [...document.querySelectorAll('.dlg-back')].at(-1) !== back) return;
+      e.stopImmediatePropagation();
+      if (e.key === 'Escape') { e.preventDefault(); done(null); }
+      /* Ctrl+C is for what is selected in the dialog */
+      else if (!['Control', 'Shift', 'Alt', 'Meta'].includes(e.key) && !(e.ctrlKey && !e.altKey)) first()?.focus();
+    };
+    addEventListener('keydown', early, true);
     /* the backdrop closes it only for a single click that also started there: not the second click of the double-click
        that opened it, nor a drag out of a text field let go outside */
     let downOnBack = false;
     back.addEventListener('mousedown', e => { downOnBack = e.target === back && e.detail < 2; });
     back.addEventListener('click', e => {
-      if (e.target === back) { if (downOnBack && e.detail < 2) done(null); return; }
+      if (e.target === back) { if (downOnBack && e.detail < 2) { if (back.dataset.keep !== undefined) done('ok'); else done(null); } return; }
       const b = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-v]');
       if (b) done(b.dataset.v!);
     });
@@ -83,7 +127,9 @@ export function dialog(title: string, body: string, buttons: [string, string, st
       trapTab(back, e);
     });
     setTimeout(() => {
-      const f = back.querySelector<HTMLElement>('input,select,textarea,button.primary') ?? back.querySelector<HTMLElement>('button');
+      const f = first();
+      /* typed in already: its text is not selected, or the next key would replace it */
+      if (f && document.activeElement === f) return;
       f?.focus();
       if (f instanceof HTMLInputElement && f.type === 'text') f.select();
     }, 0);
@@ -92,15 +138,17 @@ export function dialog(title: string, body: string, buttons: [string, string, st
 
 /** One line of text, or null when cancelled (or left empty). `multi`: several lines (Enter starts a new line, Ctrl+Enter
  *  is OK); `empty`: an empty answer comes back as '' so it can clear something, null meaning cancel only. */
-export async function ask(title: string, label: string, value = '', opts: { multi?: boolean; empty?: boolean; mono?: boolean } = {}): Promise<string | null> {
+export async function ask(title: string, label: string, value = '', opts: { multi?: boolean; empty?: boolean; mono?: boolean; name?: boolean } = {}): Promise<string | null> {
   const field = opts.multi
     ? `<textarea rows="5" style="width:100%;resize:vertical;${opts.mono ? 'font:12px Consolas,monospace' : 'font:inherit'}" aria-label="${esc(label)}" placeholder="${esc(label)}">${esc(value)}</textarea>`
     : `<input type="text" style="width:100%" aria-label="${esc(label)}" placeholder="${esc(label)}" value="${esc(value)}">`;
   const shown = dialog(title, field, [['', 'Cancel'], ['ok', 'OK', 'primary']]);
+  /* `name`: a label or a line of text. Enter takes it (Shift+Enter: a new line), and so does a click beside the box */
+  if (opts.name) [...document.querySelectorAll<HTMLElement>('.dlg-back')].at(-1)!.dataset.keep = '';
   if (opts.multi) {
     const backs = document.querySelectorAll<HTMLElement>('.dlg-back'), back = backs[backs.length - 1];
     back?.querySelector('textarea')?.addEventListener('keydown', e => {
-      if (e.key === 'Enter' && e.ctrlKey) { e.preventDefault(); back.querySelector<HTMLButtonElement>('button.primary')?.click(); }
+      if (e.key === 'Enter' && (e.ctrlKey || (opts.name && !e.shiftKey))) { e.preventDefault(); back.querySelector<HTMLButtonElement>('button.primary')?.click(); }
     });
   }
   const r = await shown;
@@ -120,6 +168,13 @@ export function download(bytes: Uint8Array | Blob, name: string, type = 'applica
   const a = document.createElement('a');
   a.href = URL.createObjectURL(b); a.download = name; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+
+/** Read out by a screen reader, seen by nobody: what a drawing surface shows only as a picture. */
+export function announce(text: string): void {
+  let n = document.querySelector<HTMLElement>('.say-now');
+  if (!n) { n = document.createElement('span'); n.className = 'say-now seen-not'; n.setAttribute('role', 'status'); document.body.append(n); }
+  n.textContent = n.textContent === text ? `${text}\u00a0` : text;
 }
 
 /** The accent as a colour, for canvas drawing (guides, handles), which cannot use CSS variables. */

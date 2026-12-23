@@ -1,12 +1,13 @@
 // SceneBrick's own setup: one small window in our look, in front of the installer it carries. The installer (built by
 // `tauri build`) is appended to this exe by `npm run setup:pack` and run silently from here, so everything it does
-// stays as tested: per user, no admin, WebView2 offline, Explorer's entries, Print Screen given back on uninstall.
-// Plain Win32, so it runs before WebView2 is there. `/S` installs without the window (for scripts).
+// stays as tested: per user, no admin, Explorer's entries, Print Screen given back on uninstall.
+// Plain Win32, so it runs without WebView2. `/S` installs without the window (for scripts).
 #![windows_subsystem = "windows"]
 
 use std::cell::RefCell;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -75,6 +76,32 @@ fn with<R>(f: impl FnOnce(&mut Ui) -> R) -> Option<R> {
 fn installed_version() -> Option<String> {
     let k = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER).open_subkey(UNINSTALL).ok()?;
     k.get_value::<String, _>("DisplayVersion").ok().filter(|v| !v.is_empty())
+}
+
+/// "1.2.3" as numbers; what follows ("-beta") is left out.
+fn numbers(v: &str) -> [u32; 3] {
+    let mut n = v.split(|c: char| !c.is_ascii_digit()).map(|p| p.parse().unwrap_or(0));
+    [n.next().unwrap_or(0), n.next().unwrap_or(0), n.next().unwrap_or(0)]
+}
+
+/// The version inside a program file; none when it has none.
+fn exe_version(exe: &std::path::Path) -> Option<[u32; 3]> {
+    use windows_sys::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW, VS_FIXEDFILEINFO};
+    let path = wide(&exe.to_string_lossy());
+    unsafe {
+        let n = GetFileVersionInfoSizeW(path.as_ptr(), std::ptr::null_mut());
+        /* in 8-byte steps, so the numbers inside are aligned */
+        let mut buf = vec![0u64; n as usize / 8 + 1];
+        if n == 0 || GetFileVersionInfoW(path.as_ptr(), 0, n, buf.as_mut_ptr().cast()) == 0 {
+            return None;
+        }
+        let (mut at, mut len) = (std::ptr::null_mut(), 0);
+        if VerQueryValueW(buf.as_ptr().cast(), wide("\\").as_ptr(), &mut at, &mut len) == 0 || at.is_null() || (len as usize) < std::mem::size_of::<VS_FIXEDFILEINFO>() {
+            return None;
+        }
+        let f = &*(at as *const VS_FIXEDFILEINFO);
+        Some([f.dwFileVersionMS >> 16, f.dwFileVersionMS & 0xffff, f.dwFileVersionLS >> 16])
+    }
 }
 
 fn app_exe() -> PathBuf {
@@ -147,24 +174,52 @@ fn extract() -> Result<(PathBuf, PathBuf), String> {
     let dir = std::env::temp_dir().join(format!("SceneBrick-setup-{}", std::process::id()));
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let exe = dir.join("installer.exe");
-    let mut out = std::io::BufWriter::new(std::fs::File::create(&exe).map_err(|e| e.to_string())?);
-    let copied = std::io::copy(&mut f.take(n), &mut out).map_err(|e| e.to_string())?;
-    drop(out);
+    match unpack(&mut f.take(n), n, &exe) {
+        Ok(()) => Ok((dir, exe)),
+        /* a full disk: the half written installer (200 MB) does not stay behind */
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&dir);
+            Err(e)
+        }
+    }
+}
+
+fn unpack(from: &mut impl Read, n: u64, exe: &std::path::Path) -> Result<(), String> {
+    use std::io::Write;
+    let mut out = std::io::BufWriter::new(std::fs::File::create(exe).map_err(|e| e.to_string())?);
+    let copied = std::io::copy(from, &mut out).map_err(|e| e.to_string())?;
+    out.flush().map_err(|e| e.to_string())?;
     if copied != n {
         return Err("this setup is damaged: download it again".into());
     }
-    Ok((dir, exe))
+    Ok(())
 }
 
 /// Runs the carried installer silently and waits for it.
 fn install() -> Result<(), String> {
+    if app_running() {
+        WAS_RUNNING.store(true, SeqCst);
+    }
     let (dir, exe) = extract()?;
     let r = std::process::Command::new(&exe).arg("/S").status();
     let _ = std::fs::remove_dir_all(&dir);
     match r {
-        Ok(s) if s.success() && app_exe().is_file() => Ok(()),
+        Ok(s) if s.success() && app_exe().is_file() => match exe_version(&app_exe()) {
+            /* the installer goes on when it could not replace a program in use */
+            Some(v) if v != numbers(VERSION) => Err("SceneBrick was in use, so the old version is still there. Close SceneBrick and any AI app that uses it, then try again".into()),
+            _ => Ok(()),
+        },
         Ok(s) => Err(format!("the installer stopped (code {})", s.code().unwrap_or(-1))),
         Err(e) => Err(e.to_string()),
+    }
+}
+
+/// The installer closes a running SceneBrick. It then comes back in the tray, or Print Screen would do nothing until the
+/// person opens it again.
+static WAS_RUNNING: AtomicBool = AtomicBool::new(false);
+fn back_to_tray() {
+    if WAS_RUNNING.swap(false, SeqCst) && !app_running() && app_exe().is_file() {
+        let _ = std::process::Command::new(app_exe()).arg("--tray").spawn();
     }
 }
 
@@ -351,6 +406,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 match stage {
                     Stage::Ready | Stage::Failed(_) => start(hwnd),
                     Stage::Done => {
+                        WAS_RUNNING.store(false, SeqCst);
                         let _ = std::process::Command::new(app_exe()).spawn();
                         DestroyWindow(hwnd);
                     }
@@ -391,6 +447,10 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             0
         }
         WM_DESTROY => {
+            /* after a failed install too: the installer may have closed SceneBrick before it failed */
+            if with(|u| u.stage != Stage::Busy).unwrap_or(false) {
+                back_to_tray();
+            }
             PostQuitMessage(0);
             0
         }
@@ -402,8 +462,14 @@ fn main() {
     /* `/S`: install without the window, for scripts; the exit code is the installer's */
     if std::env::args().skip(1).any(|a| a.eq_ignore_ascii_case("/S")) {
         std::process::exit(match install() {
-            Ok(()) => 0,
-            Err(_) => 1,
+            Ok(()) => {
+                back_to_tray();
+                0
+            }
+            Err(_) => {
+                back_to_tray();
+                1
+            }
         });
     }
     unsafe {

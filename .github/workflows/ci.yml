@@ -41,6 +41,8 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: sbom, path: sbom.cdx.json }
       - run: cargo test --manifest-path src-tauri/Cargo.toml
+      - name: The real program, asked as an AI app would
+        run: npx tauri build --debug --no-bundle && xvfb-run -a python tests/mcp/run.py
       - run: cargo install cargo-audit --locked && cargo audit --file src-tauri/Cargo.lock && cargo audit --file setup/Cargo.lock
   windows-lint:
     runs-on: windows-latest
@@ -65,6 +67,12 @@ jobs:
       - run: npm run setup:pack
       - uses: actions/upload-artifact@v4
         with: { name: SceneBrick-setup, path: src-tauri/target/release/bundle/setup/*.exe }
+      # the Microsoft Store package, not signed: Microsoft signs it after review. Never on the GitHub release; it is
+      # uploaded in Partner Center by hand (store/listing/en.md)
+      - run: ./store/pack.ps1
+        shell: pwsh
+      - uses: actions/upload-artifact@v4
+        with: { name: SceneBrick-store, path: store/out/*.msix }
   release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: windows

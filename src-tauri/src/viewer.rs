@@ -94,14 +94,15 @@ pub fn view_trash(app: AppHandle, path: String) -> Result<(), String> {
 
 #[cfg(windows)]
 fn recycle(path: &str) -> Result<(), String> {
-    use windows::Win32::UI::Shell::{SHFileOperationW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FO_DELETE, SHFILEOPSTRUCTW};
+    use windows::Win32::UI::Shell::{SHFileOperationW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FOF_WANTNUKEWARNING, FO_DELETE, SHFILEOPSTRUCTW};
     /* the list of files ends with two zeros */
     let mut from: Vec<u16> = path.encode_utf16().collect();
     from.extend([0, 0]);
+    /* a network folder or a USB stick may have no Recycle Bin: Windows then asks, it never deletes for good quietly */
     let mut op = SHFILEOPSTRUCTW {
         wFunc: FO_DELETE,
         pFrom: windows::core::PCWSTR(from.as_ptr()),
-        fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI).0 as u16,
+        fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI | FOF_WANTNUKEWARNING).0 as u16,
         ..Default::default()
     };
     let r = unsafe { SHFileOperationW(&mut op) };

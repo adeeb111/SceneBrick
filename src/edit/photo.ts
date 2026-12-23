@@ -22,6 +22,8 @@ export interface PhotoHost {
   /** Called after a change. */
   changed(): void;
   brushSize(): number;
+  /** The panel was drawn again: another edit may be picked. */
+  panel?(): void;
   /** Fit the view again (the frame changed what is shown). */
   refit(): void;
 }
@@ -207,8 +209,11 @@ export function photo(host: PhotoHost, panel: HTMLElement, strip: HTMLElement) {
     host.snap();
     const c = host.small(1024), d = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data;
     const a = autoAdj(d, c.width, c.height);
+    /* one frame at a time: the frame already chosen stays */
+    const framed = a.frame && list.some(x => x.kind === 'frame');
+    if (framed) a.frame = null;
     list.unshift(a); sel = a.id;
-    toast(a.screenshot ? 'Auto: framed as a screenshot' : 'Auto: light and colour set');
+    toast(framed ? 'Auto: light and colour set, your frame kept' : a.screenshot ? 'Auto: framed as a screenshot' : 'Auto: light and colour set');
     renderPanel(); commit();
   }
   function setKind(kind: 'photo' | 'shot'): void {
@@ -217,6 +222,7 @@ export function photo(host: PhotoHost, panel: HTMLElement, strip: HTMLElement) {
     host.snap();
     const c = host.small(1024), d = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data;
     const a = autoAdj(d, c.width, c.height, kind);
+    if (list.some(x => x.kind === 'frame')) a.frame = null;
     a.id = list[i].id; a.amount = (list[i] as Extract<Adj, { kind: 'auto' }>).amount;
     list[i] = a;
     renderPanel(); commit();
@@ -279,6 +285,7 @@ export function photo(host: PhotoHost, panel: HTMLElement, strip: HTMLElement) {
 
   /* ---------- the panel ---------- */
   function renderPanel(): void {
+    queueMicrotask(() => host.panel?.());
     panel.innerHTML = adjustHtml(list, sel);
     drawHistogram(panel, bins);
     const a = selected();
@@ -428,6 +435,8 @@ export function photo(host: PhotoHost, panel: HTMLElement, strip: HTMLElement) {
     invalidate(): void { dirty = true; },
     toggleSplit(): boolean { split = split > 0 ? 0 : 0.5; host.repaint(); return split > 0; },
     hold(on: boolean): void { if (holdBefore !== on) { holdBefore = on; host.repaint(); } },
+    /** An Adjust brush is being painted: its size counts. */
+    brushOn: (): boolean => selected()?.kind === 'brush',
     deselectBrush(): void { if (selected()?.kind === 'brush') { sel = null; renderPanel(); host.repaint(); } },
     /** The picture at full size with every edit, for Save and Copy. */
     output(full: HTMLCanvasElement): HTMLCanvasElement | OffscreenCanvas {

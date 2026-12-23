@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-lib-set-ai"
+description = "Enables the lib_set_ai command without any pre-configured scope."
+commands.allow = ["lib_set_ai"]
+
+[[permission]]
+identifier = "deny-lib-set-ai"
+description = "Denies the lib_set_ai command without any pre-configured scope."
+commands.deny = ["lib_set_ai"]

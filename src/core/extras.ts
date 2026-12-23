@@ -1,8 +1,11 @@
 // Smaller tools shared by Collect, Edit and Automate: presentation frames, PowerPoint, the evidence manifest,
 // before/after comparison, tables from a picture, colour palette and contrast, and plain-background removal.
+import { toRows } from './compare';
 import { strToU8 } from 'fflate';
 import { zipAsync } from './zip';
 import { cleanPng, xmlText, type Shot } from './export';
+import { cleanName, noteLines } from './names';
+import { zoned } from './time';
 import type { Word } from './ocr';
 
 const blobBytes = async (b: Blob) => new Uint8Array(await b.arrayBuffer());
@@ -73,10 +76,10 @@ export async function toPptx(shots: Shot[], title: string, heading: (i: number, 
   const slides: string[] = [];
   const sp = (id: number, name: string, text: string, y: number, h: number, size: number, bold: boolean) =>
     `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="${name}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="${M}" y="${y}"/><a:ext cx="${SW - 2 * M}" cy="${h}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>`
-    + `<p:txBody><a:bodyPr anchor="ctr"/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US" sz="${size}" b="${bold ? 1 : 0}"/><a:t>${x(text)}</a:t></a:r></a:p></p:txBody></p:sp>`;
-  const all: { title: string; png?: Uint8Array; w?: number; h?: number }[] = [{ title }];
+    + `<p:txBody><a:bodyPr anchor="ctr"/><a:lstStyle/>${text.split('\n').map(l => `<a:p><a:r><a:rPr lang="en-US" sz="${size}" b="${bold ? 1 : 0}"/><a:t>${x(l)}</a:t></a:r></a:p>`).join('')}</p:txBody></p:sp>`;
+  const all: { title: string; note?: string; png?: Uint8Array; w?: number; h?: number }[] = [{ title }];
   /* re-drawn like every other export: no metadata from the originals, any format becomes a real PNG */
-  for (const [i, s] of shots.entries()) { const c = await cleanPng(s.bytes, s.cursor, rings); all.push({ title: heading(i, s), ...c }); }
+  for (const [i, s] of shots.entries()) { const c = await cleanPng(s.bytes, s.cursor, rings); all.push({ title: heading(i, s), note: noteLines(s.caption).join('\n'), ...c }); }
   all.forEach((sl, i) => {
     const n = i + 1;
     let body = '';
@@ -86,7 +89,11 @@ export async function toPptx(shots: Shot[], title: string, heading: (i: number, 
       body = sp(2, 'Title', sl.title, M / 2, TH, 2400, true);
       files[`ppt/media/image${n}.png`] = sl.png;
       rels += `<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/image${n}.png"/>`;
-      const aw = SW - 2 * M, ah = SH - TH - M * 1.5, k = Math.min(aw / sl.w!, ah / sl.h!);
+      /* the rest of the caption stands under the picture; a long one in smaller letters */
+      const rows = (chars: number) => (sl.note ? sl.note.split('\n').reduce((n, l) => n + Math.max(1, Math.ceil(l.length / chars)), 0) : 0);
+      const big = rows(110) <= 6, NH = sl.note ? Math.min(SH * 0.45, (big ? rows(110) * 270000 : rows(150) * 200000) + 100000) : 0;
+      if (sl.note) body += sp(4, 'Note', sl.note, Math.round(SH - M / 2 - NH), Math.round(NH), big ? 1600 : 1200, false);
+      const aw = SW - 2 * M, ah = SH - TH - M * (sl.note ? 1.1 : 1.5) - NH, k = Math.min(aw / sl.w!, ah / sl.h!);
       const cx = Math.round(sl.w! * k), cy = Math.round(sl.h! * k);
       body += `<p:pic><p:nvPicPr><p:cNvPr id="3" name="Picture"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="rId2"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>`
         + `<p:spPr><a:xfrm><a:off x="${Math.round((SW - cx) / 2)}" y="${Math.round(TH + M / 2 + (ah - cy) / 2)}"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>`;
@@ -116,45 +123,45 @@ export async function toPptx(shots: Shot[], title: string, heading: (i: number, 
 }
 
 // ------------------------------------------------------------------ evidence manifest
+export interface Listed { label: string; file: string; caption: string; created: number; sha256: string; w: number; h: number; protected?: boolean; edited?: boolean; shot?: { taken: number } | null; bytes: Uint8Array }
+type Line = { at: number; action: string; file: string; sha256: string; before: string };
+/** The original an edited copy was made of, by the history: back through the saves of the copy to the first one. */
+export function copyOf(it: { sha256: string; edited?: boolean }, hist: Line[]): { file: string; made: number; last: number } | null {
+  if (!it.edited || !it.sha256) return null;
+  let sha = it.sha256, last = 0;
+  for (const h of [...hist].reverse()) {
+    if (h.sha256 !== sha) continue;
+    if (h.action === 'edited copy of') return { file: h.file, made: h.at, last: last || h.at };
+    if (h.action === 'edited copy updated') { last ||= h.at; sha = h.before; }
+  }
+  return null;
+}
+/** When it was captured; for one brought in from elsewhere only when it was added is known. */
+export const whenOf = (it: { created: number; edited?: boolean; shot?: { taken: number } | null }) =>
+  (it.shot?.taken ? `taken ${zoned(it.shot.taken)}` : `${it.edited ? 'saved' : 'added'} ${zoned(it.created)}${it.edited ? '' : ' (when it was taken is not known)'}`);
+
 /** Each picture's recorded SHA-256 next to the hash of the file as it is now: a picture changed outside SceneBrick
- *  shows `match: false`. The second value counts those. */
-export async function manifest(collection: string, evidence: boolean, shots: Shot[], extra: { file: string }[]): Promise<[Uint8Array, number]> {
+ *  shows `match: false`; one without a recorded hash (put in by hand) `match: null`. The second value counts those.
+ *  `clean` takes private details out of the names; `total`: how many pictures the collection has. */
+export async function manifest(collection: string, evidence: boolean, pics: Listed[], total: number, hist: Line[], clean: (t: string) => string): Promise<[Uint8Array, number]> {
   const hex = async (b: Uint8Array) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', b as BufferSource))].map(v => v.toString(16).padStart(2, '0')).join('');
   const pictures = [];
   let bad = 0;
-  for (const [i, s] of shots.entries()) {
-    const now = await hex(s.bytes);
-    const match = !s.sha256 || s.sha256 === now;
-    if (!match) bad++;
-    pictures.push({ label: s.label, file: extra[i]?.file, taken: s.created ? new Date(s.created).toISOString() : null, width: s.w, height: s.h, original_sha256_recorded: s.sha256 || null, original_sha256_now: now, match, caption: s.caption || undefined });
+  for (const s of pics) {
+    const now = await hex(s.bytes), of = copyOf(s, hist);
+    const match = s.sha256 ? s.sha256 === now : null;
+    if (match === false) bad++;
+    pictures.push({ label: clean(s.label), file: cleanName(s.file, clean), kind: s.edited ? 'edited copy' : s.protected ? 'original' : 'picture', ...(s.edited ? { edited_copy_of: of ? cleanName(of.file, clean) : 'not recorded' } : {}),
+      taken: s.shot?.taken ? zoned(s.shot.taken) : null, added: zoned(s.created), width: s.w, height: s.h, sha256_recorded: s.sha256 || null, sha256_now: now, match, caption: s.caption || undefined });
   }
-  return [strToU8(JSON.stringify({ app: 'SceneBrick', made: new Date().toISOString(), collection, mode: evidence ? 'evidence' : 'creative',
-    hashes: 'SHA-256 of the original files in the collection, as recorded when taken and as they are now. Exported copies (Word, PDF, pictures) are re-drawn without metadata, so their own hashes differ.',
+  const out = total - pics.length;
+  return [strToU8(JSON.stringify({ app: 'SceneBrick', made: zoned(Date.now()), collection: clean(collection), mode: evidence ? 'evidence' : 'creative',
+    pictures_in_collection: total, pictures_listed: pics.length, ...(out > 0 ? { not_listed: `${out} picture${out === 1 ? '' : 's'} of this collection ${out === 1 ? 'is' : 'are'} not in this list.` } : {}),
+    hashes: 'SHA-256 of the files in the collection: as recorded, and as they are now. "taken": null means the capture time is not known. An edited copy has the SHA-256 of its last save. Exported copies (Word, PDF, pictures) are re-drawn without metadata, so their own hashes differ.',
     pictures }, null, 2)), bad];
 }
 
 // ------------------------------------------------------------------ compare
-export interface Diff { png: Uint8Array; changed: number; total: number }
-/** Changed pixels in red over a faded "before"; both pictures are compared at the size of the first. */
-export async function pixelDiff(a: Uint8Array, b: Uint8Array, threshold = 32): Promise<Diff> {
-  const A = await bitmap(a), B = await bitmap(b);
-  const W = A.width, H = A.height;
-  const ca = new OffscreenCanvas(W, H), ga = ca.getContext('2d')!; ga.drawImage(A, 0, 0);
-  const cb = new OffscreenCanvas(W, H), gb = cb.getContext('2d')!; gb.drawImage(B, 0, 0, W, H);
-  A.close(); B.close();
-  const da = ga.getImageData(0, 0, W, H), db = gb.getImageData(0, 0, W, H).data;
-  const out = new ImageData(W, H);
-  let changed = 0;
-  for (let i = 0; i < da.data.length; i += 4) {
-    const d = Math.abs(da.data[i] - db[i]) + Math.abs(da.data[i + 1] - db[i + 1]) + Math.abs(da.data[i + 2] - db[i + 2]);
-    const grey = (da.data[i] * 0.3 + da.data[i + 1] * 0.59 + da.data[i + 2] * 0.11) * 0.35 + 165;
-    if (d > threshold) { changed++; out.data[i] = 229; out.data[i + 1] = 72; out.data[i + 2] = 77; }
-    else { out.data[i] = out.data[i + 1] = out.data[i + 2] = grey; }
-    out.data[i + 3] = 255;
-  }
-  const c = new OffscreenCanvas(W, H); c.getContext('2d')!.putImageData(out, 0, 0);
-  return { png: await blobBytes(await c.convertToBlob({ type: 'image/png' })), changed, total: W * H };
-}
 /** Lines only in the first text, and lines only in the second. */
 export function textDiff(a: string, b: string): { gone: string[]; added: string[] } {
   const la = a.split('\n').map(s => s.trim()).filter(Boolean), lb = b.split('\n').map(s => s.trim()).filter(Boolean);
@@ -163,28 +170,25 @@ export function textDiff(a: string, b: string): { gone: string[]; added: string[
 }
 
 // ------------------------------------------------------------------ tables from pictures
-/** Words to tab-separated rows: columns are split where a line has a wide gap, then lined up across lines. */
+/** Words to tab-separated rows. Rows go by height on the picture (a table is often read column by column); the columns are
+ *  those of the rows with the usual number of cells, and a row with fewer puts each cell under the column it stands in. */
 export function wordsToTsv(words: Word[]): string {
-  const lines = new Map<number, Word[]>();
-  for (const w of words) lines.set(w.line, [...(lines.get(w.line) ?? []), w]);
-  const rows = [...lines.values()].map(ws => {
-    ws.sort((p, q) => p.x - q.x);
-    const ch = ws.reduce((t, w) => t + w.w / Math.max(1, w.s.length), 0) / ws.length || 8;
-    const cells: { x: number; s: string }[] = [];
-    let end = -1e9;
-    for (const w of ws) {
-      if (w.x - end > ch * 1.8 || !cells.length) cells.push({ x: w.x, s: w.s }); else cells[cells.length - 1].s += ` ${w.s}`;
-      end = w.x + w.w;
-    }
-    return cells;
-  });
-  /* column starts from all rows, merged when close */
-  const starts = rows.flat().map(c => c.x).sort((p, q) => p - q);
-  const cols: number[] = [];
-  for (const s of starts) if (!cols.length || s - cols[cols.length - 1] > 24) cols.push(s);
+  const rows = toRows(words).map(r => r.cells);
+  const often = new Map<number, number>();
+  for (const r of rows) if (r.length > 1) often.set(r.length, (often.get(r.length) ?? 0) + 1);
+  const usual = [...often].sort((a, b) => b[1] - a[1] || b[0] - a[0])[0]?.[0] ?? 1;
+  /* the heading names every column, also one that is mostly empty below it */
+  const n = Math.max(usual, rows.find(r => r.length > 1)?.length ?? 1);
+  const full = rows.filter(r => r.length === n);
+  const cols = Array.from({ length: n }, (_, i) => ({ x: Math.min(...full.map(r => r[i].x)), x2: Math.max(...full.map(r => r[i].x + r[i].w)) }));
+  const far = (c: { x: number; w: number }, k: { x: number; x2: number }) => Math.max(0, k.x - (c.x + c.w), c.x - k.x2) || Math.abs(c.x + c.w / 2 - (k.x + k.x2) / 2) / 1e4;
   return rows.map(r => {
     const out = cols.map(() => '');
-    for (const c of r) { let k = 0; for (let i = 0; i < cols.length; i++) if (Math.abs(cols[i] - c.x) < Math.abs(cols[k] - c.x)) k = i; out[k] = out[k] ? `${out[k]} ${c.s}` : c.s; }
+    r.forEach((c, i) => {
+      let k = i;
+      if (r.length !== n) { k = 0; cols.forEach((q, j) => { if (far(c, q) < far(c, cols[k])) k = j; }); }
+      out[k] = out[k] ? `${out[k]} ${c.s}` : c.s;
+    });
     return out.join('\t');
   }).join('\n');
 }

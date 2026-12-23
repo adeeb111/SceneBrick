@@ -61,7 +61,8 @@
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
 !macroend
 
-!macro NSIS_HOOK_PREUNINSTALL
+; after the files are gone (and past the "is it running?" question, which can still cancel the uninstall)
+!macro NSIS_HOOK_POSTUNINSTALL
   DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\image\shell\SceneBrick"
   DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\image\shell\SceneBrick.View"
   DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\image\shell\SceneBrick.Add"
@@ -80,10 +81,6 @@
   DeleteRegValue HKCU "Software\RegisteredApplications" "SceneBrick"
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "SceneBrick"
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
-!macroend
-
-; after the files are gone (and past the "is it running?" question, which can still cancel the uninstall)
-!macro NSIS_HOOK_POSTUNINSTALL
   ; Print Screen goes back to what Windows had before SceneBrick took it (kept in Software\SceneBrick, removed after it)
   Push $0
   ReadRegStr $0 HKCU "Software\SceneBrick" "PrintScreenWas"

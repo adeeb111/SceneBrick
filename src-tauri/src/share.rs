@@ -59,13 +59,26 @@ pub async fn share_items(app: AppHandle, window: WebviewWindow, collection: Stri
     show(&window, &collection, paths)
 }
 
+/// Removes copies handed over more than a day ago.
+pub fn clean_old(app: &AppHandle) {
+    use tauri::Manager;
+    let Ok(cache) = app.path().app_cache_dir() else { return };
+    let cut = std::time::SystemTime::now() - std::time::Duration::from_secs(86_400);
+    for sub in ["share", "drag"] {
+        for e in std::fs::read_dir(cache.join(sub)).into_iter().flatten().flatten() {
+            if e.metadata().and_then(|m| m.modified()).is_ok_and(|t| t < cut) {
+                let _ = if e.path().is_dir() { std::fs::remove_dir_all(e.path()) } else { std::fs::remove_file(e.path()) };
+            }
+        }
+    }
+}
+
 /// What is shared is a copy with the pixels only: a picture brought in from elsewhere can carry where and when it was
-/// taken, and that must not leave with it. The copies live in the app's own temporary folder, cleared each time; drags
-/// and Share each have their own, so one never clears the copies the other is still handing over.
+/// taken, and that must not leave with it. The copies live in the app's own temporary folder, each time in a folder of
+/// their own: the other app gets only their paths, and may still be reading (an upload) when the next drag begins.
 fn clean_copies(app: &AppHandle, paths: &[std::path::PathBuf], sub: &str) -> Result<Vec<std::path::PathBuf>, String> {
     use tauri::Manager;
-    let dir = app.path().app_cache_dir().map_err(|e| e.to_string())?.join(sub);
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = app.path().app_cache_dir().map_err(|e| e.to_string())?.join(sub).join(library::now_ms().to_string());
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     paths
         .iter()
@@ -74,7 +87,7 @@ fn clean_copies(app: &AppHandle, paths: &[std::path::PathBuf], sub: &str) -> Res
             let png = library::pixels_only(&std::fs::read(p).map_err(|e| e.to_string())?)?;
             let out = dir.join(name);
             std::fs::write(&out, png).map_err(|e| e.to_string())?;
-            Ok(out)
+            Ok(crate::packaged::real(out))
         })
         .collect()
 }
@@ -108,7 +121,7 @@ fn show(window: &WebviewWindow, title: &str, paths: Vec<std::path::PathBuf>) -> 
     let mut items: Vec<AgileReference<IStorageItem>> = vec![];
     for p in &paths {
         let f = StorageFile::GetFileFromPathAsync(&HSTRING::from(p.as_os_str()))
-            .and_then(|op| op.get())
+            .and_then(|op| op.join())
             .map_err(|e| format!("Windows could not open {}: {e}", p.display()))?;
         let it = f.cast::<IStorageItem>().map_err(|e| e.to_string())?;
         items.push(AgileReference::new(&it).map_err(|e| e.to_string())?);

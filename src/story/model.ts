@@ -1,7 +1,7 @@
 // A story: scenes made from screenshots, drawings or text cards. Each scene has a camera that moves from one view to
 // another (zoom and pan, with easing), marks that draw themselves in one after another (arrows, boxes, highlights,
 // and pen paths that work as motion paths), a caption typed in like a reel, and an optional ring where the mouse was.
-import { drawMarks, drawCursorRing, weight, type Mark, type Ctx } from '../core/marks';
+import { RING, drawMarks, drawCursorRing, weight, type Mark, type Ctx } from '../core/marks';
 
 export interface View { x: number; y: number; w: number; h: number }  /* 0..1 of the picture */
 export type Ease = 'linear' | 'ease' | 'in' | 'out';
@@ -14,7 +14,10 @@ export interface Scene {
   /** How the next scene comes in. */
   trans?: Transition;
 }
-export interface Story { v: 1; kind: 'story'; title: string; size: '720p' | '1080p'; theme: 'light' | 'dark'; scenes: Scene[]; voice?: { name: string; data: string } }
+export interface Story { v: 1; kind: 'story'; title: string; size: '720p' | '1080p'; theme: 'light' | 'dark'; scenes: Scene[]; voice?: { name: string; data: string }; /** false: private info is left readable in exports */ hide?: false }
+
+/** The most scenes and marks a scene: the same when a story is made, saved and opened. */
+export const MAX_SCENES = 5000, MAX_MARKS = 5000;
 
 export const FULL: View = { x: 0, y: 0, w: 1, h: 1 };
 export const newStory = (title = 'Story'): Story => ({ v: 1, kind: 'story', title, size: '1080p', theme: 'dark', scenes: [] });
@@ -63,7 +66,7 @@ function wrapText(g: Ctx, text: string, maxW: number): string[] {
 }
 
 /** Lines that fit in maxLines: the size goes down to `min`, then the last line ends in "…". */
-function fitLines(g: Ctx, text: string, weightCss: string, size: number, min: number, maxW: number, maxLines: number): { lines: string[]; size: number } {
+function fitLines(g: Ctx, text: string, weightCss: string, size: number, min: number, maxW: number, maxLines: number): { lines: string[]; size: number; cut: boolean } {
   const lo = Math.max(1, Math.round(min));
   let px = Math.max(lo, Math.round(size)), lines: string[] = [];
   for (;;) {
@@ -72,8 +75,9 @@ function fitLines(g: Ctx, text: string, weightCss: string, size: number, min: nu
     if (lines.length <= maxLines || px <= lo) break;
     px = Math.max(lo, Math.min(px - 1, Math.round(px * 0.9)));
   }
-  if (lines.length > maxLines) { lines = lines.slice(0, maxLines); lines[maxLines - 1] = `${lines[maxLines - 1].replace(/\s*\S?$/, '')}…`; }
-  return { lines, size: px };
+  const cut = lines.length > maxLines;
+  if (cut) { lines = lines.slice(0, maxLines); lines[maxLines - 1] = `${lines[maxLines - 1].replace(/\s*\S?$/, '')}…`; }
+  return { lines, size: px, cut };
 }
 
 /** Draws one frame of a scene at time t (0..1 of the scene) into W × H. */
@@ -104,19 +108,25 @@ export function drawScene(g: Ctx, s: Scene, W: number, H: number, theme: Story['
     return;
   }
   const iw = img.width, ih = img.height;
-  const v = lerp(s.from, s.to, ease(t, s.ease));
+  /* the camera arrives before the scene ends and rests there, so what it shows can be read */
+  const v = lerp(s.from, s.to, ease(Math.min(1, t / 0.65), s.ease));
   const sx = v.x * iw, sy = v.y * ih, sw = v.w * iw, sh = v.h * ih;
-  const capH = s.caption ? Math.round(H * 0.13) : 0;
+  /* two lines at most, or up to five smaller ones on a taller strip for a long note; laid out once so the typing never reflows */
+  let fit = s.caption ? fitLines(g, s.caption, '500', H * 0.047, H * 0.034, W * 0.92, 2) : null, capH = fit ? Math.round(H * 0.13) : 0;
+  if (fit?.cut) { fit = fitLines(g, s.caption, '500', H * 0.034, H * 0.028, W * 0.92, 5); capH = Math.round(fit.size * 1.2 * fit.lines.length + H * 0.05); }
   const k = Math.min(W / sw, (H - capH) / sh);
   const dx = (W - sw * k) / 2, dy = (H - capH - sh * k) / 2;
   g.save();
   g.beginPath(); g.rect(dx, dy, sw * k, sh * k); g.clip();
-  g.setTransform(k, 0, 0, k, dx - sx * k, dy - sy * k);
+  /* on top of the transform it is drawn under: a sharp screen, a slide coming in */
+  g.translate(dx - sx * k, dy - sy * k); g.scale(k, k);
   g.imageSmoothingQuality = 'high';
   g.drawImage(img, 0, 0);
   /* marks come in one after another over the middle of the scene */
   const lw = weight(iw, ih), n = s.marks.length;
-  const shown = s.marks.map((m, i) => partial(m, (t - 0.12 - (i * 0.6) / Math.max(1, n)) / (0.6 / Math.max(1, n)))).filter((m): m is Mark => !!m);
+  /* each is drawn in about half a second and then stays (a path takes longer), however long the scene is */
+  const step = Math.min(0.6 / Math.max(1, n), 1.2 / s.seconds), first = Math.min(0.12, 0.5 / s.seconds);
+  const shown = s.marks.map((m, i) => partial(m, (t - first - i * step) / Math.min(m.t === 'pen' ? 0.6 : 0.6 / Math.max(1, n), (m.t === 'pen' ? 2.5 : 0.6) / s.seconds))).filter((m): m is Mark => !!m);
   drawMarks(g, shown, lw, img);
   /* a pen path is a motion path: a dot travels along it while it draws */
   for (const m of shown) if (m.t === 'pen' && m.pts && m.pts.length > 1) {
@@ -124,13 +134,14 @@ export function drawScene(g: Ctx, s: Scene, W: number, H: number, theme: Story['
     g.fillStyle = m.color; g.beginPath(); g.arc(hx, hy, lw * 3.2, 0, Math.PI * 2); g.fill();
     g.strokeStyle = '#fff'; g.lineWidth = lw * 0.8; g.stroke();
   }
-  if (s.cursor) { g.globalAlpha = 0.5 + 0.5 * Math.sin(t * Math.PI * 6); drawCursorRing(g, s.cursor[0], s.cursor[1], lw); g.globalAlpha = 1; }
+  /* not where the view cuts it */
+  const ring = lw * RING;
+  if (s.cursor && s.cursor[0] - ring >= sx && s.cursor[0] + ring <= sx + sw && s.cursor[1] - ring >= sy && s.cursor[1] + ring <= sy + sh) { g.globalAlpha = 0.5 + 0.5 * Math.sin(t * Math.PI * 6); drawCursorRing(g, s.cursor[0], s.cursor[1], lw); g.globalAlpha = 1; }
   g.restore();
-  if (s.caption) {
+  if (fit) {
     g.fillStyle = theme === 'dark' ? '#1d1f29' : '#ffffff';
     g.fillRect(0, H - capH, W, capH);
-    /* wrapped to two lines at most (smaller type first, then "…"), laid out once so the typing never reflows */
-    const fit = fitLines(g, s.caption, '500', capH * 0.36, capH * 0.26, W * 0.92, 2);
+    g.font = `500 ${fit.size}px "Segoe UI", sans-serif`;
     const total = fit.lines.reduce((a, l) => a + l.length, 0);
     let left = Math.ceil(total * Math.min(1, t * 2.2));
     const lh = fit.size * 1.2, y0 = H - capH / 2 - (lh * (fit.lines.length - 1)) / 2;
@@ -161,6 +172,19 @@ export function toSrt(st: Story): string {
   return out.join('\n');
 }
 
+/** A saved story brought into another collection: its scenes point at the pictures under their names there. `now` gives a
+ *  picture's new file name; one that did not come in points at nothing, never at a picture that happens to have its name. */
+export function moveStory(json: string, from: string, to: string, now: (file: string) => string | undefined): string {
+  let d: { kind?: unknown; scenes?: unknown };
+  try { d = JSON.parse(json); } catch { return json; }
+  if (d?.kind !== 'story' || !Array.isArray(d.scenes)) return json;
+  for (const s of d.scenes as { ref?: { collection?: unknown; file?: unknown } }[]) {
+    /* another collection's pictures did not come along: this PC may have one of the same name, which is not it */
+    if (s?.ref) s.ref = { collection: to, file: s.ref.collection === from ? now(String(s.ref.file)) ?? '' : '' };
+  }
+  return JSON.stringify(d);
+}
+
 /** A story read from a file or from recovery, made safe: anything missing gets a default, numbers stay in range, and
  *  the voiceover must be sound data. A damaged file then opens instead of breaking the page. */
 export function sanitizeStory(d: unknown): Story {
@@ -176,11 +200,11 @@ export function sanitizeStory(d: unknown): Story {
   const mark = (m: unknown): Mark | null => {
     const x = (m && typeof m === 'object' ? m : {}) as Record<string, unknown>;
     if (!TOOLS.includes(x.t as Mark['t'])) return null;
-    const pts = Array.isArray(x.pts) ? (x.pts as unknown[]).filter((p): p is [number, number] => Array.isArray(p) && p.length >= 2 && p.every(n => typeof n === 'number' && isFinite(n))).slice(0, 5000).map(p => [p[0], p[1]] as [number, number]) : undefined;
+    const pts = Array.isArray(x.pts) ? (x.pts as unknown[]).filter((p): p is [number, number] => Array.isArray(p) && p.length >= 2 && p.every(n => typeof n === 'number' && isFinite(n))).slice(0, 50_000).map(p => [p[0], p[1]] as [number, number]) : undefined;
     return { t: x.t as Mark['t'], color: /^#[0-9a-f]{3,8}$/i.test(str(x.color)) ? str(x.color) : '#e5484d', x: num(x.x, -1e6, 1e6, 0), y: num(x.y, -1e6, 1e6, 0), x2: num(x.x2, -1e6, 1e6, 0), y2: num(x.y2, -1e6, 1e6, 0),
       ...(typeof x.n === 'number' ? { n: num(x.n, 0, 999, 1) } : {}), ...(typeof x.text === 'string' ? { text: str(x.text, 500) } : {}), ...(typeof x.b === 'boolean' ? { b: x.b } : {}), ...(typeof x.i === 'boolean' ? { i: x.i } : {}), ...(typeof x.f === 'string' && x.f.length < 40 ? { f: x.f } : {}), ...(pts ? { pts } : {}) };
   };
-  const scenes = (Array.isArray(o.scenes) ? o.scenes : []).slice(0, 500).map((v): Scene => {
+  const scenes = (Array.isArray(o.scenes) ? o.scenes : []).slice(0, MAX_SCENES).map((v): Scene => {
     const s = (v && typeof v === 'object' ? v : {}) as Record<string, unknown>;
     const ref = s.ref as Record<string, unknown> | undefined;
     const cursor = Array.isArray(s.cursor) && s.cursor.length === 2 && s.cursor.every(n => typeof n === 'number') ? s.cursor as [number, number] : s.cursor === null ? null : undefined;
@@ -189,14 +213,14 @@ export function sanitizeStory(d: unknown): Story {
       ...(ref && typeof ref.collection === 'string' && typeof ref.file === 'string' ? { ref: { collection: ref.collection, file: ref.file } } : {}),
       title: str(s.title, 300), caption: str(s.caption), seconds: num(s.seconds, 0.5, 60, 4),
       ease: (['linear', 'ease', 'in', 'out'] as Ease[]).includes(s.ease as Ease) ? s.ease as Ease : 'ease',
-      from: view(s.from), to: view(s.to), marks: (Array.isArray(s.marks) ? s.marks : []).slice(0, 500).map(mark).filter((m): m is Mark => !!m),
+      from: view(s.from), to: view(s.to), marks: (Array.isArray(s.marks) ? s.marks : []).slice(0, MAX_MARKS).map(mark).filter((m): m is Mark => !!m),
       ...(cursor !== undefined ? { cursor } : {}),
       ...((['fade', 'cut', 'slide'] as Transition[]).includes(s.trans as Transition) ? { trans: s.trans as Transition } : {}),
     };
   });
   const voice = o.voice as Record<string, unknown> | undefined;
   return {
-    v: 1, kind: 'story', title: str(o.title, 200) || 'Story', size: o.size === '720p' ? '720p' : '1080p', theme: o.theme === 'light' ? 'light' : 'dark', scenes,
+    v: 1, kind: 'story', title: str(o.title, 200) || 'Story', size: o.size === '720p' ? '720p' : '1080p', theme: o.theme === 'light' ? 'light' : 'dark', scenes, ...(o.hide === false ? { hide: false as const } : {}),
     ...(voice && typeof voice.data === 'string' && /^data:audio\/[\w.+-]+;base64,/.test(voice.data) ? { voice: { name: str(voice.name, 200) || 'Voiceover', data: voice.data } } : {}),
   };
 }

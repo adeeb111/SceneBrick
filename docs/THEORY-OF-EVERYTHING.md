@@ -13,8 +13,8 @@ and keeps them safe as evidence.
 
 It lives in two places:
 
-- **Outside: the tray.** A tray icon and a hotkey. Left-click or Print Screen takes a screenshot. Nothing else runs.
-- **Inside: Studio.** A window you open by right-clicking the tray. Home, Collect, Edit, Draw, Story, Tutorial,
+- **Outside: the tray.** Two icons and the hotkeys. The bird or Print Screen takes a screenshot, the pen starts Live Draw. Nothing else runs.
+- **Inside: Studio.** A window you open by right-clicking either icon. Home, Collect, Edit, Draw, Story, Tutorial,
   Automate, Settings and the Recycle bin. It is made when you open it and destroyed when you close it.
 
 Everything else in this document is detail behind those two.
@@ -25,7 +25,7 @@ Everything else in this document is detail behind those two.
 
 | Promise | What it means in the code |
 |---|---|
-| **Offline** | There is no network code anywhere: no update check, no telemetry, no account, no server. The page's security policy only lets it talk to the app itself (`connect-src 'self' ipc:` in `tauri.conf.json`). OCR models, the cut-out model and fonts ship inside the app. The installer carries WebView2, so even setup never goes online. |
+| **Offline** | There is no network code anywhere: no update check, no telemetry, no account, no server. The page's security policy only lets it talk to the app itself (`connect-src 'self' ipc:` in `tauri.conf.json`). OCR models, the cut-out model and fonts ship inside the app. Setup never goes online either. |
 | **No admin** | Per-user install (`installMode: currentUser`). The hotkey is Windows' own `RegisterHotKey` (through Tauri's global shortcut), never a keyboard hook. "Start with Windows" and "Edit with SceneBrick" are per-user registry entries (HKCU). |
 | **Penny app** | Only the tray runs between captures. Capture overlays, pins, the scrolling-capture window and Studio are made on demand and destroyed on close, and their memory goes with them. |
 | **Evidence** | In an Evidence collection an original is never changed. Its SHA-256 is recorded. A chained history (`.history.jsonl`) logs every change. Evidence pictures are never cleaned up automatically. |
@@ -40,7 +40,7 @@ Everything else in this document is detail behind those two.
 
 ```
    ┌──────────── always running (the penny part) ────────────┐
-   │  tray.rs    left-click: capture · right-click: Studio   │
+   │  tray.rs    bird: capture · pen: Live Draw              │
    │  hotkey.rs  Print Screen (and Ctrl+Shift+X if needed)   │
    └──────────────────────────┬──────────────────────────────┘
                               │ capture::start
@@ -91,7 +91,7 @@ window's code: the overlay must not wait for Studio's code to load.
 1. **Start** (`main.rs`). Windows starts `SceneBrick.exe`: from the Start menu, from "Edit with SceneBrick" on a
    picture, or at sign-in with `--tray` when "Start with Windows" is on.
    - Only one copy runs. A second start hands its files to the first one (single-instance plugin) and exits.
-   - The tray icon is built and the hotkey registered.
+   - The two tray icons are built and the hotkey registered.
    - Housekeeping runs on its own thread: the Recycle bin drops what is older than 30 days (never Evidence), the
      optional auto clean-up moves old unnamed captures to the bin, half-written `.tmp` files older than an hour are
      removed, stale recordings and the last Share copies are cleared.
@@ -124,8 +124,9 @@ Each part follows the same pattern: **what it is · how it works · why it's the
 - **Why:** one place that decides what runs at start and what a closed window must give back.
 
 #### `tray.rs` — the only thing always running
-- Left-click takes a region capture. Right-click opens Studio.
-- The tooltip says which key captures ("click or Print Screen to capture").
+- Two icons. The bird's left-click takes a region capture, the pen's starts Live Draw. Right-click on either opens Studio.
+- Their tooltips say which key does the same.
+- Live Draw loads, unseen, while the mouse rests on the pen, and goes again without a click (`livedraw::near`).
 - `quit_app` is the only way out. `set_steps` turns Steps mode on and off. `repeat_last` takes the last region again.
 
 #### `hotkey.rs` — Print Screen without a hook
@@ -327,9 +328,9 @@ Things only *you* send, and how:
 | **Copy** | The picture goes on the clipboard. |
 | **Open in the sibling PDF app** | A temporary PDF is handed to that app on this PC. |
 
-**The installer** carries WebView2 (`webviewInstallMode` is `offlineInstaller`), so setup never downloads anything.
-That makes the 0.2 setup file about 330 MB (0.1 was about 50 MB). Windows 11 already has WebView2; the bundled one is only put in if it is
-missing.
+**The installer** never downloads anything and doesn't carry WebView2 (`webviewInstallMode` is `skip`). Windows 11 has it
+and most Windows 10 PCs do; on one without it, SceneBrick says to get it from Microsoft. Before 1.1 the installer carried
+it, which made the file about 330 MB.
 
 **One warning, not a block:** if the screenshots folder looks cloud-synced, SceneBrick says so once, because every
 screenshot would then upload through the sync app. The person decides.
@@ -415,7 +416,7 @@ An Evidence collection is for pictures that must hold up later: an incident, a d
 - **Protected windows capture black** (DRM video, some banking and work apps). The overlay warns "This looks black".
 - **Screen video has no sound.**
 - **Evidence shows a change, not an author.** It cannot prove who took a picture or when.
-- **Still to check by hand** (from `HANDOVER.md`):
+- **Still to check by hand** (list in `docs/WINDOWS-CHECKS.md`):
   - two monitors at different scales;
   - protected windows;
   - scrolling capture in a browser;
@@ -467,7 +468,7 @@ Exports go only where you choose.
 
 ## 12. Build, test, release
 
-**Checks** (`HANDOVER.md` section 3; all must pass):
+**Checks** (also in `docs/WINDOWS-CHECKS.md`):
 
 ```powershell
 npm run typecheck
@@ -495,7 +496,8 @@ suite, `npm audit`, an SBOM, `cargo test` and `cargo audit` on Linux, and Window
 **Build:** `npx tauri build` makes the per-user NSIS setup under `src-tauri\target\release\bundle\nsis\`.
 
 **Release:** bump the version in `package.json`, `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml`, then push a
-tag `v0.2.0`. CI builds the installer and publishes the release. A beta tag (`v0.2.0-beta.1`) stays a hidden draft.
+tag such as `v1.1.0`. CI builds the installer and makes a draft release. `scripts/finish-release.ps1` on Adeeb's PC then
+signs it, uploads it and, with `-Publish`, makes it public.
 Work happens on `dev-1.0`; `main` is never pushed by hand.
 
 ---
@@ -526,7 +528,7 @@ Chinese, Japanese and Korean text in PDFs, with Windows' own fonts embedded (onl
 font collections read directly.
 
 ### 13.6 Installs without internet
-The installer carries WebView2 (`offlineInstaller`), so setup never goes online.
+Setup never goes online (`webviewInstallMode` is `skip`). WebView2 has to be on the PC: Windows 11 has it.
 
 ### 13.7 Review and test passes (2026-12-02)
 - **Review fixes:** Send to phone shares pixel-only copies; pictures from outside fully checked, with a 120 million
