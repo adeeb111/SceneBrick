@@ -63,6 +63,10 @@
     cap.gen++; shot = screen(back);
     if (cap.waiting) { cap.waiting = false; window.__emit('capture-go', 0); }
   };
+  const live = (window.__live = { person: true, draw: true, tool: 'pen', color: '#e5484d', ink: 0, spot: false, spot_r: 0.16, frozen: 0, lens: false, zoom: 2, num: 1, timer_end: 0, timer_on: 0, guides: [] });
+  window.__liveSteps = 0;
+  const liveTell = () => window.__emit('livedraw', { ...live });
+  window.__guide = list => { live.guides = list.map((g, i) => ({ id: Date.now() + i, monitor: 0, w: 0, h: 0, text: '', n: 1, until: Date.now() + 15000, from: 'Helper', ...g })); liveTell(); };
   const capEnd = () => { shot = null; cap.shown = false; };
   const during = v => { if (!shot) throw 'This capture is over.'; return v; };
   const H = {
@@ -150,6 +154,22 @@
     'plugin:event|listen': a => { ((window.__listeners ??= {})[a.event] ??= []).push(a.handler); return cbId++; }, 'plugin:event|unlisten': () => {},
     'plugin:dialog|open': () => window.__open ?? null,
     'plugin:window|set_title': a => { window.__title = a.value ?? a.title; }, 'plugin:window|is_fullscreen': () => !!window.__full, 'plugin:window|set_fullscreen': a => { window.__full = a.value; },
+    /* Live Draw: the state as livedraw.rs keeps it, sent back after each change; a test adds guides with __guide() */
+    livedraw_open: () => { window.__liveOpened = true; },
+    livedraw_ready: a => ({ screen: { m: a.m, w: innerWidth, h: innerHeight }, view: { ...live } }), livebar_ready: () => ({ screen: null, view: { ...live } }),
+    livedraw_still: () => screen('#ffe9c7'),
+    livedraw_set: a => {
+      const c = { ...a.change };
+      if (c.tool) live.draw = true;
+      if ('timer' in c) live.timer_end = c.timer ? Date.now() + c.timer * 60000 : 0;
+      if (c.freeze) { live.frozen = 1; live.draw = true; }
+      if (c.freeze === false || c.draw === false) { live.frozen = 0; live.lens = false; }
+      if (c.spot) live.lens = false; if (c.lens) live.spot = false;
+      delete c.timer; delete c.freeze; Object.assign(live, c); liveTell();
+    },
+    livedraw_did: () => { window.__liveSteps++; },
+    livedraw_act: a => { (window.__liveActs ??= []).push(a.what); if (a.what === 'undo' && window.__liveSteps-- > 0) window.__emit('livedraw-do', 'undo'); if (a.what === 'clear') window.__emit('livedraw-do', 'clear'); if (a.what === 'capture') window.__emit('livedraw-said', 'ss4 saved in Case 1 and copied'); },
+    livebar_fit: a => { window.__barFit = [a.w, a.h]; }, livebar_drag: a => { (window.__barDrag ??= []).push(a.step); }, livefrom_close: () => { window.__guide([]); },
     batch_take: async () => { const b = window.__batchFiles ?? []; window.__batchFiles = []; if (b.length) await window.__seedFolder(); return b; },
     note_take: () => { const n = window.__note ?? null; window.__note = null; return n; },
     note_act: a => { window.__noteAct = a; },

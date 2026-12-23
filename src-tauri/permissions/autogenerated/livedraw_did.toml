@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-livedraw-did"
+description = "Enables the livedraw_did command without any pre-configured scope."
+commands.allow = ["livedraw_did"]
+
+[[permission]]
+identifier = "deny-livedraw-did"
+description = "Denies the livedraw_did command without any pre-configured scope."
+commands.deny = ["livedraw_did"]

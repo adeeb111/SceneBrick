@@ -118,6 +118,11 @@ Check each item by hand. Note anything that fails with the steps to reproduce it
       after Win+M and Win+D they are where they were.
 - Desk: Shift+Print Screen opens and closes it; a picture dragged into Teams, Outlook and a folder; "Pin what I copied" with text
       and with a picture. A table copied into Excel: 1/1/2 stays 1/1/2. Memory of the tray with Desk closed again.
+- Live Draw: Ctrl+Shift+D opens it, draws, and goes to the mouse: clicks and typing reach the program in front, which keeps
+      the keyboard. The toolbar stays above the drawing after a click on it, on two monitors and at 100% and 150%, drags and shrinks.
+      Print Screen while drawing: drawings in the picture, no toolbar, the capture screen on top, the toolbar back after.
+      Freeze, magnifier, Capture, countdown, light in mouse mode. An AI app's guides: no click or focus taken, Esc hides them once
+      and then belongs to the program again. The page's process ended in Task Manager: every window goes. Closed: memory as before.
 - Ask: a question answered with its picture, two pictures compared, Memory; Studio's memory with Ask open and after leaving it.
 - AI tools in Draw: add a tool program in Settings (SceneBrick's own `"…\scenebrick.exe" --mcp` works as one),
       Draw's spark button lists its tools, a run brings pictures and text in, and no tool program is left running.
