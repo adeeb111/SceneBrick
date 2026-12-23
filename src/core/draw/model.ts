@@ -30,7 +30,7 @@ export interface Origin { file: string; where?: string; at: number }
 /** A Live Brick: this item shows a project workbook's cell or chart and updates with it. */
 export interface LiveRef { book: string; sheet: string; /** the sheet's lasting id (a rename keeps it); older items have only the name */ sheetId?: string; range: { r: number; c: number; r2: number; c2: number }; chart?: { type: 'bar' | 'line' | 'pie'; title: string; w: number; h: number } }
 export interface DText { /** items with the same group are picked and moved as one */ g?: string; id: string; text: string; x: number; y: number; size?: number; color?: string; b?: boolean; mono?: boolean; layer?: 'drawing' | 'notes'; live?: LiveRef; origin?: Origin }
-export interface DNote { id: string; text: string; x: number; y: number; g?: string }
+export interface DNote { id: string; text: string; x: number; y: number; g?: string; /** letter size; left out: 10.5, as notes always were */ fs?: number }
 export interface DLink {
   id: string; a: string; b: string; label?: string; color?: string; width?: number;
   dash?: '' | 'dash' | 'dot'; arrow?: '' | 'to' | 'from' | 'both'; curve?: '' | 'elbow';
@@ -157,7 +157,7 @@ export function sanitizePage(raw: unknown): DPage {
       return cleanOrigin(size(colour(rotOut(o), 'color', 'fill')));
     }),
     texts: arr<DText>('texts', x => str(x.id) && num(x.x) && num(x.y)).map(t => cleanOrigin(size(colour(common({ ...t, text: textOf(t.text) }), 'color')))),
-    notes: arr<DNote>('notes', x => str(x.id) && num(x.x) && num(x.y)).map(n => common({ ...n, text: textOf(n.text) })),
+    notes: arr<DNote>('notes', x => str(x.id) && num(x.x) && num(x.y)).map(n => size(common({ ...n, text: textOf(n.text) }))),
     links: arr<DLink>('links', x => str(x.id) && ids.has(x.a as string) && ids.has(x.b as string)).map(l => colour({ ...common(l), dash: pick(l.dash, ['', 'dash', 'dot'] as const, undefined), arrow: pick(l.arrow, ['', 'to', 'from', 'both'] as const, undefined), curve: pick(l.curve, ['', 'elbow'] as const, undefined), label: typeof l.label === 'string' ? l.label.slice(0, 500) : undefined, la: typeof l.la === 'string' ? l.la.slice(0, 200) : undefined, lb: typeof l.lb === 'string' ? l.lb.slice(0, 200) : undefined, ld: pulled(l.ld), em: num(l.em) ? l.em : undefined, lt: l.lt === undefined || (typeof l.lt === 'string' && /^[a-z0-9]{1,8}$/.test(l.lt)) ? l.lt : undefined, ja: port(l.ja), jb: port(l.jb), ...(l.width !== undefined ? { width: clamp(l.width, 0.25, 40) } : {}) }, 'color')),
     // every row as wide as the column list, so no cell is drawn outside the table
     tables: arr<DTable>('tables', x => str(x.id) && num(x.x) && num(x.y) && Array.isArray(x.rows) && Array.isArray(x.cols) && (x.cols as unknown[]).length > 0).map(t => {

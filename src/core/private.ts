@@ -64,6 +64,7 @@ function labelKind(bare: string, prev = ''): LabelKind | null {
 }
 /* "Card number", "Account no", "Social security number": the word before "number" that makes what follows private */
 const NUMBER_OF = new Set(['card', 'account', 'acct', 'security', 'insurance', 'passport', 'licence', 'license', 'routing', 'iban', 'tax', 'ssn', 'social', 'customer', 'patient', 'member']);
+const NUMBERED = /^(account|acct|a\/c|sin|ssn|nin|iban)$/i;
 const NUMBER = /^(number|no|nr|num|#)$/i;
 /* what stands before a name in a command or a script: "--password", "-Token", "$env:DB_PASSWORD" */
 const LEAD = /^[{("'`]*(?:\$env:|\$\{?|--?(?=[A-Za-z]))/i;
@@ -97,6 +98,9 @@ function validIpv4(s: string): boolean {
 /* postgres://user:password@host */
 const LOGIN_URL = /^[a-z][a-z0-9+.-]*:\/\/[^\s/@:]*:[^\s/@]+@/i;
 
+/** A Canadian social insurance number, in its three groups. */
+const sin = (s: string) => /^\d{3}[ -]\d{3}[ -]\d{3}$/.test(s) && luhn(s.replace(/\D/g, ''));
+
 /** What kind of private thing a single word is, if any. */
 export function classify(raw: string): Kind | null {
   /* "ip=10.0.0.1", "<john@x.com>", "'10.0.0.1'": judge the value, not its wrapping */
@@ -107,7 +111,7 @@ export function classify(raw: string): Kind | null {
   if ((IPV4.test(s.replace(/,/g, '.')) && validIpv4(s.replace(/,/g, '.'))) || almostIpv4(s)) return 'ip';
   if (IPV6.test(s) && (s.match(/:/g)?.length ?? 0) >= 2 && /[0-9a-f]{2,}/i.test(s) && !/^\d+:\d+(:\d+)?$/.test(s)) return 'ip';
   if (LOGIN_URL.test(s) || (/^https?:\/\//i.test(s) && URL_KEY.test(s))) return 'url';
-  if (SSN.test(s)) return 'secret';
+  if (SSN.test(s) || sin(s)) return 'secret';
   const digits = s.replace(/[\s()-]/g, '');
   if (/^\d{13,19}$/.test(digits) && luhn(digits)) return 'card';
   if (iban(s)) return 'iban';
@@ -279,6 +283,11 @@ export function findPrivate(words: Word[]): Finding[] {
       if (col.length) { col.forEach(secret); continue; }
       if (own && value.length && !nextLabel(value[0].s) && labelKind(bareOf(value[0].s)) === null && !MESSAGE.test(unwrap(value[0].s))) { secret(value); continue; }
     }
+    /* "Account 00451277889", "SIN 046 454 286": the number straight after its name */
+    if (NUMBERED.test(bare) && value[0] && /^\d[\d-]*[,.;)]?$/.test(value[0].s)) {
+      const run = value.slice(0, value.findIndex(x => !/^\d[\d-]*[,.;)]?$/.test(x.s)) >>> 0);
+      if (run.map(x => x.s.replace(/\D/g, '')).join('').length >= 6) { secret(run); continue; }
+    }
     const long = value.map(x => unwrap(x.s)).join(' ').length >= 3;
     /* "password: correct horse battery staple", "PSK hunter22", "Password is hunter22": every word after the label on
        its line. Key, pass and pin count only with a ":", "=" or "is" and a value with a digit or sign ("the key point",
@@ -330,7 +339,7 @@ export function findPrivate(words: Word[]): Finding[] {
       /* "… 0343 6467, jane@bank.example": the comma after the last group is no part of the number */
       const joined = ws.map(x => x.s).join(' ').replace(/[,.;:)\]]+$/, '');
       const digits = joined.replace(/[\s()-]/g, '');
-      const kind: Kind | null = /^\d{13,19}$/.test(digits) && luhn(digits) ? 'card' : PHONE.test(joined) && digits.replace(/^\+/, '').length >= 10 && digits.replace(/^\+/, '').length <= 15 ? 'phone' : null;
+      const kind: Kind | null = sin(joined) ? 'secret' : /^\d{13,19}$/.test(digits) && luhn(digits) ? 'card' : PHONE.test(joined) && digits.replace(/^\+/, '').length >= 10 && digits.replace(/^\+/, '').length <= 15 ? 'phone' : null;
       if (kind) { out.push({ kind, text: joined, words: ws, ...box(ws) }); ws.forEach(x => used.add(x)); break; }
     }
   }

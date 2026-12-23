@@ -123,6 +123,26 @@ export function named(all: Ref[], text: string, active: string): Ref[] {
 export interface Here { active: string; now: number; /** what changed between two pictures: a line each, how many were not certain, and how many places look different with nothing to read */ compare(a: Ref, b: Ref): Promise<Changed> }
 export interface Changed { lines: string[]; unsure: number; places: number }
 
+/** "What is the total of order 10250?": the lines that hold that number, each once. A number no picture has is said. */
+export function byNumber(all: Ref[], t: string): Reply | null {
+  const nums = [...new Set((t.match(/(?<![\w.:/-])[A-Z]{0,5}-?\d{4,}(?![\w.:/-]*\d)/gi) ?? []))];
+  if (nums.length !== 1 || !/^(?:what|who|when|where|which|how much|is|was|tell|give|show|find)\b/i.test(t)) return null;
+  const n = nums[0], year = /^(19|20)\d\d$/.test(n), whole = new RegExp(`(?<![\\w])${n.replace(/[-]/g, '\\-')}(?![\\w])`, 'i');
+  if (year) return null;
+  const got = new Map<string, { line: string; r: Ref }>();
+  for (const r of newest(all)) for (const line of [...r.item.caption.split('\n'), ...(r.item.text ?? '').split('\n')].map(l => l.trim())) {
+    if (!whole.test(line)) continue;
+    /* the same amounts and dates: the same line, read a little differently */
+    const key = (line.match(/[$€£]?\d[\d,]*\.\d\d\b/g) ?? [line.toLowerCase()]).join(' '), old = got.get(key);
+    if (!old || line.length < old.line.length) got.set(key, { line, r });
+  }
+  if (!got.size) return new RegExp(`\\b(?:of|for|on|in|about) (?:[a-z#]+ ){0,2}${n}`, 'i').test(t) ? say(`No picture has ${n}.${unread(all)}`) : null;
+  /* only the number itself on a line says nothing about it */
+  const lines = [...got.values()].filter(x => x.line.length > n.length + 2).slice(0, 4);
+  if (!lines.length) return null;
+  return { kind: 'answer', text: lines.map(x => hideKeys(x.line)).join('\n'), cites: [...new Map(lines.map(x => [pathOf(x.r), cite(x.r)])).values()], from: 'files', fixed: [], label: 'worked', worked: [] };
+}
+
 /** What SceneBrick answers itself; null: MindBot answers. */
 export async function own(all: Ref[], asked: string, h: Here): Promise<Reply | null> {
   const t = asked.trim().replace(/[?!.\s]+$/, '').replace(/\s+/g, ' ');
@@ -136,6 +156,8 @@ export async function own(all: Ref[], asked: string, h: Here): Promise<Reply | n
     const look = [unsure ? `${some(unsure, 'change')} not certain` : '', places ? `${some(places, 'other place')} look${places === 1 ? 's' : ''} different` : ''].filter(Boolean).join(', ');
     return { kind: 'answer', text: [lines.join('\n') || (look ? '' : 'Nothing changed that I can see.'), look && `${look}. To check, select both in Collect and choose Compare.`].filter(Boolean).join('\n'), cites: [cite(a), cite(b)], from: 'files', fixed: [], label: unsure ? 'suspected' : 'worked', worked: lines };
   }
+  const numbered = NUMBER_IN.test(t) || LIST.test(t) || WHICH.test(t) || COUNT.test(t) ? null : byNumber(all, t);
+  if (numbered) return numbered;
   if (AGAIN.test(t) && !NUMBER_IN.test(t)) {
     const list = repeats(all).slice(0, 8);
     if (!list.length) return say(`No error is on more than one picture.${unread(all)}`);

@@ -153,6 +153,10 @@ struct View {
     /// Seconds a drawing stays; 0 keeps it.
     ink: u32,
     spot: bool,
+    /// A white board over the programs while drawing.
+    board: bool,
+    /// How thick lines are: 1 is the usual pen.
+    width: f64,
     /// The light's radius, as a part of the screen's height.
     spot_r: f64,
     /// Which still is shown; 0 is the live screen.
@@ -201,6 +205,8 @@ static LIVE: Mutex<Live> = Mutex::new(Live {
         color: String::new(),
         ink: 0,
         spot: false,
+        board: false,
+        width: 1.0,
         spot_r: 0.16,
         frozen: 0,
         lens: false,
@@ -246,7 +252,7 @@ impl Live {
         if v.color.is_empty() {
             v.color = "#e5484d".into();
         }
-        (v.spot, v.lens, v.frozen, v.num, v.timer_end) = (false, false, 0, 1, 0);
+        (v.spot, v.board, v.lens, v.frozen, v.num, v.timer_end) = (false, false, false, 0, 1, 0);
         self.steps.clear();
     }
 
@@ -260,7 +266,7 @@ impl Live {
         self.stills = vec![];
         self.steps = vec![];
         let v = &mut self.view;
-        (v.person, v.draw, v.spot, v.lens, v.frozen, v.timer_end) = (false, false, false, false, 0, 0);
+        (v.person, v.draw, v.spot, v.board, v.lens, v.frozen, v.timer_end) = (false, false, false, false, false, 0, 0);
         v.guides.clear();
         was
     }
@@ -279,6 +285,11 @@ impl Live {
         v.num = c.num.unwrap_or(v.num).clamp(1, 999);
         v.draw = c.draw.unwrap_or(v.draw);
         v.spot_r = c.spot_r.filter(|r| r.is_finite()).unwrap_or(v.spot_r).clamp(0.04, 0.6);
+        v.width = c.width.filter(|w| w.is_finite()).unwrap_or(v.width).clamp(0.5, 4.0);
+        v.board = c.board.unwrap_or(v.board);
+        if c.board == Some(true) {
+            v.draw = true;
+        }
         v.zoom = c.zoom.filter(|z| z.is_finite()).unwrap_or(v.zoom).clamp(2.0, 4.0);
         /* one thing follows the pointer at a time */
         if let Some(on) = c.spot {
@@ -295,9 +306,13 @@ impl Live {
         let freeze = c.freeze == Some(true) && v.frozen == 0;
         if freeze {
             v.draw = true;
+            v.board = false;
         }
         /* a click on a still would land in a program nobody sees: mouse mode always shows the live screen */
-        if c.freeze == Some(false) || !v.draw {
+        if !v.draw {
+            v.board = false;
+        }
+        if c.freeze == Some(false) || !v.draw || v.board {
             v.frozen = 0;
             v.lens = false;
             self.stills = vec![];
@@ -315,6 +330,8 @@ pub struct Change {
     color: Option<String>,
     ink: Option<u32>,
     spot: Option<bool>,
+    board: Option<bool>,
+    width: Option<f64>,
     spot_r: Option<f64>,
     freeze: Option<bool>,
     lens: Option<bool>,

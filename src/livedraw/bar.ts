@@ -11,6 +11,7 @@ const TOOLS: [string, string, string][] = [
   ['text', icons.text, 'Text'], ['num', icons.num, 'Numbered steps'], ['laser', icons.laser, 'Laser: a trail that fades'], ['eraser', icons.eraser, 'Eraser: takes one drawing away'],
 ];
 const INK: [number, string][] = [[0, 'Keep'], [2, '2 s'], [5, '5 s'], [10, '10 s']];
+const WIDTHS: [number, string][] = [[0.6, 'Thin'], [1, 'Medium'], [2, 'Thick']];
 const MINUTES = [1, 5, 10, 15, 30, 60];
 /** Not used for this long (ms), it shrinks when that is on; and how long a message stays. */
 const IDLE = 4000, SAID = 3500;
@@ -27,7 +28,7 @@ export async function livebar(): Promise<void> {
   const b = (a: string, icon: string, tip: string, on?: boolean, more = '') =>
     `<button data-a="${a}" title="${esc(tip)}" aria-label="${esc(tip)}"${on === undefined ? '' : ` aria-pressed="${on}"`}${more}>${icon}</button>`;
   const panels: Record<string, (v: LiveView) => string> = {
-    color: v => `<div class="lb-row" role="group" aria-label="Colour">${COLORS.map((c, i) => b(`color:${c}`, `<i class="sw" style="background:${c}"></i>`, NAMES[i], v.color === c)).join('')}<span class="sep"></span><span>Ink stays</span>${INK.map(([s, l]) => b(`ink:${s}`, l, s ? `Drawings go after ${s} seconds` : 'Drawings stay', v.ink === s, ' class="word"')).join('')}</div>`,
+    color: v => `<div class="lb-row" role="group" aria-label="Colour">${COLORS.map((c, i) => b(`color:${c}`, `<i class="sw" style="background:${c}"></i>`, NAMES[i], v.color === c)).join('')}<span class="sep"></span>${WIDTHS.map(([w, l]) => b(`width:${w}`, `<i class="sw" style="width:${6 + w * 6}px;height:${6 + w * 6}px;background:currentColor"></i>`, l, v.width === w)).join('')}<span class="sep"></span><span>Ink stays</span>${INK.map(([s, l]) => b(`ink:${s}`, l, s ? `Drawings go after ${s} seconds` : 'Drawings stay', v.ink === s, ' class="word"')).join('')}</div>`,
     timer: v => `<div class="lb-row"><span>Countdown, minutes</span>${MINUTES.map(n => b(`timer:${n}`, String(n), `${n} ${n === 1 ? 'minute' : 'minutes'}`, undefined, ' class="word"')).join('')}${v.timer_end ? b('timer:0', 'Stop', 'Stop the countdown', undefined, ' class="word"') : ''}</div>`,
   };
   function draw(): void {
@@ -38,9 +39,9 @@ export async function livebar(): Promise<void> {
       root.innerHTML = small ? b('grow', v.draw ? tool[1] : icons.mouse, v.draw ? 'Drawing. Show the tools' : 'Show the tools', v.draw)
         : `<div class="lb-row main"><span class="grip" title="Drag to move">${icons.dragout}</span>${b('mouse', icons.mouse, 'Mouse: use your programs, the drawings stay (Esc)', !v.draw)}<span class="sep"></span>
         ${TOOLS.map(([t, i, n]) => b(`tool:${t}`, i, n, v.draw && v.tool === t)).join('')}
-        ${b('panel:color', `<i class="sw" style="background:${v.color}"></i>`, 'Colour, and how long ink stays', undefined, ` aria-expanded="${panel === 'color'}"`)}<span class="sep"></span>
+        ${b('panel:color', `<i class="sw" style="background:${v.color}"></i>`, 'Colour, thickness, and how long ink stays', undefined, ` aria-expanded="${panel === 'color'}"`)}<span class="sep"></span>
         ${b('undo', icons.undo, 'Undo (Ctrl+Z)')}${b('clear', icons.trash, 'Clear all drawings')}<span class="sep"></span>
-        ${b('spot', icons.spot, v.draw ? 'Spotlight: scroll to resize it' : 'Spotlight', v.spot)}${b('freeze', icons.freeze, v.frozen ? 'Back to the live screen' : 'Freeze the screen', v.frozen > 0)}${b('lens', icons.magnify, v.frozen ? 'Magnifier: scroll to zoom' : 'Magnifier: freeze the screen first', v.lens, v.frozen ? '' : ' disabled')}
+        ${b('spot', icons.spot, v.draw ? 'Spotlight: scroll to resize it' : 'Spotlight', v.spot)}${b('board', icons.box2, v.board ? 'Back to the live screen' : 'White board', v.board)}${b('freeze', icons.freeze, v.frozen ? 'Back to the live screen' : 'Freeze the screen', v.frozen > 0)}${b('lens', icons.magnify, v.frozen ? 'Magnifier: scroll to zoom' : 'Magnifier: freeze the screen first', v.lens, v.frozen ? '' : ' disabled')}
         ${b('panel:timer', icons.timer, 'Countdown', undefined, ` aria-expanded="${panel === 'timer'}"`)}${b('capture', icons.save, 'Save this screen with the drawings')}<span class="sep"></span>
         ${b('hide', icons.autohide, 'Shrink when not used', hide)}${b('shrink', icons.shrink, 'Shrink')}${b('close', icons.close, 'Close Live Draw')}</div>
         ${panel ? panels[panel](v) : ''}${said ? `<div class="lb-row said" role="status">${esc(said)}</div>` : ''}`;
@@ -74,8 +75,8 @@ export async function livebar(): Promise<void> {
   draw();
   rest();
   /* as it was last time */
-  const color = kept('live.color'), ink = kept('live.ink');
-  if (color || ink) void api.liveSet({ ...(color ? { color } : {}), ...(ink ? { ink: Number(ink) } : {}) });
+  const color = kept('live.color'), ink = kept('live.ink'), width = kept('live.width');
+  if (color || ink || width) void api.liveSet({ ...(color ? { color } : {}), ...(ink ? { ink: Number(ink) } : {}), ...(width ? { width: Number(width) } : {}) });
 
   /* moved by its handle, or by the whole of it when small: there a press without a move opens it */
   let from: { x: number; y: number; moved: boolean } | null = null, dragged = false;
@@ -108,6 +109,8 @@ export async function livebar(): Promise<void> {
       if (a === 'mouse') { panel = ''; await api.liveSet({ draw: false }); }
       if (a === 'color') { kept('live.color', val); await api.liveSet({ color: val }); }
       if (a === 'ink') { kept('live.ink', val); await api.liveSet({ ink: Number(val) }); }
+      if (a === 'width') { kept('live.width', val); await api.liveSet({ width: Number(val) }); }
+      if (a === 'board') await api.liveSet({ board: !v.board });
       if (a === 'timer') { panel = ''; await api.liveSet({ timer: Number(val) }); }
       if (a === 'spot') await api.liveSet({ spot: !v.spot });
       if (a === 'freeze') await api.liveSet({ freeze: !v.frozen });

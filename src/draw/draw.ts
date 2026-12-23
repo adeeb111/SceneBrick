@@ -9,7 +9,7 @@ import { announce, keepFocus, quietFocus, esc, ask, dialog } from '../ui/dom';
 import { COLORS } from '../core/marks';
 import { settings, guardLeave } from '../studio/studio';
 import { isLive, isShown, registerDraw, saveFromDraw, modeSwitch, wireModeSwitch, onClose } from '../studio/workspace';
-import { movePage, emptyPage, PAGE_MAX_ITEMS, normalizePage, sanitizePage, uid, bbOf, parseTsv, type DPage, type DBox, type Shape, type DLink } from '../core/draw/model';
+import { movePage, emptyPage, PAGE_MAX_ITEMS, normalizePage, sanitizePage, uid, bbOf, parseTsv, type DPage, type DBox, type DNote, type DText, type Shape, type DLink } from '../core/draw/model';
 import { toPrims, toSvg, boxIndex, cellRect, rowH, type Prim } from '../core/draw/display';
 import { GLYPH } from '../core/draw/glyphs';
 import { deviceGroups, packsFor, deviceName } from '../core/draw/device-sets';
@@ -98,7 +98,7 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
       <button class="btn ghost" data-a="undo" title="Undo (Ctrl+Z)" aria-label="Undo (Ctrl+Z)">${icons.undo}</button>
       <button class="btn ghost" data-a="redo" title="Redo (Ctrl+Y)" aria-label="Redo (Ctrl+Y)">${icons.undo.replace('<svg', '<svg style="transform:scaleX(-1)"')}</button>
       <button class="btn ghost" data-a="grid" title="Snap to grid" aria-label="Snap to grid">${icons.snap}</button>
-      <button class="btn ghost" data-a="notes" title="Show or hide the notes layer">${icons.note} Notes</button>
+      <button class="btn ghost" data-a="notes" aria-pressed="true" title="Show or hide the notes layer">${icons.note} Notes</button>
       <button class="btn ghost" data-a="fit" title="Show the whole drawing (Ctrl+0). Ctrl+1 is full size."><span data-v="zoom">100%</span></button>
       <select data-a="export" data-menu aria-label="Export"><option value="">Export…</option><option value="png">Picture (PNG)</option><option value="svg">SVG</option><option value="copy">Copy picture</option><optgroup label="In a hand-drawn look">${LOOKS.map(l => `<option value="look:${l.id}">${l.name}</option>`).join('')}</optgroup></select>
       <button class="btn primary" data-a="save">${icons.save} Save</button>
@@ -193,6 +193,7 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
     return [...by].map(([id, ps]) => { const r = rotOf(id, ix); return r ? `<g transform="${r}">${toSvg(ps)}</g>` : toSvg(ps); }).join('');
   }
   let showNotes = true;
+  const notesOn = (on: boolean) => { showNotes = on; main.querySelector('[data-a="notes"]')?.setAttribute('aria-pressed', String(on)); };
   function applyView(): void {
     svg.setAttribute('viewBox', `${vb.x} ${vb.y} ${vb.w} ${vb.h}`);
     main.querySelector('[data-v="zoom"]')!.textContent = `${Math.round((svg.clientWidth / vb.w) * 100)}%`;
@@ -619,9 +620,9 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
     render();
   }
   async function addNote(p: { x: number; y: number }): Promise<void> {
-    const v = await typeAt({ x: p.x, y: p.y, w: 170, h: 40 }, '', { label: 'Note', lines: true });
+    const v = await typeAt({ x: p.x, y: p.y, w: 227, h: 40 }, '', { label: 'Note', size: 14, lines: true });
     if (!v?.trim()) return;
-    snap(); const id = uid('DN:'); page.notes.push({ id, text: v, x: sn(p.x), y: sn(p.y) });
+    snap(); const id = uid('DN:'); page.notes.push({ id, text: v, x: sn(p.x), y: sn(p.y), fs: 14 }); notesOn(true);
     sel.clear(); sel.add(id); render();
   }
   async function addText(p: { x: number; y: number }): Promise<void> {
@@ -638,13 +639,15 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
     let h = '';
     if (boxes.length && !boxes.some(b => b.icon)) h += `<select data-p="shape" aria-label="Shape">${shapes(boxes[0].shape).map(([s, n]) => `<option value="${s}" ${boxes[0].shape === s ? 'selected' : ''}>${n}</option>`).join('')}</select>`;
     if (boxes.length) h += `<label class="row" title="Fill" style="flex:none;flex-wrap:nowrap"><input type="checkbox" data-p="fill" ${boxes[0]?.fill ? 'checked' : ''}> Fill</label>`;
+    const said = words();
+    if (said.length) { const now = sizeOf(said[0]); h += `<select data-p="size" aria-label="Text size" title="Text size">${[...new Set([8, 11, 14, 18, 24, 36, 48, now])].sort((a, b) => a - b).map(v => `<option ${v === now ? 'selected' : ''}>${v}</option>`).join('')}</select>`; }
     if (links.length) {
       /* link types are network work: others see them only on a line that already has one */
       if (network() || links.some(l => l.lt)) h += `<select data-p="lt"><option value="">Plain line</option>${LINK_GROUPS.map(g => `<optgroup label="${g}">${LINK_TYPES.filter(t => t.group === g).map(t => `<option value="${t.id}" ${links[0].lt === t.id ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</optgroup>`).join('')}</select>`;
       h += `<select data-p="arrow">${[['', 'No arrow'], ['to', 'Arrow →'], ['from', 'Arrow ←'], ['both', 'Both']].map(([v, n]) => `<option value="${v}" ${(links[0].arrow ?? '') === v ? 'selected' : ''}>${n}</option>`).join('')}</select>`;
       h += `<select data-p="curve"><option value="">Straight</option><option value="elbow" ${links[0].curve === 'elbow' ? 'selected' : ''}>Elbow</option></select>`;
     }
-    if (boxes.length > 1) h += `<button class="btn ghost" data-p="al" title="Align left" aria-label="Align left">${icons.alignleft}</button><button class="btn ghost" data-p="at" title="Align top" aria-label="Align top">${icons.aligntop}</button><button class="btn ghost" data-p="ac" title="Centre" aria-label="Centre">${icons.aligncentre}</button><button class="btn ghost" data-p="dh" title="Space across" aria-label="Space across">${icons.spaceacross}</button><button class="btn ghost" data-p="dv" title="Space down" aria-label="Space down">${icons.spacedown}</button>`;
+    if (boxes.length > 1) h += `<button class="btn ghost" data-p="al" title="Align left" aria-label="Align left">${icons.alignleft}</button><button class="btn ghost" data-p="at" title="Align top" aria-label="Align top">${icons.aligntop}</button><button class="btn ghost" data-p="ac" title="Centre in a column" aria-label="Centre in a column">${icons.aligncentre}</button><button class="btn ghost" data-p="am" title="Middle in a row" aria-label="Middle in a row">${icons.alignmiddle}</button><button class="btn ghost" data-p="dh" title="Space across" aria-label="Space across">${icons.spaceacross}</button><button class="btn ghost" data-p="dv" title="Space down" aria-label="Space down">${icons.spacedown}</button>`;
     if (boxes.length) h += `<button class="btn ghost" data-p="rotl" title="Turn left" aria-label="Turn left"><span style="display:flex;transform:scaleX(-1)">${icons.turn}</span></button><button class="btn ghost" data-p="rotr" title="Turn right" aria-label="Turn right">${icons.turn}</button>`;
     if (boxes.length) h += `<button class="btn ghost" data-p="front" title="To the front" aria-label="To the front">${icons.front}</button><button class="btn ghost" data-p="back" title="To the back" aria-label="To the back">${icons.back}</button><button class="btn ghost" data-p="layer" title="Move to the notes layer, or back">${boxes[0].layer === 'notes' ? 'To drawing' : 'To notes'}</button>`;
     const of = everything().filter(x => sel.has(x.id));
@@ -659,6 +662,12 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
     /* rewritten only when it changes: a drag redraws every frame, and an open list would close under the mouse */
     if (h !== propsHtml) { keepFocus(props, () => { props.innerHTML = h; }); propsHtml = h; }
   }
+  let byMouse = false;
+  props.addEventListener('pointerdown', () => { byMouse = true; });
+  props.addEventListener('keydown', () => { byMouse = false; });
+  /** What is picked and has letters, with the size they have now. */
+  function words() { return [...page.boxes, ...page.texts, ...page.notes, ...page.tables].filter(x => sel.has(x.id)); }
+  const sizeOf = (x: ReturnType<typeof words>[number]): number => { const y = x as { fs?: number; size?: number }; return Math.round(Number(y.fs ?? y.size) || (page.texts.includes(x as DText) ? 12 : 'rows' in x ? 10 : 11)); };
   props.addEventListener('change', e => {
     const t = e.target as HTMLInputElement | HTMLSelectElement;
     snap();
@@ -667,8 +676,11 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
     if (t.dataset.p === 'fill') boxes.forEach(b => (b.fill = (t as HTMLInputElement).checked ? tint(b.color ?? color) : undefined));
     if (t.dataset.p === 'lt') links.forEach(l => { l.lt = t.value || undefined; });
     if (t.dataset.p === 'arrow') { lastArrow = t.value as DLink['arrow']; links.forEach(l => (l.arrow = lastArrow)); }
+    if (t.dataset.p === 'size') { const v = Number(t.value); for (const x of words()) if (page.texts.includes(x as DText)) (x as DText).size = v; else (x as DNote).fs = v; }
     if (t.dataset.p === 'curve') links.forEach(l => (l.curve = t.value as DLink['curve']));
     render();
+    /* chosen with the mouse: the keys are the drawing's again */
+    if (byMouse) svg.focus({ preventScroll: true });
   });
   props.addEventListener('click', e => {
     const p = (e.target as HTMLElement).closest<HTMLElement>('button[data-p]')?.dataset.p;
@@ -686,6 +698,7 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
     if (p === 'layer') bs.forEach(b => (b.layer = b.layer === 'notes' ? 'drawing' : 'notes'));
     if (p === 'al') { const m = Math.min(...bs.map(b => b.x - b.w / 2)); bs.forEach(b => (b.x = m + b.w / 2)); }
     if (p === 'at') { const m = Math.min(...bs.map(b => b.y - b.h / 2)); bs.forEach(b => (b.y = m + b.h / 2)); }
+    if (p === 'am') { const m = bs.reduce((t, b) => t + b.y, 0) / bs.length; bs.forEach(b => (b.y = m)); }
     if (p === 'ac') { const m = bs.reduce((t, b) => t + b.x, 0) / bs.length; bs.forEach(b => (b.x = m)); }
     if (p === 'dh' || p === 'dv') {
       const k = p === 'dh' ? 'x' : 'y';
@@ -992,7 +1005,7 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
     if (a === 'save') void (onPic ? saveFromDraw().catch(err => toast(errText(err), true)) : save());
     if (a === 'back') onPic?.back();
     if (a === 'fit') fitAll();
-    if (a === 'notes') { showNotes = !showNotes; render(); toast(showNotes ? 'Notes layer shown' : 'Notes layer hidden'); }
+    if (a === 'notes') { notesOn(!showNotes); render(); toast(showNotes ? 'Notes layer shown' : 'Notes layer hidden'); }
   });
   /* unsaved work is kept every 30 seconds, only when something changed since the last time */
   let kept = 0;

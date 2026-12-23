@@ -6,6 +6,7 @@ import { api, type LiveView } from '../api';
 import { weight, type Mark } from '../core/marks';
 import { Ink, left, paint, type Drawn } from './ink';
 import { showGuides } from './guides';
+import { shownLines } from '../ui/dom';
 
 /** The laser's trail (ms), and how long "Time is up" stays. */
 const TRAIL = 600, OVER = 15_000;
@@ -60,7 +61,7 @@ export async function livedraw(m: number): Promise<void> {
   const retop = () => { topFrame ||= requestAnimationFrame(() => { topFrame = 0; top(); }); };
   function top(): void {
     gn.clearRect(0, 0, w, h);
-    if (drag) paint(gn, { ...drag, id: 0, born: 0, life: 0 } as Drawn, lw, 0);
+    if (drag) paint(gn, { ...drag, k: view!.width, id: 0, born: 0, life: 0 } as Drawn, lw, 0);
     const now = performance.now();
     trail = trail.filter(p => now - p.t < TRAIL);
     if (laser() && at) {
@@ -148,6 +149,7 @@ export async function livedraw(m: number): Promise<void> {
     room(v);
     if (was && was.draw && !v.draw) finish();
     if (was && was.tool !== v.tool) text?.(true);
+    document.body.classList.toggle('board', v.board);
     document.body.dataset.tool = v.draw ? v.tool : 'mouse';
     if (!laser()) trail = [];
     void still();
@@ -159,7 +161,7 @@ export async function livedraw(m: number): Promise<void> {
 
   /* ---------- drawing ---------- */
   const did = () => void api.liveDid(m);
-  function add(mark: Mark & { wide?: boolean }): void { ink.add(mark, view!.ink, Date.now()); did(); repaint(); }
+  function add(mark: Mark & { wide?: boolean }): void { ink.add({ ...mark, k: view!.width }, view!.ink, Date.now()); did(); repaint(); }
   /** Puts down what is being drawn or typed. */
   function finish(): void {
     text?.(true);
@@ -182,17 +184,18 @@ export async function livedraw(m: number): Promise<void> {
   };
 
   function type(p: [number, number]): void {
-    const inp = document.createElement('div'), color = view!.color;
+    const inp = document.createElement('div'), color = view!.color, size = view!.width;
     inp.className = 'ov-text'; inp.contentEditable = 'true'; inp.setAttribute('role', 'textbox'); inp.setAttribute('aria-label', 'Text');
-    inp.style.left = `${p[0] * k()}px`; inp.style.top = `${p[1] * k()}px`; inp.style.color = color; inp.style.fontSize = `${lw * 8 * k()}px`;
+    inp.style.left = `${p[0] * k()}px`; inp.style.top = `${p[1] * k()}px`; inp.style.color = color; inp.style.fontSize = `${lw * 8 * view!.width * k()}px`;
     document.body.append(inp);
     setTimeout(() => inp.focus(), 0);
     text = keep => {
       /* once: taking it away also blurs it */
       text = null;
-      const said = inp.innerText.trim();
+      /* broken where it was broken on the screen */
+      const said = shownLines(inp);
       inp.remove();
-      if (keep && said) add({ t: 'text', color, x: p[0], y: p[1], x2: p[0], y2: p[1], text: said });
+      if (keep && said) ink.add({ k: size, t: 'text', color, x: p[0], y: p[1], x2: p[0], y2: p[1], text: said }, view!.ink, Date.now()), did(), repaint();
     };
     inp.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); text?.(true); } });
     inp.addEventListener('paste', e => { e.preventDefault(); document.execCommand('insertText', false, e.clipboardData?.getData('text/plain') ?? ''); });
@@ -203,8 +206,8 @@ export async function livedraw(m: number): Promise<void> {
   document.body.addEventListener('pointerdown', e => {
     const v = view!;
     if (!v.draw || e.button !== 0) return;
-    /* a click beside open text puts it down, and does nothing else */
-    if (text) { e.preventDefault(); return text(true); }
+    /* a click beside open text puts it down; with the text tool the next text starts there */
+    if (text) { e.preventDefault(); text(true); if (v.tool !== 'text') return; }
     const p = at = spotOf(e), [x, y] = p;
     if (v.tool === 'laser') return;
     if (v.tool === 'text') { e.preventDefault(); return type(p); }

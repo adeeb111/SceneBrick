@@ -84,7 +84,7 @@ export async function shareView(box: HTMLElement, coll: string, inc: Incident, c
         since = performance.now();
         if (out) {
           box.innerHTML = `<div class="page sh"><div class="row"><h1 style="margin:0">This is what leaves</h1><span class="spacer"></span><label class="row"><input type="checkbox" data-pdf ${pdf ? 'checked' : ''}> PDF too</label><button class="btn" data-a="review">${icons.prev} Back to the pictures</button><button class="btn primary" data-a="save">${icons.save} Save package</button></div>
-            <p class="sub">A zip with this report, the pictures and a list of fingerprints. No originals, file names or folders.</p><div class="surface sh-out"><style>${REPORT_CSS}</style><div class="rp">${reportBody(out, i => outUrls[i])}</div></div></div>`;
+            <p class="sub">A zip with this report, the pictures and a list of fingerprints. No originals, file names or folders. Read it through: hiding can miss things.</p><div class="surface sh-out"><style>${REPORT_CSS}</style><div class="rp">${reportBody(out, i => outUrls[i])}</div></div></div>`;
           return;
         }
         box.innerHTML = `<div class="page sh"><div class="row"><h1 style="margin:0">Review and share</h1><div class="bar" style="width:120px"><i style="width:${(done() / pics.length) * 100}%"></i></div><span class="sub" style="margin:0">${done()} of ${pics.length} checked</span><span class="spacer"></span><button class="btn" data-a="back">${icons.close} Close</button></div>
@@ -134,7 +134,7 @@ export async function shareView(box: HTMLElement, coll: string, inc: Incident, c
         const name = out!.title.replace(/[^\p{L}\p{N} ._-]+/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
         const path = await api.saveFile(zip, `${name && !leaks([name], sec) ? name : 'Incident'} report.zip`);
         if (!path) return toast('Not saved');
-        const shown = dialog('Package saved', `<p style="margin:0">${esc(path.split(/[\\/]/).pop()!)} opens on any PC, offline.</p>${finger(fingerprint)}<p class="sub" style="margin:0">Send the fingerprint another way, such as in a call. It shows the package was not changed on the way.</p>`, [['ok', 'OK', 'primary']]);
+        const shown = dialog('Package saved', `<p style="margin:0">${esc(path.split(/[\\/]/).pop()!)} opens on any PC, offline.</p>${finger(fingerprint)}<p class="sub" style="margin:0">Send the fingerprint another way, such as in a call. It is the SHA-256 of manifest.json in the zip, and shows the package was not changed on the way.</p>`, [['ok', 'OK', 'primary']]);
         wireFinger(fingerprint);
         await shown;
       };

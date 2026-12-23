@@ -63,7 +63,7 @@
     cap.gen++; shot = screen(back);
     if (cap.waiting) { cap.waiting = false; window.__emit('capture-go', 0); }
   };
-  const live = (window.__live = { person: true, draw: true, tool: 'pen', color: '#e5484d', ink: 0, spot: false, spot_r: 0.16, frozen: 0, lens: false, zoom: 2, num: 1, timer_end: 0, timer_on: 0, guides: [] });
+  const live = (window.__live = { person: true, draw: true, tool: 'pen', color: '#e5484d', ink: 0, spot: false, board: false, width: 1, spot_r: 0.16, frozen: 0, lens: false, zoom: 2, num: 1, timer_end: 0, timer_on: 0, guides: [] });
   window.__liveSteps = 0;
   const liveTell = () => window.__emit('livedraw', { ...live });
   window.__guide = list => { live.guides = list.map((g, i) => ({ id: Date.now() + i, monitor: 0, w: 0, h: 0, text: '', n: 1, until: Date.now() + 15000, from: 'Helper', ...g })); liveTell(); };
@@ -104,7 +104,8 @@
     capture_keys: () => window.__keys ?? [settings.hotkey],
     lib_caption: a => { lib[a.collection].items.find(i => i.file === a.file).caption = a.caption; },
     lib_set_texts: a => a.texts.filter(t => { const it = lib[a.collection].items.find(i => i.file === t.file); if (!it || it.sha256 !== t.sha) return false; it.text = t.text; return true; }).map(t => t.file),
-    lib_reorder: a => { const it = lib[a.collection].items, at = it.map((x, i) => (a.files.includes(x.file) ? i : -1)).filter(i => i >= 0), by = a.files.map(f => it.find(x => x.file === f)).filter(Boolean); at.forEach((i, k) => { it[i] = by[k]; }); }, lib_history: () => [],
+    lib_reorder: a => { const it = lib[a.collection].items, at = it.map((x, i) => (a.files.includes(x.file) ? i : -1)).filter(i => i >= 0), by = a.files.map(f => it.find(x => x.file === f)).filter(Boolean); at.forEach((i, k) => { it[i] = by[k]; }); if (a.newest != null) lib[a.collection].newest = a.newest; },
+    lib_history: a => window.__hist?.[a.collection] ?? [],
     lib_verify: a => ({ checked: lib[a.collection].items.length, changed: [], missing: [], unrecorded: [], broken_at: 0, unreadable: 0, lines: 3, fingerprint: 'ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12' }),
     system_font: () => { throw 'not on this PC'; },
     lib_edits_base: (body, h) => { (window.__edits ??= {})[h['x-sha'] + '.png'] = new Uint8Array(body); },
@@ -182,6 +183,7 @@
       if (c.tool) live.draw = true;
       if ('timer' in c) live.timer_end = c.timer ? Date.now() + c.timer * 60000 : 0;
       if (c.freeze) { live.frozen = 1; live.draw = true; }
+      if (c.board) { live.draw = true; live.frozen = 0; } if (c.freeze || c.draw === false) c.board = false;
       if (c.freeze === false || c.draw === false) { live.frozen = 0; live.lens = false; }
       if (c.spot) live.lens = false; if (c.lens) live.spot = false;
       delete c.timer; delete c.freeze; Object.assign(live, c); liveTell();

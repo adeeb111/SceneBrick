@@ -3,7 +3,7 @@
 // flattened for saving, so what you see is what is saved. Redaction is pixelated and then covered, and it is drawn into
 // the picture's pixels: nothing under it survives in the saved file.
 export type Ctx = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
-export type Tool = 'arrow' | 'box' | 'ellipse' | 'num' | 'text' | 'marker' | 'redact' | 'pen' | 'magnify';
+export type Tool = 'arrow' | 'box' | 'ellipse' | 'num' | 'text' | 'marker' | 'redact' | 'pen' | 'magnify' | 'spot';
 export interface Mark {
   t: Tool; color: string; x: number; y: number; x2: number; y2: number;
   n?: number; text?: string; pts?: [number, number][];
@@ -136,6 +136,16 @@ export function pullMark(m: Mark, n: number, x: number, y: number, lw: number): 
  *  secret can't show through an arrow, a highlight or an enlargement, and the screen shows what the file will. */
 export function drawMarks(g: Ctx, marks: Mark[], lw: number, src?: CanvasImageSource, area?: { x: number; y: number; w: number; h: number }): void {
   const redacts = marks.filter(m => m.t === 'redact');
+  /* one shade that leaves every spotlight open; the other marks stay bright on top of it */
+  const spots = marks.filter(m => m.t === 'spot');
+  if (spots.length) {
+    g.save();
+    for (const m of spots) {
+      const w = Math.abs(m.x2 - m.x), h = Math.abs(m.y2 - m.y);
+      g.beginPath(); g.rect(-1e5, -1e5, 3e5, 3e5); g.roundRect(Math.min(m.x, m.x2), Math.min(m.y, m.y2), w, h, Math.min(w, h, lw * 16) / 4); g.clip('evenodd');
+    }
+    g.fillStyle = 'rgba(10,11,18,.6)'; g.fillRect(-1e5, -1e5, 3e5, 3e5); g.restore();
+  }
   if (!redacts.length) { for (const m of marks) drawMark(g, m, lw, src, area); return; }
   for (const m of redacts) drawMark(g, m, lw);
   let safeSrc = src, copy: OffscreenCanvas | null = null;
@@ -247,14 +257,15 @@ export function drawMark(g: Ctx, m: Mark, lw: number, src?: CanvasImageSource, a
 }
 
 /** The ring Steps mode draws where the mouse was. */
+export const RING = 7;
 export function drawCursorRing(g: Ctx, x: number, y: number, lw: number): void {
   g.save();
   g.strokeStyle = '#e5484d';
   g.lineWidth = lw * 1.2;
-  g.globalAlpha = 0.9;
-  g.beginPath(); g.arc(x, y, lw * 9, 0, Math.PI * 2); g.stroke();
-  g.globalAlpha = 0.25; g.fillStyle = '#e5484d';
-  g.beginPath(); g.arc(x, y, lw * 9, 0, Math.PI * 2); g.fill();
+  const a = g.globalAlpha;
+  g.globalAlpha = a * 0.9;
+  g.beginPath(); g.arc(x, y, lw * (RING - 0.6), 0, Math.PI * 2); g.stroke();
+  g.globalAlpha = a * 0.08; g.fillStyle = '#e5484d'; g.fill();
   g.restore();
 }
 

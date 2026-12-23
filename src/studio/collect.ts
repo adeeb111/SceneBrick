@@ -65,13 +65,13 @@ export async function collect(main: HTMLElement, arg: string): Promise<void> {
       <button class="btn" data-sel data-a="stitch" title="Join overlapping screenshots top to bottom">${icons.stitch} <span class="wd">Stitch</span></button>
       <button class="btn" data-sel data-a="batch" title="The same steps for all of them: resize, watermark, black out private info">${icons.batch} <span class="wd">Batch</span></button>
       ${meta.evidence ? '' : `<button class="btn" data-sel data-a="move" title="Move to another collection">${icons.folder} <span class="wd">Move</span></button>`}
-      <button class="btn" data-a="tutorial" ${meta.items.length ? '' : 'disabled'} title="Turn these pictures into a step-by-step tutorial">${icons.guide} Tutorial</button>
-      <button class="btn" data-a="incident">${icons.flag} Incident</button>
+      <button class="btn" data-a="tutorial" ${meta.items.length ? '' : 'disabled'} title="Turn these pictures into a step-by-step tutorial">${icons.guide} <span class="wt">Tutorial</span></button>
+      <button class="btn" data-a="incident">${icons.flag} <span class="wt">Incident</span></button>
       <button class="btn" data-sel data-a="delsel" title="Delete (Delete)">${icons.trash} <span class="wd">Delete</span></button>
       <button class="btn ghost" data-sel data-a="clear" title="Select nothing (Esc)" aria-label="Select nothing">${icons.close}</button>
       <button class="btn ${settings.steps ? 'on' : ''}" data-none data-a="steps" aria-pressed="${!!settings.steps}" title="Every capture becomes a numbered step of a guide">${icons.steps} ${settings.steps ? 'Steps are on' : 'Record steps'}</button>
       <select data-none data-more data-menu aria-label="More" style="width:92px"><option value="">More…</option><option value="folder">Open folder</option><optgroup label="Sort"><option value="sort:name">By name</option><option value="sort:old">Oldest first</option><option value="sort:new">Newest first</option></optgroup><option value="pack">Save as a project file</option><option value="evidence">${meta.evidence ? 'Stop protecting new pictures…' : 'Make this Evidence…'}</option><option value="rename">Rename this collection</option><option value="delete">Delete this collection</option></select>
-      <span class="row" style="margin-left:auto;flex-wrap:nowrap;gap:2px"><button class="btn ghost ${settings.scatter ? '' : 'on'}" data-a="neat" title="Neat" aria-label="Neat" aria-pressed="${!settings.scatter}">${icons.grid}</button>
+      <span class="row cl-view" style="margin-left:auto;flex-wrap:nowrap;gap:2px"><button class="btn ghost ${settings.scatter ? '' : 'on'}" data-a="neat" title="Neat" aria-label="Neat" aria-pressed="${!settings.scatter}">${icons.grid}</button>
       <button class="btn ghost ${settings.scatter ? 'on' : ''}" data-a="scatter" title="Scatter" aria-label="Scatter" aria-pressed="${!!settings.scatter}">${icons.scatter}</button>
       <button class="btn ghost" data-a="recycle" title="Recycle bin" aria-label="Recycle bin${info.recycled ? ` (${info.recycled})` : ''}">${icons.bin} ${info.recycled || ''}</button></span>
     </div>
@@ -360,11 +360,14 @@ function wire(main: HTMLElement, name: string, meta: Meta): void {
   main.querySelector('[data-more]')?.addEventListener('change', e => {
     const s = e.target as HTMLSelectElement, v = s.value;
     s.value = '';
-    const done = v === 'pack' ? packProject(name) : v === 'folder' ? api.openFolder(name) : v === 'rename' ? renameThis(name) : v === 'delete' ? deleteThis(name, meta) : v === 'evidence' ? protect(name, meta) : v.startsWith('sort:') ? arrange(name, meta.items.map(i => i.file), sorted(meta.items, v.slice(5)), 'Sorted') : null;
+    const done = v === 'pack' ? packProject(name) : v === 'folder' ? api.openFolder(name) : v === 'rename' ? renameThis(name) : v === 'delete' ? deleteThis(name, meta) : v === 'evidence' ? protect(name, meta) : v.startsWith('sort:') ? arrange(name, meta.items.map(i => i.file), sorted(meta.items, v.slice(5)), v === 'sort:new' ? 'Newest first' : 'Sorted', v === 'sort:new', !!meta.newest) : null;
     void done?.catch(err => toast(errText(err), true));
   });
+  /* what the first press was on: the page may have moved under the mouse before the second */
+  let pressed = '';
+  main.querySelector('.page')!.addEventListener('mousedown', e => { if ((e as MouseEvent).detail < 2) pressed = (e.target as HTMLElement).closest<HTMLElement>('.card')?.dataset.f ?? ''; });
   main.querySelector('.page')!.addEventListener('dblclick', e => {
-    const f = (e.target as HTMLElement).closest<HTMLElement>('.card')?.dataset.f;
+    const f = (e.target as HTMLElement).closest('.card') && pressed;
     if (f && !(e.target as HTMLElement).closest('[data-c]')) void viewer(name, meta, f, afterViewer);
   });
   /* drag to reorder */
@@ -508,6 +511,7 @@ function updateSel(main: HTMLElement): void {
   main.querySelectorAll<HTMLElement>('.card').forEach(x => { const on = selected.has(x.dataset.f!); x.classList.toggle('sel', on); x.setAttribute('aria-pressed', String(on)); });
   /* one bar, the same height with and without a selection, so nothing jumps under the mouse */
   const n = selected.size;
+  main.querySelector('.cl-bar')?.classList.toggle('some', !!n);
   main.querySelectorAll<HTMLElement>('.cl-bar [data-sel]').forEach(b => { b.hidden = !n; });
   main.querySelectorAll<HTMLElement>('.cl-bar [data-none]').forEach(b => { b.hidden = !!n; });
   const count = main.querySelector<HTMLElement>('.cl-n'), off = (a: string, no: boolean) => { const b = main.querySelector<HTMLButtonElement>(`.cl-bar [data-a="${a}"]`); if (b) b.disabled = no; };
@@ -587,16 +591,17 @@ async function deleteThis(name: string, meta: Meta): Promise<void> {
  *  shows that something was altered; it cannot say who did it or when. */
 async function verify(name: string): Promise<void> {
   toast('Checking…');
-  const v = await api.verify(name);
+  const [v, meta, hist] = await Promise.all([api.verify(name), api.items(name), api.history(name).catch(() => [])]), copies = meta.items.filter(i => i.edited && !i.missing).length;
   const ok = !v.changed.length && !v.missing.length && !v.unrecorded.length && !v.broken_at;
   const list = (t: string, xs: string[]) => (xs.length ? `<p style="margin:6px 0 0">${t}: ${xs.map(esc).join(', ')}</p>` : '');
   const lost = v.deleted ?? [];
   /* what is gone or was never recorded does not match either */
   const all = v.checked + v.missing.length + v.unrecorded.length;
-  const shown = dialog(!ok ? 'Something changed' : lost.length ? `All here match, ${lost.length} deleted` : 'All originals match', `<div class="row">${ok ? icons.check : icons.lock}<b>${v.checked - v.changed.length} of ${all} match</b></div>
+  const shown = dialog(!ok ? 'Something changed' : lost.length ? `All here match, ${lost.length} deleted` : copies ? 'All match' : 'All originals match', `<div class="row">${ok ? icons.check : icons.lock}<b>${v.checked - v.changed.length} of ${all} match</b>${copies ? `<span class="sub" style="margin:0">${copies} of them edited cop${copies === 1 ? 'y' : 'ies'}, the rest originals</span>` : ''}</div>
     <div class="bar" style="width:100%;margin-top:6px"><i style="width:${all ? ((v.checked - v.changed.length) / all) * 100 : 100}%"></i></div>
     ${list('Deleted by someone using SceneBrick', lost)}${list('Changed since taken', v.changed)}${list('Missing from the folder', v.missing)}${list('No SHA-256 recorded, so not checked', v.unrecorded)}
     <p style="margin:8px 0 0">History: ${v.lines} line${v.lines === 1 ? '' : 's'}, ${v.broken_at ? `changed at line ${v.broken_at}` : 'unbroken'}${v.unreadable ? `, ${v.unreadable} unreadable` : ''}.</p>
+    ${hist.length ? `<details style="margin-top:4px"><summary>Show the history</summary><div class="vf-hist" tabindex="0">${[...hist].reverse().slice(0, 500).map(h => `<div>${esc(h.at ? zoned(h.at) : '')} · ${esc(h.action)}${h.file ? ` · ${esc(h.file)}` : ''}</div>`).join('')}</div></details>` : ''}
     ${v.fingerprint ? `<div class="row" style="margin-top:8px">${icons.lock}<span>Fingerprint <code title="${v.fingerprint}">${v.fingerprint.slice(0, 16)}</code></span><button class="btn ghost" data-copyfp title="Copy the whole fingerprint">${icons.copy} Copy</button></div>
     <p class="sub" style="margin:4px 0 0">It changes with each new history line. Keep it outside this PC: if no line was added and it differs later, the history was rewritten.</p>` : ''}
     <p class="sub" style="margin:8px 0 0">This shows whether files or history changed after they were recorded. It does not prove who took them or when.</p>`,
@@ -716,10 +721,10 @@ let back: { name: string; run: () => Promise<void> } | null = null;
 async function takeBack(): Promise<void> { const b = back; back = null; await b?.run(); }
 const sorted = (items: Item[], by: string): string[] => [...items].sort((a, b) => (by === 'name' ? a.label.localeCompare(b.label, undefined, { numeric: true, sensitivity: 'base' }) : (by === 'old' ? 1 : -1) * (takenAt(a) - takenAt(b)))).map(i => i.file);
 /** Another order for the pictures; guides and stories follow it too, so it says so and can be taken back. */
-async function arrange(name: string, was: string[], files: string[], said: string): Promise<void> {
-  const put = async (list: string[]) => { await api.reorder(name, list); if (stillShown(name)) await go('collect', name); };
-  await put(files);
-  back = { name, run: async () => { try { await put(was); toast('Back as it was'); } catch (e) { toast(errText(e), true); } } };
+async function arrange(name: string, was: string[], files: string[], said: string, newest?: boolean, had = false): Promise<void> {
+  const put = async (list: string[], first?: boolean) => { await api.reorder(name, list, first); if (stillShown(name)) await go('collect', name); };
+  await put(files, newest);
+  back = { name, run: async () => { try { await put(was, newest === undefined ? undefined : had); toast('Back as it was'); } catch (e) { toast(errText(e), true); } } };
   toast(`${said}, in the tutorial too`, false, { label: 'Undo', run: () => void takeBack() });
 }
 async function undoDelete(g: { name: string; files: string[] }): Promise<void> {
@@ -866,7 +871,7 @@ export async function viewer(name: string, meta: Meta, file: string, after: () =
       const it = list[i];
       const { readExif } = await import('../core/qr');
       const ex = await readExif(await api.read(name, it.file));
-      const hist = meta.evidence ? (await api.history(name)).filter(h => h.file === it.file) : [];
+      const every = meta.evidence || it.protected || it.edited ? await api.history(name).catch(() => []) : [], hist = every.filter(h => h.file === it.file), { copyOf } = await import('../core/extras'), of = copyOf(it, every);
       const el = v.querySelector<HTMLElement>('.info')!;
       /* the picture makes room, so the details are on screen */
       v.classList.add('details');
@@ -875,7 +880,7 @@ export async function viewer(name: string, meta: Meta, file: string, after: () =
       if (list[i] !== it || !v.isConnected) return;
       const s = it.shot, HOW: Record<string, string> = { region: 'A region', window: 'A window', screen: 'The whole screen', repeat: 'Last region again', areas: 'Several areas, joined', scroll: 'Scrolling capture', livedraw: 'Live Draw' };
       const row = (k: string, x: string) => `<tr><th>${k}</th><td>${esc(x)}</td></tr>`;
-      el.innerHTML = `<table class="passport">${row('Taken', s?.taken ? zoned(s.taken) : 'Not known')}${row(s?.taken ? 'Saved' : 'Added', zoned(it.created))}${row('Program', s?.app ? `${s.app}${s.version ? ` ${s.version}` : ''}` : 'Not known')}
+      el.innerHTML = `<table class="passport">${it.edited ? row('Edited copy', of ? `Of ${of.file}` : 'Of a picture that is not recorded') : ''}${row('Taken', s?.taken ? zoned(s.taken) : 'Not known')}${row(s?.taken ? 'Saved' : 'Added', zoned(it.created))}${row('Program', s?.app ? `${s.app}${s.version ? ` ${s.version}` : ''}` : 'Not known')}
         ${row('Captured as', HOW[s?.how ?? ''] ?? 'Not known')}${row('Size', `${it.w} × ${it.h}${s?.scale ? `, display scale ${Math.round(s.scale * 100)}%` : ''}`)}${row('Collection', name)}${row('Text', it.text == null ? 'Not read yet' : it.text.trim() ? 'Read, searchable' : 'None found')}
         ${told.length ? row('Incidents', told.map(x => x.title).join(', ')) : ''}</table><div>SHA-256 ${esc(it.sha256 || 'not recorded')}</div>`
         + (ex.length ? `<div>${ex.map(([k, x]) => `${esc(k)}: ${esc(x)}`).join(' · ')}<br><i>Exports leave these details out.</i></div>` : '<div>No camera or place details in this picture.</div>')

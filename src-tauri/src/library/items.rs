@@ -95,7 +95,7 @@ fn save_png_locked(app: &AppHandle, collection: &str, png: &[u8], at: Captured, 
     let item = Item { file: file.clone(), label: format!("ss{num}"), num, created: now_ms(), sha256: sha(png), w, h, cursor: at.cursor, shot: at.shot, edited, protected: m.evidence && !edited, ..Default::default() };
     write_logged(&dir.join(&file), png, || log(&dir, m.evidence, if edited { "edited copy" } else { action }, &item.file, &item.sha256, source))?;
     m.next = num.saturating_add(1);
-    m.items.push(item.clone());
+    m.place(item.clone());
     write_meta(&dir, &m)?;
     Ok(item)
 }
@@ -170,7 +170,7 @@ pub fn lib_new_collection(app: AppHandle, name: String, evidence: bool) -> Resul
     if dir.join(META).exists() {
         return Err("A collection with that name is already there. Pick another name.".into());
     }
-    let m = Meta { next: 1, evidence, ai: false, ai_since: 0, created: now_ms(), items: vec![] };
+    let m = Meta { next: 1, evidence, ai: false, ai_since: 0, created: now_ms(), newest: false, items: vec![] };
     write_meta(&dir, &m)?;
     log(&dir, evidence, "collection made (Evidence)", "", "", "")?;
     Ok(dir.file_name().unwrap_or_default().to_string_lossy().to_string())
@@ -459,11 +459,12 @@ pub(crate) fn put_texts(items: &mut [Item], texts: Vec<ReadText>) -> Vec<String>
 }
 
 #[tauri::command(async)]
-pub fn lib_reorder(app: AppHandle, collection: String, files: Vec<String>) -> Result<(), String> {
+pub fn lib_reorder(app: AppHandle, collection: String, files: Vec<String>, newest: Option<bool>) -> Result<(), String> {
     let _g = lock();
     let dir = existing_dir(&app, &collection)?;
     let mut m = read_meta(&dir)?;
     reorder_items(&mut m.items, &files);
+    m.newest = newest.unwrap_or(m.newest);
     write_meta(&dir, &m)
 }
 
@@ -634,7 +635,7 @@ pub async fn lib_save_named(app: AppHandle, request: tauri::ipc::Request<'_>) ->
     };
     write_logged(&dir.join(&file), &png, || log(&dir, m.evidence, &action, &it.file, &it.sha256, ""))?;
     m.next = m.next.max(num.saturating_add(1));
-    m.items.push(it.clone());
+    m.place(it.clone());
     write_meta(&dir, &m)?;
     let _ = make_thumb(&dir, &file);
     Ok(it)

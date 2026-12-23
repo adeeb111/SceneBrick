@@ -15,7 +15,7 @@ export interface Item {
   caption: string; cursor: [number, number] | null; text?: string | null; protected?: boolean; missing?: boolean; made?: boolean; edited?: boolean; kept?: boolean; shot?: ShotInfo | null; }
 /** Where a capture came from. None for a picture brought in from elsewhere. */
 export interface ShotInfo { taken: number; app: string; version: string; scale: number; how: string }
-export interface Meta { next: number; evidence: boolean; /** shared with AI apps */ ai?: boolean; created: number; items: Item[] }
+export interface Meta { next: number; evidence: boolean; /** shared with AI apps */ ai?: boolean; created: number; /** new pictures go first */ newest?: boolean; items: Item[] }
 export interface CollectionInfo { name: string; count: number; bytes: number; evidence: boolean; ai?: boolean; created: number }
 /** What AI apps may do: nothing, look and draft, or add pictures too (each with a yes). */
 export type AiMode = 'off' | 'look' | 'add';
@@ -42,10 +42,10 @@ export interface PinInfo { id: number; kind: 'picture' | 'text' | 'live'; text: 
 export interface LiveGuide { id: number; from: string; monitor: number; kind: 'pointer' | 'region' | 'arrow' | 'text' | 'step' | 'spotlight'; x: number; y: number; w: number; h: number; text: string; n: number; until: number }
 /** Live Draw's state, the same in all its windows (livedraw.rs says what each is). */
 export interface LiveView {
-  person: boolean; draw: boolean; tool: string; color: string; ink: number; spot: boolean; spot_r: number; frozen: number; lens: boolean; zoom: number;
+  person: boolean; draw: boolean; tool: string; color: string; ink: number; spot: boolean; board: boolean; width: number; spot_r: number; frozen: number; lens: boolean; zoom: number;
   num: number; timer_end: number; timer_on: number; guides: LiveGuide[];
 }
-export type LiveChange = Partial<{ tool: string; draw: boolean; color: string; ink: number; spot: boolean; spot_r: number; freeze: boolean; lens: boolean; zoom: number; num: number; timer: number }>;
+export type LiveChange = Partial<{ tool: string; draw: boolean; color: string; ink: number; spot: boolean; board: boolean; width: number; spot_r: number; freeze: boolean; lens: boolean; zoom: number; num: number; timer: number }>;
 
 const bytes = (v: unknown) => new Uint8Array(v as ArrayBuffer);
 
@@ -96,7 +96,7 @@ export const api = {
   openInPdfbrick: (pdf: Uint8Array) => invoke<void>('open_in_pdfbrick', pdf),
   openDefaultApps: () => invoke<void>('open_default_apps'),
   writeStartFile: (path: string, bytes: Uint8Array) => invoke<string>('write_start_file', bytes, { headers: { 'x-path': encodeURIComponent(path) } }),
-  reorder: (collection: string, files: string[]) => invoke<void>('lib_reorder', { collection, files }),
+  reorder: (collection: string, files: string[], /** a chosen order: whether new pictures go first from now on */ newest?: boolean) => invoke<void>('lib_reorder', { collection, files, newest }),
   replace: (collection: string, file: string, png: Uint8Array) =>
     invoke<Item>('lib_replace', png, { headers: { 'x-collection': encodeURIComponent(collection), 'x-file': encodeURIComponent(file) } }),
   saveNamed: (collection: string, label: string, png: Uint8Array, created = 0) => invoke<Item>('lib_save_named', png, { headers: { 'x-collection': encodeURIComponent(collection), 'x-label': encodeURIComponent(label), 'x-created': String(created) } }),

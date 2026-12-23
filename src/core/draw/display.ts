@@ -223,9 +223,10 @@ export function toPrims(p: DPage, opts: { notes?: boolean; drawing?: boolean } =
   for (const k of p.ink) if (k.kind !== 'hl' && on(k.layer)) out.push({ t: 'poly', id: k.id, pts: k.pts.map(q => ({ x: q[0], y: q[1] })), stroke: k.col, sw: avgW(k.pts) * (k.kind === 'marker' ? 2 : 1), smooth: !k.straight, arrowEnd: k.kind === 'arrow' });
   if (showNotes) for (const n of p.notes) {
     const lines = wrap(n.text || ' ', 26);
-    const h = 16 + lines.length * 14;
-    out.push({ t: 'rect', id: n.id, x: n.x, y: n.y, w: 170, h, r: 4, stroke: '#E8D9A0', fill: NOTE_FILL, sw: 0.75 });
-    lines.forEach((s, i) => out.push({ t: 'text', id: n.id, x: n.x + 10, y: n.y + 19 + i * 14, s, size: 10.5, color: NOTE_INK, anchor: 'start' }));
+    /* everything grows with the letters */
+    const fs = n.fs || 10.5, q = fs / 10.5, h = (16 + lines.length * 14) * q;
+    out.push({ t: 'rect', id: n.id, x: n.x, y: n.y, w: 170 * q, h, r: 4, stroke: '#E8D9A0', fill: NOTE_FILL, sw: 0.75 });
+    lines.forEach((s, i) => out.push({ t: 'text', id: n.id, x: n.x + 10 * q, y: n.y + (19 + i * 14) * q, s, size: fs, color: NOTE_INK, anchor: 'start' }));
   }
   return out;
 }

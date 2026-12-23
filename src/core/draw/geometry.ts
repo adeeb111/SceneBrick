@@ -9,6 +9,7 @@ const mid = (b: BB): Pt => ({ x: (b.left + b.right) / 2, y: (b.top + b.bottom) /
 export function portPoint(b: DBox, j: Port): Pt {
   // on a circle the spot is on the outline, not on its bounding square's corner
   if (b.shape === 'circle' && (j.u || j.v)) { const n = Math.hypot(j.u, j.v); return { x: b.x + (j.u / n * b.w) / 2, y: b.y + (j.v / n * b.h) / 2 }; }
+  if (b.shape === 'diamond' && (j.u || j.v)) { const n = Math.abs(j.u) + Math.abs(j.v); return { x: b.x + (j.u / n * b.w) / 2, y: b.y + (j.v / n * b.h) / 2 }; }
   return { x: b.x + (j.u * b.w) / 2, y: b.y + (j.v * b.h) / 2 };
 }
 
@@ -20,6 +21,8 @@ export function edgePoint(b: DBox, toward: Pt): Pt {
     const t = 1 / Math.sqrt((dx * dx) / ((b.w / 2) ** 2) + (dy * dy) / ((b.h / 2) ** 2));
     return { x: b.x + dx * t, y: b.y + dy * t };
   }
+  /* a decision's sides slant between its four points */
+  if (b.shape === 'diamond') { const t = 1 / (Math.abs(dx) / (b.w / 2) + Math.abs(dy) / (b.h / 2)); return { x: b.x + dx * t, y: b.y + dy * t }; }
   const t = Math.min(dx ? b.w / 2 / Math.abs(dx) : Infinity, dy ? b.h / 2 / Math.abs(dy) : Infinity);
   return { x: b.x + dx * t, y: b.y + dy * t };
 }

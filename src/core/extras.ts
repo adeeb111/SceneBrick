@@ -4,6 +4,8 @@ import { toRows } from './compare';
 import { strToU8 } from 'fflate';
 import { zipAsync } from './zip';
 import { cleanPng, xmlText, type Shot } from './export';
+import { cleanName, noteLines } from './names';
+import { zoned } from './time';
 import type { Word } from './ocr';
 
 const blobBytes = async (b: Blob) => new Uint8Array(await b.arrayBuffer());
@@ -74,10 +76,10 @@ export async function toPptx(shots: Shot[], title: string, heading: (i: number, 
   const slides: string[] = [];
   const sp = (id: number, name: string, text: string, y: number, h: number, size: number, bold: boolean) =>
     `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="${name}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="${M}" y="${y}"/><a:ext cx="${SW - 2 * M}" cy="${h}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>`
-    + `<p:txBody><a:bodyPr anchor="ctr"/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US" sz="${size}" b="${bold ? 1 : 0}"/><a:t>${x(text)}</a:t></a:r></a:p></p:txBody></p:sp>`;
-  const all: { title: string; png?: Uint8Array; w?: number; h?: number }[] = [{ title }];
+    + `<p:txBody><a:bodyPr anchor="ctr"/><a:lstStyle/>${text.split('\n').map(l => `<a:p><a:r><a:rPr lang="en-US" sz="${size}" b="${bold ? 1 : 0}"/><a:t>${x(l)}</a:t></a:r></a:p>`).join('')}</p:txBody></p:sp>`;
+  const all: { title: string; note?: string; png?: Uint8Array; w?: number; h?: number }[] = [{ title }];
   /* re-drawn like every other export: no metadata from the originals, any format becomes a real PNG */
-  for (const [i, s] of shots.entries()) { const c = await cleanPng(s.bytes, s.cursor, rings); all.push({ title: heading(i, s), ...c }); }
+  for (const [i, s] of shots.entries()) { const c = await cleanPng(s.bytes, s.cursor, rings); all.push({ title: heading(i, s), note: noteLines(s.caption).join('\n'), ...c }); }
   all.forEach((sl, i) => {
     const n = i + 1;
     let body = '';
@@ -87,7 +89,11 @@ export async function toPptx(shots: Shot[], title: string, heading: (i: number, 
       body = sp(2, 'Title', sl.title, M / 2, TH, 2400, true);
       files[`ppt/media/image${n}.png`] = sl.png;
       rels += `<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/image${n}.png"/>`;
-      const aw = SW - 2 * M, ah = SH - TH - M * 1.5, k = Math.min(aw / sl.w!, ah / sl.h!);
+      /* the rest of the caption stands under the picture; a long one in smaller letters */
+      const rows = (chars: number) => (sl.note ? sl.note.split('\n').reduce((n, l) => n + Math.max(1, Math.ceil(l.length / chars)), 0) : 0);
+      const big = rows(110) <= 6, NH = sl.note ? Math.min(SH * 0.45, (big ? rows(110) * 270000 : rows(150) * 200000) + 100000) : 0;
+      if (sl.note) body += sp(4, 'Note', sl.note, Math.round(SH - M / 2 - NH), Math.round(NH), big ? 1600 : 1200, false);
+      const aw = SW - 2 * M, ah = SH - TH - M * (sl.note ? 1.1 : 1.5) - NH, k = Math.min(aw / sl.w!, ah / sl.h!);
       const cx = Math.round(sl.w! * k), cy = Math.round(sl.h! * k);
       body += `<p:pic><p:nvPicPr><p:cNvPr id="3" name="Picture"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="rId2"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>`
         + `<p:spPr><a:xfrm><a:off x="${Math.round((SW - cx) / 2)}" y="${Math.round(TH + M / 2 + (ah - cy) / 2)}"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>`;
@@ -117,20 +123,41 @@ export async function toPptx(shots: Shot[], title: string, heading: (i: number, 
 }
 
 // ------------------------------------------------------------------ evidence manifest
+export interface Listed { label: string; file: string; caption: string; created: number; sha256: string; w: number; h: number; protected?: boolean; edited?: boolean; shot?: { taken: number } | null; bytes: Uint8Array }
+type Line = { at: number; action: string; file: string; sha256: string; before: string };
+/** The original an edited copy was made of, by the history: back through the saves of the copy to the first one. */
+export function copyOf(it: { sha256: string; edited?: boolean }, hist: Line[]): { file: string; made: number; last: number } | null {
+  if (!it.edited || !it.sha256) return null;
+  let sha = it.sha256, last = 0;
+  for (const h of [...hist].reverse()) {
+    if (h.sha256 !== sha) continue;
+    if (h.action === 'edited copy of') return { file: h.file, made: h.at, last: last || h.at };
+    if (h.action === 'edited copy updated') { last ||= h.at; sha = h.before; }
+  }
+  return null;
+}
+/** When it was captured; for one brought in from elsewhere only when it was added is known. */
+export const whenOf = (it: { created: number; edited?: boolean; shot?: { taken: number } | null }) =>
+  (it.shot?.taken ? `taken ${zoned(it.shot.taken)}` : `${it.edited ? 'saved' : 'added'} ${zoned(it.created)}${it.edited ? '' : ' (when it was taken is not known)'}`);
+
 /** Each picture's recorded SHA-256 next to the hash of the file as it is now: a picture changed outside SceneBrick
- *  shows `match: false`; one without a recorded hash (put in by hand) `match: null`. The second value counts those. */
-export async function manifest(collection: string, evidence: boolean, shots: Shot[], extra: { file: string }[]): Promise<[Uint8Array, number]> {
+ *  shows `match: false`; one without a recorded hash (put in by hand) `match: null`. The second value counts those.
+ *  `clean` takes private details out of the names; `total`: how many pictures the collection has. */
+export async function manifest(collection: string, evidence: boolean, pics: Listed[], total: number, hist: Line[], clean: (t: string) => string): Promise<[Uint8Array, number]> {
   const hex = async (b: Uint8Array) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', b as BufferSource))].map(v => v.toString(16).padStart(2, '0')).join('');
   const pictures = [];
   let bad = 0;
-  for (const [i, s] of shots.entries()) {
-    const now = await hex(s.bytes);
+  for (const s of pics) {
+    const now = await hex(s.bytes), of = copyOf(s, hist);
     const match = s.sha256 ? s.sha256 === now : null;
     if (match === false) bad++;
-    pictures.push({ label: s.label, file: extra[i]?.file, taken: s.created ? new Date(s.created).toISOString() : null, width: s.w, height: s.h, original_sha256_recorded: s.sha256 || null, original_sha256_now: now, match, caption: s.caption || undefined });
+    pictures.push({ label: clean(s.label), file: cleanName(s.file, clean), kind: s.edited ? 'edited copy' : s.protected ? 'original' : 'picture', ...(s.edited ? { edited_copy_of: of ? cleanName(of.file, clean) : 'not recorded' } : {}),
+      taken: s.shot?.taken ? zoned(s.shot.taken) : null, added: zoned(s.created), width: s.w, height: s.h, sha256_recorded: s.sha256 || null, sha256_now: now, match, caption: s.caption || undefined });
   }
-  return [strToU8(JSON.stringify({ app: 'SceneBrick', made: new Date().toISOString(), collection, mode: evidence ? 'evidence' : 'creative',
-    hashes: 'SHA-256 of the original files in the collection, as recorded when taken and as they are now. Exported copies (Word, PDF, pictures) are re-drawn without metadata, so their own hashes differ.',
+  const out = total - pics.length;
+  return [strToU8(JSON.stringify({ app: 'SceneBrick', made: zoned(Date.now()), collection: clean(collection), mode: evidence ? 'evidence' : 'creative',
+    pictures_in_collection: total, pictures_listed: pics.length, ...(out > 0 ? { not_listed: `${out} picture${out === 1 ? '' : 's'} of this collection ${out === 1 ? 'is' : 'are'} not in this list.` } : {}),
+    hashes: 'SHA-256 of the files in the collection: as recorded, and as they are now. "taken": null means the capture time is not known. An edited copy has the SHA-256 of its last save. Exported copies (Word, PDF, pictures) are re-drawn without metadata, so their own hashes differ.',
     pictures }, null, 2)), bad];
 }
 

@@ -82,6 +82,8 @@ body.overlay { background: #000; overflow: hidden; cursor: crosshair; user-selec
 .sy-sw { box-shadow: 0 0 0 1px var(--edge); }
 /* the drawing tools: a column down the selection's right side */
 .ov-side { flex-direction: column; }
+/* the bar whose menu is open is on top of the other */
+.ov-tools:has(.ov-menu) { z-index: 5; }
 .ov-side .sep { width: auto; height: 1px; margin: 4px 6px; }
 .ov-side .ov-menu { left: calc(100% + 6px); top: auto; bottom: 0; }
 .ov-side .ov-menu.left { left: auto; right: calc(100% + 6px); }
@@ -131,7 +133,7 @@ body.pin { background: transparent; overflow: hidden; }
 /* a text's bar is always there: it is also what moves it */
 .pin-bar.stay { left: 1px; right: 1px; top: 1px; padding: 4px 6px; justify-content: flex-end; opacity: 1; background: var(--panel2); cursor: move; }
 .pin-bar button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
-.pin-img { width: 100vw; height: 100vh; object-fit: contain; display: block; cursor: move; }
+.pin-img { outline: 1px solid var(--accent); outline-offset: -1px; width: 100vw; height: 100vh; object-fit: contain; display: block; cursor: move; }
 /* hidden until the mouse is over the pin or the keyboard is in the bar; never display:none, so Tab still reaches it */
 .pin-bar { position: fixed; top: 6px; right: 6px; display: flex; gap: 4px; opacity: 0; }
 body.pin:hover .pin-bar, .pin-bar:focus-within, .pin-bar.through { opacity: 1; }
@@ -141,6 +143,7 @@ body.pin:hover .pin-bar, .pin-bar:focus-within, .pin-bar.through { opacity: 1; }
 
 /* ---- Live Draw ---- */
 html:has(body.live) { background: transparent; }
+html:has(body.live.board) { background: #fff; }
 body.live { background: transparent; overflow: hidden; user-select: none; touch-action: none; cursor: default; }
 body.live[data-tool] { height: 100vh; cursor: crosshair; }
 body.live[data-tool="mouse"] { cursor: default; }
@@ -274,10 +277,14 @@ button.tile:hover { border-color: var(--accent2); }
 .menu { position: fixed; z-index: 800; min-width: 190px; padding: 5px; background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); display: flex; flex-direction: column; }
 .menu button { display: flex; align-items: center; gap: 10px; border: 0; background: none; color: inherit; font: inherit; padding: 7px 10px; border-radius: 7px; cursor: pointer; text-align: left; }
 .menu button:hover, .menu button:focus { background: var(--panel2); outline: none; }
+.menu button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .menu svg { width: 16px; height: 16px; flex: none; }
 .cl-bar { min-height: 38px; }
 /* narrow window: the plain ones by icon only (their name still shows on hover and is read out) */
 @media (max-width: 1180px) { .cl-bar .wd, .sy-top .wd { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } }
+/* narrow: the bar for a selection stays on one line, so the pictures do not move */
+@media (max-width: 1060px) { .cl-bar.some .cl-view { display: none; } }
+@media (max-width: 960px) { .cl-bar.some .wt { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } }
 .cl-bar .btn.on { background: var(--accentl); color: var(--accent); border-color: var(--accent); }
 .cl-bar [hidden] { display: none; }
 h1:focus { outline: none; }
@@ -346,8 +353,10 @@ body:has(.viewer) .toast { top: 18px; bottom: auto; }
 .ed-tools{background:var(--panel);border-right:1px solid var(--line);display:flex;flex-direction:column;align-items:center;gap:2px;padding:6px 0;overflow:auto}
 .ed-tools button{flex:none;width:38px;height:34px;border:0;border-radius:8px;background:transparent;cursor:pointer;display:grid;place-items:center;color:var(--ink2)}
 .ed-tools button:hover{background:var(--panel2)}.ed-tools button.on{background:var(--accentl);color:var(--accent)}
-.ed-tools svg{width:19px;height:19px}.ed-more-tools{position:fixed;z-index:20;display:grid;grid-template-columns:repeat(3,38px);gap:2px;padding:6px;background:var(--panel);border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow,0 6px 24px rgba(0,0,0,.18))}
-.ed-more-tools[hidden]{display:none}
+.ed-tools svg{width:19px;height:19px}.ed-more-tools{position:fixed;z-index:20;display:grid;grid-template-columns:repeat(2,auto);gap:2px;padding:6px;background:var(--panel);border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow,0 6px 24px rgba(0,0,0,.18))}
+.ed-more-tools[hidden]{display:none}.ed-tools .ed-more-tools button{width:auto;display:flex;align-items:center;gap:8px;padding:0 10px 0 8px;font-size:12px}.ed-more-tools button::after{content:attr(aria-label)}
+/* the name of the tool the keyboard is on */
+.ed-tools>button:focus-visible::after{content:attr(aria-label);position:fixed;z-index:20;transform:translateX(calc(50% + 28px));padding:5px 9px;border-radius:7px;background:var(--ink);color:var(--panel);font-size:12px;white-space:nowrap;pointer-events:none}
 .ed-sw{flex:none;position:relative;width:38px;height:44px;margin-top:6px}.ed-sw input{position:absolute;width:26px;height:26px;padding:0;border:2px solid var(--panel);border-radius:6px;cursor:pointer}
 @media (max-height:760px){.ed-tools button[data-t],.ed-tools button[data-a]{height:30px}}
 .ed-cols{display:grid;grid-template-columns:18px 18px;gap:5px;margin-top:8px}.ed-tools .ed-cols button{width:18px;height:18px;min-height:0;padding:0;border-radius:50%;box-shadow:0 0 0 1px var(--edge)}.ed-tools .ed-cols button[aria-pressed="true"]{box-shadow:0 0 0 2px var(--panel),0 0 0 4px var(--accent)}
@@ -430,7 +439,7 @@ body:has(.viewer) .toast { top: 18px; bottom: auto; }
 .ed-look.on{border:2px solid var(--accent);padding:3px;background:var(--accentl);color:var(--accent);font-weight:600}
 .ed-look.add{border-style:dashed}.ed-look-plus{display:grid;place-items:center;width:96px;height:60px;border-radius:6px;background:var(--panel2);font-size:22px}
 .ed-side{width:300px}
-.ed-top .btn[aria-pressed="true"],.ed-bottom .btn[aria-pressed="true"]{background:var(--accentl);color:var(--accent)}
+.dw-top [data-a="notes"][aria-pressed="true"],.ed-top .btn[aria-pressed="true"],.ed-bottom .btn[aria-pressed="true"]{background:var(--accentl);color:var(--accent)}
 .ad-tabs{display:flex;gap:4px}.ad-tabs button{flex:1;height:32px;border:0;border-radius:8px;background:transparent;color:var(--ink2);cursor:pointer}
 .ad-tabs button[aria-selected="true"]{background:var(--accentl);color:var(--accent);font-weight:600}
 .ad-panel,.ly-panel{display:flex;flex-direction:column;gap:8px}.ad-panel[hidden],.ly-panel[hidden]{display:none}
@@ -558,3 +567,5 @@ body.note-win { margin: 0; background: var(--panel); color: var(--ink); overflow
 .hk-ps{display:block}.hk-note{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:6px;color:var(--mute)}.hk-note>svg{width:16px;height:16px;flex:none}
 .toast button { margin-left: 12px; border: 0; background: none; color: inherit; font: inherit; font-weight: 600; text-decoration: underline; cursor: pointer; pointer-events: auto; }
 .cx-ask.yes,.cx-ask.no{color:var(--ink2)}
+
+.vf-hist { max-height: 220px; overflow: auto; margin-top: 6px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; font-size: 12px; font-variant-numeric: tabular-nums; }
