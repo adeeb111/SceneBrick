@@ -11,7 +11,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
     tb.on_tray_icon_event(|tray, ev| {
         if let TrayIconEvent::Click { button, button_state: MouseButtonState::Up, .. } = ev {
             match button {
-                MouseButton::Left => crate::capture::start(tray.app_handle(), "region"),
+                MouseButton::Left => crate::capture::start_from(tray.app_handle(), "region", false),
                 MouseButton::Right => crate::studio::open(tray.app_handle(), None),
                 _ => {}
             }

@@ -169,6 +169,16 @@ fn leftovers(dir: &Path) -> Result<usize, String> {
     Ok(rd.flatten().filter(|e| !e.file_name().to_string_lossy().starts_with('.') && e.file_name() != "Tutorial.scene" && !e.file_name().eq_ignore_ascii_case("desktop.ini") && !e.file_name().eq_ignore_ascii_case("thumbs.db")).count())
 }
 
+/// The newest ordinary collection in the screenshots folder.
+fn next_active(root: &Path) -> Option<String> {
+    let dirs = std::fs::read_dir(root).ok()?.flatten().filter(|e| e.path().is_dir());
+    dirs.map(|e| (e.file_name().to_string_lossy().to_string(), e.path()))
+        .filter(|(n, d)| !n.starts_with('.') && !d.join(HISTORY).exists())
+        .filter_map(|(n, d)| read_meta(&d).ok().filter(|m| !m.evidence).map(|m| (m.created, n)))
+        .max()
+        .map(|(_, n)| n)
+}
+
 /// Deletes an empty collection. Pictures go first (to the Recycle bin or another collection); Evidence keeps its history.
 #[tauri::command(async)]
 pub fn lib_delete_collection(app: AppHandle, name: String) -> Result<(), String> {
@@ -187,7 +197,8 @@ pub fn lib_delete_collection(app: AppHandle, name: String) -> Result<(), String>
         return Err("An AI app's draft is waiting in it. Open Incidents there first.".into());
     }
     std::fs::remove_dir_all(&dir).map_err(|e| format!("The folder could not be deleted: {e}"))?;
-    let next = std::fs::read_dir(&r).into_iter().flatten().flatten().filter(|e| e.path().is_dir()).map(|e| e.file_name().to_string_lossy().to_string()).find(|n| !n.starts_with('.'));
+    /* the newest ordinary one takes over, or none: today's then. Never Evidence, where everyday captures would be kept for good */
+    let next = next_active(&r);
     settings::update(&app, |s| {
         if s.active == was {
             s.active = next.unwrap_or_default();

@@ -798,8 +798,9 @@ pub(super) fn verify_dir(dir: &Path) -> Result<Verify, String> {
                     v.changed.push(r.file.clone());
                 }
             }
-            /* a copy or drawing deleted with Evidence off left no line: only an original must be there */
-            Err(_) if r.original => v.missing.push(r.file.clone()),
+            /* a copy or drawing deleted here with Evidence off left no line, and is not in the list any more */
+            /* an original, or one still in the list, must be there */
+            Err(_) if r.original || listed.is_some() => v.missing.push(r.file.clone()),
             Err(_) => {}
         }
     }
@@ -813,6 +814,7 @@ pub(super) fn verify_dir(dir: &Path) -> Result<Verify, String> {
             continue;
         }
         if i.missing {
+            v.missing.push(i.file.clone());
             continue;
         }
         if i.sha256.is_empty() {

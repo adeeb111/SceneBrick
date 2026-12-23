@@ -10,7 +10,7 @@ export type Prim =
   | { t: 'rect'; id: string; x: number; y: number; w: number; h: number; r: number; stroke: string; fill: string | null; sw: number; double?: boolean }
   | { t: 'ellipse'; id: string; cx: number; cy: number; rx: number; ry: number; stroke: string; fill: string | null; sw: number }
   | { t: 'poly'; id: string; pts: Pt[]; stroke: string; sw: number; dash?: 'dash' | 'dot'; arrowEnd?: boolean; arrowStart?: boolean; alpha?: number; smooth?: boolean; fill?: string }
-  | { t: 'text'; id: string; x: number; y: number; s: string; size: number; color: string; bold?: boolean; anchor: 'start' | 'middle'; mono?: boolean }
+  | { t: 'text'; id: string; x: number; y: number; s: string; size: number; color: string; bold?: boolean; anchor: 'start' | 'middle' | 'end'; mono?: boolean; /** a white edge, so a line behind it leaves it readable */ halo?: boolean; /** which of a link's words: m, a or b */ part?: 'm' | 'a' | 'b' }
   | { t: 'image'; id: string; x: number; y: number; w: number; h: number; src: string }
   /** a shaped word of rich text, laid out by the browser (Edit text boxes); y is the baseline */
   | { t: 'run'; id: string; x: number; y: number; s: string; size: number; color: string; font: string; spacing?: number }
@@ -61,7 +61,7 @@ function boxPrims(b: DBox): Prim[] {
     out.push({ t: 'glyph', id: b.id, x: b.x - size / 2, y: b.y - size / 2, size, d: GLYPH[b.icon], hole: GHOLE[b.icon], top: GTOP[b.icon], filled: GFILL.has(b.icon), color: stroke });
     // up to three lines under the icon; a longer name ends its third line with …
     const nl = (b.text || '').split('\n').filter(Boolean), shown = nl.length > 3 ? [...nl.slice(0, 2), `${nl[2]}…`] : nl;
-    shown.forEach((s, i) => out.push({ t: 'text', id: b.id, x: b.x, y: b.y + b.h / 2 + fs * 1.15 + i * fs * 1.25, s, size: fs, color: INK, bold: b.b ?? true, anchor: 'middle' }));
+    shown.forEach((s, i) => out.push({ t: 'text', id: b.id, x: b.x, y: b.y + b.h / 2 + fs * 1.15 + i * fs * 1.25, s, size: fs, color: INK, bold: b.b ?? true, anchor: 'middle', halo: true }));
     return out;
   }
   if (b.shape === 'circle') out.push({ t: 'ellipse', id: b.id, cx: b.x, cy: b.y, rx: b.w / 2, ry: b.h / 2, stroke, fill, sw });
@@ -190,15 +190,29 @@ export function toPrims(p: DPage, opts: { notes?: boolean; drawing?: boolean } =
       out.push({ t: 'poly', id: l.id, pts, stroke: '#FFFFFF', sw: 2 });
     } else out.push({ t: 'poly', id: l.id, pts, stroke: st.color || INK, sw: st.width || 1.5, dash: st.dash || undefined, ...arrows });
     const mid = pts !== r.pts ? pts[8] : r.mid;   /* a curved line's words sit on its curve */
+    const words = (part: 'm' | 'a' | 'b', s: string, x: number, y: number, anchor: 'start' | 'middle' | 'end') => {
+      const by = l.ld?.[part] ?? [0, 0];
+      out.push({ t: 'text', id: l.id, x: x + by[0], y: y + by[1], s, size: 11, color: '#3F4652', anchor, halo: true, part });
+    };
     // a slanted straight line: its words beside it, on its upper side, not across it
     const slant = pts.length === 2 && Math.abs(pts[1].x - pts[0].x) > 8 && Math.abs(pts[1].y - pts[0].y) > 8;
     if (l.label && slant) {
       const a = pts[0], b = pts[1], up = (b.x - a.x) * (b.y - a.y) > 0;   /* falling to the right: words to its upper right */
-      out.push({ t: 'text', id: l.id, x: mid.x + (up ? 6 : -6 - l.label.length * 5.2), y: mid.y - 6, s: l.label, size: 10, color: '#3F4652', anchor: 'start' });
+      words('m', l.label, mid.x + (up ? 6 : -6), mid.y - 6, up ? 'start' : 'end');
     } else if (l.label) {
       // where the line runs up and down, its words stand beside it
       const down = pts.some((q, i) => i > 0 && Math.abs(q.x - pts[i - 1].x) < Math.abs(q.y - pts[i - 1].y) && Math.abs((q.x + pts[i - 1].x) / 2 - mid.x) < 1 && Math.abs((q.y + pts[i - 1].y) / 2 - mid.y) < 1);
-      out.push({ t: 'text', id: l.id, x: mid.x + (down ? 6 : 0), y: mid.y + (down ? 3 : -5), s: l.label, size: 10, color: '#3F4652', anchor: down ? 'start' : 'middle' });
+      words('m', l.label, mid.x + (down ? 6 : 0), mid.y + (down ? 3 : -5), down ? 'start' : 'middle');
+    }
+    // the words at an end stand beside the line, a little way out of the box (further where its name is in the way)
+    for (const [part, s, q, next, box] of [['a', l.la, pts[0], pts[1], ix.get(l.a)], ['b', l.lb, pts[pts.length - 1], pts[pts.length - 2], ix.get(l.b)]] as const) {
+      if (!s) continue;
+      const dx = next.x - q.x, dy = next.y - q.y, L = Math.hypot(dx, dy) || 1;
+      const names = box?.icon && dy > 0 ? (box.text || '').split('\n').length * (box.fs || 10) * 1.3 : 0;
+      const far = Math.min(L * 0.4, 14 + (names ? names / Math.max(0.35, dy / L) : 0)), x = q.x + (dx / L) * far, y = q.y + (dy / L) * far;
+      if (Math.abs(dy) < L * 0.3) words(part, s, x, y - 5, dx >= 0 ? 'start' : 'end');
+      /* a steep line: beside it, on the side away from where the line goes */
+      else words(part, s, x + (dx * dy > 0 ? -6 : 6), y + (dy > 0 ? 9 : -2), dx * dy > 0 ? 'end' : 'start');
     }
   }
   for (const b of p.boxes) if (on(b.layer)) out.push(...boxPrims(b));
@@ -295,7 +309,7 @@ export function toSvg(prims: Prim[], selected: Set<string> = new Set()): string 
     if (p.t === 'image') return `<image ${data} x="${p.x}" y="${p.y}" width="${p.w}" height="${p.h}" href="${esc(p.src)}" preserveAspectRatio="none"/>${sel ? `<rect x="${p.x}" y="${p.y}" width="${p.w}" height="${p.h}" fill="none" class="sel" pointer-events="none"/>` : ''}`;
     if (p.t === 'frame') return `<foreignObject ${data} x="${p.x}" y="${p.y}" width="${p.w}" height="${Math.max(p.h, 10)}"><div xmlns="http://www.w3.org/1999/xhtml" class="ork-frame" style="width:${p.w}px;${p.fill ? `background:${p.fill};` : ''}${p.border ? `outline:0.75px solid ${p.border};` : ''}">${p.html.replace(xmlBad, '')}</div></foreignObject>${sel ? `<rect x="${p.x}" y="${p.y}" width="${p.w}" height="${p.h}" fill="none" class="sel" pointer-events="none"/>` : ''}`;
     if (p.t === 'run') return `<text ${data} x="${p.x}" y="${p.y}" font-size="${p.size}" fill="${p.color}" font-family="${esc(p.font.split('|')[0])}">${esc(p.s)}</text>`;
-    if (p.t === 'text') return `<text ${data} x="${p.x.toFixed(1)}" y="${p.y.toFixed(1)}" font-size="${p.size}" fill="${p.color}" text-anchor="${p.anchor}"${p.bold ? ' font-weight="600"' : ''}${p.mono ? ' font-family="Consolas, monospace"' : ''}${p.mono || /\s\s|^\s/.test(p.s) ? ' xml:space="preserve" style="white-space:pre"' : ''}>${esc(p.s)}</text>`;   /* spaces kept as typed, as the PDF keeps them */
+    if (p.t === 'text') return `<text ${data} x="${p.x.toFixed(1)}" y="${p.y.toFixed(1)}" font-size="${p.size}" fill="${p.color}" text-anchor="${p.anchor}"${p.halo ? ' paint-order="stroke" stroke="#fff" stroke-width="3" stroke-linejoin="round"' : ''}${p.part ? ` data-part="${p.part}"` : ''}${p.bold ? ' font-weight="600"' : ''}${p.mono ? ' font-family="Consolas, monospace"' : ''}${p.mono || /\s\s|^\s/.test(p.s) ? ' xml:space="preserve" style="white-space:pre"' : ''}>${esc(p.s)}</text>`;   /* spaces kept as typed, as the PDF keeps them */
     const dash = p.dash === 'dash' ? ' stroke-dasharray="6 4"' : p.dash === 'dot' ? ' stroke-dasharray="1.5 3"' : '';
     const heads = [p.arrowEnd && p.pts.length > 1 ? arrowHead(p.pts[p.pts.length - 2], p.pts[p.pts.length - 1], 7 + p.sw) : null, p.arrowStart && p.pts.length > 1 ? arrowHead(p.pts[1], p.pts[0], 7 + p.sw) : null]
       .filter(Boolean).map(h => `<path d="${polyPath(h!)}" fill="none" stroke="${p.stroke}" stroke-width="${p.sw}" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>`).join('');

@@ -140,7 +140,8 @@ export async function drawLook(page: DPage, W: number, H: number, look: Look, sc
     } else if (p.t === 'text' || p.t === 'run') {
       const size = p.size * 1.12, s = look.caps ? p.s.toUpperCase() : p.s;
       c.font = `${size}px ${HAND}`; c.fillStyle = ink(p.color); c.textBaseline = 'alphabetic';
-      c.textAlign = p.t === 'text' && p.anchor === 'middle' ? 'center' : 'left';
+      c.textAlign = p.t === 'text' && p.anchor === 'middle' ? 'center' : p.t === 'text' && p.anchor === 'end' ? 'right' : 'left';
+      if (p.t === 'text' && p.halo) { c.strokeStyle = css(look.paper); c.lineWidth = 3; c.lineJoin = 'round'; c.strokeText(s, p.x, p.y); }
       c.fillText(s, p.x + rnd() * 0.6, p.y + rnd() * 0.6);
     } else if (p.t === 'image') {
       // pictures stay pictures, a little faded into the paper

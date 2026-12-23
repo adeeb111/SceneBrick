@@ -21,7 +21,7 @@ export function sideHtml(layers: L[], active: L): string {
       <h3>Mask</h3><div class="row">
         <button class="btn" data-s="maskfromsel" title="Hide everything outside the selection, without deleting it">From selection</button>
         <button class="btn" data-s="maskapply" title="Make the mask permanent">Apply</button><button class="btn" data-s="maskdrop">Remove</button></div>
-      <h3>Adjust</h3><div class="row">${[['bright', 'Brighter'], ['dark', 'Darker'], ['contrast', 'Contrast'], ['soft', 'Softer'], ['sat', 'Colour'], ['gray', 'Grey'], ['sepia', 'Sepia'], ['invert', 'Invert'], ['blur', 'Blur'], ['sharpen', 'Crisper']]
+      <h3>Change this layer for good</h3><div class="row">${[['bright', 'Brighter'], ['dark', 'Darker'], ['contrast', 'Contrast'], ['soft', 'Softer'], ['sat', 'Colour'], ['gray', 'Grey'], ['sepia', 'Sepia'], ['invert', 'Invert'], ['blur', 'Blur'], ['sharpen', 'Crisper']]
         .map(([k, l]) => `<button class="btn" data-adj="${k}">${l}</button>`).join('')}</div>
       <div class="row"><button class="btn" data-s="ai" title="Runs on this PC. The result is a new layer, marked as edited.">AI cut-out</button><button class="btn" data-s="nobg" title="For flat backgrounds: screenshots, logos, product shots">Remove plain background</button></div>
       <h3>Colour</h3><div class="row"><button class="btn" data-s="palette">Palette</button><span class="ed-pal row"></span></div>

@@ -24,7 +24,7 @@ export async function recycleBin(main: HTMLElement, from = ''): Promise<void> {
     <button class="btn danger" data-a="empty" ${list.length ? '' : 'disabled'}>${icons.trash} Empty</button></div>
     <p class="sub">Pictures stay here for 30 days. Evidence stays until you delete it.</p>
     <div class="surface">${list.length ? `<div class="cards">${list.map(r => `<div class="card" tabindex="0" role="group" aria-label="${esc(r.item.label)}" data-id="${esc(r.id)}"><div class="ph"></div>
-      <div class="strip"><span class="lbl">${esc(r.item.label)}</span><span class="dt">${r.evidence ? 'Evidence' : `${days(r.deleted)} d left`}</span></div>
+      <div class="strip"><span class="lbl">${esc(r.item.label)}</span><span class="dt" title="From ${esc(r.collection)}">${esc(r.collection)} · ${r.evidence ? 'Evidence' : `${days(r.deleted)} d left`}</span></div>
       <div class="acts" style="display:flex"><button data-c="restore" title="Restore" aria-label="Restore">${icons.restore}</button><button data-c="purge" title="Delete for good" aria-label="Delete for good">${icons.trash}</button></div></div>`).join('')}</div>`
       : `<div class="empty">${icons.trash}<p>Empty.</p></div>`}</div></div>`;
   /* pictures load as they scroll into view, and their memory is freed when the page is left */
@@ -59,7 +59,7 @@ export async function recycleBin(main: HTMLElement, from = ''): Promise<void> {
       if (!id || !c || busy) return;
       busy = true;
       try {
-        if (c === 'restore') { await api.restore(id); toast('Restored'); }
+        if (c === 'restore') { await api.restore(id); toast(`Restored to ${list.find(x => x.id === id)?.collection ?? 'its collection'}`); }
         if (c === 'purge') {
           const r = list.find(x => x.id === id);
           const ok = await dialog('Delete for good?', `<p style="margin:0">${esc(r?.item.label ?? 'This picture')}${r?.evidence || r?.item.protected ? ', an Evidence original,' : ''} can't be brought back.</p>`, [['', 'Cancel'], ['ok', 'Delete', 'primary']]);

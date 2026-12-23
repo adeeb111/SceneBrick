@@ -8,8 +8,8 @@ import { icons } from '../ui/icons';
 import { keepFocus, esc, ask, dialog } from '../ui/dom';
 import { settings, guardLeave } from '../studio/studio';
 import { isLive, isShown, registerDraw, saveFromDraw, modeSwitch, wireModeSwitch, onClose } from '../studio/workspace';
-import { movePage, emptyPage, normalizePage, sanitizePage, uid, bbOf, parseTsv, type DPage, type DBox, type Shape, type DLink } from '../core/draw/model';
-import { toPrims, toSvg, boxIndex, type Prim } from '../core/draw/display';
+import { movePage, emptyPage, PAGE_MAX_ITEMS, normalizePage, sanitizePage, uid, bbOf, parseTsv, type DPage, type DBox, type Shape, type DLink } from '../core/draw/model';
+import { toPrims, toSvg, boxIndex, cellRect, ROW_H, type Prim } from '../core/draw/display';
 import { GLYPH } from '../core/draw/glyphs';
 import { deviceGroups, packsFor, deviceName } from '../core/draw/device-sets';
 import { LINK_TYPES, LINK_GROUPS } from '../core/draw/linktypes';
@@ -65,6 +65,9 @@ export async function draw(main: HTMLElement, arg: string, onPic?: DrawOnPicture
   run(main, page, where, onPic, startText, arg === 'recover');
 }
 
+/** Shapes on the clipboard, for another place in this or another drawing. */
+const SHAPES_MIME = 'application/x-scenebrick-shapes';
+
 function run(main: HTMLElement, startPage: DPage, startWhere: { collection: string; label: string } | null, onPic?: DrawOnPicture, startText = '', recovered = false): void {
   let page = startPage, where = startWhere;
   let tool: Tool = 'select', shape: Shape = 'box', color = COLS[0], linkType = '', device = '';
@@ -94,8 +97,8 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
       <button class="btn ghost" data-a="redo" title="Redo (Ctrl+Y)" aria-label="Redo (Ctrl+Y)">${icons.undo.replace('<svg', '<svg style="transform:scaleX(-1)"')}</button>
       <button class="btn ghost" data-a="grid" title="Snap to grid" aria-label="Snap to grid">${icons.snap}</button>
       <button class="btn ghost" data-a="notes" title="Show or hide the notes layer">${icons.note} Notes</button>
-      <select data-a="look" data-menu title="Export in a hand-drawn look" aria-label="Export in a hand-drawn look"><option value="">Look…</option>${LOOKS.map(l => `<option value="${l.id}">${l.name}</option>`).join('')}</select>
-      <select data-a="export" data-menu aria-label="Export"><option value="">Export…</option><option value="png">Picture (PNG)</option><option value="svg">SVG</option><option value="copy">Copy picture</option></select>
+      <button class="btn ghost" data-a="fit" title="Show the whole drawing (Ctrl+0). Ctrl+1 is full size."><span data-v="zoom">100%</span></button>
+      <select data-a="export" data-menu aria-label="Export"><option value="">Export…</option><option value="png">Picture (PNG)</option><option value="svg">SVG</option><option value="copy">Copy picture</option><optgroup label="In a hand-drawn look">${LOOKS.map(l => `<option value="look:${l.id}">${l.name}</option>`).join('')}</optgroup></select>
       <button class="btn primary" data-a="save">${icons.save} Save</button>
     </div>
     <div class="dw-body">
@@ -109,13 +112,14 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
         <button data-x="paste" title="Paste CLI, a table or Mermaid" aria-label="Paste CLI, a table or Mermaid">${icons.paste}</button>
         ${settings.mcp_client ? `<button data-x="ai" title="AI tools" aria-label="AI tools">${icons.spark}</button>` : ''}
         <span class="dw-sep"></span>
-        ${COLS.map((c, i) => `<button data-c="${c}" class="${i ? '' : 'on'}" title="${COL_NAMES[i]}" aria-label="${COL_NAMES[i]}" aria-pressed="${!i}"><span class="dw-sw" style="background:${c}"></span></button>`).join('')}
+        <div class="dw-cols">${COLS.map((c, i) => `<button data-c="${c}" class="${i ? '' : 'on'}" title="${COL_NAMES[i]}" aria-label="${COL_NAMES[i]}" aria-pressed="${!i}"><span class="dw-sw" style="background:${c}"></span></button>`).join('')}</div>
       </div>
       <div class="dw-stage"><svg class="dw-svg" xmlns="http://www.w3.org/2000/svg" tabindex="0" role="application" aria-label="Drawing. Tab picks the next item, Enter adds or edits, arrows move, F6 goes to its controls."><defs><pattern id="dwgrid" width="20" height="20" patternUnits="userSpaceOnUse"><path d="M20 0H0V20" fill="none" stroke="#e3e6ee" stroke-width="0.8"/></pattern></defs>
         <rect class="dw-bg" x="-100000" y="-100000" width="200000" height="200000" fill="url(#dwgrid)"/><g class="dw-items"></g><g class="dw-live"></g><g class="dw-ui"></g></svg><div class="dw-props row" role="group" aria-label="What is selected"></div><span class="seen-not" role="status" data-v="now"></span></div>
       <aside class="dw-pop" hidden></aside>
     </div></div>`;
   const svg = main.querySelector<SVGSVGElement>('.dw-svg')!;
+  const stage = main.querySelector<HTMLElement>('.dw-stage')!;
   const itemsG = main.querySelector<SVGGElement>('.dw-items')!;
   const liveG = main.querySelector<SVGGElement>('.dw-live')!;
   const uiG = main.querySelector<SVGGElement>('.dw-ui')!;
@@ -187,7 +191,23 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
     return [...by].map(([id, ps]) => { const r = rotOf(id, ix); return r ? `<g transform="${r}">${toSvg(ps)}</g>` : toSvg(ps); }).join('');
   }
   let showNotes = true;
-  function applyView(): void { svg.setAttribute('viewBox', `${vb.x} ${vb.y} ${vb.w} ${vb.h}`); }
+  function applyView(): void {
+    svg.setAttribute('viewBox', `${vb.x} ${vb.y} ${vb.w} ${vb.h}`);
+    main.querySelector('[data-v="zoom"]')!.textContent = `${Math.round((svg.clientWidth / vb.w) * 100)}%`;
+  }
+  /** Everything drawn, in view (never larger than full size). */
+  function fitAll(): void {
+    const b = itemsG.getBBox(), W = Math.max(1, svg.clientWidth), H = Math.max(1, svg.clientHeight);
+    const w = b.width ? Math.max(W, (b.width + 80), (b.height + 80) * (W / H)) : W, h = w * (H / W);
+    vb = b.width ? { x: b.x + b.width / 2 - w / 2, y: b.y + b.height / 2 - h / 2, w, h } : { x: -40, y: -40, w, h };
+    applyView(); drawHandles();
+  }
+  /** The view `f` times as wide, around one point (its middle unless given). */
+  function zoomBy(f: number, at = { x: vb.x + vb.w / 2, y: vb.y + vb.h / 2 }): void {
+    const nw = Math.max(100, Math.min(40000, vb.w * f)), k = nw / vb.w;
+    vb = { x: at.x - (at.x - vb.x) * k, y: at.y - (at.y - vb.y) * k, w: nw, h: vb.h * k };
+    applyView(); drawHandles();
+  }
   function fitView(): void {
     const r = svg.getBoundingClientRect();
     vb.h = vb.w * (r.height / Math.max(1, r.width));
@@ -264,6 +284,46 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
     sel.clear(); [...p.boxes, ...p.texts].forEach(x => sel.add(x.id));
     render();
   }
+  /* ---------- groups, copies ---------- */
+  const everything = () => [...page.boxes, ...page.texts, ...page.notes, ...page.tables, ...page.pics, ...page.ink] as { id: string; g?: string }[];
+  /** These items, and all that is in a group with one of them (with the lines between them). */
+  function grouped(ids: Iterable<string>): Set<string> {
+    const out = new Set(ids), all = everything(), gs = new Set(all.filter(x => x.g && out.has(x.id)).map(x => x.g));
+    if (!gs.size) return out;
+    all.forEach(x => { if (x.g && gs.has(x.g) && x.id !== BASE) out.add(x.id); });
+    page.links.forEach(l => { if (out.has(l.a) && out.has(l.b)) out.add(l.id); });
+    return out;
+  }
+  function group(on: boolean): void {
+    const of = everything().filter(x => sel.has(x.id));
+    if (on ? of.length < 2 : !of.some(x => x.g)) return;
+    snap();
+    const g = uid('DB:');
+    of.forEach(x => { if (on) x.g = g; else delete x.g; });
+    render(); toast(on ? 'Grouped' : 'Not grouped any more');
+  }
+  /** What is picked as a page of its own, with the lines between its shapes. Null: nothing to copy. */
+  function copyOf(ids: Set<string>): DPage | null {
+    const has = (x: { id: string }) => ids.has(x.id) && x.id !== BASE, boxes = page.boxes.filter(has), in2 = new Set(boxes.map(b => b.id));
+    const p: DPage = { ...normalizePage({}), boxes, links: page.links.filter(l => in2.has(l.a) && in2.has(l.b)), texts: page.texts.filter(has), notes: page.notes.filter(has), tables: page.tables.filter(has), pics: page.pics.filter(has), ink: page.ink.filter(has) };
+    return p.boxes.length + p.texts.length + p.notes.length + p.tables.length + p.pics.length + p.ink.length ? structuredClone(p) : null;
+  }
+  /** Puts such a copy in, `by` to the right and down, with names of its own, and picks it. */
+  function putIn(c: DPage, by: number): void {
+    snap();
+    const p = structuredClone(c), to = new Map<string, string>(), gs = new Map<string, string>();
+    const list = [p.boxes, p.texts, p.notes, p.tables, p.pics, p.ink] as { id: string; g?: string }[][];
+    for (const l of list) for (const x of l) {
+      const id = uid(`${x.id.slice(0, x.id.indexOf(':') + 1) || 'DB:'}` as 'DB:');
+      to.set(x.id, id); x.id = id;
+      if (x.g) { if (!gs.has(x.g)) gs.set(x.g, uid('DB:')); x.g = gs.get(x.g); }
+    }
+    for (const l of p.links) { l.id = uid('DL:'); l.a = to.get(l.a)!; l.b = to.get(l.b)!; }
+    movePage(p, by, by);
+    page.boxes.push(...p.boxes); page.links.push(...p.links); page.texts.push(...p.texts); page.notes.push(...p.notes); page.tables.push(...p.tables); page.pics.push(...p.pics); page.ink.push(...p.ink);
+    sel.clear(); for (const l of [...list, p.links]) l.forEach(x => sel.add(x.id));
+    render();
+  }
   const centre = () => ({ x: vb.x + vb.w / 2, y: vb.y + vb.h / 2 });
   /** Where something new goes: the middle of the view if it is empty there, otherwise below everything already drawn
    *  (the view follows), so a kit piece or a paste never lands on top of existing work. */
@@ -295,7 +355,7 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
   }
 
   /* ---------- pointer ---------- */
-  let drag: { kind: 'move' | 'pan' | 'resize' | 'band' | 'ink' | 'link'; from: { x: number; y: number }; last: { x: number; y: number }; id?: string; pts?: [number, number, number][]; a?: DBox; moved?: boolean; sx?: number; sy?: number } | null = null;
+  let drag: { kind: 'move' | 'pan' | 'resize' | 'band' | 'ink' | 'link' | 'words' | 'size' | 'type'; part?: 'm' | 'a' | 'b'; from: { x: number; y: number }; last: { x: number; y: number }; id?: string; pts?: [number, number, number][]; a?: DBox; moved?: boolean; sx?: number; sy?: number } | null = null;
   /* two fingers: pinch to zoom, move to pan (touch screens and pens) */
   const touches = new Map<number, { x: number; y: number }>();
   let pinch: { d: number; c: { x: number; y: number } } | null = null;
@@ -327,8 +387,13 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
     if (tool === 'erase') { if (hit) { snap(); removeItems(new Set([hit])); render(); } return; }
     if (tool === 'select') {
       if (hit) {
-        if (e.shiftKey) { if (sel.has(hit)) sel.delete(hit); else sel.add(hit); }
-        else if (!sel.has(hit)) { sel.clear(); sel.add(hit); }
+        const all = grouped([hit]), part = (e.target as Element).getAttribute('data-part');
+        if (e.shiftKey) { const had = sel.has(hit); all.forEach(id => { if (had) sel.delete(id); else sel.add(id); }); }
+        else if (!sel.has(hit)) { sel.clear(); all.forEach(id => sel.add(id)); }
+        /* a line's words are pulled by themselves */
+        if (part && !e.shiftKey) { drag = { kind: 'words', from: p, last: p, id: hit, part: part as 'm' | 'a' | 'b', moved: false }; render(); return; }
+        /* Alt and drag: a copy goes along, the original stays */
+        if (e.altKey && !e.shiftKey) { const c = copyOf(sel); if (c) { putIn(c, 0); drag = { kind: 'move', from: p, last: p, moved: true }; return; } }
         drag = { kind: 'move', from: p, last: p, moved: false };
       } else { if (!e.shiftKey) sel.clear(); drag = { kind: 'band', from: p, last: p }; }
       render(); return;
@@ -344,11 +409,12 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
       page.boxes.push(b);
       sel.clear(); sel.add(b.id);
       render();
-      if (!icon) void editText(b.id);
+      /* a drag sets a shape's size; the name is typed in place once the button is up */
+      drag = { kind: 'size', from: p, last: p, id: b.id };
       return;
     }
-    if (tool === 'text') { void addText(p); return; }
-    if (tool === 'note') { void (async () => { const v = await ask('Sticky note', 'Note', '', { multi: true, name: true }); if (!v) return; snap(); const id = uid('DN:'); page.notes.push({ id, text: v, x: sn(p.x), y: sn(p.y) }); sel.clear(); sel.add(id); render(); })(); return; }
+    /* typed once the button is up: pressing it moves the keyboard to the drawing */
+    if (tool === 'text' || tool === 'note') { drag = { kind: 'type', from: p, last: p }; return; }
     if (tool === 'link') { const a = boxAt(p); if (a) drag = { kind: 'link', from: p, last: p, a }; return; }
     if (tool === 'pen' || tool === 'hl') { drag = { kind: 'ink', from: p, last: p, pts: [[p.x, p.y, tool === 'hl' ? 14 : 2.2]] }; }
   });
@@ -360,6 +426,23 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
       drag.last = { x: e.clientX, y: e.clientY }; applyView(); return;
     }
     const p = pt(e);
+    if (drag.kind === 'words') {
+      const l = page.links.find(x => x.id === drag!.id), part = drag.part!;
+      if (!drag.moved && Math.hypot(p.x - drag.from.x, p.y - drag.from.y) < 3) return;
+      if (!l) return;
+      if (!drag.moved) { snap(); drag.moved = true; }
+      const was = l.ld?.[part] ?? [0, 0];
+      l.ld = { ...l.ld, [part]: [was[0] + p.x - drag.last.x, was[1] + p.y - drag.last.y] };
+      drag.last = p; renderSoon(); return;
+    }
+    if (drag.kind === 'size') {
+      const b = page.boxes.find(x => x.id === drag!.id), w = Math.abs(p.x - drag.from.x), h = Math.abs(p.y - drag.from.y);
+      if (!b || (w < 8 && h < 8)) return;
+      /* a device keeps its shape */
+      if (b.icon) { b.w = b.h = Math.max(24, sn(Math.max(w, h))); } else { b.w = Math.max(20, sn(w)); b.h = Math.max(20, sn(h)); }
+      b.x = drag.from.x + (p.x < drag.from.x ? -1 : 1) * b.w / 2; b.y = drag.from.y + (p.y < drag.from.y ? -1 : 1) * b.h / 2;
+      renderSoon(); return;
+    }
     if (drag.kind === 'move') {
       const dx = p.x - drag.last.x, dy = p.y - drag.last.y;
       if (!drag.moved && Math.hypot(p.x - drag.from.x, p.y - drag.from.y) < 3) return;
@@ -418,6 +501,8 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
       for (const b of page.boxes) if (sel.has(b.id)) { b.x = sn(b.x); b.y = sn(b.y); }
       render();
     }
+    if (d.kind === 'type') { void (tool === 'note' ? addNote : addText)(d.from); return; }
+    if (d.kind === 'size') { void editText(d.id!); return; }
     if (d.kind === 'band') {
       const x0 = Math.min(p.x, d.from.x), x1 = Math.max(p.x, d.from.x), y0 = Math.min(p.y, d.from.y), y1 = Math.max(p.y, d.from.y);
       const inside = (x: number, y: number) => x >= x0 && x <= x1 && y >= y0 && y <= y1;
@@ -428,6 +513,7 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
       page.links.forEach(l => sel.has(l.a) && sel.has(l.b) && sel.add(l.id));
       page.pics.forEach(t => t.id !== BASE && inside(t.x + t.w / 2, t.y + t.h / 2) && sel.add(t.id));
       page.ink.forEach(k => k.pts.every(q => inside(q[0], q[1])) && sel.add(k.id));
+      grouped(sel).forEach(id => sel.add(id));
       render();
     }
     if (d.kind === 'ink' && d.pts!.length > 1) {
@@ -444,34 +530,91 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
   };
   svg.addEventListener('pointerup', end);
   svg.addEventListener('pointercancel', end);
-  svg.addEventListener('dblclick', e => { const id = itemAt(e); if (id) void editText(id); });
+  svg.addEventListener('dblclick', e => { const id = itemAt(e); if (id) void editText(id, pt(e)); });
   svg.addEventListener('wheel', e => {
     e.preventDefault();
-    const p = pt(e), f = e.deltaY < 0 ? 1 / 1.15 : 1.15;
-    const nw = Math.max(100, Math.min(40000, vb.w * f)), k = nw / vb.w;
-    vb = { x: p.x - (p.x - vb.x) * k, y: p.y - (p.y - vb.y) * k, w: nw, h: vb.h * k };
-    applyView(); drawHandles();
+    zoomBy(e.deltaY < 0 ? 1 / 1.15 : 1.15, pt(e));
   }, { passive: false });
 
   /* ---------- text ---------- */
-  async function editText(id: string): Promise<void> {
+  /** Typing right on the drawing, over the place the words will have. Enter takes it (Shift+Enter: a new line), and so
+   *  does a click anywhere else, which still does what it does; Esc gives null. */
+  function typeAt(r: { x: number; y: number; w: number; h: number }, value: string, o: { label: string; lines?: boolean; center?: boolean; mono?: boolean; onTab?: (back: boolean) => void }): Promise<string | null> {
+    return new Promise(done => {
+      const a = toScreen({ x: r.x, y: r.y }), z = toScreen({ x: r.x + r.w, y: r.y + r.h }), s = svg.getBoundingClientRect();
+      const t = document.createElement('textarea');
+      t.className = 'dw-type'; t.value = value; t.rows = 1; t.setAttribute('aria-label', o.label); t.placeholder = o.label;
+      const w = Math.max(110, z.x - a.x), h = Math.max(28, z.y - a.y);
+      t.style.cssText = `left:${Math.max(4, Math.min(s.width - w - 4, (a.x + z.x) / 2 - s.left - w / 2))}px;top:${Math.max(4, Math.min(s.height - h - 4, (a.y + z.y) / 2 - s.top - h / 2))}px;width:${w}px;height:${h}px;${o.center ? 'text-align:center;' : ''}${o.mono ? 'font-family:Consolas,monospace;' : ''}`;
+      const grow = () => { t.style.height = `${h}px`; t.style.height = `${Math.max(h, t.scrollHeight + 2)}px`; };
+      let ended = false;
+      const end = (v: string | null) => { if (ended) return; ended = true; const had = document.activeElement === t; t.remove(); if (had) svg.focus({ preventScroll: true }); done(v); };
+      t.addEventListener('input', grow);
+      t.addEventListener('blur', () => end(t.value));
+      t.addEventListener('keydown', e => {
+        e.stopPropagation();
+        if (e.key === 'Escape') { e.preventDefault(); end(null); }
+        if (e.key === 'Enter' && !(o.lines && e.shiftKey)) { e.preventDefault(); end(t.value); }
+        if (e.key === 'Tab' && o.onTab) { e.preventDefault(); end(t.value); o.onTab(e.shiftKey); }
+        if (e.ctrlKey && e.key.toLowerCase() === 's') { e.preventDefault(); end(t.value); svg.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true })); }
+      });
+      stage.append(t);
+      t.focus(); t.select(); grow();
+    });
+  }
+  /** One cell of a table; Tab goes to the next, past the last one a new row begins. */
+  async function editCell(id: string, r: number, c: number): Promise<void> {
+    const t = page.tables.find(x => x.id === id);
+    if (!t) return;
+    let next: [number, number] | null = null;
+    const n = r * t.cols.length + c;
+    const v = await typeAt(cellRect(t, r, c), t.rows[r][c], { label: `Row ${r + 1}, column ${c + 1}`, onTab: back => { const k = n + (back ? -1 : 1); if (k >= 0) next = [Math.floor(k / t.cols.length), k % t.cols.length]; } });
+    if (v !== null && v !== t.rows[r][c]) { snap(); t.rows[r][c] = v; render(); }
+    /* undone meanwhile: the table on the page is another object */
+    if (!next || !page.tables.includes(t)) return;
+    if (next[0] >= t.rows.length) { snap(); t.rows.push(t.cols.map(() => '')); render(); }
+    void editCell(id, next[0], next[1]);
+  }
+  async function editText(id: string, at?: { x: number; y: number }): Promise<void> {
+    const tb = page.tables.find(x => x.id === id);
+    if (tb) {
+      let c = 0;
+      if (at) for (let x = tb.x + tb.cols[0]; c < tb.cols.length - 1 && at.x > x; x += tb.cols[c]) c++;
+      return editCell(id, at ? Math.max(0, Math.min(tb.rows.length - 1, Math.floor((at.y - tb.y) / ROW_H(tb)))) : 0, c);
+    }
     const b = page.boxes.find(x => x.id === id), t = page.texts.find(x => x.id === id) ?? page.notes.find(x => x.id === id), l = page.links.find(x => x.id === id);
     const cur = b?.text ?? t?.text ?? (l ? l.label ?? '' : null);
     if (cur === null) return;
     /* boxes, text and notes keep several lines; a line's label is one line. Empty clears it; only Cancel cancels */
     const mono = !!t && 'mono' in t && !!t.mono;
-    const v = await ask(b ? 'Label' : l ? 'Line label' : 'Text', 'Text', cur, { multi: !l, empty: true, mono, name: !mono });
+    if (l) {
+      const end = (x: string) => (page.boxes.find(q => q.id === x)?.text || 'the shape').split('\n')[0];
+      const f = (n: string, t: string, v = '') => `<label class="col">${esc(t)} <input type="text" name="${n}" value="${esc(v)}"></label>`;
+      const r = await dialog('Words on this line', `<div class="fields">${f('m', 'In the middle', l.label)}${f('a', `At ${end(l.a)}`, l.la)}${f('b', `At ${end(l.b)}`, l.lb)}</div>`, [['', 'Cancel'], ['ok', 'OK', 'primary']]);
+      if (r?.value !== 'ok') return;
+      const of = (n: string) => r.root.querySelector<HTMLInputElement>(`[name="${n}"]`)!.value.trim() || undefined;
+      if (of('m') === (l.label || undefined) && of('a') === (l.la || undefined) && of('b') === (l.lb || undefined)) return;
+      snap(); l.label = of('m'); l.la = of('a'); l.lb = of('b'); render(); return;
+    }
+    const v = b ? await typeAt(b.icon ? { x: b.x - 60, y: b.y + b.h / 2 + 2, w: 120, h: 20 } : { x: b.x - b.w / 2, y: b.y - b.h / 2, w: b.w, h: b.h }, cur, { label: 'Label', lines: true, center: true })
+      : mono ? await ask('Text', 'Text', cur, { multi: true, empty: true, mono })
+        : await typeAt({ x: t!.x, y: t!.y - ('size' in t! ? Number(t!.size) || 12 : 0), w: 170, h: 30 }, cur, { label: 'Text', lines: true });
     if (v === null || v === cur) return;
     snap();
     if (b) b.text = v;
-    if (l) l.label = v || undefined;
     /* text with nothing left in it could not be seen or clicked again: it goes */
     if (t && v) t.text = v; else if (t) { removeItems(new Set([id])); sel.delete(id); }
     render();
   }
+  async function addNote(p: { x: number; y: number }): Promise<void> {
+    const v = await typeAt({ x: p.x, y: p.y, w: 170, h: 40 }, '', { label: 'Note', lines: true });
+    if (!v?.trim()) return;
+    snap(); const id = uid('DN:'); page.notes.push({ id, text: v, x: sn(p.x), y: sn(p.y) });
+    sel.clear(); sel.add(id); render();
+  }
   async function addText(p: { x: number; y: number }): Promise<void> {
-    const v = await ask('Text', 'Text', '', { multi: true, name: true });
-    if (!v) return;
+    const v = await typeAt({ x: p.x, y: p.y - 14, w: 170, h: 30 }, '', { label: 'Text', lines: true });
+    if (!v?.trim()) return;
     snap(); const id = uid('DT:'); page.texts.push({ id, text: v, x: sn(p.x), y: sn(p.y), size: 14, color });
     sel.clear(); sel.add(id); render();
   }
@@ -492,6 +635,10 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
     if (boxes.length > 1) h += `<button class="btn ghost" data-p="al">Align left</button><button class="btn ghost" data-p="at">Align top</button><button class="btn ghost" data-p="ac">Centre</button><button class="btn ghost" data-p="dh">Space across</button><button class="btn ghost" data-p="dv">Space down</button>`;
     if (boxes.length) h += `<button class="btn ghost" data-p="rotl" title="Turn left" aria-label="Turn left">⟲</button><button class="btn ghost" data-p="rotr" title="Turn right" aria-label="Turn right">⟳</button>`;
     if (boxes.length) h += `<button class="btn ghost" data-p="front">Front</button><button class="btn ghost" data-p="back">Back</button><button class="btn ghost" data-p="layer" title="Move to the notes layer, or back">${boxes[0].layer === 'notes' ? 'To drawing' : 'To notes'}</button>`;
+    const of = everything().filter(x => sel.has(x.id));
+    if (of.length > 1 && !(of[0].g && of.every(x => x.g === of[0].g))) h += `<button class="btn ghost" data-p="group" title="Pick and move these as one (Ctrl+G)">Group</button>`;
+    if (of.some(x => x.g)) h += `<button class="btn ghost" data-p="ungroup" title="Ctrl+Shift+G">Ungroup</button>`;
+    if (links.length === 1 && sel.size === 1) h += `<button class="btn ghost" data-p="words" title="Words in the middle and at both ends (double-click)">${icons.text} Words</button>`;
     const pics = page.pics.filter(x => sel.has(x.id));
     /* the picture underneath (from Edit) can be read too, though it cannot be picked: offered when nothing is selected */
     if (pics.length === 1 || (!sel.size && page.pics.some(x => x.id === BASE))) h += `<button class="btn ghost" data-p="editable" title="Read the screenshot and suggest editable boxes">Make editable</button>`;
@@ -514,6 +661,8 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
     const p = (e.target as HTMLElement).closest<HTMLElement>('button[data-p]')?.dataset.p;
     if (!p) return;
     /* reading the picture takes its own undo step, only once it found something */
+    if (p === 'group' || p === 'ungroup') return group(p === 'group');
+    if (p === 'words') return void editText([...sel][0]);
     if (p === 'editable') { void makeEditable(page.pics.find(x => sel.has(x.id))?.id ?? BASE); return; }
     snap();
     const bs = page.boxes.filter(b => sel.has(b.id));
@@ -575,11 +724,12 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
   main.querySelector('.dw-tools')!.addEventListener('click', async e => {
     const b = (e.target as HTMLElement).closest<HTMLElement>('button');
     if (!b) return;
-    if (b.dataset.t) setTool(b.dataset.t as Tool);
+    /* a tool picked by mouse: the keys (Space, arrows, Ctrl+V) are for the drawing from now on */
+    if (b.dataset.t) { setTool(b.dataset.t as Tool); if ((e as MouseEvent).detail) svg.focus({ preventScroll: true }); }
     if (b.dataset.c) {
       color = b.dataset.c;
       main.querySelectorAll<HTMLElement>('.dw-tools [data-c]').forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', String(x === b)); });
-      if (sel.size) { snap(); page.boxes.forEach(x => sel.has(x.id) && (x.color = color)); page.texts.forEach(x => sel.has(x.id) && (x.color = color)); page.links.forEach(x => sel.has(x.id) && (x.color = color, x.lt = undefined)); page.ink.forEach(x => sel.has(x.id) && (x.col = color)); render(); }
+      if (sel.size) { snap(); page.boxes.forEach(x => sel.has(x.id) && (x.color = color)); page.texts.forEach(x => sel.has(x.id) && (x.color = color)); page.links.forEach(x => sel.has(x.id) && (x.color = color)); page.ink.forEach(x => sel.has(x.id) && (x.col = color)); render(); }
     }
     if (b.dataset.x === 'kit') showPop('kit');
     if (b.dataset.x === 'pic') await addPicture();
@@ -826,6 +976,7 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
     if (a === 'grid') { gridSnap = !gridSnap; svg.querySelector<SVGRectElement>('.dw-bg')!.setAttribute('fill', gridSnap ? 'url(#dwgrid)' : 'transparent'); toast(gridSnap ? 'Snap to grid on' : 'Snap to grid off'); }
     if (a === 'save') void (onPic ? saveFromDraw().catch(err => toast(errText(err), true)) : save());
     if (a === 'back') onPic?.back();
+    if (a === 'fit') fitAll();
     if (a === 'notes') { showNotes = !showNotes; render(); toast(showNotes ? 'Notes layer shown' : 'Notes layer hidden'); }
   });
   /* unsaved work is kept every 30 seconds, only when something changed since the last time */
@@ -887,7 +1038,7 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
     if (!(page.boxes.length + page.texts.length + page.notes.length + page.links.length + page.ink.length + page.tables.length + page.pics.length)) return toast('Nothing to export yet', true);
     const name = where?.label ?? 'drawing';
     try {
-      if (s.dataset.a === 'look') { const p = await api.saveFile(await lookPng(v), `${name} ${v}.png`); if (p) toast('Saved'); return; }
+      if (v.startsWith('look:')) { const p = await api.saveFile(await lookPng(v.slice(5)), `${name} ${v.slice(5)}.png`); if (p) toast(`Saved ${p.split(/[\\/]/).pop()}`); return; }
       if (v === 'png') { const p = await api.saveFile(await png(), `${name}.png`); if (p) toast('Saved'); }
       if (v === 'svg') { const p = await api.saveFile(new TextEncoder().encode(onPic ? await flatSvg() : svgText()), `${name}.svg`); if (p) toast(!onPic && page.pics.length ? 'Saved. Its pictures are whole: what a shape covers can be uncovered. Use PNG to hide something.' : 'Saved'); }
       if (v === 'copy') { await api.copy(await png()); toast('Copied'); }
@@ -915,6 +1066,12 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
       if (leave) main.querySelector<HTMLElement>('.dw-tools button.on, .dw-tools button')?.focus();
       return;
     }
+    if (e.ctrlKey && k === 'g') { e.preventDefault(); group(!e.shiftKey); return; }
+    if (e.ctrlKey && k === 'd') { e.preventDefault(); const c = copyOf(sel); if (c) putIn(c, 20); return; }
+    if (e.ctrlKey && k === '0') { e.preventDefault(); fitAll(); return; }
+    if (e.ctrlKey && k === '1') { e.preventDefault(); zoomBy(svg.clientWidth / vb.w); return; }
+    if (e.ctrlKey && (k === '=' || k === '+' || k === '-')) { e.preventDefault(); zoomBy(k === '-' ? 1.15 : 1 / 1.15); return; }
+    if (k === 'f2' && sel.size === 1) { e.preventDefault(); void editText([...sel][0]); return; }
     if (k === 'f6') { e.preventDefault(); (props.contains(document.activeElement) ? svg : props.querySelector<HTMLElement>('select,input,button') ?? svg).focus(); return; }
     if (k === ' ') { if ((e.target as HTMLElement).closest('button')) return; e.preventDefault(); spaceDown = true; svg.style.cursor = 'grab'; return; }
     /* keyboard drawing, while the drawing has the focus: Tab walks the items, Enter adds at the centre or edits */
@@ -942,11 +1099,14 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
       /* beside what is already there, never on top of it */
       const c = centre(), from = c.x;
       for (let i = 1; i < 400 && page.boxes.some(b => Math.abs(b.x - c.x) < 150 && Math.abs(b.y - c.y) < 90); i++) { c.x = from + (i % 5) * 170; c.y = centre().y + Math.floor(i / 5) * 110; }
-      if (tool === 'box' || tool === 'device' || tool === 'note') {
+      if (tool === 'box' || tool === 'device') {
         svg.dispatchEvent(new PointerEvent('pointerdown', { clientX: toScreen(c).x, clientY: toScreen(c).y, bubbles: true, pointerId: 1, isPrimary: true }));
+        const made = (drag as { id?: string } | null)?.id;
         drag = null;
+        if (made) void editText(made);
       }
       if (tool === 'text') void addText(c);
+      if (tool === 'note') void addNote(c);
       return;
     }
     if (k.startsWith('arrow') && sel.size) {
@@ -964,8 +1124,26 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
   };
   const onUp = (e: KeyboardEvent) => { if (e.key === ' ' && spaceDown) { spaceDown = false; svg.style.cursor = tool === 'select' ? 'default' : 'crosshair'; } };
   const toScreen = (p: { x: number; y: number }) => { const m = svg.getScreenCTM()!; return new DOMPoint(p.x, p.y).matrixTransform(m); };
+  /* what is copied goes to the clipboard as shapes, with its words as plain text for other programs */
+  let pasted = 0;
+  const onCopy = (e: ClipboardEvent) => {
+    if ((e.target as HTMLElement).closest?.('input,textarea,.dlg') || !isShown(svg) || !sel.size || !e.clipboardData) return;
+    const c = copyOf(sel);
+    if (!c) return;
+    e.preventDefault();
+    e.clipboardData.setData(SHAPES_MIME, JSON.stringify(c));
+    e.clipboardData.setData('text/plain', [...c.boxes, ...c.texts, ...c.notes].map(x => x.text).filter(Boolean).concat(c.tables.map(t => t.rows.map(r => r.join('\t')).join('\n'))).join('\n'));
+    pasted = 0;
+    if (e.type === 'cut') { snap(); removeItems(sel); sel.clear(); render(); pasted = -1; }
+  };
   const onPaste = (e: ClipboardEvent) => {
     if ((e.target as HTMLElement).closest('input,textarea,.dlg') || !isShown(svg)) return;
+    const own = e.clipboardData?.getData(SHAPES_MIME);
+    if (own) {
+      e.preventDefault();
+      try { const c = normalizePage(sanitizePage(JSON.parse(own))); if (everything().length + c.boxes.length > PAGE_MAX_ITEMS) return toast('This drawing is full.', true); putIn(c, 20 * ++pasted); } catch { toast('Those shapes could not be read.', true); }
+      return;
+    }
     const img = [...(e.clipboardData?.items ?? [])].find(i => i.type.startsWith('image/'));
     /* as with a drop: a picture that cannot be placed says so */
     if (img) { e.preventDefault(); const f = img.getAsFile(); if (!f) return toast('That picture could not be read.', true); placeImage(f).catch(err => toast(errText(err), true)); return; }
@@ -975,6 +1153,8 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
   addEventListener('keydown', onKey, { signal: life.signal });
   addEventListener('keyup', onUp, { signal: life.signal });
   addEventListener('paste', onPaste, { signal: life.signal });
+  addEventListener('copy', onCopy, { signal: life.signal });
+  addEventListener('cut', onCopy, { signal: life.signal });
 
   /* stops watching once the drawing is closed, so the page and its pictures can be freed */
   const ro = new ResizeObserver(() => { if (!isLive(svg)) return ro.disconnect(); if (!isShown(svg)) return; fitView(); drawHandles(); });

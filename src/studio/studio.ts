@@ -292,14 +292,14 @@ function editStart(main: HTMLElement): void {
   });
 }
 
-/** The newest six pictures of the active collection, as small pictures that open in Edit. */
-async function newest(main: HTMLElement, name: string): Promise<void> {
-  const box = main.querySelector<HTMLElement>('.shots'), items = (await api.items(name)).items.filter(i => !i.missing).slice(-6).reverse();
+/** The newest six pictures of these collections, as small pictures that open in Edit. */
+async function newest(main: HTMLElement, names: string[]): Promise<void> {
+  const box = main.querySelector<HTMLElement>('.shots'), items = (await Promise.all(names.map(async name => (await api.items(name).catch(() => null))?.items.filter(i => !i.missing).map(i => ({ ...i, name })) ?? []))).flat().sort((a, b) => b.created - a.created).slice(0, 6);
   if (!box || !items.length) return;
-  box.innerHTML = items.map(i => `<button data-a="shot" data-c="${esc(name)}" data-f="${esc(i.file)}" title="Edit ${esc(i.label)}"><span></span>${esc(i.label)}</button>`).join('');
+  box.innerHTML = items.map(i => `<button data-a="shot" data-c="${esc(i.name)}" data-f="${esc(i.file)}" title="Edit ${esc(i.label)} (${esc(i.name)})"><span></span>${esc(i.label)}</button>`).join('');
   box.hidden = false;
   for (const b of box.querySelectorAll<HTMLElement>('button')) {
-    const bytes = await api.read(name, b.dataset.f!, true).catch(() => null);
+    const bytes = await api.read(b.dataset.c!, b.dataset.f!, true).catch(() => null);
     if (!main.isConnected) return;
     if (!bytes) continue;
     const u = URL.createObjectURL(new Blob([bytes as BlobPart], { type: 'image/jpeg' })), img = new Image();
@@ -338,8 +338,8 @@ function home(main: HTMLElement): void {
     </div><h3 class="group">Recent</h3><div class="shots" hidden></div><div class="row recent"></div></div>`;
   void api.info().then(info => {
     const el = main.querySelector('.recent');
-    if (el) el.innerHTML = info.collections.slice(0, 8).map(c => `<button class="chip" data-a="recent" data-c="${esc(c.name)}">${c.evidence ? icons.lock.replace('<svg', '<svg width="12" height="12"') : ''} ${esc(c.name)} · ${c.count}</button>`).join('') || '<span class="sub">Nothing yet.</span>';
-    return newest(main, info.active);
+    if (el) el.innerHTML = [...info.collections].sort((a, b) => Number(!!b.count) - Number(!!a.count)).slice(0, 8).map(c => `<button class="chip" data-a="recent" data-c="${esc(c.name)}">${c.evidence ? icons.lock.replace('<svg', '<svg width="12" height="12"') : ''} ${esc(c.name)} · ${c.count}</button>`).join('') || '<span class="sub">Nothing yet.</span>';
+    return newest(main, [info.active, ...info.collections.filter(c => c.count && c.name !== info.active).map(c => c.name)].slice(0, 6));
   }).catch(() => undefined);
   main.querySelector('.page')!.addEventListener('click', async e => {
     const a = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-a]')?.dataset.a;

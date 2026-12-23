@@ -60,15 +60,15 @@ export async function collect(main: HTMLElement, arg: string): Promise<void> {
       ${name === info.active ? '' : `<button class="btn" data-none data-a="active">${icons.check} Capture into this</button>`}
       <button class="btn" data-none data-a="add" title="Add pictures from this PC, such as photos your phone sent">${icons.import} Add</button>
       <button class="btn" data-a="export" ${meta.items.length ? '' : 'disabled'}>${icons.export} Export</button>
-      <button class="btn" data-a="phone" ${meta.items.length ? '' : 'disabled'} title="Send to phone: Nearby sharing, Phone Link, Mail and other apps">${icons.phone} Send</button>
-      <button class="btn" data-sel data-a="compare" title="Select two pictures to compare">${icons.compare} Compare</button>
-      <button class="btn" data-sel data-a="stitch" title="Join overlapping screenshots top to bottom">${icons.stitch} Stitch</button>
-      ${meta.evidence ? '' : `<button class="btn" data-sel data-a="move" title="Move to another collection">${icons.folder} Move</button>`}
+      <button class="btn" data-a="phone" ${meta.items.length ? '' : 'disabled'} title="Send to phone: Nearby sharing, Phone Link, Mail and other apps">${icons.phone} <span class="lb">Send</span></button>
+      <button class="btn" data-sel data-a="compare" title="Select two pictures to compare">${icons.compare} <span class="lb">Compare</span></button>
+      <button class="btn" data-sel data-a="stitch" title="Join overlapping screenshots top to bottom">${icons.stitch} <span class="lb">Stitch</span></button>
+      ${meta.evidence ? '' : `<button class="btn" data-sel data-a="move" title="Move to another collection">${icons.folder} <span class="lb">Move</span></button>`}
       <button class="btn" data-a="tutorial" ${meta.items.length ? '' : 'disabled'} title="Turn these pictures into a step-by-step tutorial">${icons.guide} Tutorial</button>
       <button class="btn" data-a="incident">${icons.flag} Incident</button>
-      <button class="btn" data-sel data-a="delsel" title="Delete (Delete)">${icons.trash} Delete</button>
+      <button class="btn" data-sel data-a="delsel" title="Delete (Delete)">${icons.trash} <span class="lb">Delete</span></button>
       <button class="btn ghost" data-sel data-a="clear" title="Select nothing (Esc)" aria-label="Select nothing">${icons.close}</button>
-      <button class="btn ${settings.steps ? 'on' : ''}" data-none data-a="steps" aria-pressed="${!!settings.steps}" title="Every capture becomes a numbered step of a guide">${icons.steps} Record steps</button>
+      <button class="btn ${settings.steps ? 'on' : ''}" data-none data-a="steps" aria-pressed="${!!settings.steps}" title="Every capture becomes a numbered step of a guide">${icons.steps} ${settings.steps ? 'Steps are on' : 'Record steps'}</button>
       <select data-none data-more data-menu aria-label="More" style="width:92px"><option value="">More…</option><option value="folder">Open folder</option><option value="pack">Save as a project file</option><option value="evidence">${meta.evidence ? 'Stop protecting new pictures…' : 'Make this Evidence…'}</option><option value="rename">Rename this collection</option><option value="delete">Delete this collection</option></select>
       <span class="row" style="margin-left:auto;flex-wrap:nowrap;gap:2px"><button class="btn ghost ${settings.scatter ? '' : 'on'}" data-a="neat" title="Neat" aria-label="Neat" aria-pressed="${!settings.scatter}">${icons.grid}</button>
       <button class="btn ghost ${settings.scatter ? 'on' : ''}" data-a="scatter" title="Scatter" aria-label="Scatter" aria-pressed="${!!settings.scatter}">${icons.scatter}</button>
@@ -247,6 +247,8 @@ function wire(main: HTMLElement, name: string, meta: Meta): void {
     if ((e.target as HTMLElement).closest('input')) return;
     e.preventDefault();
     const cd = (e.target as HTMLElement).closest<HTMLElement>('.card');
+    /* the menu is for this picture: a selection it is not part of goes, so it is plain what Delete will take */
+    if (cd && selected.size && !selected.has(cd.dataset.f!)) { selected.clear(); selected.add(cd.dataset.f!); updateSel(main); }
     if (cd) menuOf(cd, (e as MouseEvent).clientX, (e as MouseEvent).clientY);
   });
   main.querySelector('.page')!.addEventListener('click', async e => {
@@ -560,7 +562,7 @@ async function deleteThis(name: string, meta: Meta): Promise<void> {
   if (r?.value !== 'ok') return;
   if (n) await api.remove(name, meta.items.map(i => i.file));
   await api.deleteCollection(name);
-  toast(`${name} deleted`);
+  toast(`${name} deleted. New captures go into ${(await api.info()).active}.`);
   return go('collect');
 }
 
@@ -572,8 +574,10 @@ async function verify(name: string): Promise<void> {
   const ok = !v.changed.length && !v.missing.length && !v.unrecorded.length && !v.broken_at;
   const list = (t: string, xs: string[]) => (xs.length ? `<p style="margin:6px 0 0">${t}: ${xs.map(esc).join(', ')}</p>` : '');
   const lost = v.deleted ?? [];
-  const shown = dialog(!ok ? 'Something changed' : lost.length ? `All here match, ${lost.length} deleted` : 'All originals match', `<div class="row">${ok ? icons.check : icons.lock}<b>${v.checked - v.changed.length} of ${v.checked} match</b></div>
-    <div class="bar" style="width:100%;margin-top:6px"><i style="width:${v.checked ? ((v.checked - v.changed.length) / v.checked) * 100 : 100}%"></i></div>
+  /* what is gone or was never recorded does not match either */
+  const all = v.checked + v.missing.length + v.unrecorded.length;
+  const shown = dialog(!ok ? 'Something changed' : lost.length ? `All here match, ${lost.length} deleted` : 'All originals match', `<div class="row">${ok ? icons.check : icons.lock}<b>${v.checked - v.changed.length} of ${all} match</b></div>
+    <div class="bar" style="width:100%;margin-top:6px"><i style="width:${all ? ((v.checked - v.changed.length) / all) * 100 : 100}%"></i></div>
     ${list('Deleted by someone using SceneBrick', lost)}${list('Changed since taken', v.changed)}${list('Missing from the folder', v.missing)}${list('No SHA-256 recorded, so not checked', v.unrecorded)}
     <p style="margin:8px 0 0">History: ${v.lines} line${v.lines === 1 ? '' : 's'}, ${v.broken_at ? `changed at line ${v.broken_at}` : 'unbroken'}${v.unreadable ? `, ${v.unreadable} unreadable` : ''}.</p>
     ${v.fingerprint ? `<div class="row" style="margin-top:8px">${icons.lock}<span>Fingerprint <code title="${v.fingerprint}">${v.fingerprint.slice(0, 16)}</code></span><button class="btn ghost" data-copyfp title="Copy the whole fingerprint">${icons.copy} Copy</button></div>
