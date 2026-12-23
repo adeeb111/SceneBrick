@@ -14,24 +14,24 @@ One monitor, 1920x1080 at 125%. Another screenshot program held Print Screen: Ct
   on the Vec page (side menu and first code block once); Live Draw Freeze then Save (no hang, no toolbar); Change folder; Esc then the key 20 times: no faint copy.
 - **Numbers:** key to capture screen about 107 ms (75-151; 22 Dec: 50-95, the new code doesn't explain it: compare `ov.grab` and `ov.speed` in Settings).
   Fresh idle 53 MB RAM. Studio closed 30 s: 476 MB, 60 s: 406 MB (aim 346). After 8 captures: 585-617 MB.
-- **The build installed now** (23 December, 14:02: dev-1.0 with the Live Draw pen, `tauri build --no-bundle` over the installed exe; the CI exe is kept as
-  `scenebrick-1.1.0-ci.exe.bak` beside it). Retested there: **the capture screen without keys is fixed**: Esc then the key at once 0 of 20, a plain capture 0 of 10
-  (was 2 of 10: the window had the keys, its page did not; WebView2 `MoveFocus` in `keys_to_page`). Ctrl+Shift+D 3 of 3, its X closes it; in mouse mode the
-  program in front has the keys. The pen in the tray (hidden icons, beside the bird) opens Live Draw in 0.5 s. Key to capture screen 96 ms (72-153). Studio
-  opened and closed: 299 MB at 30 s, 61 MB at 60 s. 70 captures: 208 MB, 70 MB 30 s later. `--mcp` answers, no tools and "turned off" until Settings says so.
+- **Installed now:** dev-1.0 built with `tauri build --no-bundle` over the installed exe (the CI exe is `scenebrick-1.1.0-ci.exe.bak` beside it). Seen there:
+  the capture screen has the keys (Esc then the key 0 of 20 stuck, was 2 of 10: WebView2 `MoveFocus`, `keys_to_page`); Ctrl+Shift+D and the tray pen (0.5 s);
+  key to capture screen 96 ms; Studio closed 61 MB at 60 s; 70 captures 208 MB, 70 MB 30 s later; `--mcp` says "turned off" until Settings says so.
 - **Fixed after the test, in that build, not seen on Windows:** a whole-screen picture for AI apps saved with its passwords (`screen::take` looks over it
   too); "Keep in the Recycle bin" ticked with a black-out; a double finish of one capture; Undo after a crash over newer work; a restored picture sharing a
   number; COM0, COM¹, CONIN$ names; memory after the viewer, Desk, pins and Live Draw (`fresh_soon`) and in Tutorial; Draw's AI tool lines capped at 64 MB;
   scrolling capture by the monitor's place; Studio's last note left in the next capture started from Studio; Enter on the first card; plain page-load errors;
   the export note through the whole check; the picker's focus; Screen video errors said; "Capture in -2"; the side bar scrolls at 1024x600.
-- **Fixed after that, 23 December, seen on Windows:** the taskbar stays while Live Draw is open (its windows are one pixel short of the monitor: a window that covers all of it is full screen to Windows); no laser dot in a Live Draw save (the pages forget the mouse first, `away`). Compare: text that only got fainter is no text card (`dimmed`, checked on the pictures that failed: the title counts as faded, the real change does not).
-- **Still fails:** with the key, a Studio note still showing is in the picture (the screen is taken at the press). The door tests clash when run together (`cargo test door::` fails, one at a time they pass; older than this).
-- **Not reached:** AI apps' tools with AI apps on, PDF with Czech and Japanese, a file replaced in Explorer, Evidence `com1.log`, reading-text timing,
-  Incident on real shots, a table into Excel, white board, Save as while drawing, two monitors, 150%, sleep, Teams or Outlook, signed build, MSIX. Not confirmed: Quit's pin warning (the pin was closed just before); Ask's Memory "Remember" and a 3000-character question got no answer in the test page.
+- **Fixed after that, seen on Windows:** the taskbar stays while Live Draw is open (its windows are one pixel short: a window that covers all of the monitor is full screen to Windows); no laser dot in a Live Draw save (`away`); Compare: text that only got fainter is no text card (`dimmed`). A capture's result is said by the note in the corner, never in a picture, also while Studio shows (`note::told`; Studio
+  still says a scrolling capture's warnings); a table with drawn lines was cut after its first row (the reader takes lines for "|", `noRules`); Quit
+  named no pins (Studio wasn't allowed `pins_list`: `tests/capabilities.test.ts` now checks every page's calls); the door tests no longer clash.
+- **Passed, 23 December afternoon:** PDF with Czech and Japanese (the text reads back, Yu Gothic embedded); a picture replaced while open in Edit (warns,
+  Collect shows the new one); Evidence `com1.log` (made as `com1_.log`); Incident on real shots with Compare; Save as while drawing; white board. Reading
+  the text of a wide area (54 words): 3.2 s each time.
+- **Not reached:** AI apps' tools with AI apps on (his setting), two monitors, 150%, sleep, Teams or Outlook, signed build, MSIX; Ask's Memory "Remember" and a 3000-character question got no answer in the test page.
 
 ## Ideas from the testers, his call
-Welcome card promises Print Screen before "Use it here" and signing out; Export has no plain PNG choice; Edit/Draw/Story are both side bar and editor tabs; Tutorial has no title or way back; Home lights Live Draw, not Region; the saved note names no folder; Draw's undo is two steps for a named box and never greys;
-a missing drawing opens blank without a word; story text scenes are cut to 3 lines; `make_story` covers only the first scene's picture.
+Welcome card promises Print Screen before "Use it here" and signing out; Export has no plain PNG choice; Edit/Draw/Story are both side bar and editor tabs; Tutorial has no title or way back; Home lights Live Draw, not Region; the saved note names no folder; Draw's undo is two steps for a named box and never greys; a missing drawing opens blank without a word; story text scenes are cut to 3 lines; `make_story` covers only the first scene's picture.
 
 ## Next
 | # | What | State |
@@ -86,4 +86,4 @@ a missing drawing opens blank without a word; story text scenes are cut to 3 lin
 - Windows clippy runs in Linux too (`rustup target add x86_64-pc-windows-msvc`; `cargo clippy --target ...`): it checks, it can't run the app.
 - **Packages: always the newest stable ones**, major versions too (Adeeb, 23 December: many security fixes are never announced). Held back: Tauri 3 (alpha),
   `windows` 0.62 (Tauri's WebView2 part needs it), `vendor/appdoor`'s own (MindBot's repo). Both audits on 23 December: no known holes.
-- The release is signed with a code from Adeeb's phone, so GitHub can't finish it: `scripts/finish-release.ps1 v<version> -Publish` on his PC. # Handover: what is true now
+- The release is signed with a code from Adeeb's phone, so GitHub can't finish it: `scripts/finish-release.ps1 v<version> -Publish` on his PC.

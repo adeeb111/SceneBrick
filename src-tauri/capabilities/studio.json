@@ -74,6 +74,7 @@
     "allow-capture-start",
     "allow-pin-image",
     "allow-pin-close",
+    "allow-pins-list",
     "allow-pin-bytes",
     "allow-copy-bytes",
     "allow-set-steps",

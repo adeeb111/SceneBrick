@@ -62,4 +62,14 @@ describe('a table in a picture of a whole window', () => {
       at('Last', 200, 9), at('refresh', 240, 9), at('today', 304, 9)];
     expect(rowsOf(wordsToTsv(tableWords(words)))).toEqual([['Port', 'Admin', 'Oper'], ['1/1/1', 'Up', 'Up'], ['1/1/2', 'Up', 'Down']]);
   });
+  it('reads a table with drawn lines whole: the lines are no cells', () => {
+    const at = (s: string, x: number, line: number): Word => ({ s, x, y: line * 55, w: s.length * 12, h: 20, c: 90, line });
+    const grid = [['City', 'Month', 'Sales', 'Units'], ['Ottawa', 'March', '1250', '42'], ['Toronto', 'April', '3980', '117'], ['Montreal', 'May', '2075', '66'], ['Halifax', 'June', '815', '29']];
+    /* as the reader gave it: a bar for each line between the columns, one at the edges, now and then stuck to a word */
+    const words = grid.flatMap((r, line) => [
+      at('|', 0, line), ...r.map((s, k) => at(line === 1 && k === 0 ? `|${s}` : s, 10 + k * 225 - (line === 1 && k === 0 ? 12 : 0), line)),
+      ...[1, 2, 3].map(k => at('|', k * 225 - 8, line)), at(line === 2 ? '|' : '¦', 900, line),
+    ]);
+    expect(rowsOf(wordsToTsv(tableWords(words)))).toEqual(grid);
+  });
 });

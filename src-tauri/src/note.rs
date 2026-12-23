@@ -1,6 +1,6 @@
-// The saved note: after a capture is saved (or pictures are added from Explorer) while Studio is not on screen, a
-// small note in the corner says so, with Edit and the collection one click away. It closes itself after a few
-// seconds and is destroyed, so nothing stays running. It can be turned off in Settings.
+// The saved note: after a capture is saved (or pictures are added from Explorer), a small note in the corner says so,
+// with Edit and the collection one click away. It closes itself after a few seconds and is destroyed, so nothing stays
+// running. It is never in a picture, which Studio's own messages are. It can be turned off in Settings.
 use serde::Serialize;
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
@@ -16,18 +16,27 @@ pub struct Note {
 }
 
 static NOTE: Mutex<Option<Note>> = Mutex::new(None);
+/// The note said what the last capture became, so Studio need not (its message would be in the next picture).
+static TOLD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Shows the note, unless Studio is on screen (its own message says it) or the person turned notes off.
+/// Shows the note, unless the person turned notes off. Also while Studio is on screen: Studio's own message is in any
+/// picture taken while it shows, the note never is.
 pub fn show(app: &AppHandle, note: Note) {
     if !crate::settings::load(app).note_after_save {
         return;
     }
-    put(app, note, false);
+    TOLD.store(true, std::sync::atomic::Ordering::SeqCst);
+    put(app, note);
+}
+
+/// Whether the note told what happened since this was last asked; asking starts again.
+pub fn told() -> bool {
+    TOLD.swap(false, std::sync::atomic::Ordering::SeqCst)
 }
 
 /// "In 3 seconds": counts them down in the corner. The note is never in a picture (see content_protected).
 pub fn count(app: &AppHandle, secs: u64) {
-    put(app, Note { text: "Capture in".into(), secs, ..Default::default() }, true);
+    put(app, Note { text: "Capture in".into(), secs, ..Default::default() });
 }
 
 pub fn hide(app: &AppHandle) {
@@ -36,11 +45,7 @@ pub fn hide(app: &AppHandle) {
     }
 }
 
-fn put(app: &AppHandle, note: Note, always: bool) {
-    let studio_up = !always && app.get_webview_window("studio").is_some_and(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false));
-    if studio_up {
-        return;
-    }
+fn put(app: &AppHandle, note: Note) {
     *NOTE.lock().unwrap() = Some(note.clone());
     if let Some(w) = app.get_webview_window("note") {
         let _ = w.emit("note", note);

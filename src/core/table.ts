@@ -18,10 +18,23 @@ export function tableHtml(rows: string[][]): string {
   return `<table>${rows.map(r => `<tr>${Array.from({ length: wide }, (_, i) => r[i] ?? '').map(c => (NUMBER.test(c) ? (/\.\d*0$/.test(c) ? `<td style="mso-number-format:'${shape(c)}'">${c}</td>` : `<td>${c}</td>`) : `<td style="mso-number-format:'\\@'">${esc(c)}</td>`)).join('')}</tr>`).join('')}</table>`;
 }
 
+const RULE = /^[|¦│┃‖]+|[|¦│┃‖]+$/g;
+/** The table's drawn lines, which the reader takes for "|": a bar alone is no cell, and one stuck to a word is cut off.
+ *  Left in, a bar between two columns stood under neither, and the table ended after its first row. */
+export function noRules(words: Word[]): Word[] {
+  return words.flatMap(w => {
+    const s = w.s.replace(/^[|¦│┃‖]+/, ''), lead = w.s.length - s.length, t = s.replace(RULE, '');
+    if (!t) return [];
+    if (t === w.s) return [w];
+    const per = w.w / w.s.length;
+    return [{ ...w, s: t, x: w.x + lead * per, w: t.length * per }];
+  });
+}
+
 /** Only the words of the table: the longest run of rows whose cells stand under each other. A whole window has menus and
  *  headings around it that are no part of it. All the words when there is no such run. */
-export function tableWords(words: Word[]): Word[] {
-  const rows = toRows(words), under = (p: { x: number; w: number }, q: { x: number; w: number }) => p.x < q.x + q.w && q.x < p.x + p.w;
+export function tableWords(read: Word[]): Word[] {
+  const words = noRules(read), rows = toRows(words), under = (p: { x: number; w: number }, q: { x: number; w: number }) => p.x < q.x + q.w && q.x < p.x + p.w;
   let best = { from: 0, to: 0, size: 0 };
   for (let from = 0; from < rows.length; from++) {
     if (rows[from].cells.length < 2) continue;

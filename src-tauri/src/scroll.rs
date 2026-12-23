@@ -536,14 +536,19 @@ fn finish(app: &AppHandle, joined: Joined) -> Result<String, String> {
     let (out, cut) = joined.done().ok_or("Nothing to stitch.")?;
     let mut png = vec![];
     image::DynamicImage::ImageRgba8(out).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).map_err(|e| e.to_string())?;
+    crate::note::told();
     let mut msg = crate::capture::deliver(app, "tray", png, crate::capture::from_screen("scroll", 0.0))?;
+    let told = crate::note::told();
     if cut {
         msg.push_str(". The page was longer than 16,000 pixels, so the end was left out.");
     }
     if gap {
         msg.push_str(". One part did not overlap the one before it: look the join over.");
     }
-    let _ = app.emit("toast", &msg);
+    /* the note said it was saved; Studio still says what to look over */
+    if !told || cut || gap {
+        let _ = app.emit("toast", &msg);
+    }
     crate::studio::open(app, Some("collect".into()));
     Ok(msg)
 }
