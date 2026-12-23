@@ -451,7 +451,15 @@ export function compare(a: Pixels, b: Pixels, wa: Word[] | null, wb: Word[] | nu
   /* what a window covers did not change: its own text is new (or gone), and what is under it is left out */
   const over = doubt || !sameShape ? [] : popups(a, b, s, areas(d.map, a.w, a.h));
   const under = (w: Box, second: boolean) => over.some(o => overlaps(second ? toA(w) : w, { x: o.box.x - 6, y: o.box.y - 2, w: o.box.w + 12, h: o.box.h + 4 }));
-  const finds = wa && wb ? valueChanges(wa.filter(w => !under(w, false)), wb.filter(w => !under(w, true)), look).filter(f => !hidden(f)) : [];
+  /* text that only got fainter or darker (a title bar that lost the focus) was read wrong, not changed: no text card, and
+     its area is left to the "only fainter or darker" card below */
+  const dimmed = (f: Finding) => {
+    if (doubt || !sameShape || !f.a || !f.b) return false;
+    const x = Math.max(0, Math.floor(f.a.x) - 2), y = Math.max(0, Math.floor(f.a.y) - 2);
+    const w = Math.min(a.w, Math.ceil(f.a.x + f.a.w) + 2) - x, h = Math.min(a.h, Math.ceil(f.a.y + f.a.h) + 2) - y;
+    return w > 2 && h > 2 && faded(a, b, { x, y, w, h }, s);
+  };
+  const finds = wa && wb ? valueChanges(wa.filter(w => !under(w, false)), wb.filter(w => !under(w, true)), look).filter(f => !hidden(f) && !dimmed(f)) : [];
   if (wa && wb) finds.unshift(...over.flatMap((o, n) => toRows((o.top === 'a' ? wa : wb).filter(w => covered(o.top === 'a' ? w : toA(w), o.box) > 0.5)).flatMap((r, i): Finding[] => {
     const cells = r.cells.filter(c => /[\p{L}\p{N}]{2}/u.test(c.s));
     if (!cells.length) return [];

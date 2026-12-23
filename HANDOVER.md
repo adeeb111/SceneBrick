@@ -24,8 +24,8 @@ One monitor, 1920x1080 at 125%. Another screenshot program held Print Screen: Ct
   number; COM0, COM¹, CONIN$ names; memory after the viewer, Desk, pins and Live Draw (`fresh_soon`) and in Tutorial; Draw's AI tool lines capped at 64 MB;
   scrolling capture by the monitor's place; Studio's last note left in the next capture started from Studio; Enter on the first card; plain page-load errors;
   the export note through the whole check; the picker's focus; Screen video errors said; "Capture in -2"; the side bar scrolls at 1024x600.
-- **Still fails:** the taskbar is hidden while Live Draw is open (a window the size of the monitor counts as full screen: one pixel shorter would do); a stale cursor dot in a Freeze picture. Compare: a greyed title reads as text ("SceneBrick % → W-") and the "fainter" card goes.
-  With the key, a Studio note still showing is in the picture (the screen is taken at the press). The door tests clash when run together (`cargo test door::` fails, one at a time they pass; older than this).
+- **Fixed after that, 23 December, seen on Windows:** the taskbar stays while Live Draw is open (its windows are one pixel short of the monitor: a window that covers all of it is full screen to Windows); no laser dot in a Live Draw save (the pages forget the mouse first, `away`). Compare: text that only got fainter is no text card (`dimmed`, checked on the pictures that failed: the title counts as faded, the real change does not).
+- **Still fails:** with the key, a Studio note still showing is in the picture (the screen is taken at the press). The door tests clash when run together (`cargo test door::` fails, one at a time they pass; older than this).
 - **Not reached:** AI apps' tools with AI apps on, PDF with Czech and Japanese, a file replaced in Explorer, Evidence `com1.log`, reading-text timing,
   Incident on real shots, a table into Excel, white board, Save as while drawing, two monitors, 150%, sleep, Teams or Outlook, signed build, MSIX. Not confirmed: Quit's pin warning (the pin was closed just before); Ask's Memory "Remember" and a 3000-character question got no answer in the test page.
 
