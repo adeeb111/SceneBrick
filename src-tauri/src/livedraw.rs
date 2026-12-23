@@ -370,11 +370,15 @@ fn show(app: &AppHandle, label: &str, how: How) {
     });
 }
 
+/// The window that had the keyboard before drawing took it.
+#[cfg(windows)]
+static FRONT: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
 #[cfg(windows)]
 fn show_now(w: &WebviewWindow, how: How) {
     use windows::Win32::Foundation::HWND;
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetWindowLongPtrW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_EXSTYLE, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+        GetForegroundWindow, GetWindowLongPtrW, GetWindowThreadProcessId, IsWindow, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_EXSTYLE, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE,
         SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TRANSPARENT,
     };
     let Ok(h) = w.hwnd() else { return };
@@ -383,6 +387,15 @@ fn show_now(w: &WebviewWindow, how: How) {
         if how == How::Hide {
             let _ = ShowWindow(h, SW_HIDE);
             return;
+        }
+        let front = GetForegroundWindow();
+        if how == How::Focus && front != h {
+            let mut pid = 0;
+            GetWindowThreadProcessId(front, Some(&mut pid));
+            /* the person's program: it gets the keyboard back with mouse mode */
+            if pid != 0 && pid != std::process::id() {
+                FRONT.store(front.0 as isize, Ordering::SeqCst);
+            }
         }
         if how != How::Raise {
             /* no-activate as well: Windows must not hand it the keyboard when another window closes */
@@ -396,6 +409,10 @@ fn show_now(w: &WebviewWindow, how: How) {
         let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_FRAMECHANGED);
         if how == How::Focus {
             let _ = SetForegroundWindow(h);
+        }
+        let was = HWND(FRONT.load(Ordering::SeqCst) as _);
+        if how == How::Through && front == h && IsWindow(Some(was)).as_bool() {
+            let _ = SetForegroundWindow(was);
         }
     }
 }
@@ -718,6 +735,15 @@ pub fn during_capture(app: &AppHandle, on: bool) {
     }
 }
 
+/// What the person picked on the capture screen needs the mouse (a dialog, Studio, scrolling): the drawings stay, and
+/// clicks go through them.
+pub fn step_back() {
+    let mut s = live();
+    if s.open() {
+        s.change(Change { draw: Some(false), ..Default::default() }, 0);
+    }
+}
+
 /* ---------- Freeze and Capture: one picture each ---------- */
 
 fn set(app: &AppHandle, c: Change) {
@@ -816,6 +842,14 @@ fn take_esc(app: &AppHandle) {
     /* keys are changed on the main thread, where they arrive (see hotkey.rs) */
     let _ = app.run_on_main_thread(move || {
         use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+        /* gone again, or a capture began, while this waited its turn: Esc is not ours then */
+        let idle = {
+            let s = live();
+            s.quiet || s.view.guides.is_empty()
+        };
+        if idle {
+            ESC.store(false, Ordering::SeqCst);
+        }
         if !ESC.load(Ordering::SeqCst) {
             return;
         }
@@ -868,13 +902,15 @@ pub fn guide(app: &AppHandle, from: &str, items: Vec<Guide>) -> Result<(), Strin
                 let over = s.view.guides.len().saturating_sub(MOST);
                 s.view.guides.drain(..over);
             }
-            make(&a).and_then(|()| make_from(&a, on))
+            let made = make(&a).and_then(|()| make_from(&a, on));
+            /* before anything can close it all: whoever does gives Esc back */
+            if made.is_ok() {
+                take_esc(&a);
+            }
+            made
         };
         match made {
-            Ok(()) => {
-                take_esc(&a);
-                apply(&a, Put::Top);
-            }
+            Ok(()) => apply(&a, Put::Top),
             Err(e) => failed(&a, &e),
         }
     });
@@ -888,10 +924,10 @@ fn make_from(app: &AppHandle, m: usize) -> Result<(), String> {
     }
     let Some(s) = live().screens.iter().find(|s| s.m == m).copied() else { return Ok(()) };
     let w = builder(app, "livefrom", "livefrom", BAR_TITLE).focusable(false).inner_size(32.0, 32.0).min_inner_size(20.0, 20.0).build().map_err(|e| e.to_string())?;
-    let _ = w.set_position(PhysicalPosition::new(s.x + s.w as i32 / 2, s.y + 10));
+    let _ = w.set_position(PhysicalPosition::new(s.x + s.w as i32 / 2, s.y + s.h as i32 - 100));
     /* the monitor it lands on can have another scale than the one it was made on */
     let k = w.scale_factor().unwrap_or(1.0);
-    let _ = w.set_position(PhysicalPosition::new(s.x + s.w as i32 / 2 + (4.0 * k) as i32, s.y + (12.0 * k) as i32));
+    let _ = w.set_position(PhysicalPosition::new(s.x + s.w as i32 / 2 + (4.0 * k) as i32, s.y + s.h as i32 - (96.0 * k) as i32));
     Ok(())
 }
 
@@ -910,6 +946,8 @@ pub fn guide_clear(app: &AppHandle) {
         let person = {
             let mut s = live();
             if s.view.guides.is_empty() {
+                drop(s);
+                drop_esc(&a);
                 return;
             }
             s.view.guides.clear();

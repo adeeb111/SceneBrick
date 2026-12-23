@@ -67,8 +67,8 @@ export async function livebar(): Promise<void> {
     view = v;
     if (!same) draw();
   };
-  await listen<LiveView>('livedraw', e => update(e.payload));
-  await listen<string>('livedraw-said', e => { if (e.payload) say(e.payload); });
+  await listen<LiveView>('livedraw', e => update(e.payload), { target: 'livebar' });
+  await listen<string>('livedraw-said', e => { if (e.payload) say(e.payload); }, { target: 'livebar' });
 
   view = (await api.barReady()).view;
   for (const v of start) view = v;
