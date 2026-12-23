@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { align, areas, changedPixels, compare, toRows, valueChanges, type Pixels } from '../src/core/compare';
+import { align, areas, changedPixels, compare, faded, toRows, valueChanges, type Pixels } from '../src/core/compare';
 import type { Word } from '../src/core/ocr';
 
 /* text as the reader gives it, ten pixels a character, each row's words on their own reader line (as with columns) */
@@ -133,12 +133,23 @@ describe('compare', () => {
   it('a title bar that went grey is one change, not one for each button', () => {
     const r = compare(win(20), win(150), table('Up'), table('Up'));
     expect(r.finds).toHaveLength(1);
-    expect(r.finds[0]).toMatchObject({ kind: 'area', label: 'Only fainter or darker' });
+    expect(r.finds[0]).toMatchObject({ kind: 'area', label: '2 places, only fainter or darker' });
     expect(r.finds[0].a).toMatchObject({ x: 30, w: 370 });
+  });
+  it('a fade never hides another digit, a line gone from a chart or a light that stayed on', () => {
+    const grey = (p: Pixels, x: number, y: number, w: number, h: number, c: number) => { for (let j = y; j < y + h; j++) for (let i = x; i < x + w; i++) p.data.set([c, c, c], (j * p.w + i) * 4); };
+    const box = { x: 0, y: 0, w: 200, h: 16 }, at = { x: 0, y: 0 };
+    const blank = (w: number, h: number): Pixels => ({ data: new Uint8ClampedArray(w * h * 4).fill(240), w, h });
+    const text = (c: number, last: number) => { const p = blank(200, 16); for (let n = 0; n < 24; n++) grey(p, 4 + n * 8, 3, 2 + n % 3, 10, c); grey(p, 194, last, 4, 2, c); return p; };
+    expect(faded(text(20, 3), text(150, 3), box, at)).toBe(true);
+    expect(faded(text(20, 3), text(150, 9), box, at)).toBe(false);
+    /* three of the lights in a row go dark: three cards, and none over a light that stayed on */
+    const leds = (off: number[]) => { const p = blank(420, 40); for (let n = 0; n < 14; n++) grey(p, 10 + n * 28, 15, 10, 10, off.includes(n) ? 200 : 60); return p; };
+    expect(compare(leds([]), leds([2, 7, 12]), null, null).finds.map(f => f.a!.w)).toEqual([10, 10, 10]);
   });
   it('a light that changed colour in that bar stays a change of its own', () => {
     const f = compare(win(20, 1), win(150, 2), table('Up'), table('Up')).finds;
-    expect(f).toHaveLength(2);
+    expect(f.map(x => x.label).sort()).toEqual(['', 'Only fainter or darker', 'Only fainter or darker']);
     expect(f.find(x => !x.label)?.a).toMatchObject({ x: 150, y: 3, w: 8, h: 8 });
   });
   it('fainter text read differently is no change of text', () => {
@@ -150,6 +161,9 @@ describe('compare', () => {
     const col = (s: string[]) => s.flatMap((t, i) => row(10 + i * 30, [[t, 200]]));
     expect(valueChanges(col(['up', 'up', 'up']), col(['up', 'down', 'up'])).filter(f => f.label === 'up')).toEqual([]);
     expect(valueChanges(row(10, [['up', 20], ['up', 200]]), row(10, [['up', 20], ['down', 200]]))).toMatchObject([{ label: '', before: 'up', after: 'down' }]);
+    /* two headings of the same name: no name, not the value above them */
+    const two = (v: string) => ['Admin', 'Enabled', 'State', 'Up', 'State', v].flatMap((t, i) => row(10 + i * 30, [[t, 20], [`${'klmnop'[i].repeat(5)} note`, 200]]));
+    expect(valueChanges(two('Up'), two('Down'))).toMatchObject([{ label: '', before: 'Up', after: 'Down' }]);
     /* the heading over it is found past other values */
     const t = (v: string) => [...row(10, [['State', 20], ['Note', 200]]), ...row(40, [['up', 20], ['first line', 200]]), ...row(70, [[v, 20], ['second line', 200]]), ...row(100, [['up', 20], ['third line', 200]])];
     expect(valueChanges(t('up'), t('down'))).toMatchObject([{ label: 'State', before: 'up', after: 'down' }]);

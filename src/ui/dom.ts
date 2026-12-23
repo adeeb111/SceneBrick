@@ -75,7 +75,9 @@ export function dialog(title: string, body: string, buttons: [string, string, st
     const early = (e: KeyboardEvent) => {
       if (back.contains(e.target as Node) || [...document.querySelectorAll('.dlg-back')].at(-1) !== back) return;
       e.stopImmediatePropagation();
-      if (e.key === 'Escape') { e.preventDefault(); done(null); } else first()?.focus();
+      if (e.key === 'Escape') { e.preventDefault(); done(null); }
+      /* Ctrl+C is for what is selected in the dialog */
+      else if (!['Control', 'Shift', 'Alt', 'Meta'].includes(e.key) && !(e.ctrlKey && !e.altKey)) first()?.focus();
     };
     addEventListener('keydown', early, true);
     /* the backdrop closes it only for a single click that also started there: not the second click of the double-click
