@@ -107,7 +107,8 @@ export function drawScene(g: Ctx, s: Scene, W: number, H: number, theme: Story['
     return;
   }
   const iw = img.width, ih = img.height;
-  const v = lerp(s.from, s.to, ease(t, s.ease));
+  /* the camera arrives before the scene ends and rests there, so what it shows can be read */
+  const v = lerp(s.from, s.to, ease(Math.min(1, t / 0.65), s.ease));
   const sx = v.x * iw, sy = v.y * ih, sw = v.w * iw, sh = v.h * ih;
   const capH = s.caption ? Math.round(H * 0.13) : 0;
   const k = Math.min(W / sw, (H - capH) / sh);

@@ -5,7 +5,7 @@
 import type { Base } from '../studio/workspace';
 import { api, toast, errText } from '../api';
 import { icons } from '../ui/icons';
-import { keepFocus, esc, ask, dialog } from '../ui/dom';
+import { announce, keepFocus, esc, ask, dialog } from '../ui/dom';
 import { settings, guardLeave } from '../studio/studio';
 import { isLive, isShown, registerDraw, saveFromDraw, modeSwitch, wireModeSwitch, onClose } from '../studio/workspace';
 import { movePage, emptyPage, PAGE_MAX_ITEMS, normalizePage, sanitizePage, uid, bbOf, parseTsv, type DPage, type DBox, type Shape, type DLink } from '../core/draw/model';
@@ -484,6 +484,7 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
     snap();
     const l: DLink = { id: uid('DL:'), a, b, arrow: lastArrow, ...(linkType ? { lt: linkType } : { color }) };
     page.links.push(l); sel.clear(); sel.add(l.id); render();
+    announce(`Line from ${page.boxes.find(q => q.id === a)?.text || 'a shape'} to ${page.boxes.find(q => q.id === b)?.text || 'a shape'}`);
   }
   /** Tells a screen reader what Tab picked. */
   function say(id: string, at: number, of: number): void {
@@ -538,7 +539,7 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
 
   /* ---------- text ---------- */
   /** Typing right on the drawing, over the place the words will have. Enter takes it (Shift+Enter: a new line), and so
-   *  does a click anywhere else, which still does what it does; Esc gives null. */
+   *  does a click anywhere else, which still does what it does; Esc too. */
   function typeAt(r: { x: number; y: number; w: number; h: number }, value: string, o: { label: string; lines?: boolean; center?: boolean; mono?: boolean; onTab?: (back: boolean) => void }): Promise<string | null> {
     return new Promise(done => {
       const a = toScreen({ x: r.x, y: r.y }), z = toScreen({ x: r.x + r.w, y: r.y + r.h }), s = svg.getBoundingClientRect();
@@ -553,9 +554,10 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
       t.addEventListener('blur', () => end(t.value));
       t.addEventListener('keydown', e => {
         e.stopPropagation();
-        if (e.key === 'Escape') { e.preventDefault(); end(null); }
+        /* as in Edit: Esc ends the typing and keeps the text, Ctrl+Z takes it away */
+        if (e.key === 'Escape') { e.preventDefault(); end(t.value); }
         if (e.key === 'Enter' && !(o.lines && e.shiftKey)) { e.preventDefault(); end(t.value); }
-        if (e.key === 'Tab' && o.onTab) { e.preventDefault(); end(t.value); o.onTab(e.shiftKey); }
+        if (e.key === 'Tab') { e.preventDefault(); end(t.value); o.onTab?.(e.shiftKey); }
         if (e.ctrlKey && e.key.toLowerCase() === 's') { e.preventDefault(); end(t.value); svg.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true })); }
       });
       stage.append(t);
@@ -699,7 +701,7 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
   function showPop(kind: 'shapes' | 'devices' | 'links' | 'kit'): void {
     pop.hidden = false;
     if (kind === 'shapes') pop.innerHTML = `<h3>Shape</h3><div class="dw-grid">${shapes().map(([s, n]) => `<button class="chip ${s === shape ? 'on' : ''}" data-shape="${s}">${n}</button>`).join('')}</div>`;
-    if (kind === 'links') pop.innerHTML = `<h3>Line type</h3><button class="chip ${linkType ? '' : 'on'}" data-lt="">Plain</button>${LINK_GROUPS.map(g => `<h3>${g}</h3><div class="dw-grid">${LINK_TYPES.filter(t => t.group === g).map(t => `<button class="chip ${linkType === t.id ? 'on' : ''}" data-lt="${t.id}"><i style="display:inline-block;width:14px;height:3px;background:${t.color};vertical-align:middle;margin-right:5px"></i>${esc(t.name)}</button>`).join('')}</div>`).join('')}<p class="sub">Drag from one shape to another.</p>`;
+    if (kind === 'links') pop.innerHTML = `<h3>Line type</h3><button class="chip ${linkType ? '' : 'on'}" data-lt="">Plain</button>${LINK_GROUPS.map(g => `<h3>${g}</h3><div class="dw-grid">${LINK_TYPES.filter(t => t.group === g).map(t => `<button class="chip ${linkType === t.id ? 'on' : ''}" data-lt="${t.id}"><i style="display:inline-block;width:14px;height:3px;background:${t.color};vertical-align:middle;margin-right:5px"></i>${esc(t.name)}</button>`).join('')}</div>`).join('')}<p class="sub">Drag from one shape to another. By keys: Enter, Tab to the other shape, Enter.</p>`;
     if (kind === 'devices') {
       const groups = deviceGroups(packsFor(settings.job));
       pop.innerHTML = `<input type="search" data-find aria-label="Find an icon" placeholder="Find an icon">` + groups.map(([g, list]) => `<h3>${esc(g)}</h3><div class="dw-icons">${list.map(([id, n]) => `<button class="${device === id ? 'on' : ''}" data-dev="${id}" title="${esc(n)}">${glyphSvg(id)}<span>${esc(n)}</span></button>`).join('')}</div>`).join('');
@@ -1076,6 +1078,7 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
     if (k === ' ') { if ((e.target as HTMLElement).closest('button')) return; e.preventDefault(); spaceDown = true; svg.style.cursor = 'grab'; return; }
     /* keyboard drawing, while the drawing has the focus: Tab walks the items, Enter adds at the centre or edits */
     if (e.target === svg && k === 'tab') {
+      if (tool === 'link') pop.hidden = true;
       const ids = [...page.boxes, ...page.texts, ...page.notes, ...page.links, ...page.pics, ...page.tables, ...page.ink].map(x => x.id).filter(x => x !== BASE);
       if (!ids.length) return;
       const at = sel.size === 1 ? ids.indexOf([...sel][0]) : -1;
@@ -1089,6 +1092,8 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
     }
     if (e.target === svg && k === 'enter') {
       e.preventDefault();
+      /* drawing by keys: the list of kinds is not in the way */
+      pop.hidden = true;
       if (sel.size === 1 && tool === 'select') return void editText([...sel][0]);
       if (tool === 'link') {
         const id = [...sel][0], box = sel.size === 1 && page.boxes.find(b => b.id === id);

@@ -13,7 +13,7 @@ import type { Section } from './export';
 
 export type Role = 'before' | 'problem' | 'tried' | 'after' | 'other';
 export const ROLES: [Role, string][] = [['before', 'Before'], ['problem', 'Problem'], ['tried', 'Tried'], ['after', 'Recovered'], ['other', 'Other']];
-export interface Shot { file: string; sha: string; /** its capture number, which no other picture gets: the picture is known by it when renamed and edited */ num: number; role: Role; note: string; /** areas hidden by hand */ masks: Box[]; /** private details found and left visible on purpose, as read */ shown: string[] }
+export interface Shot { file: string; sha: string; /** its capture number, which no other picture gets: the picture is known by it when renamed and edited */ num: number; role: Role; note: string; /** when it happened, as the person says it: a picture's own time is when it was taken */ at?: string; /** areas hidden by hand */ masks: Box[]; /** private details found and left visible on purpose, as read */ shown: string[] }
 export interface Change extends Finding { state: 'yes' | 'no' | 'ask'; /** corrected by hand */ edited?: boolean }
 export interface Comparison { a: string; b: string; /** fingerprints of the pictures compared */ sa: string; sb: string; made: number; share: number; ignored: number; doubt: string; finds: Change[]; /** ignored areas, and how it was lined up by hand (null: by itself), to open it again as it was */ masks: Box[]; by: { x: number; y: number } | null }
 export interface Incident {
@@ -43,7 +43,7 @@ export function readIncidents(json: string | null): Incident[] {
     const text = Object.fromEntries(FIELDS.map(([k]) => [k, str(o[k])])) as Pick<Incident, 'expected' | 'observed' | 'steps' | 'tried' | 'outcome' | 'open' | 'idea'>;
     return {
       ...text, id: str(o.id), title: str(o.title), closed: o.closed === true, made: num(o.made), terms: str(o.terms), ai: o.ai === true,
-      shots: arr(o.shots).filter(s => str(s.file)).map(s => ({ file: str(s.file), sha: str(s.sha), num: num(s.num), role: ROLES.find(r => r[0] === s.role)?.[0] ?? 'other', note: str(s.note),
+      shots: arr(o.shots).filter(s => str(s.file)).map(s => ({ file: str(s.file), sha: str(s.sha), num: num(s.num), role: ROLES.find(r => r[0] === s.role)?.[0] ?? 'other', note: str(s.note), ...(str(s.at) ? { at: str(s.at) } : {}),
         masks: arr(s.masks).map(box).filter((b): b is Box => !!b), shown: Array.isArray(s.shown) ? s.shown.map(str).filter(Boolean) : [] })),
       comparisons: arr(o.comparisons).filter(c => str(c.a) && str(c.b)).map(c => ({ a: str(c.a), b: str(c.b), sa: str(c.sa), sb: str(c.sb), made: num(c.made), share: num(c.share), ignored: num(c.ignored), doubt: str(c.doubt), masks: arr(c.masks).map(box).filter((b): b is Box => !!b), by: c.by ? { x: Math.round(num(obj(c.by).x)), y: Math.round(num(obj(c.by).y)) } : null,
         finds: arr(c.finds).map((f, i) => ({ id: str(f.id) || `f${i}`, key: str(f.key), kind: f.kind === 'area' ? 'area' as const : 'value' as const, label: str(f.label), column: str(f.column), before: str(f.before), after: str(f.after),
@@ -106,8 +106,10 @@ export function toHide(words: Word[][], extra: (Box & { text?: string })[][], ow
         const l = hit.filter(w => w.line === line);
         const x = Math.min(...l.map(w => w.x)), y = Math.min(...l.map(w => w.y)), x2 = Math.max(...l.map(w => w.x + w.w)), y2 = Math.max(...l.map(w => w.y + w.h));
         const b = { x: x - 3, y: y - 3, w: x2 - x + 6, h: y2 - y + 6 };
+        /* only a part of that word was private (the name in a path), and it is covered */
+        const what = bare(s.slice(from, to));
         /* the person's own words stay covered when a longer text they are part of is uncovered */
-        if (!out[i].some(h => covered(b, h) > 0.8 && (by !== 'own' || h.by === 'own'))) out[i].push({ ...b, text: hit.map(w => w.s).join(' '), by });
+        if (!out[i].some(h => (covered(b, h) > 0.8 || (by === 'found' && l.length === 1 && bare(h.text) === what && covered(h, b) > 0.8)) && (by !== 'own' || h.by === 'own'))) out[i].push({ ...b, text: hit.map(w => w.s).join(' '), by });
       }
     }
   });
@@ -157,7 +159,7 @@ export function scrub(text: string, secret: string[], open: string[] = [], look 
 export const leaks = (texts: string[], secret: string[]) => texts.some(t => places(t.split(HIDDEN).join(' \u0000 '), secret).length > 0);
 
 /* ------------------------------------------------------------------ what leaves */
-export interface Out { png: Uint8Array; w: number; h: number; taken: number; role: Role; note: string; hidden: number }
+export interface Out { png: Uint8Array; w: number; h: number; taken: number; role: Role; note: string; at: string; hidden: number }
 export interface Said { from: number; to: number; label: string; column: string; before: string; after: string; edited: boolean }
 export interface Report { title: string; closed: boolean; /** drafted by an AI app */ ai: boolean; made: number; pictures: Out[]; changes: Said[]; fields: [string, string][]; guess: string }
 
@@ -174,7 +176,7 @@ export function report(inc: Incident, taken: (file: string) => number, pics: { p
   });
   return {
     title: t(inc.title) || 'Incident', closed: inc.closed, ai: inc.ai, made: now, changes,
-    pictures: inc.shots.map((s, i) => ({ png: pics[i].png, w: pics[i].w, h: pics[i].h, taken: taken(s.file), role: s.role, note: t(s.note), hidden: pics[i].hides.length })),
+    pictures: inc.shots.map((s, i) => ({ png: pics[i].png, w: pics[i].w, h: pics[i].h, taken: taken(s.file), role: s.role, note: t(s.note), at: t(s.at ?? ''), hidden: pics[i].hides.length })),
     fields: FIELDS.filter(([k]) => k !== 'idea').map(([k, l]): [string, string] => [l, t(inc[k])]).filter(f => f[1]), guess: t(inc.idea),
   };
 }
@@ -191,7 +193,7 @@ export function reportBody(r: Report, src: (i: number) => string): string {
 ${r.changes.length ? `<h2>What changed</h2><table><thead><tr><th>Where</th><th>Before</th><th>After</th><th>Pictures</th></tr></thead><tbody>${r.changes.map(c => `<tr><td>${esc([c.label, c.column].filter(Boolean).join(', '))}</td><td>${esc(c.before || '(nothing)')}</td><td><b>${esc(c.after || '(nothing)')}</b></td><td>${c.from} → ${c.to}${c.edited ? ' · corrected by hand' : ''}</td></tr>`).join('')}</tbody></table>` : ''}
 ${r.fields.map(([l, v]) => `<h2>${esc(l)}</h2>${text(v)}`).join('\n')}
 ${r.guess ? `<h2>Possible cause</h2><div class="g"><p><b>A guess, not something the pictures show.</b></p>${text(r.guess)}</div>` : ''}
-<h2>Pictures</h2>${r.pictures.map((p, i) => `<figure><figcaption><b>${i + 1}. ${esc(role(p.role))}</b> <span class="m">${esc(zoned(p.taken))}${p.hidden ? ` · ${p.hidden} area${p.hidden === 1 ? '' : 's'} hidden` : ''}</span>${text(p.note)}</figcaption><img src="${src(i)}" alt="Picture ${i + 1}" width="${p.w}" height="${p.h}"></figure>`).join('')}`;
+<h2>Pictures</h2>${r.pictures.map((p, i) => `<figure><figcaption><b>${i + 1}. ${esc(role(p.role))}</b> <span class="m">${p.at ? `Happened ${esc(p.at)} · picture taken ` : ''}${esc(zoned(p.taken))}${p.hidden ? ` · ${p.hidden} area${p.hidden === 1 ? '' : 's'} hidden` : ''}</span>${text(p.note)}</figcaption><img src="${src(i)}" alt="Picture ${i + 1}" width="${p.w}" height="${p.h}"></figure>`).join('')}`;
 }
 export const REPORT_CSS = `.rp{max-width:960px;margin:0 auto;font:15px/1.5 "Segoe UI",system-ui,sans-serif;color:#161824}.rp h1{font-size:26px;margin:0 0 4px}.rp h2{font-size:17px;margin:26px 0 6px}.rp p{margin:4px 0}.rp .m{color:#5a6073;font-size:13px}.rp table{border-collapse:collapse;width:100%}.rp th,.rp td{text-align:left;padding:7px 10px;border-bottom:1px solid #e1e4ec}.rp figure{margin:0 0 22px;break-inside:avoid}.rp figcaption{margin-bottom:6px}.rp img{max-width:100%;height:auto;border:1px solid #e1e4ec;border-radius:8px}.rp .g{border-left:3px solid #c3c8d6;padding-left:12px}`;
 

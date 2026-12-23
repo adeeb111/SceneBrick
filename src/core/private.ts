@@ -3,7 +3,7 @@
 // person reviews them before anything is blacked out.
 import type { Word } from './ocr';
 
-export type Kind = 'ip' | 'host' | 'mac' | 'email' | 'phone' | 'card' | 'token' | 'serial' | 'secret' | 'url' | 'iban';
+export type Kind = 'user' | 'ip' | 'host' | 'mac' | 'email' | 'phone' | 'card' | 'token' | 'serial' | 'secret' | 'url' | 'iban';
 export interface Finding { kind: Kind; text: string; words: Word[]; x: number; y: number; w: number; h: number }
 
 const IPV4 = /^\(?\d{1,3}(\.\d{1,3}){3}(\/\d{1,2})?(:\d+)?[),.;]?$/;
@@ -19,6 +19,8 @@ const DATED = /^(19|20)\d\d[-./](0?[1-9]|1[0-2])[-./](0?[1-9]|[12]\d|3[01])(?!\d
 const URL_KEY = /[?&#][^=&#]*(token|key|sig|signature|secret|auth|session|pass|code)[^=&#]*=/i;
 /* labels that are only private when they label a value ("password: x", "psk=x"), compared without case, "_", "-" or
    a trailing number; key, pass and pin need the ":" or "=" */
+/* the person's name in a path: "C:\Users\maria\…". Not the folders every PC has */
+const USER = /(?:^|[\\/])Users[\\/]([^\\/<>:"|?*%$\s]{2,})/i, NO_USER = /^(public|default|all|user|username|you|name|administrator|admin|shared|guest)$/i;
 const STRONG = new Set(['password', 'passwd', 'pwd', 'passcode', 'secret', 'token', 'apikey', 'community', 'psk', 'passphrase', 'clientsecret',
   'accesskey', 'accesstoken', 'authtoken', 'secretkey', 'privatekey', 'otp', 'authorization']);
 /* labels whose value must hold a digit: "CVV: 123", "PIN code: 4821", "session=ab12…" */
@@ -301,6 +303,12 @@ export function findPrivate(words: Word[]): Finding[] {
       if (col.length) { col.forEach(secret); continue; }
     }
     if ((strong || weak) && value.length && long && !message) { secret(value); continue; }
+    const user = USER.exec(w.s);
+    if (user && !NO_USER.test(user[1]) && !classify(w.s)) {
+      /* only the name is covered: the rest of the path says where the problem is */
+      const from = user.index + user[0].length - user[1].length, ch = w.w / w.s.length;
+      out.push({ kind: 'user', text: user[1], words: [w], ...box([{ ...w, x: w.x + from * ch, w: user[1].length * ch }]) }); used.add(w); continue;
+    }
     const k = classify(w.s) ?? hosts.get(w) ?? (prevWord && prevWord.line === w.line && SERIAL.test(unwrap(prevWord.s).replace(/:$/, '')) && CODE.test(unwrap(w.s)) ? 'serial' : null);
     if (k) { out.push({ kind: k, text: w.s, words: [w], ...box([w]) }); used.add(w); continue; }
     /* an IBAN in groups of four: "DE89 3704 0044 0532 0130 00", the whole run */

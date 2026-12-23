@@ -60,13 +60,14 @@ export async function collect(main: HTMLElement, arg: string): Promise<void> {
       ${name === info.active ? '' : `<button class="btn" data-none data-a="active">${icons.check} Capture into this</button>`}
       <button class="btn" data-none data-a="add" title="Add pictures from this PC, such as photos your phone sent">${icons.import} Add</button>
       <button class="btn" data-a="export" ${meta.items.length ? '' : 'disabled'}>${icons.export} Export</button>
-      <button class="btn" data-a="phone" ${meta.items.length ? '' : 'disabled'} title="Send to phone: Nearby sharing, Phone Link, Mail and other apps">${icons.phone} <span class="lb">Send</span></button>
-      <button class="btn" data-sel data-a="compare" title="Select two pictures to compare">${icons.compare} <span class="lb">Compare</span></button>
-      <button class="btn" data-sel data-a="stitch" title="Join overlapping screenshots top to bottom">${icons.stitch} <span class="lb">Stitch</span></button>
-      ${meta.evidence ? '' : `<button class="btn" data-sel data-a="move" title="Move to another collection">${icons.folder} <span class="lb">Move</span></button>`}
+      <button class="btn" data-a="phone" ${meta.items.length ? '' : 'disabled'} title="Send to phone: Nearby sharing, Phone Link, Mail and other apps">${icons.phone} <span class="wd">Send</span></button>
+      <button class="btn" data-sel data-a="compare" title="Select two pictures to compare">${icons.compare} <span class="wd">Compare</span></button>
+      <button class="btn" data-sel data-a="stitch" title="Join overlapping screenshots top to bottom">${icons.stitch} <span class="wd">Stitch</span></button>
+      <button class="btn" data-sel data-a="batch" title="The same steps for all of them: resize, watermark, black out private info">${icons.batch} <span class="wd">Batch</span></button>
+      ${meta.evidence ? '' : `<button class="btn" data-sel data-a="move" title="Move to another collection">${icons.folder} <span class="wd">Move</span></button>`}
       <button class="btn" data-a="tutorial" ${meta.items.length ? '' : 'disabled'} title="Turn these pictures into a step-by-step tutorial">${icons.guide} Tutorial</button>
       <button class="btn" data-a="incident">${icons.flag} Incident</button>
-      <button class="btn" data-sel data-a="delsel" title="Delete (Delete)">${icons.trash} <span class="lb">Delete</span></button>
+      <button class="btn" data-sel data-a="delsel" title="Delete (Delete)">${icons.trash} <span class="wd">Delete</span></button>
       <button class="btn ghost" data-sel data-a="clear" title="Select nothing (Esc)" aria-label="Select nothing">${icons.close}</button>
       <button class="btn ${settings.steps ? 'on' : ''}" data-none data-a="steps" aria-pressed="${!!settings.steps}" title="Every capture becomes a numbered step of a guide">${icons.steps} ${settings.steps ? 'Steps are on' : 'Record steps'}</button>
       <select data-none data-more data-menu aria-label="More" style="width:92px"><option value="">More…</option><option value="folder">Open folder</option><option value="pack">Save as a project file</option><option value="evidence">${meta.evidence ? 'Stop protecting new pictures…' : 'Make this Evidence…'}</option><option value="rename">Rename this collection</option><option value="delete">Delete this collection</option></select>
@@ -275,6 +276,7 @@ function wire(main: HTMLElement, name: string, meta: Meta): void {
         return;
       }
       if (a === 'ai') return go('settings');
+      if (a === 'batch') { const { toBatch } = await import('../batch/batch'); toBatch(name, meta.items.filter(i => selected.has(i.file) && !i.missing)); return go('batch'); }
       if (a === 'compare' || a === 'verify') {
         /* a double-click opens it once */
         if (busy) return;
@@ -520,8 +522,11 @@ function updateSel(main: HTMLElement): void {
 async function moveTo(name: string, meta: Meta): Promise<boolean> {
   const files = meta.items.filter(i => selected.has(i.file) && !i.missing).map(i => i.file), others = (await api.info()).collections.filter(c => c.name !== name);
   if (!files.length) return false;
+  /* an incident holds pictures of its own collection only */
+  const [{ incidentsOf }, { itemOf }] = await Promise.all([import('../incident/incident'), import('../core/incident')]);
+  const inUse = (await incidentsOf(name).catch(() => [])).filter(i => i.shots.some(s => { const it = itemOf(meta.items, s); return it && files.includes(it.file); }));
   const r = await dialog(`Move ${files.length} picture${files.length === 1 ? '' : 's'}`, `<label class="col"><span>To</span><select data-to>${others.map(c => `<option value="${esc(c.name)}">${esc(c.name)}${c.evidence ? ' (Evidence)' : ''}</option>`).join('')}<option value="">New collection…</option></select></label>
-    <p class="sub" style="margin:8px 0 0">Screenshots take the next numbers there. In Evidence they become protected originals.</p>`, [['', 'Cancel'], ['ok', 'Move', 'primary']]);
+    <p class="sub" style="margin:8px 0 0">Screenshots take the next numbers there. In Evidence they become protected originals.</p>${inUse.length ? `<div class="warn" style="margin-top:8px">Used in ${inUse.length === 1 ? `the incident “${esc(inUse[0].title)}”` : `${inUse.length} incidents`}: missing there once moved.</div>` : ''}`, [['', 'Cancel'], ['ok', 'Move', 'primary']]);
   if (r?.value !== 'ok') return false;
   let to = r.root.querySelector<HTMLSelectElement>('[data-to]')!.value;
   if (!to) {

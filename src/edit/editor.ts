@@ -3,7 +3,7 @@
 // editable on their own layer. In an Evidence collection, saving writes a new picture and keeps the original.
 import { api, toast, errText, type Item } from '../api';
 import { icons } from '../ui/icons';
-import { esc, dialog, accentColor } from '../ui/dom';
+import { announce, esc, dialog, accentColor } from '../ui/dom';
 import { COLORS, FONTS, drawMarks, fitText, markBox, markHandles, pullMark, shifted, weight, type Mark } from '../core/marks';
 import { I } from './icons';
 import { canvas, pngOf, inside, region, maskBounds, goodQuad } from './pixels';
@@ -136,7 +136,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
         </div>
         <span class="ed-sw" title="Colour (right-click: second colour)"><input type="color" value="${color}" data-a="color" aria-label="Colour"><input type="color" value="${color2}" data-a="color2" aria-label="Second colour"></span>
       </div>
-      <div class="ed-mid"><div class="ed-stage"><canvas class="ed-cv" tabindex="0" role="application" aria-label="Picture"></canvas><textarea class="ed-text" rows="1" aria-label="Text" hidden></textarea></div>
+      <div class="ed-mid"><div class="ed-stage"><canvas class="ed-cv" tabindex="0" role="application" aria-label="Picture. Enter adds a mark with the chosen tool, arrows move it, Ctrl+arrows size it. Tab goes through the marks."></canvas><textarea class="ed-text" rows="1" aria-label="Text" hidden></textarea></div>
         <div class="ed-looks" role="group" aria-label="Looks" hidden></div></div>
       <aside class="ed-side"><div class="ad-tabs" role="tablist"><button role="tab" data-tab="adjust" aria-selected="true">Adjust</button><button role="tab" data-tab="layers" aria-selected="false">Layers</button><button role="tab" data-tab="info" aria-selected="false">Info</button></div>
         <div class="ad-panel"></div><div class="ly-panel" hidden></div><div class="in-panel" hidden></div></aside>
@@ -179,6 +179,11 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     cv.width = stage.clientWidth * devicePixelRatio; cv.height = stage.clientHeight * devicePixelRatio;
     cv.style.width = `${stage.clientWidth}px`; cv.style.height = `${stage.clientHeight}px`;
   }
+  /** This zoom, around the middle of what is shown. */
+  function zoomTo(z: number): void {
+    const cx = stage.clientWidth / 2, cy = stage.clientHeight / 2, nz = Math.max(0.05, Math.min(32, z));
+    byHand = true; panX = cx - (cx - panX) * (nz / zoom); panY = cy - (cy - panY) * (nz / zoom); zoom = nz; paint(false);
+  }
   function zoomFit(): void {
     byHand = false;
     const b = ph?.bounds() ?? { x: 0, y: 0, w: W, h: H };
@@ -203,24 +208,39 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
   })();
   let live: Mark | null = null, hidingText: Mark | null = null;
   /** The layer as it shows: pixels, marks, mask. Uses the shared work canvas, so draw it before asking for another. */
-  function layerImage(l: Layer, pixels: HTMLCanvasElement = l.c): CanvasImageSource {
+  /** With looks, light or a frame on: the top layer's arrows, shapes and text. They go over the finished picture, so they
+   *  keep their own colours and can stand on the frame. Only those drawn after the last black-out or magnifier: one that
+   *  is covered must stay under its cover. */
+  function lateMarks(): Mark[] {
+    const top = layers.findLast(l => l.visible);
+    if (!ph?.active() || !top || top.mask || top.opacity < 1 || top.blend !== 'source-over') return [];
+    return top.marks.slice(top.marks.findLastIndex(m => m.t === 'redact' || m.t === 'magnify') + 1);
+  }
+  function drawLate(c: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D): void {
+    const late = lateMarks().filter(m => m !== hidingText), top = layers.findLast(l => l.visible);
+    const ms = movePx && !selMask && top === active ? late.map(m => shifted(m, movePx!.dx, movePx!.dy)) : late;
+    if (ms.length) drawMarks(c, ms, weight(W, H));
+  }
+  function layerImage(l: Layer, pixels: HTMLCanvasElement = l.c, all = true): CanvasImageSource {
+    const late = all ? null : new Set(lateMarks());
     const withLive = live && l === active && ['arrow', 'box', 'ellipse', 'pen', 'text', 'marker', 'redact'].includes(live.t);
     if (!l.mask && !l.marks.length && !withLive) return pixels;
     const tg = workCtx();
     tg.drawImage(pixels, 0, 0);
     /* text being retyped is hidden under its text box */
-    const shown = hidingText ? l.marks.filter(m => m !== hidingText) : l.marks;
+    const shown = hidingText || late?.size ? l.marks.filter(m => m !== hidingText && !late?.has(m)) : l.marks;
     const ms = movePx && !selMask && l === active ? shown.map(m => shifted(m, movePx!.dx, movePx!.dy)) : shown;
     if (ms.length || withLive) drawMarks(tg, withLive ? [...ms, live!] : ms, weight(W, H), pixels);
     if (l.mask) { tg.globalCompositeOperation = 'destination-in'; tg.drawImage(l.mask, 0, 0); tg.globalCompositeOperation = 'source-over'; }
     return work;
   }
-  function flat(): HTMLCanvasElement {
+  /** The layers as one picture. `all` false: without the marks that go on top of the looks and the frame (`drawLate`). */
+  function flat(all = true): HTMLCanvasElement {
     const o = canvas(W, H), og = o.getContext('2d')!;
     for (const l of layers) {
       if (!l.visible) continue;
       og.globalAlpha = l.opacity; og.globalCompositeOperation = l.blend;
-      og.drawImage(layerImage(l), 0, 0);
+      og.drawImage(layerImage(l, l.c, all), 0, 0);
     }
     return o;
   }
@@ -237,7 +257,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     for (const l of layers) {
       if (!l.visible) continue;
       c.globalAlpha = l.opacity; c.globalCompositeOperation = l.blend;
-      c.drawImage(layerImage(l, l === active && preview ? preview : l.c), 0, 0);
+      c.drawImage(layerImage(l, l === active && preview ? preview : l.c, false), 0, 0);
     }
     c.globalAlpha = 1; c.globalCompositeOperation = 'source-over';
   }
@@ -250,7 +270,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     g.setTransform(d * zoom, 0, 0, d * zoom, d * panX, d * panY);
     g.fillStyle = checker; g.fillRect(0, 0, W, H);
     g.imageSmoothingEnabled = zoom < 2;
-    if (ph.active()) ph.draw(g, zoom);
+    if (ph.active()) { ph.draw(g, zoom); drawLate(g); }
     else drawLayers(g);
     g.globalAlpha = 1; g.globalCompositeOperation = 'source-over';
     /* Draw's shapes, over the picture and its frame */
@@ -275,7 +295,8 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
       g.strokeStyle = accent; g.lineWidth = 1.5 / zoom;
       g.beginPath(); g.arc(cloneSrc.x, cloneSrc.y, size / 2, 0, Math.PI * 2); g.stroke();
     }
-    const label = `${W} × ${H} · ${Math.round(zoom * 100)}%`;
+    /* with a frame on, the size it is saved in */
+    const label = `${fb.w} × ${fb.h} · ${Math.round(zoom * 100)}%`;
     if (info.textContent !== label) info.textContent = label;
   }
 
@@ -848,16 +869,19 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     textInput.style.color = color;
     /* the size it will have; it wraps where the picture ends */
     const k8 = old ? old.k ?? 1 : markSize, size8 = weight(W, H) * 8 * k8;
-    textInput.style.fontSize = `${size8 * zoom}px`; textInput.style.maxWidth = `${Math.max(size8 * 8, W - p.x) * zoom}px`;
+    textInput.style.fontSize = `${size8 * zoom}px`; textInput.style.maxWidth = `${Math.max(size8 * 8, ph.bounds().x + ph.bounds().w - p.x) * zoom}px`;
     /* focused after the click has finished, so the click itself does not take the focus away again */
     requestAnimationFrame(() => textInput.focus());
     const done = (keep: boolean) => {
       if (openText !== done) return;
       openText = null;
-      textInput.onkeydown = null; textInput.onblur = null; textInput.hidden = true; hidingText = null;
+      textInput.onkeydown = null; textInput.onblur = null;
+      /* the keyboard goes back to the picture, not to the top of the window */
+      if (document.activeElement === textInput) cv.focus({ preventScroll: true });
+      textInput.hidden = true; hidingText = null;
       if (!keep) { paint(); return; }
       const typed: Mark = { t: 'text', color, x: p.x, y: p.y, x2: p.x, y2: p.y, text: textInput.value, b: bold, i: italic, f: font, k: k8 };
-      const next = old && old.text === typed.text ? typed : fitText(typed, { x: 0, y: 0, w: W, h: H }, size8);
+      const next = old && old.text === typed.text ? typed : fitText(typed, ph.bounds(), size8);
       if (old) {
         /* changed (or emptied, which removes it): one undo step either way */
         if (old.text === next.text && old.b === next.b && old.i === next.i && old.f === next.f && old.color === next.color) { paint(); return; }
@@ -1149,7 +1173,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     more.hidden = b?.dataset.a !== 'more' || !was;
     main.querySelector('.ed-tools [data-a="more"]')!.setAttribute('aria-expanded', String(!more.hidden));
     if (!more.hidden) { const r = b!.getBoundingClientRect(); more.style.left = `${r.right + 8}px`; more.style.top = `${Math.min(r.top, innerHeight - more.offsetHeight - 8)}px`; }
-    if (t) setTool(t);
+    if (t) { setTool(t); if (!(e as MouseEvent).detail && more.contains(b!)) main.querySelector<HTMLElement>('.ed-tools [data-a="more"]')!.focus(); }
   });
   /* a slider let go after a drag gives the keys back to the picture (the arrow keys still move it while it has focus) */
   main.addEventListener('pointerup', e => { const t = e.target as HTMLElement; if (t.matches?.('input[type=range]')) t.blur(); });
@@ -1186,6 +1210,8 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     const a = (e.target as HTMLElement).closest<HTMLElement>('button[data-a]')?.dataset.a;
     if (a === 'undo') restore(true);
     if (a === 'redo') restore(false);
+    if (a === 'zoomfit') zoomFit();
+    if (a === 'zoom100') zoomTo(1 / devicePixelRatio);
     if (a === 'crop') crop();
     if (a === 'back') back();
     if (a === 'auto') { showTab('adjust'); ph.auto(); }
@@ -1201,7 +1227,12 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
   }
   /** The finished picture: layers, photo edits and frame, then Draw's shapes on top. */
   function output(withOverlay = true): HTMLCanvasElement | OffscreenCanvas {
-    const out = ph.output(flat());
+    const late = lateMarks().length > 0;
+    let out = ph.output(flat(false));
+    if (late) {
+      const c = new OffscreenCanvas(out.width, out.height), cg = c.getContext('2d')!, fb = ph.bounds();
+      cg.drawImage(out, 0, 0); cg.translate(-fb.x, -fb.y); drawLate(cg); out = c;
+    }
     if (!withOverlay || !overlay) return out;
     const c = new OffscreenCanvas(out.width, out.height), cg = c.getContext('2d')!;
     /* the finished picture starts at the frame's corner; the shapes sit where they were made */
@@ -1364,11 +1395,17 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     if (e.ctrlKey && k === 'c') { e.preventDefault(); const b = selBounds(); const png = b ? pngOf(selectedOutput(b)) : outputPng(); void png.then(api.copy).then(() => toast('Copied'), err => toast(errText(err), true)); return; }
     if ((k === 'delete' || k === 'backspace') && selMask) { snap(); const lg = active.c.getContext('2d')!; lg.globalCompositeOperation = 'destination-out'; lg.drawImage(selMask, 0, 0); lg.globalCompositeOperation = 'source-over'; paint(); return; }
     if ((k === 'delete' || k === 'backspace') && markPicked()) { e.preventDefault(); snap(); active.marks = active.marks.filter((_, i) => i !== picked); pickMark(-1); paint(); return; }
+    /* Tab on the picture goes through its marks, and past the last one out of the picture */
+    if (k === 'tab' && el === cv && active.marks.length) {
+      const n = active.marks.length, to = markPicked() ? picked + (e.shiftKey ? -1 : 1) : e.shiftKey ? n - 1 : 0;
+      if (to < 0 || to >= n) { pickMark(-1); return; }
+      e.preventDefault(); pickMark(to); announce(`${MARK_NAMES[active.marks[to].t] ?? 'Mark'}${active.marks[to].text ? ` ${active.marks[to].text}` : ''}, ${to + 1} of ${n}. Arrows move it, Ctrl+arrows size it, Delete removes it`); return;
+    }
     if (k === 'enter' && tool === 'pen') { closePen(); return; }
     /* Enter after drawing a mark: it is done, not another one */
     if (k === 'enter' && el === cv && markPicked()) { e.preventDefault(); pickMark(-1); return; }
     /* by keyboard: Enter puts a mark in the middle; the arrow keys then move it, with Ctrl they size it */
-    if (k === 'enter' && el === cv && MARKS.has(tool)) { e.preventDefault(); placeMark(); return; }
+    if (k === 'enter' && el === cv && MARKS.has(tool)) { e.preventDefault(); placeMark(); if (tool !== 'text') { if (!keyTold) toast('Arrows move it, Ctrl+arrows size it, Enter ends it'); else announce('Added'); keyTold = true; } return; }
     if (k.startsWith('arrow') && markPicked() && !e.altKey) {
       e.preventDefault();
       const n = e.shiftKey ? 10 : 1, dx = k === 'arrowleft' ? -n : k === 'arrowright' ? n : 0, dy = k === 'arrowup' ? -n : k === 'arrowdown' ? n : 0;
@@ -1376,15 +1413,14 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
       changeMark(m => { if (!e.ctrlKey) return shifted(m, dx, dy); const lw = weight(W, H), h = markHandles(m, lw), i = Math.min(2, h.length - 1); return i < 0 ? m : pullMark(m, i, h[i][0] + dx, h[i][1] + dy, lw); });
       return;
     }
-    if (k === 'escape') { main.querySelector<HTMLElement>('.ed-more-tools')!.hidden = true; pickMark(-1); penPts = []; persp = []; setSelection(null); return; }
+    if (k === 'escape') { closeMore(); pickMark(-1); penPts = []; persp = []; setSelection(null); return; }
     /* Space pans while held; on a focused button it still presses the button */
     if (k === ' ') { if ((e.target as HTMLElement).closest('button')) return; e.preventDefault(); spacePan = true; cv.style.cursor = 'grab'; return; }
     if (k === '\\') { e.preventDefault(); ph.hold(true); return; }
     if (e.ctrlKey && (k === '=' || k === '+' || k === '-' || k === '0')) {
       e.preventDefault();
       if (k === '0') return zoomFit();
-      const f = k === '-' ? 1 / 1.25 : 1.25, cx = stage.clientWidth / 2, cy = stage.clientHeight / 2, nz = Math.max(0.05, Math.min(32, zoom * f));
-      byHand = true; panX = cx - (cx - panX) * (nz / zoom); panY = cy - (cy - panY) * (nz / zoom); zoom = nz; paint();
+      zoomTo(zoom * (k === '-' ? 1 / 1.25 : 1.25));
       return;
     }
     const map: Record<string, T> = { s: 'select', m: 'select', l: 'lasso', w: 'magic', v: 'move', p: 'brush', e: 'eraser', g: 'fill', a: 'arrow', b: 'box', r: 'box', o: 'ellipse', h: 'marker', n: 'num', t: 'text', x: 'redact', i: 'pick' };
@@ -1392,10 +1428,27 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     if (k === '[') setSize(size - 2);
     if (k === ']') setSize(size + 2);
     /* the move tool's arrow keys nudge the selection (or the layer) by a pixel, Shift by ten */
-    if (tool === 'move' && k.startsWith('arrow')) { e.preventDefault(); nudge(k, e.shiftKey ? 10 : 1); }
+    if (tool === 'move' && k.startsWith('arrow') && (selMask || active !== layers[0])) { e.preventDefault(); nudge(k, e.shiftKey ? 10 : 1); return; }
+    /* nothing picked: the arrows go over the picture, as the scroll bars would. The picture itself never slides in its frame */
+    if (k.startsWith('arrow') && (el === cv || tool === 'move') && !(tool === 'view' && src.path)) {
+      e.preventDefault();
+      const n = e.shiftKey ? 200 : 50;
+      byHand = true; panX += k === 'arrowleft' ? n : k === 'arrowright' ? -n : 0; panY += k === 'arrowup' ? n : k === 'arrowdown' ? -n : 0;
+      paint(false); return;
+    }
     /* looking at pictures from a folder: left and right go to the one before and after (unsaved changes ask first) */
     if (tool === 'view' && src.path && (k === 'arrowleft' || k === 'arrowright')) { e.preventDefault(); void step(k === 'arrowright' ? 1 : -1); }
   };
+  let keyTold = false;
+  const MARK_NAMES: Partial<Record<Mark['t'], string>> = { arrow: 'Arrow', box: 'Box', ellipse: 'Circle', num: 'Number', text: 'Text', marker: 'Highlight', redact: 'Black-out', pen: 'Line' };
+  /** Closes the list of more tools; the keyboard goes back to its button when it was in the list. */
+  function closeMore(): void {
+    const more = main.querySelector<HTMLElement>('.ed-more-tools')!, b = main.querySelector<HTMLElement>('.ed-tools [data-a="more"]')!;
+    if (more.hidden) return;
+    const had = more.contains(document.activeElement) || document.activeElement === document.body;
+    more.hidden = true; b.setAttribute('aria-expanded', 'false');
+    if (had) b.focus();
+  }
   /** A mark in the middle of what is shown, for the keyboard. */
   function placeMark(): void {
     const cx = Math.max(0, Math.min(W, (stage.clientWidth / 2 - panX) / zoom)), cy = Math.max(0, Math.min(H, (stage.clientHeight / 2 - panY) / zoom)), w = W / 10, h = H / 14;

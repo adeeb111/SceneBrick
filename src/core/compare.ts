@@ -382,6 +382,38 @@ export function lines(list: Box[], fade: (b: Box) => boolean, empty: (gap: Box) 
   return out.sort((p, q) => p.i - q.i);
 }
 
+/** A window opened (or closed) over the picture: four straight edges that one picture has and the other has not, inside a
+ *  changed area. `top`: which picture has it. A table whose values changed has no such edges, nor has a soft shadow. */
+export function popups(a: Pixels, b: Pixels, by: Shift, list: Box[]): { box: Box; top: 'a' | 'b' }[] {
+  const step = (p: Pixels, x: number, y: number, dx: number, dy: number) => {
+    const u = x - dx, v = y - dy;
+    if (u < 0 || v < 0 || x >= p.w || y >= p.h) return 0;
+    const i = (y * p.w + x) * 4, j = (v * p.w + u) * 4;
+    return Math.abs(p.data[i] - p.data[j]) + Math.abs(p.data[i + 1] - p.data[j + 1]) + Math.abs(p.data[i + 2] - p.data[j + 2]);
+  };
+  const find = (r: Box, second: boolean): Box | null => {
+    const edge = (x: number, y: number, dx: number, dy: number) => { const ea = step(a, x, y, dx, dy), eb = step(b, x + by.x, y + by.y, dx, dy); const [on, off] = second ? [eb, ea] : [ea, eb]; return on <= 12 ? 0 : off <= 12 ? 2 : 1; };
+    /* the longest stretch of edge along each line, as [from, to], most of it new: text under it may have edges there too */
+    const runs = (n: number, len: number, at: (line: number, i: number) => number) => Array.from({ length: n }, (_, l): [number, number] => {
+      let best: [number, number] = [0, 0], from = -1, last = -9, fresh = 0;
+      for (let i = 0; i < len; i++) { const e = at(l, i); if (!e) continue; if (i - last > 4) { from = i; fresh = 0; } last = i; if (e === 2) fresh++; if (i - from > best[1] - best[0] && fresh > (i - from) * 0.6) best = [from, i]; }
+      return best;
+    });
+    const cols = runs(r.w, r.h, (l, i) => edge(r.x + l, r.y + i, 1, 0)), rows = runs(r.h, r.w, (l, i) => edge(r.x + i, r.y + l, 0, 1));
+    const long = (q: [number, number]) => q[1] - q[0];
+    const tall = Math.max(...cols.map(long)), wide = Math.max(...rows.map(long));
+    if (tall < 50 || wide < 100) return null;
+    const L = cols.findIndex(q => long(q) > tall * 0.9), R = cols.findLastIndex(q => long(q) > tall * 0.9), T = rows.findIndex(q => long(q) > wide * 0.9), B = rows.findLastIndex(q => long(q) > wide * 0.9);
+    /* the sides meet: each is about as long as the others are apart */
+    if (R - L < 100 || B - T < 50 || tall < (B - T) * 0.7 || tall > (B - T) * 1.1 || wide < (R - L) * 0.7 || wide > (R - L) * 1.1) return null;
+    return { x: r.x + L, y: r.y + T, w: R - L, h: B - T };
+  };
+  return list.filter(r => r.w >= 100 && r.h >= 50).slice(0, 4).flatMap(r => {
+    const inA = find(r, false), inB = find(r, true);
+    return !!inA === !!inB ? [] : [{ box: (inA ?? inB)!, top: inA ? 'a' as const : 'b' as const }];
+  });
+}
+
 const MOST = 40;
 export interface Result { by: Shift; share: number; ignored: number; map: Uint8Array; finds: Finding[]; /** changed areas not listed: only the largest are */ more: number; /** why the pixels can't be trusted, or '' */ doubt: string }
 
@@ -416,12 +448,21 @@ export function compare(a: Pixels, b: Pixels, wa: Word[] | null, wb: Word[] | nu
   };
   const hidden = (f: Finding) => ignore.some(m => (f.a && covered(f.a, m) > 0.5) || (f.b && covered(toA(f.b), m) > 0.5));
   let more = 0;
-  const finds = wa && wb ? valueChanges(wa, wb, look).filter(f => !hidden(f)) : [];
+  /* what a window covers did not change: its own text is new (or gone), and what is under it is left out */
+  const over = doubt || !sameShape ? [] : popups(a, b, s, areas(d.map, a.w, a.h));
+  const under = (w: Box, second: boolean) => over.some(o => overlaps(second ? toA(w) : w, { x: o.box.x - 6, y: o.box.y - 2, w: o.box.w + 12, h: o.box.h + 4 }));
+  const finds = wa && wb ? valueChanges(wa.filter(w => !under(w, false)), wb.filter(w => !under(w, true)), look).filter(f => !hidden(f)) : [];
+  if (wa && wb) finds.unshift(...over.flatMap((o, n) => toRows((o.top === 'a' ? wa : wb).filter(w => covered(o.top === 'a' ? w : toA(w), o.box) > 0.5)).flatMap((r, i): Finding[] => {
+    const cells = r.cells.filter(c => /[\p{L}\p{N}]{2}/u.test(c.s));
+    if (!cells.length) return [];
+    const text = r.cells.map(c => c.s).join(' '), x = r.cells[0].x, e = r.cells[r.cells.length - 1], at = { x, y: r.y, w: e.x + e.w - x, h: r.h }, gone = o.top === 'a';
+    return [{ id: `w${n}-${i}`, kind: 'value', label: '', column: '', before: gone ? text : '', after: gone ? '' : text, a: gone ? at : null, b: gone ? null : at, sure: Math.min(...cells.map(c => c.c)) >= CLEAR, key: ['w', text, Math.round(x), Math.round(r.y)].join('|') }];
+  })).filter(f => !hidden(f)));
   if (!doubt) {
     const told = finds.flatMap(f => [f.a, f.b && toA(f.b)]).filter((x): x is Box => !!x).map(t => ({ x: t.x - 6, y: t.y - 6, w: t.w + 12, h: t.h + 12 }));
     const rest = lines(areas(d.map, a.w, a.h).filter(r => !told.some(t => covered(r, t) > 0.6)), r => faded(a, b, r, s), g => plain(a, g) && plain(b, { ...g, x: g.x + s.x, y: g.y + s.y }));
     more = Math.max(0, rest.length - MOST);
-    rest.slice(0, MOST).forEach(({ box: r, faded: f }, i) => finds.push({ id: `a${i + 1}`, kind: 'area', label: f > 1 ? `${f} places, only fainter or darker` : f ? 'Only fainter or darker' : '', column: '', before: '', after: '', a: r, b: { ...r, x: r.x + s.x, y: r.y + s.y }, sure: false, key: `a|${r.x},${r.y},${r.w},${r.h}` }));
+    rest.slice(0, MOST).forEach(({ box: r, faded: f }, i) => finds.push({ id: `a${i + 1}`, kind: 'area', label: over.some(o => covered(o.box, r) > 0.9) ? (over.find(o => covered(o.box, r) > 0.9)?.top === 'b' ? 'A window opened here' : 'A window closed here') : f > 1 ? `${f} places, only fainter or darker` : f ? 'Only fainter or darker' : '', column: '', before: '', after: '', a: r, b: { ...r, x: r.x + s.x, y: r.y + s.y }, sure: false, key: `a|${r.x},${r.y},${r.w},${r.h}` }));
   }
   return { by: s, share, ignored: d.ignored / (a.w * a.h), map: d.map, finds, more, doubt };
 }

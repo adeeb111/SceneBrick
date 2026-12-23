@@ -3,7 +3,8 @@
 // memory; it can be stopped between pictures. Originals are only read. Results never write over a file and carry
 // pixels only. Step lists can be kept as presets.
 import { privateFinder, wordCleaner, type Finder } from '../core/blackout';
-import { api, toast, errText } from '../api';
+import { api, toast, errText, type Item } from '../api';
+import { pickFromCollect } from '../studio/picker';
 import { icons } from '../ui/icons';
 import { esc, size, ask } from '../ui/dom';
 import { settings, saveSettings, guardLeave } from '../studio/studio';
@@ -14,7 +15,7 @@ import { allLooks, type Adj } from '../core/look/engine';
 const strip = (a: Adj) => ({ ...a, id: '' });
 import { applySteps, collectionLabel, encode, extFor, freeLabel, outName, newStep, sanitizePresets, STEP_NAMES, type Output, type Preset, type Step, type Ratio, type Corner } from '../core/batch';
 
-type Source = { name: string; path?: string; file?: File };
+type Source = { name: string; path?: string; file?: File; /** a picture in a collection */ at?: { collection: string; file: string } };
 type Result = { name: string; to: string; before: number; after: number; err?: string };
 
 /* kept while Studio is open, so leaving the page and coming back keeps the list and the steps */
@@ -23,6 +24,13 @@ const state: { inputs: Source[]; steps: Step[]; out: Output } = {
   out: { to: 'folder', dir: '', format: 'jpeg', quality: 0.85, name: '{name}' },
 };
 const MAX = 5000;
+const keyOf = (s: Source) => (s.at ? `@${s.at.collection}/${s.at.file}` : s.path ?? `${s.name}:${s.file?.size}`);
+const inCollect = (coll: string, items: Item[]): Source[] => items.map(i => ({ name: `${i.label}.png`, at: { collection: coll, file: i.file } }));
+/** Pictures of a collection, put on the list before the page opens (Collect's Batch button). */
+export function toBatch(coll: string, items: Item[]): void {
+  const seen = new Set(state.inputs.map(keyOf));
+  state.inputs.push(...inCollect(coll, items).filter(s => !seen.has(keyOf(s))).slice(0, MAX - state.inputs.length));
+}
 
 export async function batch(main: HTMLElement): Promise<void> {
   let presets = sanitizePresets(settings.batch);
@@ -64,7 +72,7 @@ export async function batch(main: HTMLElement): Promise<void> {
       <div class="bt-grid">
         <section class="tile bt-in" style="cursor:default" aria-label="Pictures">
           <b>${icons.import} Pictures</b>
-          <div class="row"><button class="btn" data-a="files">${icons.plus} Add pictures</button><button class="btn" data-a="folder">${icons.folder} Add a folder</button>
+          <div class="row"><button class="btn" data-a="collect">${icons.collect} From Collect</button><button class="btn" data-a="files">${icons.plus} Add pictures</button><button class="btn" data-a="folder">${icons.folder} Add a folder</button>
           ${n ? `<button class="btn ghost" data-a="clear">${icons.close} Clear</button>` : ''}</div>
           <p class="bt-count">${n ? `<b>${n}</b> picture${n === 1 ? '' : 's'}` : 'None yet. Drop pictures anywhere here.'}</p>
           ${n ? `<ul class="bt-names">${state.inputs.slice(0, 6).map(s => `<li>${esc(s.name)}</li>`).join('')}${n > 6 ? `<li class="sub">and ${n - 6} more</li>` : ''}</ul>` : ''}
@@ -112,8 +120,8 @@ export async function batch(main: HTMLElement): Promise<void> {
   }
 
   const add = (list: Source[]) => {
-    const seen = new Set(state.inputs.map(s => s.path ?? `${s.name}:${s.file?.size}`));
-    for (const s of list) if (state.inputs.length < MAX && !seen.has(s.path ?? `${s.name}:${s.file?.size}`)) state.inputs.push(s);
+    const seen = new Set(state.inputs.map(keyOf));
+    for (const s of list) if (state.inputs.length < MAX && !seen.has(keyOf(s))) state.inputs.push(s);
     if (list.length && state.inputs.length >= MAX) toast(`${MAX} pictures at most in one run.`, true);
     draw();
   };
@@ -136,7 +144,7 @@ export async function batch(main: HTMLElement): Promise<void> {
     try {
       if (out.to === 'collection') target = await api.newCollection(`Batch ${new Date().toLocaleDateString()}`, false);
       const find = steps.some(s => s.kind === 'private') ? await privateFinder(settings) : undefined;
-      const open = async (s: Source) => { const bytes = s.path ? await api.readStartFile(s.path) : new Uint8Array(await s.file!.arrayBuffer()); return { bytes, bmp: await createImageBitmap(new Blob([bytes as BlobPart]), { imageOrientation: 'from-image' }) }; };
+      const open = async (s: Source) => { const bytes = s.at ? await api.read(s.at.collection, s.at.file) : s.path ? await api.readStartFile(s.path) : new Uint8Array(await s.file!.arrayBuffer()); return { bytes, bmp: await createImageBitmap(new Blob([bytes as BlobPart]), { imageOrientation: 'from-image' }) }; };
       const step = (i: number, what: string) => {
         /* looked up each time: a redraw during the run makes new ones */
         const prog = main.querySelector<HTMLElement>('.bt-prog'), bar = main.querySelector<HTMLElement>('.bt-bar > i');
@@ -186,6 +194,7 @@ export async function batch(main: HTMLElement): Promise<void> {
     const a = (e.target as HTMLElement).closest<HTMLElement>('button[data-a]')?.dataset.a;
     if (!a) return;
     const i = Number((e.target as HTMLElement).closest<HTMLElement>('.bt-step')?.dataset.i ?? -1);
+    if (a === 'collect') { const got = await pickFromCollect(); if (got) add(inCollect(got.coll, got.items)); return; }
     if (a === 'files') return add(fromPaths(await api.pick('picture', true)));
     if (a === 'folder') { const p = await api.pick('pictures-folder'); if (p.length) add(fromPaths(p)); else toast('No pictures in that folder.'); return; }
     if (a === 'clear') { state.inputs = []; results.length = 0; return draw(); }

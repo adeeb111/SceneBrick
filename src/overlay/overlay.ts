@@ -2,7 +2,7 @@
 // its right side, the actions along its bottom. Keyboard: Ctrl+C (or a double-click) copies, Enter saves to the
 // collection, Ctrl+S saves as a file, Esc cancels, Ctrl+Z undoes a mark, L takes the last region again, C copies the
 // colour under the mouse. Shift+drag adds another area; they come out as one picture.
-import { accentColor } from '../ui/dom';
+import { accentColor, announce } from '../ui/dom';
 import { listen } from '@tauri-apps/api/event';
 import { api, toast, errText, type FrameInfo } from '../api';
 import { icons } from '../ui/icons';
@@ -304,7 +304,7 @@ async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuff
     const back = f && keyOf ? `[data-${keyOf}="${f.dataset[keyOf]}"]` : '';
     const opener = (id: 'more' | 'color') => `aria-haspopup="true" aria-expanded="${menu === id}" data-menu`;
     const ci = COLORS.indexOf(color);
-    side.innerHTML = TOOLS.map(([id, ic, tip]) => btn('data-tool', id, ic, tip, tool === id ? 'on' : '')).join('')
+    side.innerHTML = TOOLS.map(([id, ic, tip]) => btn('data-tool', id, ic, tip, tool === id ? 'on' : '').replace('<button', `<button aria-pressed="${tool === id}"`)).join('')
       + `<button ${opener('color')}="color" title="Colour: ${COLOR_NAMES[ci] ?? ''}" aria-label="Colour: ${COLOR_NAMES[ci] ?? ''}" class="${menu === 'color' ? 'open' : ''}"><span class="sw" style="background:${color}"></span></button>`
       + (menu === 'color' ? `<div class="ov-menu ov-colors">${COLORS.slice(0, 5).map((c, i) => `<button data-color="${c}" title="${COLOR_NAMES[i]}" aria-label="${COLOR_NAMES[i]}" aria-pressed="${c === color}" class="${c === color ? 'on' : ''}"><span class="sw" style="background:${c}"></span></button>`).join('')}</div>` : '')
       + '<span class="sep"></span>' + btn('data-act', 'undo', icons.undo, 'Undo (Ctrl+Z)');
@@ -361,8 +361,8 @@ async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuff
       const b = (e.target as HTMLElement).closest('button');
       if (!b) return;
       commitText();
-      if (b.dataset.menu) { menu = menu === b.dataset.menu ? null : b.dataset.menu as 'more' | 'color'; showTools(); sideMenu(); return; }
-      if (b.dataset.tool) { const t = b.dataset.tool as Tool | 'ruler'; tool = tool === t ? null : t; ruler = null; menu = null; remember(); showTools(); draw(); }
+      if (b.dataset.menu) { menu = menu === b.dataset.menu ? null : b.dataset.menu as 'more' | 'color'; showTools(); sideMenu(); if (menu && !e.detail) document.querySelector<HTMLElement>('.ov-menu button')?.focus(); return; }
+      if (b.dataset.tool) { const t = b.dataset.tool as Tool | 'ruler'; tool = tool === t ? null : t; ruler = null; menu = null; remember(); showTools(); draw(); if (!e.detail && tool) { (document.activeElement as HTMLElement | null)?.blur(); tellTool(); } }
       if (b.dataset.color) { color = b.dataset.color; menu = null; remember(); showTools(); }
       if (b.dataset.act) { if (menu) { menu = null; showTools(); } void act(b.dataset.act); }
     });
@@ -676,7 +676,13 @@ async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuff
 
   /* Keyboard: everything basic works without a mouse. Enter takes the window under the mouse (or the whole screen),
      arrows move the selection, Ctrl+arrows resize it (Shift: 10 pixels at a time), Tab walks the toolbar. */
-  let byKey: Mark | null = null, told = 0;
+  let byKey: Mark | null = null, told = 0, moused = false, toolTold = false;
+  addEventListener('mousedown', () => { moused = true; }, true);
+  /** Which key draws with the tool: shown once to whoever works without the mouse, read out always. */
+  function tellTool(): void {
+    const text = tool === 'ruler' ? 'Drag to measure' : 'Space adds it, Enter saves the picture';
+    if (!moused && !toolTold) { toolTold = true; toast(text); } else announce(text);
+  }
   /* Tab in the first step goes through the open windows; Enter takes the one shown */
   let winNo = -1;
   addEventListener('keydown', e => {
@@ -689,13 +695,20 @@ async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuff
     if (e.key === 'Escape' && stage === 'pick' && (parts.length || replaced)) { drag = null; lastArea(); return; }
     /* nothing drawn yet: one Esc ends it, whatever tool is on */
     if (e.key === 'Escape') { if (tool && marks.length) { tool = null; ruler = null; showTools(); draw(); } else void api.captureCancel(info.gen); return; }
+    /* an open menu has the arrows: they never move a mark behind it */
+    if (menu && /^(Arrow(Up|Down|Left|Right)|Home|End)$/.test(e.key)) {
+      e.preventDefault();
+      const all = [...document.querySelectorAll<HTMLElement>('.ov-menu button')], i = all.indexOf(document.activeElement as HTMLElement), back = e.key === 'ArrowUp' || e.key === 'ArrowLeft';
+      all[e.key === 'Home' ? 0 : e.key === 'End' ? all.length - 1 : i < 0 ? (back ? all.length - 1 : 0) : (i + (back ? -1 : 1) + all.length) % all.length]?.focus();
+      return;
+    }
     if (stage === 'pick') {
       if (e.ctrlKey && key === 'z' && (replaced || parts.length)) { e.preventDefault(); drag = null; lastArea(); return; }
       if (e.key === 'Tab' && info.windows.length) {
         e.preventDefault();
         const n = info.windows.length;
         winNo = winNo < 0 ? (e.shiftKey ? n - 1 : 0) : (winNo + (e.shiftKey ? n - 1 : 1)) % n;
-        hoverWin = info.windows[winNo]; setHint(); draw(); return;
+        hoverWin = info.windows[winNo]; setHint(); draw(); announce(`${info.windows[winNo].title || info.windows[winNo].app}, ${winNo + 1} of ${n}. Enter takes it`); return;
       }
       if (key === 'l' && info.last) { const [x, y, w, h] = info.last; choose({ x, y, w, h }); }
       if (key === 'c' && !e.ctrlKey) {
@@ -719,7 +732,7 @@ async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuff
       byKey = { t: tool, color: tool === 'marker' && color === COLORS[0] ? '#ffe14d' : color, x: flat ? c.x : c.x - w, y: flat ? c.y : c.y - h, x2: flat ? c.x : c.x + w, y2: flat ? c.y : c.y + h,
         ...(flat ? { n: areas().flatMap(q => q.marks).filter(x => x.t === 'num').length + 1 } : {}), ...(tool === 'pen' ? { pts: [[c.x - w, c.y], [c.x + w, c.y]] as [number, number][] } : {}) };
       marks.push(byKey); draw();
-      if (told < 1) { told++; toast('Arrows move it, Ctrl+arrows size it'); }
+      if (told < 1) { told++; toast('Arrows move it, Ctrl+arrows size it, Enter saves'); } else announce('Added');
       return;
     }
     if (tool && byKey && marks.includes(byKey) && key.startsWith('arrow')) {
@@ -745,7 +758,8 @@ async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuff
     if (e.ctrlKey && key === 's') { e.preventDefault(); void act('saveas'); return; }
     if (e.key === 'Enter') { e.preventDefault(); void act('tray'); return; }
     const map: Record<string, Tool | 'ruler'> = { z: 'magnify', a: 'arrow', b: 'box', o: 'ellipse', n: 'num', t: 'text', h: 'marker', x: 'redact', p: 'pen', m: 'ruler' };
-    if (!e.ctrlKey && map[key]) { tool = tool === map[key] ? null : map[key]; ruler = null; remember(); showTools(); draw(); }
+    if (!e.ctrlKey && map[key]) { /* its key again keeps it: typing T for a second note must not turn it off. Esc or its button does */
+      tool = map[key]; ruler = null; remember(); showTools(); draw(); if (tool) tellTool(); }
   });
   addEventListener('resize', () => { fit(); place(); draw(); });
   /* right-click cancels only before any mark; after that it just puts the tool down */
