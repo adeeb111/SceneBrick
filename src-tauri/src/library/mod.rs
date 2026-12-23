@@ -18,6 +18,7 @@ use crate::settings;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::AppHandle;
 
@@ -465,7 +466,10 @@ fn read_meta(dir: &Path) -> Result<Meta, String> {
         },
         Err(e) => return Err(format!("Can't read this collection's list ({e}). Close other apps using it and try again.")),
         Ok(bytes) => match serde_json::from_slice(&bytes) {
-            Ok(m) => m,
+            Ok(m) => {
+                note_good(&main, &bytes);
+                m
+            }
             Err(_) => {
                 let _ = keep_damaged(&main, &bytes);
                 let bak = std::fs::read(dir.join(format!("{META}.bak"))).ok().and_then(|b| serde_json::from_slice::<Meta>(&b).ok());
@@ -631,12 +635,32 @@ fn write_meta(dir: &Path, m: &Meta) -> Result<(), String> {
     let main = dir.join(META);
     match std::fs::read(&main) {
         Ok(old) if old == new => return Ok(()),
-        Ok(old) if serde_json::from_slice::<Meta>(&old).is_ok() => {
+        Ok(old) if known_good(&main, &old) || serde_json::from_slice::<Meta>(&old).is_ok() => {
             let _ = write_atomic(&dir.join(format!("{META}.bak")), &old);
         }
         _ => {}
     }
-    write_atomic(&main, &new)
+    write_atomic(&main, &new)?;
+    note_good(&main, &new);
+    Ok(())
+}
+
+/// The list read or written last, by a fingerprint: it is not read a second time only to see that it is whole.
+static GOOD: Mutex<Option<(PathBuf, u64)>> = Mutex::new(None);
+
+fn print_of(b: &[u8]) -> u64 {
+    use std::hash::{DefaultHasher, Hasher};
+    let mut h = DefaultHasher::new();
+    h.write(b);
+    h.finish()
+}
+
+fn note_good(p: &Path, b: &[u8]) {
+    *GOOD.lock().unwrap_or_else(|e| e.into_inner()) = Some((p.to_path_buf(), print_of(b)));
+}
+
+fn known_good(p: &Path, b: &[u8]) -> bool {
+    GOOD.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|(q, n)| q == p && *n == print_of(b))
 }
 
 /// The list's backup made the same as the list, when the one before must not be readable any more.
@@ -891,6 +915,69 @@ mod tests {
         let order: Vec<&str> = items.iter().map(|i| i.file.as_str()).collect();
         assert_eq!(order, ["c", "gone", "a", "b"]);
     }
+    #[test]
+    fn a_history_line_reads_the_same_however_it_was_written() {
+        let read = |l: &str| { let h = history::replay(l); (h.lines, h.top, h.files.get("ss7.png").map(|r| (r.sha.clone(), r.original))) };
+        let whole = Some(("abc".to_string(), true));
+        assert_eq!(read(r#"{"at":1,"action":"taken","file":"ss7.png","sha256":"abc","before":"","prev":"x"}"#), (1, 7, whole.clone()));
+        /* letters written as codes, a word twice (the last counts), something that is no text, a list, half a line */
+        assert_eq!(read(r#"  {"action":"t\u0061ken","file":"ss7.png","sha256":"abc"}"#), (1, 7, whole.clone()));
+        assert_eq!(read(r#"{"action":"deleted","action":"taken","file":"ss7.png","sha256":"abc"}"#), (1, 7, whole.clone()));
+        assert_eq!(read(r#"{"action":"taken","file":"ss7.png","sha256":"abc","before":5}"#), (1, 7, whole));
+        assert_eq!(read(r#"["taken","ss7.png","abc",""]"#), (1, 0, None));
+        assert_eq!(read(r#"{"action":"taken","file":"ss7"#), (0, 0, None));
+    }
+
+    /// The list read a second time only when it is not the one this program read or wrote last.
+    #[test]
+    fn a_list_changed_by_another_program_is_looked_at_again() {
+        let d = std::env::temp_dir().join(format!("sb-good-{}", now_ms()));
+        std::fs::create_dir_all(&d).unwrap();
+        let mut m = Meta { next: 3, created: 1, ..Default::default() };
+        write_meta(&d, &m).unwrap();
+        m.next = 4;
+        write_meta(&d, &m).unwrap();
+        let bak = d.join(format!("{META}.bak"));
+        let kept = std::fs::read(&bak).unwrap();
+        std::fs::write(d.join(META), b"{ damaged").unwrap();
+        m.next = 5;
+        write_meta(&d, &m).unwrap();
+        assert_eq!(std::fs::read(&bak).unwrap(), kept, "a damaged list never becomes the good copy");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// By hand: `cargo test --release how_long_a_save_takes -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn how_long_a_save_takes() {
+        for n in [100u32, 1000, 5000] {
+            let d = std::env::temp_dir().join(format!("sb-time-{n}-{}", now_ms()));
+            std::fs::create_dir_all(&d).unwrap();
+            let mut m = Meta { next: n + 1, created: 1, ..Default::default() };
+            let mut text = String::new();
+            for k in 1..=n {
+                let (file, sha) = (format!("ss{k}.png"), format!("{k:064x}"));
+                std::fs::write(d.join(&file), b"x").unwrap();
+                text += &format!("{}\n", serde_json::json!({ "at": k, "action": "taken", "file": file, "sha256": sha, "before": "", "prev": sha }));
+                m.items.push(Item { file, label: format!("ss{k}"), num: k, sha256: sha, w: 1920, h: 1080, caption: "Port 1/1/2 down".into(), ..Default::default() });
+            }
+            std::fs::write(d.join(HISTORY), text).unwrap();
+            write_meta(&d, &m).unwrap();
+            let mut took = vec![];
+            for k in 0..9 {
+                let t = std::time::Instant::now();
+                let mut m = read_meta(&d).unwrap();
+                let read = t.elapsed();
+                m.items[0].caption = format!("{k}");
+                write_meta(&d, &m).unwrap();
+                took.push((t.elapsed(), read));
+            }
+            took.sort();
+            println!("{n}: {:?}, of it reading {:?}", took[4].0, took[4].1);
+            let _ = std::fs::remove_dir_all(&d);
+        }
+    }
+
     #[test]
     fn history_chain_shows_a_changed_line() {
         let d = std::env::temp_dir().join(format!("sb-chain-{}", now_ms()));

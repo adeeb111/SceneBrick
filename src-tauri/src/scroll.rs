@@ -102,6 +102,27 @@ fn stays(a: &RgbaImage, b: &RgbaImage, by: usize, rows: (usize, usize), known: &
         }
     }
     let at = |p: &RgbaImage, x: usize, y: usize| p.get_pixel(x as u32, y as u32).0;
+    /* two or three lines, or a whole screen scrolled at once: little of a menu is where both grabs show the page. Words that
+       stood still there are enough (a lit up row has the page's own words, only on another colour), as long as no words come
+       again further down: those can be the page's own column. When most do, it is never a menu */
+    let words = |cols: &[usize]| {
+        let shape = |p: &RgbaImage, y: usize| -> Vec<bool> { cols.iter().map(|&x| at(p, x, y) != at(p, cols[0], y)).collect() };
+        let own = !cols.is_empty() && (rows.0..rows.1.saturating_sub(by)).any(|y| shape(a, y + by) != shape(b, y));
+        /* each row with words, and the line of text it is in */
+        let mut seen = std::collections::HashMap::<Vec<[u8; 4]>, usize>::new();
+        let (mut line, mut on, mut ink, mut twice) = (0, false, 0, 0);
+        for y in rows.0..rows.1 {
+            let row: Vec<_> = cols.iter().map(|&x| at(b, x, y)).collect();
+            let now = row.iter().any(|c| *c != row[0]);
+            line += usize::from(now && !on);
+            on = now;
+            if now {
+                ink += 1;
+                twice += usize::from(*seen.entry(row).or_insert(line) != line);
+            }
+        }
+        (own && twice * 8 <= ink, twice * 2 > ink)
+    };
     /* a menu has lines of its own down the page. The row lit up under the mouse stays put as well, over the page's plain
        columns, but that is one band (and once more where it was): it says nothing about the text there */
     let menu = |from: usize, last: usize| {
@@ -123,7 +144,8 @@ fn stays(a: &RgbaImage, b: &RgbaImage, by: usize, rows: (usize, usize), known: &
                 again += usize::from(y >= rows.0 + by && cols.iter().all(|&x| at(b, x, y) == at(b, x, y - by)));
             }
         }
-        (ink == 0 || again * 2 <= ink) && (parts >= 5 || own * 2 > rows.1.saturating_sub(by + rows.0)) && new.into_iter().all(|y| (from..=last).all(|x| at(a, x, y) == at(b, x, y)))
+        let (few, repeats) = words(&cols);
+        (ink == 0 || again * 2 <= ink) && !repeats && (parts >= 5 || own * 2 > rows.1.saturating_sub(by + rows.0) || few) && new.into_iter().all(|y| (from..=last).all(|x| at(a, x, y) == at(b, x, y)))
     };
     let mut out: Vec<bool> = (0..w).map(|x| still[x] == 0 && known.get(x).copied().unwrap_or(false)).collect();
     /* from one column that stays to the last one beside it, over plain ones; two or more that move end it */
@@ -688,6 +710,64 @@ mod tests {
         for _ in 0..10 { assert_eq!(j.join(&busy(60, true, true, None), true), Step::Lost); }
         assert!(!j.gap);
         assert_eq!(j.rows(), 500);
+    }
+
+    /* words of their own in each line, `top` the first one's place */
+    fn word(x: u32, y: u32, top: u32, lines: u32) -> bool {
+        let v = y.wrapping_sub(top);
+        let h = (x ^ v.wrapping_mul(7919)).wrapping_mul(2654435761);
+        v / 24 < lines && v % 24 < 11 && ((h ^ (h >> 15)).wrapping_mul(2246822519) >> 16) % 5 < 2
+    }
+
+    #[test]
+    fn a_small_menu_and_a_whole_screen_at_once_are_kept_once_too() {
+        for (lines, step) in [(2, 200), (3, 200), (3, 250), (10, 260), (2, 270)] {
+            let page = |from: u32| {
+                RgbaImage::from_fn(400, 300, |x, y| {
+                    let on = if x < 90 { (10..80).contains(&x) && word(x, y, 12, lines) } else { x > 110 && word(x, y + from, 0, 9999) };
+                    image::Rgba(if on { [20, 20, 20, 255] } else { [255; 4] })
+                })
+            };
+            let mut j = Joined::new(400);
+            for n in 0..5 {
+                assert_eq!(j.join(&page(n * step), true), Step::Added, "{lines} lines, {step}: {n}");
+            }
+            let out = j.done().unwrap().0;
+            assert_eq!(out.height(), 300 + 4 * step);
+            for (x, y) in (0..out.height()).flat_map(|y| (0..350).map(move |x| (x, y))) {
+                let on = if x < 90 { (10..80).contains(&x) && word(x, y, 12, lines) } else { x > 110 && word(x, y, 0, 9999) };
+                assert_eq!(out.get_pixel(x, y).0[0] == 20, on, "{lines} lines, {step}: {x},{y}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_column_that_says_the_same_in_each_row_is_never_painted_over() {
+        /* "up" in every row, scrolled by whole rows, nearly a screen at once; a row lit up, or a chat box, stays over it */
+        for (step, chat) in [(240, false), (240, true), (264, false), (264, true), (192, true)] {
+            let table = |from: u32, over: bool| {
+                RgbaImage::from_fn(400, 300, |x, y| {
+                    let v = y + from;
+                    let on = (20..180).contains(&x) && word(x, v, 0, 9999) || (300..330).contains(&x) && v % 24 < 11 && (x + v % 24).is_multiple_of(3);
+                    if over && chat && (290..340).contains(&x) && (4..90).contains(&y) {
+                        return image::Rgba(if word(x, y, 6, 3) { [20, 20, 20, 255] } else { [255; 4] });
+                    }
+                    image::Rgba(if on { [20, 20, 20, 255] } else if over && !chat && (24..48).contains(&y) { [225, 235, 250, 255] } else { [255; 4] })
+                })
+            };
+            let mut j = Joined::new(400);
+            for n in 0..5 {
+                assert_eq!(j.join(&table(n * step, true), true), Step::Added, "{step} {chat}: {n}");
+                assert_eq!(j.rows() as u32, 300 + n * step, "{step} {chat}: {n}");
+            }
+            let out = j.done().unwrap().0;
+            let want = table(0, false);
+            /* below the first screen no word of the page is missing (rows the box itself stands on aside) */
+            for (x, y) in (300..out.height()).flat_map(|y| (300..330).map(move |x| (x, y))) {
+                let free = !chat || (y - 300) % step + 300 - step >= 96;
+                assert!(!free || want.get_pixel(x, y % 24).0[0] != 20 || out.get_pixel(x, y).0[0] == 20, "{step} {chat}: {x},{y}");
+            }
+        }
     }
 
     /* a log with plain columns between its words, and the row under the mouse lit up */
