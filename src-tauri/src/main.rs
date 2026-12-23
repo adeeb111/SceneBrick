@@ -97,6 +97,7 @@ fn main() {
             let h = app.handle().clone();
             tray::build(&h)?;
             hotkey::register(&h);
+            capture::recall_last(&h);
             hotkey::ask_once(&h);
             // the Recycle bin's 30 days and the optional clean-up, off the main thread
             let h2 = h.clone();
@@ -126,6 +127,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             settings::get_settings,
             hotkey::printscreen_state,
+            hotkey::capture_keys,
             hotkey::printscreen_take,
             hotkey::printscreen_give_back,
             settings::set_settings,
@@ -146,6 +148,9 @@ fn main() {
             agent::agent_picture,
             agent::agent_done,
             library::lib_rename,
+            library::lib_move,
+            library::lib_rename_collection,
+            library::lib_delete_collection,
             library::lib_caption,
             library::lib_reorder,
             library::lib_history,

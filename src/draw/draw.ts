@@ -68,6 +68,9 @@ export async function draw(main: HTMLElement, arg: string, onPic?: DrawOnPicture
 function run(main: HTMLElement, startPage: DPage, startWhere: { collection: string; label: string } | null, onPic?: DrawOnPicture, startText = '', recovered = false): void {
   let page = startPage, where = startWhere;
   let tool: Tool = 'select', shape: Shape = 'box', color = COLS[0], linkType = '', device = '';
+  const network = () => settings.job === 'network';
+  /* a new line gets the arrow chosen last */
+  let lastArrow: DLink['arrow'] = network() ? '' : 'to';
   const sel = new Set<string>();
   let vb = { x: -40, y: -40, w: 1400, h: 860 };
   let gridSnap = true;
@@ -80,7 +83,6 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
   let handed = changes;
   /* the network kit and the link types (Packet, Mobile, TDM) are for network work only; everyone else gets plain lines.
      Read each time: the job is chosen at first run, maybe while this page is already open. */
-  const network = () => settings.job === 'network';
   const shapes = (cur?: Shape) => SHAPES.filter(([s]) => network() || !NET_SHAPES.has(s) || s === cur);
 
   main.innerHTML = `<div class="dw">
@@ -88,30 +90,29 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
       ${onPic ? `<button class="btn ghost" data-a="back" title="Back" aria-label="Back"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
       ${modeSwitch('draw')}` : ''}
       <b style="flex:0 .25 auto;min-width:72px;max-width:220px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(onPic?.name ?? where?.label ?? 'New drawing')}</b><span class="spacer"></span>
-      <span class="dw-props row" style="flex:0 1 auto;flex-wrap:nowrap;min-width:0;overflow-x:auto;overflow-y:hidden;white-space:nowrap"></span>
       <button class="btn ghost" data-a="undo" title="Undo (Ctrl+Z)" aria-label="Undo (Ctrl+Z)">${icons.undo}</button>
-      <button class="btn ghost" data-a="grid" title="Snap to grid" aria-label="Snap to grid">${icons.grid}</button>
       <button class="btn ghost" data-a="redo" title="Redo (Ctrl+Y)" aria-label="Redo (Ctrl+Y)">${icons.undo.replace('<svg', '<svg style="transform:scaleX(-1)"')}</button>
-      <button class="btn ghost" data-a="notes" title="Show or hide the notes layer">${icons.doc} Notes</button>
+      <button class="btn ghost" data-a="grid" title="Snap to grid" aria-label="Snap to grid">${icons.snap}</button>
+      <button class="btn ghost" data-a="notes" title="Show or hide the notes layer">${icons.note} Notes</button>
       <select data-a="look" data-menu title="Export in a hand-drawn look" aria-label="Export in a hand-drawn look"><option value="">Look…</option>${LOOKS.map(l => `<option value="${l.id}">${l.name}</option>`).join('')}</select>
       <select data-a="export" data-menu aria-label="Export"><option value="">Export…</option><option value="png">Picture (PNG)</option><option value="svg">SVG</option><option value="copy">Copy picture</option></select>
       <button class="btn primary" data-a="save">${icons.save} Save</button>
     </div>
     <div class="dw-body">
       <div class="dw-tools">${([
-        ['select', icons.region, 'Select and move (V)'], ['box', icons.box, 'Shape (R)'], ['text', icons.text, 'Text (T)'], ['link', icons.draw, 'Connect (C)'],
-        ['device', icons.screen, 'Device icon (D)'], ['note', icons.doc, 'Sticky note (N)'], ['pen', icons.pen, 'Pen (P)'], ['hl', icons.marker, 'Highlighter (H)'], ['erase', icons.trash, 'Erase (E)'],
+        ['select', icons.mouse, 'Select and move (V)'], ['box', icons.box, 'Shape (R)'], ['text', icons.text, 'Text (T)'], ['link', icons.draw, 'Connect (C)'],
+        ['device', icons.screen, 'Device icon (D)'], ['note', icons.note, 'Sticky note (N)'], ['pen', icons.pen, 'Pen (P)'], ['hl', icons.marker, 'Highlighter (H)'], ['erase', icons.eraser, 'Erase (E)'],
       ] as [Tool, string, string][]).map(([t, ic, tip]) => `<button data-t="${t}" title="${tip}" aria-label="${tip}">${ic}</button>`).join('')}
         <span class="dw-sep"></span>
         <button data-x="pic" title="Picture or screenshot" aria-label="Picture or screenshot">${icons.collect}</button>
-        ${network() ? `<button data-x="kit" title="Network kit pieces" aria-label="Network kit pieces">${icons.grid}</button>` : ''}
-        <button data-x="paste" title="Paste CLI, a table or Mermaid" aria-label="Paste CLI, a table or Mermaid">${icons.doc}</button>
+        ${network() ? `<button data-x="kit" title="Network kit pieces" aria-label="Network kit pieces">${icons.kit}</button>` : ''}
+        <button data-x="paste" title="Paste CLI, a table or Mermaid" aria-label="Paste CLI, a table or Mermaid">${icons.paste}</button>
         ${settings.mcp_client ? `<button data-x="ai" title="AI tools" aria-label="AI tools">${icons.spark}</button>` : ''}
         <span class="dw-sep"></span>
         ${COLS.map(c => `<button data-c="${c}" title="Colour" aria-label="Colour ${c}"><span class="dw-sw" style="background:${c}"></span></button>`).join('')}
       </div>
-      <div class="dw-stage"><svg class="dw-svg" xmlns="http://www.w3.org/2000/svg" tabindex="0" role="application" aria-label="Drawing. Tab picks the next item, Enter adds or edits, arrows move."><defs><pattern id="dwgrid" width="20" height="20" patternUnits="userSpaceOnUse"><path d="M20 0H0V20" fill="none" stroke="var(--line)" stroke-width="0.6"/></pattern></defs>
-        <rect class="dw-bg" x="-100000" y="-100000" width="200000" height="200000" fill="url(#dwgrid)"/><g class="dw-items"></g><g class="dw-live"></g><g class="dw-ui"></g></svg></div>
+      <div class="dw-stage"><svg class="dw-svg" xmlns="http://www.w3.org/2000/svg" tabindex="0" role="application" aria-label="Drawing. Tab picks the next item, Enter adds or edits, arrows move."><defs><pattern id="dwgrid" width="20" height="20" patternUnits="userSpaceOnUse"><path d="M20 0H0V20" fill="none" stroke="#e3e6ee" stroke-width="0.8"/></pattern></defs>
+        <rect class="dw-bg" x="-100000" y="-100000" width="200000" height="200000" fill="url(#dwgrid)"/><g class="dw-items"></g><g class="dw-live"></g><g class="dw-ui"></g></svg><div class="dw-props row"></div></div>
       <aside class="dw-pop" hidden></aside>
     </div></div>`;
   const svg = main.querySelector<SVGSVGElement>('.dw-svg')!;
@@ -126,7 +127,7 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
     if (settings.job === jobSeen) return;
     jobSeen = settings.job;
     const kit = main.querySelector('[data-x="kit"]');
-    if (network() && !kit) main.querySelector('[data-x="pic"]')!.insertAdjacentHTML('afterend', `<button data-x="kit" title="Network kit pieces" aria-label="Network kit pieces">${icons.grid}</button>`);
+    if (network() && !kit) main.querySelector('[data-x="pic"]')!.insertAdjacentHTML('afterend', `<button data-x="kit" title="Network kit pieces" aria-label="Network kit pieces">${icons.kit}</button>`);
     if (!network() && kit) kit.remove();
     if (device && !deviceGroups(packsFor(settings.job)).some(([, l]) => l.some(([id]) => id === device))) device = '';
     pop.hidden = true; propsHtml = '-'; render();
@@ -425,7 +426,7 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
       const b = boxAt(p);
       if (b && b.id !== d.a!.id) {
         snap();
-        const l: DLink = { id: uid('DL:'), a: d.a!.id, b: b.id, ...(linkType ? { lt: linkType } : { color }) };
+        const l: DLink = { id: uid('DL:'), a: d.a!.id, b: b.id, arrow: lastArrow, ...(linkType ? { lt: linkType } : { color }) };
         page.links.push(l); sel.clear(); sel.add(l.id); render();
       }
     }
@@ -487,8 +488,6 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
     /* rewritten only when it changes: a drag redraws every frame, and an open list would close under the mouse */
     if (h !== propsHtml) { props.innerHTML = h; propsHtml = h; }
   }
-  /* a narrow window: the strip keeps one row and scrolls sideways, also with the mouse wheel */
-  props.addEventListener('wheel', e => { if (props.scrollWidth > props.clientWidth && !e.ctrlKey) { e.preventDefault(); props.scrollLeft += e.deltaY || e.deltaX; } }, { passive: false });
   props.addEventListener('change', e => {
     const t = e.target as HTMLInputElement | HTMLSelectElement;
     snap();
@@ -496,7 +495,7 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
     if (t.dataset.p === 'shape') boxes.forEach(b => (b.shape = t.value as Shape));
     if (t.dataset.p === 'fill') boxes.forEach(b => (b.fill = (t as HTMLInputElement).checked ? tint(b.color ?? color) : undefined));
     if (t.dataset.p === 'lt') links.forEach(l => { l.lt = t.value || undefined; });
-    if (t.dataset.p === 'arrow') links.forEach(l => (l.arrow = t.value as DLink['arrow']));
+    if (t.dataset.p === 'arrow') { lastArrow = t.value as DLink['arrow']; links.forEach(l => (l.arrow = lastArrow)); }
     if (t.dataset.p === 'curve') links.forEach(l => (l.curve = t.value as DLink['curve']));
     render();
   });
@@ -826,7 +825,7 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
     life.signal.addEventListener('abort', () => clearInterval(keep));
     const onHide = () => { if (!isLive(svg)) return removeEventListener('visibilitychange', onHide); if (document.hidden) keepNow(); };
     addEventListener('visibilitychange', onHide, { signal: life.signal });
-    guardLeave(() => isLive(svg) && dirty(), () => void api.recoveryClear('draw'));
+    guardLeave(() => isLive(svg) && dirty(), () => void api.recoveryClear('draw'), save);
   } else registerDraw({
     setBase: ({ src, w, h, dx, dy }) => {
       const b = page.pics.find(x => x.id === BASE);

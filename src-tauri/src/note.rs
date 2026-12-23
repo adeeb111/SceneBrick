@@ -11,6 +11,8 @@ pub struct Note {
     pub collection: String,
     /// The picture to show and to open in Edit; empty for a note about several pictures.
     pub file: String,
+    /// A capture that starts in this many seconds: they are counted down here.
+    pub secs: u64,
 }
 
 static NOTE: Mutex<Option<Note>> = Mutex::new(None);
@@ -20,7 +22,22 @@ pub fn show(app: &AppHandle, note: Note) {
     if !crate::settings::load(app).note_after_save {
         return;
     }
-    let studio_up = app.get_webview_window("studio").is_some_and(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false));
+    put(app, note, false);
+}
+
+/// "In 3 seconds": counts them down in the corner. The note is never in a picture (see content_protected).
+pub fn count(app: &AppHandle, secs: u64) {
+    put(app, Note { text: "Capture in".into(), secs, ..Default::default() }, true);
+}
+
+pub fn hide(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("note") {
+        let _ = w.close();
+    }
+}
+
+fn put(app: &AppHandle, note: Note, always: bool) {
+    let studio_up = !always && app.get_webview_window("studio").is_some_and(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false));
     if studio_up {
         return;
     }
@@ -42,6 +59,8 @@ pub fn show(app: &AppHandle, note: Note) {
         .resizable(false)
         .always_on_top(true)
         .skip_taskbar(true)
+        /* the next capture never shows it */
+        .content_protected(true)
         .focused(false)
         .shadow(true)
         .build();

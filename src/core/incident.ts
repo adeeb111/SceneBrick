@@ -1,6 +1,7 @@
 // An incident: pictures in order, what was seen, what changed, and what came of it. It is kept beside its collection
 // (private: names, notes and hidden areas included). What leaves is made new from it by `buildPackage`: flattened
 // pictures, a page to read offline and a list of fingerprints, with nothing in it that was hidden.
+import { bytesToBase64 } from './base64';
 import { strToU8, strFromU8, unzipSync } from 'fflate';
 import { covered, type Box, type Finding } from './compare';
 import { bare, common, forms, places } from './match';
@@ -195,7 +196,6 @@ ${r.guess ? `<h2>Possible cause</h2><div class="g"><p><b>A guess, not something 
 export const REPORT_CSS = `.rp{max-width:960px;margin:0 auto;font:15px/1.5 "Segoe UI",system-ui,sans-serif;color:#161824}.rp h1{font-size:26px;margin:0 0 4px}.rp h2{font-size:17px;margin:26px 0 6px}.rp p{margin:4px 0}.rp .m{color:#5a6073;font-size:13px}.rp table{border-collapse:collapse;width:100%}.rp th,.rp td{text-align:left;padding:7px 10px;border-bottom:1px solid #e1e4ec}.rp figure{margin:0 0 22px;break-inside:avoid}.rp figcaption{margin-bottom:6px}.rp img{max-width:100%;height:auto;border:1px solid #e1e4ec;border-radius:8px}.rp .g{border-left:3px solid #c3c8d6;padding-left:12px}`;
 
 const hex = async (b: Uint8Array) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', b as BufferSource))].map(v => v.toString(16).padStart(2, '0')).join('');
-function base64(b: Uint8Array): string { let s = ''; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000)); return btoa(s); }
 
 /** The report as pages, for the PDF: what the web page says. No arrows: a PC without the right font can't print them. */
 export function reportPages(r: Report): { before: Section[]; after: Section[]; captions: string[] } {
@@ -228,7 +228,7 @@ export async function buildPackage(r: Report, secret: string[], pdf?: () => Prom
   for (const [n, b] of Object.entries(files)) { const odd = pngBlocks(b).filter(k => !PLAIN.has(k)); if (odd.length) throw new Error(`${n} still carries notes (${odd[0]}). Nothing was saved.`); }
   /* every text a person wrote or a picture gave, as it is before it becomes a page */
   if (leaks([r.title, r.guess, ...r.fields.map(f => f[1]), ...r.changes.flatMap(c => [c.label, c.column, c.before, c.after]), ...r.pictures.map(p => p.note)], secret)) throw new Error('Something hidden is still in the text. Nothing was saved.');
-  files['report.html'] = strToU8(`<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'"><title>${esc(r.title)}</title><style>body{margin:32px 20px;background:#fff}${REPORT_CSS}</style></head><body><main class="rp">${reportBody(r, i => `data:image/png;base64,${base64(r.pictures[i].png)}`)}
+  files['report.html'] = strToU8(`<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'"><title>${esc(r.title)}</title><style>body{margin:32px 20px;background:#fff}${REPORT_CSS}</style></head><body><main class="rp">${reportBody(r, i => `data:image/png;base64,${bytesToBase64(r.pictures[i].png)}`)}
 <h2>Checking this package</h2><p class="m">manifest.json lists each file's SHA-256. In PowerShell: Get-FileHash report.html. A match shows the file is the one that was sent. It does not prove what the picture shows, or when.</p></main></body></html>`);
   /* made only now, from the words and pictures that have just passed */
   if (pdf) files['report.pdf'] = await pdf();

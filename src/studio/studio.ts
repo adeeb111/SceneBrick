@@ -22,6 +22,11 @@ export function applyTheme(): void {
   applyLook(settings.theme, settings.accent || 'teal');
 }
 
+/* what takes a capture now: the key chosen, or the one used while another app has it */
+let keys: string[] = [];
+export const captureKey = () => (keys[0] ?? (settings.hotkey || 'PrintScreen')).replace('PrintScreen', 'Print Screen');
+export const askKeys = async () => { keys = await api.captureKeys().catch(() => []); };
+
 /* saves run one after another, so two quick changes cannot overwrite each other */
 let saving: Promise<unknown> = Promise.resolve();
 export function saveSettings(patch: Partial<Settings>): Promise<void> {
@@ -39,8 +44,24 @@ export function saveSettings(patch: Partial<Settings>): Promise<void> {
 }
 
 /* A page with unsaved work registers a check; leaving it then asks first. */
-let leaveCheck: (() => boolean) | null = null, onLeave: (() => void) | null = null;
-export function guardLeave(check: (() => boolean) | null, left?: () => void): void { leaveCheck = check; onLeave = left ?? null; }
+let leaveCheck: (() => boolean) | null = null, onLeave: (() => void) | null = null, saveFirst: (() => Promise<void>) | null = null;
+/** `save`: the page's own Save, offered when it is left with unsaved work. */
+export function guardLeave(check: (() => boolean) | null, left?: () => void, save?: () => Promise<void>): void { leaveCheck = check; onLeave = left ?? null; saveFirst = save ?? null; }
+/** Asks about unsaved work. True: go on (it was saved, or may be lost). */
+async function mayLeave(closing = false): Promise<boolean> {
+  const save = saveFirst, check = leaveCheck;
+  const r = await dialog(save ? 'Save your changes?' : closing ? 'Close without saving?' : 'Leave without saving?',
+    `<p style="margin:0" ${closing ? 'data-closing' : ''}>${save ? 'They are not saved yet.' : 'What is not done yet will be lost.'}</p>`,
+    save ? [['', 'Stay'], ['leave', "Don't save"], ['save', 'Save', 'primary']] : [['leave', closing ? 'Close' : 'Leave'], ['', 'Stay', 'primary']]);
+  if (r?.value === 'save') {
+    await save!();
+    /* cancelled, or it could not be saved: its own message says why, and nothing is lost */
+    return !check?.();
+  }
+  if (r?.value !== 'leave') return false;
+  onLeave?.();
+  return true;
+}
 
 /* exports and recipes that are running: closing Studio would end them */
 let jobs = 0;
@@ -54,7 +75,7 @@ async function letGo(): Promise<void> {
   await written();
 }
 
-/** Turns Steps mode on or off. Turned off after a few steps, it offers the tutorial made from them: true when the
+/** Turns Steps on or off. Turned off after a few steps, it offers the tutorial made from them: true when the
  *  person took it (the page is now the tutorial). */
 export async function toggleSteps(): Promise<boolean> {
   const on = !settings.steps;
@@ -80,14 +101,12 @@ export async function go(page: Page, arg = ''): Promise<void> {
   if (same && page === 'batch' && leaveCheck?.()) return;
   /* Edit, Draw and Story open their picture again even at the same address (a file opened twice): ask first */
   if ((!same || page === 'edit' || page === 'draw' || page === 'story') && leaveCheck?.()) {
-    const r = await dialog('Leave without saving?', '<p style="margin:0">Changes since the last save will be lost.</p>', [['', 'Stay'], ['leave', 'Leave', 'primary']]);
-    if (r?.value !== 'leave') {
+    if (!(await mayLeave())) {
       document.querySelectorAll<HTMLButtonElement>('.side button[data-p]').forEach(b => b.classList.toggle('on', b.dataset.p === current));
       return;
     }
-    onLeave?.();
   }
-  leaveCheck = null; onLeave = null;
+  leaveCheck = null; onLeave = null; saveFirst = null;
   if (!same) { closeDialogs(); endSession(); }
   current = page; routeArg = arg;
   /* each part is encoded, so a name with % or # can't break the address */
@@ -148,6 +167,7 @@ export async function render(keepScroll = false): Promise<void> {
 export async function studio(): Promise<void> {
   /* another program can hold the settings file for a moment */
   settings = await api.settings().catch(() => new Promise<Settings>((ok, no) => setTimeout(() => api.settings().then(ok, no), 1000)));
+  await askKeys();
   applyTheme();
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
   const root = document.getElementById('app')!;
@@ -178,8 +198,7 @@ export async function studio(): Promise<void> {
       if (r?.value === 'leave') { await letGo(); void api.studioClose(true); }
       return;
     }
-    const r = await dialog('Close without saving?', '<p style="margin:0" data-closing>Changes since the last save will be lost.</p>', [['', 'Stay'], ['leave', 'Close', 'primary']]);
-    if (r?.value === 'leave') { onLeave?.(); await letGo(); void api.studioClose(true); }
+    if (await mayLeave(true)) { await letGo(); void api.studioClose(true); }
   });
   await listen('open-files', async () => { const f = await api.startFiles().catch(() => [] as string[]); if (f[0]) void openFile(f[0]); });
   /* a picture dropped where no page takes it goes into the active collection; nothing dropped ever opens as a page */
@@ -226,9 +245,10 @@ export async function studio(): Promise<void> {
   /* messages from while Studio was closed (a capture that could not be saved, …) */
   /* in one: a second message takes the first one's place */
   const notices = await api.takeNotices().catch(() => [] as string[]);
+  /* the first question first, then what there is to say */
+  if (!settings.job) await firstRun();
   if (notices.length) toast(notices.join(' '), true);
-  if (!settings.job) void firstRun();
-  else void import('./tools').then(m => m.offerRecovery());
+  void import('./tools').then(m => m.offerRecovery());
 }
 
 /** A file from Open with, the right-click menu or a double-click: projects become collections, pictures open in Edit. */
@@ -269,20 +289,20 @@ function home(main: HTMLElement): void {
     `<button class="tile ${cls}" data-a="${a}">${ic}<b>${esc(title)}</b><span>${esc(sub)}</span></button>`;
   main.innerHTML = `<div class="page"><h1>SceneBrick</h1><p class="sub">Capture. Create. Animate.</p>
     <h3 class="group">Capture</h3>
-    <div class="tiles">
-      ${tile('region', icons.region, 'Region', (settings.hotkey || 'PrintScreen').replace('PrintScreen', 'Print Screen'), 'lead')}
+    <div class="tiles eight">
+      ${tile('live', icons.pen, 'Live Draw', settings.draw_hotkey ? `Draw on the screen: ${settings.draw_hotkey}` : 'Draw on the screen', 'lead')}
+      ${tile('region', icons.region, 'Region', captureKey())}
       ${tile('window', icons.window, 'Window', 'Click a window')}
       ${tile('screen', icons.screen, 'Screen', 'The whole monitor')}
       ${tile('delay', icons.timer, 'In 3 seconds', 'Open a menu first')}
       ${tile('repeat', icons.repeat, 'Last region', 'Same spot again')}
       ${tile('desk', icons.desk, 'Desk', 'Newest pictures and pins')}
-      ${tile('live', icons.pen, 'Live Draw', settings.draw_hotkey ? `Draw on the screen: ${settings.draw_hotkey}` : 'Draw on the screen')}
       ${tile('clip', icons.record, 'Screen video', 'Reel, square or wide')}
     </div>
     <h3 class="group">Create</h3>
-    <div class="tiles">
-      ${tile('steps', icons.steps, settings.steps ? 'Steps mode is on' : 'Create a guide', settings.steps ? 'Every capture is a step' : 'Number every capture')}
-      ${tile('tutorial', icons.doc, 'Tutorial', 'Steps to PDF, a document or video')}
+    <div class="tiles eight">
+      ${tile('steps', icons.steps, settings.steps ? 'Steps are on' : 'Record steps', settings.steps ? 'Every capture is a step' : 'For a guide: captures are numbered')}
+      ${tile('tutorial', icons.doc, 'Tutorial', 'A guide from your steps')}
       ${tile('batch', icons.grid, 'Batch', 'Resize, convert, watermark many')}
       ${tile('draw', icons.draw, 'New drawing', 'Diagrams and notes')}
       ${tile('story', icons.story, 'New story', 'Scenes to a video')}
@@ -313,7 +333,7 @@ function home(main: HTMLElement): void {
       let left = false;
       try { left = await toggleSteps(); } finally { stepping = false; }
       if (left) return;
-      if (settings.steps) toast('Steps mode on: every capture is numbered');
+      if (settings.steps) toast('Steps are on: every capture is numbered');
       return void render();
     }
     go(a as Page);
@@ -321,7 +341,8 @@ function home(main: HTMLElement): void {
 }
 
 async function quit(): Promise<void> {
-  const r = await dialog('Quit SceneBrick?', `${leaveCheck?.() ? '<p style="margin:0 0 8px"><b>Changes since the last save will be lost.</b></p>' : jobs ? '<p style="margin:0 0 8px"><b>An export or a recipe is still running. Quitting stops it.</b></p>' : ''}<p style="margin:0">The tray icon closes too, so Print Screen stops taking screenshots until you open SceneBrick again.</p>`,
+  if (leaveCheck?.() && !await mayLeave()) return;
+  const r = await dialog('Quit SceneBrick?', `${jobs ? '<p style="margin:0 0 8px"><b>An export or a recipe is still running. Quitting stops it.</b></p>' : ''}<p style="margin:0">The tray icon closes too, so ${esc(captureKey())} stops taking screenshots until you open SceneBrick again.</p>`,
     [['', 'Cancel'], ['ok', 'Quit', 'primary']]);
   if (r?.value === 'ok') { await letGo(); await api.quit(); }
 }

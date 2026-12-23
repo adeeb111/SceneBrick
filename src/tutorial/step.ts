@@ -1,0 +1,63 @@
+// A step's picture, large: what will be blacked out in the exported copy can be added to or taken away, and the place
+// to click can be shown. The picture itself is never changed.
+import { drawCursorRing, drawMarks, weight } from '../core/marks';
+import { icons } from '../ui/icons';
+import { dialog, esc } from '../ui/dom';
+
+export type Box = [x: number, y: number, w: number, h: number];
+export interface StepLook { boxes: Box[]; click: [number, number] | null }
+export const touch = (a: Box, b: Box) => a[0] < b[0] + b[2] && a[0] + a[2] > b[0] && a[1] < b[1] + b[3] && a[1] + a[3] > b[1];
+
+/** Null when it was closed without Save. `find` reads the picture while the dialog is open already. */
+export async function stepDialog(title: string, bmp: ImageBitmap, look: StepLook, find: (() => Promise<Box[]>) | null): Promise<StepLook | null> {
+  let boxes = look.boxes.slice(), click = look.click, tool: 'hide' | 'click' = 'hide', drag: Box | null = null, from: [number, number] | null = null;
+  const asked = dialog(title, `<div class="row tu-tools">
+      <button class="btn on" data-k="hide" aria-pressed="true">${icons.redact} Black out</button>
+      <button class="btn" data-k="click" aria-pressed="false">${icons.region} Show the click</button>
+      <span class="sub tu-say" role="status" style="margin:0"></span></div>
+    <canvas class="tu-big" width="${bmp.width}" height="${bmp.height}" aria-label="${esc(title)}"></canvas>`, [['', 'Cancel'], ['ok', 'Save', 'primary']]);
+  const root = [...document.querySelectorAll<HTMLElement>('.dlg')].at(-1)!;
+  root.classList.add('tu-dlg');
+  const cv = root.querySelector<HTMLCanvasElement>('.tu-big')!, say = root.querySelector<HTMLElement>('.tu-say')!, g = cv.getContext('2d')!;
+  let reading = !!find, open = true;
+  const paint = () => {
+    g.drawImage(bmp, 0, 0);
+    const lw = weight(bmp.width, bmp.height);
+    drawMarks(g, (drag ? [...boxes, drag] : boxes).map(([x, y, w, h]) => ({ t: 'redact' as const, color: '#1d1f29', x, y, x2: x + w, y2: y + h })), lw, bmp);
+    if (click) drawCursorRing(g as unknown as OffscreenCanvasRenderingContext2D, click[0], click[1], lw);
+    say.textContent = reading ? 'Looking for private info…' : tool === 'hide' ? 'Drag to black out. Click a black box to remove it.' : click ? 'Click the ring to remove it, or another place to move it.' : 'Click the place to show.';
+  };
+  const at = (e: PointerEvent): [number, number] => { const r = cv.getBoundingClientRect(); return [Math.max(0, Math.min(bmp.width, (e.clientX - r.left) * bmp.width / r.width)), Math.max(0, Math.min(bmp.height, (e.clientY - r.top) * bmp.height / r.height))]; };
+  root.querySelectorAll<HTMLElement>('[data-k]').forEach(b => b.addEventListener('click', () => {
+    tool = b.dataset.k as typeof tool;
+    root.querySelectorAll<HTMLElement>('[data-k]').forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', String(x === b)); });
+    paint();
+  }));
+  cv.addEventListener('pointerdown', e => {
+    if (e.button) return;
+    const p = at(e), r = 14 * bmp.width / cv.getBoundingClientRect().width;
+    if (tool === 'click') { click = click && Math.hypot(click[0] - p[0], click[1] - p[1]) < r ? null : [Math.round(p[0]), Math.round(p[1])]; return paint(); }
+    cv.setPointerCapture(e.pointerId); from = p;
+  });
+  cv.addEventListener('pointermove', e => {
+    if (!from) return;
+    const p = at(e);
+    drag = [Math.round(Math.min(from[0], p[0])), Math.round(Math.min(from[1], p[1])), Math.round(Math.abs(p[0] - from[0])), Math.round(Math.abs(p[1] - from[1]))];
+    paint();
+  });
+  const up = () => {
+    if (!from) return;
+    if (drag && drag[2] > 5 && drag[3] > 5) boxes.push(drag);
+    else { const p = from, i = boxes.findLastIndex(b => p[0] >= b[0] && p[0] <= b[0] + b[2] && p[1] >= b[1] && p[1] <= b[1] + b[3]); if (i >= 0) boxes.splice(i, 1); }
+    from = null; drag = null; paint();
+  };
+  cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+  paint();
+  /* what it finds is added to a box drawn while it was looking */
+  void find?.().then(b => { if (open) { boxes = [...b, ...boxes]; reading = false; paint(); } }, () => { if (open) { reading = false; paint(); say.textContent = "Couldn't read this picture. Drag to black out."; } });
+  const done = find ? root.querySelector<HTMLButtonElement>('.primary') : null;
+  if (done) { done.disabled = true; const t = setInterval(() => { if (!reading || !open) { done.disabled = false; clearInterval(t); } }, 100); }
+  const v = await asked;
+  open = false;
+  return v?.value === 'ok' ? { boxes, click } : null;
+}

@@ -7,7 +7,7 @@ const inOrder = (id: string, title: string, words: string[]) => ({
 
 export const HOWTO = [
   inOrder('capture', 'take a screenshot', ['Press Print Screen (Ctrl+Shift+X works too)', 'Drag a region or click a window', 'Copy, save, pin it, or send it to Edit']),
-  inOrder('steps', 'record steps for a guide', ['On Home, choose Create a guide', 'Do the task: every capture is a numbered step', 'Turn Steps off and choose Make the tutorial']),
+  inOrder('steps', 'record steps for a guide', ['On Home, choose Record steps', 'Do the task: every capture is a numbered step', 'Turn Steps off and choose Make the tutorial']),
   inOrder('pin', 'pin a screenshot', ['Take the screenshot', 'Choose Pin: it stays on top of other windows']),
   inOrder('read', 'copy text from a screenshot', ['Open the picture in Collect', 'Choose Copy text', 'For a whole collection, choose Read all']),
   inOrder('compare', 'compare two screenshots', ['In Collect, select the two pictures', 'Choose Compare', 'Confirm or correct each change']),

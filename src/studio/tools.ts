@@ -164,7 +164,7 @@ export async function offerRecovery(): Promise<void> {
   if (!list.length) return;
   const names: Record<string, string> = { edit: 'A picture you were editing', draw: 'A drawing', story: 'A story' };
   const r = await dialog('Unsaved work was found', `<p style="margin:0">SceneBrick closed before these were saved.</p>
-    <div style="display:flex;flex-direction:column;gap:6px">${list.map(([k, t]) => `<button class="btn" data-v="${esc(k)}">${esc(names[k.split('-')[0]] ?? k)} · ${esc(when(t))}</button>`).join('')}</div>`, [['discard', 'Throw away'], ['', 'Later']]);
+    <div style="display:flex;flex-direction:column;gap:8px;margin-top:12px">${list.map(([k, t]) => `<div class="row"><span>${esc(names[k.split('-')[0]] ?? k)} · ${esc(when(t))}</span><span class="spacer"></span><button class="btn primary" data-v="${esc(k)}">Open</button></div>`).join('')}</div>`, [['discard', 'Throw away'], ['', 'Later']]);
   if (!r?.value) return;
   if (r.value === 'discard') { for (const [k] of list) await api.recoveryClear(k); return; }
   try { go(await api.recoveryTake(r.value) as never, 'recover'); } catch (e) { toast(errText(e), true); }

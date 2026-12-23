@@ -5,7 +5,7 @@ import { api } from '../api';
 import { icons } from '../ui/icons';
 import { esc } from '../ui/dom';
 
-type Note = { text: string; collection: string; file: string };
+type Note = { text: string; collection: string; file: string; secs?: number };
 
 export async function note(): Promise<void> {
   document.body.className = 'note-win';
@@ -14,8 +14,17 @@ export async function note(): Promise<void> {
   const close = () => void api.noteAct('close', cur?.collection ?? '', cur?.file ?? '');
   const later = () => { clearTimeout(timer); timer = setTimeout(() => { if (!document.body.matches(':hover')) close(); else later(); }, 5000); };
 
+  /* "In 3 seconds": the seconds left; the app closes the note as the capture starts */
+  let counting: ReturnType<typeof setInterval> | undefined;
+  function count(secs: number): void {
+    document.body.innerHTML = `<div class="nt"><span class="nt-ic">${icons.timer}</span><p>Capture in <b>${secs}</b></p></div>`;
+    counting = setInterval(() => { document.querySelector('.nt b')!.textContent = String(--secs); if (secs < 1) close(); }, 1000);
+  }
+
   async function show(n: Note): Promise<void> {
     cur = n;
+    clearInterval(counting); clearTimeout(timer);
+    if (n.secs) return count(n.secs);
     if (thumb) { URL.revokeObjectURL(thumb); thumb = ''; }
     if (n.file) {
       try { thumb = URL.createObjectURL(new Blob([await api.read(n.collection, n.file, true) as BlobPart])); } catch { /* the line alone is enough */ }

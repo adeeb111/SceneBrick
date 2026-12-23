@@ -2,7 +2,7 @@
 // Export, Tutorial and Automate, so all three hide the same things. The original is never changed.
 import type { Finding } from './private';
 
-type Found = { x: number; y: number; w: number; h: number; text?: string } | Finding;
+export type Found = { x: number; y: number; w: number; h: number; text?: string } | Finding;
 export type Finder = (c: OffscreenCanvas) => Promise<Found[]>;
 
 /** Finds private details in a picture: IPs, emails, tokens, keys (read with OCR) and QR codes. */
@@ -12,8 +12,8 @@ export async function privateFinder(lang: string): Promise<Finder> {
 }
 
 /** Covers them on this canvas. `texts` is what they said. */
-export async function cover(c: OffscreenCanvas, find: Finder): Promise<{ n: number; texts: string[] }> {
-  const found = await find(c);
+export async function cover(c: OffscreenCanvas, find: Finder): Promise<{ n: number; texts: string[] }> { return coverThese(c, await find(c)); }
+export async function coverThese(c: OffscreenCanvas, found: Found[]): Promise<{ n: number; texts: string[] }> {
   if (!found.length) return { n: 0, texts: [] };
   const { drawMarks, weight } = await import('./marks');
   drawMarks(c.getContext('2d')!, found.map(f => ({ t: 'redact' as const, color: '#1d1f29', x: f.x, y: f.y, x2: f.x + f.w, y2: f.y + f.h })), weight(c.width, c.height), c);

@@ -4,7 +4,7 @@ import { icons } from '../ui/icons';
 import { esc, dialog, when } from '../ui/dom';
 import { splitCommand, joinCommand } from '../core/mcp';
 import type { McpServer } from '../api';
-import { settings, saveSettings, go } from './studio';
+import { settings, saveSettings, go, captureKey, askKeys } from './studio';
 import { OCR_LANGS } from '../core/ocr-langs';
 
 const KEYS = ['PrintScreen', 'Ctrl+Shift+X', 'Ctrl+Shift+S', 'Alt+PrintScreen', 'Ctrl+PrintScreen'];
@@ -33,9 +33,11 @@ export async function settingsPage(main: HTMLElement): Promise<void> {
   const serversHtml = () => servers.map((v, i) => `<div class="row"><span title="${esc(joinCommand([v.command, ...v.args]))}"><b>${esc(v.name)}</b> ${esc(joinCommand([v.command, ...v.args]))}</span><span class="spacer"></span><button class="btn ghost" data-a="mcp-del" data-i="${i}" title="Remove ${esc(v.name)}" aria-label="Remove ${esc(v.name)}">${icons.trash}</button></div>`).join('');
   /* Print Screen: one click to take it from Windows' own capture tool, one to give it back */
   /* while SceneBrick holds the key it can always be given back, whichever key captures now */
-  const psHtml = (ps: typeof ps0, key: string) => !ps ? ''
+  const psHtml = (ps: typeof ps0, key: string) => instead(key) + (!ps ? ''
     : ps.taken && !ps.windows ? `<span class="hk-note">${icons.check} ${key !== 'PrintScreen' ? 'SceneBrick still holds Print Screen.' : ps.waiting ? 'Print Screen opens SceneBrick after you sign out and in once. Ctrl+Shift+X works until then.' : 'Print Screen opens SceneBrick.'} <button class="btn" data-a="ps-back">Give it back to Windows</button></span>`
-      : key === 'PrintScreen' && ps.windows ? `<span class="hk-note">${icons.capture} Windows' own capture tool has this key. <button class="btn" data-a="ps-take">Use Print Screen here</button></span>` : '';
+      : key === 'PrintScreen' && ps.windows ? `<span class="hk-note">${icons.capture} Windows' own capture tool has this key. <button class="btn" data-a="ps-take">Use Print Screen here</button></span>` : '');
+  /* the chosen key is another app's: what works now */
+  const instead = (key: string) => captureKey() === key.replace('PrintScreen', 'Print Screen') ? '' : `<span class="hk-note">${icons.lock} Taken by another app. ${esc(captureKey())} works now.</span>`;
   const sel = (name: string, opts: [string, string][], v: string) =>
     `<select name="${name}">${opts.map(([o, l]) => `<option value="${esc(o)}" ${o === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
   /* how fast the capture screen opens on this PC: from the overlay's own record of the last 200 captures */
@@ -89,6 +91,7 @@ export async function settingsPage(main: HTMLElement): Promise<void> {
       /* a key that is taken has just said so: that message stays */
       if (!s.name.endsWith('hotkey') || !document.querySelector('.toast')) toast('Saved');
       before = s.value;
+      if (s.name === 'hotkey') await askKeys();
       if (s.name === 'hotkey') main.querySelector('.hk-ps')!.innerHTML = psHtml(await api.printScreen().catch(() => null), s.value);
     } catch (e) { s.value = before; toast(errText(e), true); }
   }); });

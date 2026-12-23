@@ -19,6 +19,12 @@ export async function findQr(src: ImageBitmap | OffscreenCanvas | HTMLCanvasElem
     const d = g.getImageData(0, 0, c.width, c.height);
     const q = jsQR(d.data, c.width, c.height);
     if (!q) break;
+    /* a table can look like a code to the reader. One that says nothing is none: one corner is wiped here and the rest looked through */
+    if (!q.data.trim() && !q.binaryData.length) {
+      const { topLeftCorner: a, bottomRightCorner: z } = q.location, s = Math.max(8, Math.hypot(z.x - a.x, z.y - a.y) / 5);
+      g.fillStyle = '#fff'; g.fillRect(a.x - s / 4, a.y - s / 4, s, s);
+      continue;
+    }
     const xs = [q.location.topLeftCorner.x, q.location.topRightCorner.x, q.location.bottomLeftCorner.x, q.location.bottomRightCorner.x];
     const ys = [q.location.topLeftCorner.y, q.location.topRightCorner.y, q.location.bottomLeftCorner.y, q.location.bottomRightCorner.y];
     const x = Math.min(...xs), y = Math.min(...ys), w = Math.max(...xs) - x, h = Math.max(...ys) - y, pad = Math.max(w, h) * 0.12;

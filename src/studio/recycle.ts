@@ -15,7 +15,7 @@ function dropThumbs(): void {
 /* set while a restore or delete runs, so a double-click does it once */
 let busy = false;
 
-export async function recycleBin(main: HTMLElement): Promise<void> {
+export async function recycleBin(main: HTMLElement, from = ''): Promise<void> {
   if (!hooked) { hooked = true; onClose(() => { hooked = false; dropThumbs(); }); }
   const list = await api.recycle();
   const days = (ms: number) => Math.max(0, 30 - Math.floor((Date.now() - ms) / 86_400_000));
@@ -47,11 +47,11 @@ export async function recycleBin(main: HTMLElement): Promise<void> {
     const t = e.target as HTMLElement;
     const a = t.closest<HTMLElement>('[data-a]')?.dataset.a;
     try {
-      if (a === 'back') return go('collect');
+      if (a === 'back') return go('collect', from);
       if (a === 'empty') {
         const ev = list.filter(r => r.evidence || r.item.protected).length;
         const ok = await dialog('Empty the Recycle bin?', `<p style="margin:0">${list.length} picture${list.length === 1 ? '' : 's'} will be deleted for good${ev ? `, ${ev} of them Evidence originals` : ''}.</p>`, [['', 'Cancel'], ['ok', 'Empty', 'primary']]);
-        if (ok?.value === 'ok') { await api.purge([], true); go('recycle'); }
+        if (ok?.value === 'ok') { await api.purge([], true); go('recycle', from); }
         return;
       }
       const id = t.closest<HTMLElement>('.card')?.dataset.id;
@@ -67,7 +67,7 @@ export async function recycleBin(main: HTMLElement): Promise<void> {
           await api.purge([id]);
         }
       } finally { busy = false; }
-      if (location.hash.slice(1).split('/')[0] === 'recycle') void go('recycle');
+      if (location.hash.slice(1).split('/')[0] === 'recycle') void go('recycle', from);
     } catch (err) { toast(errText(err), true); }
   });
 }

@@ -260,6 +260,25 @@ export async function toMarkdownZip(shots: Shot[], o: Options): Promise<Uint8Arr
   return zip.finish();
 }
 
+// ------------------------------------------------------------------ one web page with the pictures inside
+export async function toPage(shots: Shot[], o: Options): Promise<Uint8Array> {
+  const ol = outline(o, shots.length), { bytesToBase64 } = await import('./base64');
+  const tag = (s: Section) => s.kind === 'h1' ? `<h1>${xesc(s.text)}</h1>` : s.kind === 'h2' ? `<h2>${xesc(s.text)}</h2>` : `<p class="${s.kind}">${xesc(s.text)}</p>`;
+  const parts: string[] = [`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${xesc(o.title)}</title><style>`
+    + `body{font:16px/1.5 "Segoe UI",system-ui,sans-serif;color:#161824;background:#fff;max-width:900px;margin:32px auto;padding:0 20px}h1{font-size:30px}h3{margin:32px 0 10px}`
+    + `img{display:block;max-width:100%;height:auto;border:1px solid #d0d3dc;border-radius:8px}.hint,.meta{color:#666b7e}.meta{font-size:13px;overflow-wrap:anywhere}section{break-inside:avoid}</style></head><body>`, ...ol.before.map(tag)];
+  for (const [i, s] of shots.entries()) {
+    onProgress?.(i + 1, shots.length);
+    const { png, w, h } = await cleanPng(s.bytes, s.cursor, o.rings), head = ol.heading(i, s);
+    parts.push(`<section><h3>${xesc(head)}</h3><img width="${w}" height="${h}" alt="${xesc(head || s.label)}" src="data:image/png;base64,${bytesToBase64(png)}">`);
+    if (o.captions) for (const l of noteLines(s.caption)) parts.push(`<p>${xesc(l)}</p>`);
+    if (ol.meta) parts.push(tag({ kind: 'meta', text: `${s.label} · ${stamp(s.created)}${s.sha256 ? ` · original SHA-256 ${s.sha256}` : ''}` }));
+    parts.push('</section>');
+  }
+  parts.push(...ol.after.map(tag), ...(o.report ?? []).map(tag), '</body></html>');
+  return strToU8(parts.join('\n'));
+}
+
 // ------------------------------------------------------------------ pictures
 const MAX_SIDE = 16000;
 
@@ -280,10 +299,26 @@ export async function toStrip(shots: Shot[], vertical: boolean, rings: boolean, 
   return new Uint8Array(await (await c.convertToBlob({ type: 'image/png' })).arrayBuffer());
 }
 
+/** A name on one line, or two; what does not fit ends in "…". */
+export function twoLines(text: string, room: number, wide: (t: string) => number): string[] {
+  const cut = (t: string) => { let n = t.length; while (n > 1 && wide(`${t.slice(0, n).trimEnd()}…`) > room) n--; return n < t.length ? `${t.slice(0, n).trimEnd()}…` : t; };
+  if (wide(text) <= room) return [text];
+  const words = text.split(' ');
+  let n = words.length;
+  while (n > 1 && wide(words.slice(0, n).join(' ')) > room) n--;
+  const first = words.slice(0, n).join(' '), rest = words.slice(n).join(' ');
+  return rest && wide(first) <= room ? [first, wide(rest) <= room ? rest : cut(rest)] : [cut(text)];
+}
+
 /** A contact sheet: the same instant-photo cards as the folder, with name and date under each picture. */
 export async function toSheet(shots: Shot[], cols: number, rings: boolean, title = ''): Promise<Uint8Array> {
   const pics = await prepared(shots, rings);
-  const cw = 420, ph = 300, pad = 16, strip = 54, gap = 36, top = title ? 90 : 40;
+  const cw = 420, ph = 300, pad = 16, gap = 36, top = title ? 90 : 40;
+  const NAME = '600 19px "Segoe UI", sans-serif', day = (ms: number) => (ms ? new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '');
+  /* a long name takes a second line */
+  const rule = new OffscreenCanvas(1, 1).getContext('2d')!; rule.font = NAME;
+  const names = pics.map(({ s }) => twoLines(s.label, cw - 2 * pad - (s.created ? 60 : 0), t => rule.measureText(t).width));
+  const strip = names.some(n => n.length > 1) ? 80 : 54;
   const rows = Math.ceil(pics.length / cols);
   const W = cols * (cw + gap) + gap, H = top + rows * (ph + 2 * pad + strip + gap);
   /* a very long sheet is drawn smaller rather than past what a picture can hold */
@@ -302,10 +337,10 @@ export async function toSheet(shots: Shot[], cols: number, rings: boolean, title
     const k = Math.min(iw / bw, ph / bh);
     g.fillStyle = '#e9ebf0'; g.fillRect(x + pad, y + pad, iw, ph);
     await drawPng(g, png, x + pad + (iw - bw * k) / 2, y + pad + (ph - bh * k) / 2, bw * k, bh * k);
-    g.fillStyle = '#161824'; g.font = '600 19px "Segoe UI", sans-serif';
-    g.fillText(s.label.slice(0, 28), x + pad, y + pad + ph + 34);
+    g.fillStyle = '#161824'; g.font = NAME;
+    names[i].forEach((l, k) => g.fillText(l, x + pad, y + pad + ph + 34 + k * 25));
     g.fillStyle = '#7a7f91'; g.font = '14px "Segoe UI", sans-serif'; g.textAlign = 'right';
-    g.fillText(s.created ? new Date(s.created).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '', x + cw - pad, y + pad + ph + 34);
+    g.fillText(day(s.created), x + cw - pad, y + pad + ph + 34);
     g.textAlign = 'left';
   }
   return new Uint8Array(await (await c.convertToBlob({ type: 'image/png' })).arrayBuffer());

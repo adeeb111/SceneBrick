@@ -54,13 +54,13 @@ export async function automate(main: HTMLElement): Promise<void> {
 }
 
 async function editRecipe(r: Recipe): Promise<Recipe | null> {
-  const d = await dialog('Recipe', `<input type="text" name="name" value="${esc(r.name)}" style="width:100%">
+  const d = await dialog('Recipe', `<div class="fields"><label class="col">Name <input type="text" name="name" value="${esc(r.name)}"></label>
     <label class="row"><input type="checkbox" name="redact" ${r.redact ? 'checked' : ''}> Black out private info (IPs, emails, tokens …)</label>
-    <label class="row">Look <select name="look"><option value="">None</option><option value="auto" ${r.look === 'auto' ? 'selected' : ''}>Auto (photo or screenshot)</option>${looks().map(l => `<option value="${esc(l.id)}" ${r.look === l.id ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select></label>
-    <label class="row">Shrink to <select name="width">${[0, 1920, 1600, 1280, 1024, 800].map(w => `<option value="${w}" ${w === r.width ? 'selected' : ''}>${w ? `${w} px wide` : 'keep size'}</option>`).join('')}</select></label>
+    <label class="col">Look <select name="look"><option value="">None</option><option value="auto" ${r.look === 'auto' ? 'selected' : ''}>Auto (photo or screenshot)</option>${looks().map(l => `<option value="${esc(l.id)}" ${r.look === l.id ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select></label>
+    <label class="col">Shrink to <select name="width">${[0, 1920, 1600, 1280, 1024, 800].map(w => `<option value="${w}" ${w === r.width ? 'selected' : ''}>${w ? `${w} px wide` : 'keep size'}</option>`).join('')}</select></label>
     <label class="row"><input type="checkbox" name="badge" ${r.badge ? 'checked' : ''}> Number each picture</label>
-    <label class="row">Frame <select name="frame"><option value="">None</option><option value="plain" ${r.frame === 'plain' ? 'selected' : ''}>Plain</option><option value="window" ${r.frame === 'window' ? 'selected' : ''}>Window</option></select></label>
-    <label class="row">Results go to <select name="output">${OUT.map(([v, l]) => `<option value="${v}" ${v === r.output ? 'selected' : ''}>${l}</option>`).join('')}</select></label>`, [['', 'Cancel'], ['ok', 'Save', 'primary']]);
+    <label class="col">Frame <select name="frame"><option value="">None</option><option value="plain" ${r.frame === 'plain' ? 'selected' : ''}>Plain</option><option value="window" ${r.frame === 'window' ? 'selected' : ''}>Window</option></select></label>
+    <label class="col">Results go to <select name="output">${OUT.map(([v, l]) => `<option value="${v}" ${v === r.output ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>`, [['', 'Cancel'], ['ok', 'Save', 'primary']]);
   if (d?.value !== 'ok') return null;
   const v = (n: string) => d.root.querySelector<HTMLInputElement>(`[name="${n}"]`)!;
   return { id: r.id, name: v('name').value.trim() || 'Recipe', redact: v('redact').checked, look: (d.root.querySelector<HTMLSelectElement>('[name="look"]')!.value) || undefined, width: Number(v('width').value), badge: v('badge').checked, frame: v('frame').value as Recipe['frame'], output: v('output').value as Recipe['output'] };

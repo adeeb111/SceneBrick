@@ -1,5 +1,6 @@
 // The hidden page behind an AI app's questions (`--mcp`, see mcp.rs): it takes one question at a time, works it out with
 // the app's own engines, and answers. It can read only the pictures Rust handed over with that question.
+import { bytesToBase64 } from '../core/base64';
 import { invoke } from '@tauri-apps/api/core';
 import { answer, type Ask } from './answers';
 
@@ -12,11 +13,10 @@ export async function agent(): Promise<void> {
     if (!job) continue;
     try {
       const { data, image } = await answer(job.kind, job.ask, async n => new Uint8Array(await invoke<ArrayBuffer>('agent_picture', { id: job.id, n })));
-      await invoke('agent_done', { id: job.id, ok: true, data, image: image ? base64(image) : null });
+      await invoke('agent_done', { id: job.id, ok: true, data, image: image ? bytesToBase64(image) : null });
     } catch (e) {
       await invoke('agent_done', { id: job.id, ok: false, data: { error: e instanceof Error ? e.message : String(e) }, image: null });
     }
   }
 }
 
-function base64(b: Uint8Array): string { let s = ''; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000)); return btoa(s); }

@@ -147,7 +147,7 @@ fn add(app: &AppHandle, files: Vec<String>) {
         (n, 0) => format!("{n} added to {coll}"),
         (n, f) => format!("{n} added to {coll}, {f} could not be"),
     };
-    crate::note::show(app, crate::note::Note { text, collection: coll, file: if done == 1 { last } else { String::new() } });
+    crate::note::show(app, crate::note::Note { text, collection: coll, file: if done == 1 { last } else { String::new() }, secs: 0 });
 }
 
 #[cfg(test)]

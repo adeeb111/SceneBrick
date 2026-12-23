@@ -14,7 +14,7 @@ export interface Scene {
   /** How the next scene comes in. */
   trans?: Transition;
 }
-export interface Story { v: 1; kind: 'story'; title: string; size: '720p' | '1080p'; theme: 'light' | 'dark'; scenes: Scene[]; voice?: { name: string; data: string } }
+export interface Story { v: 1; kind: 'story'; title: string; size: '720p' | '1080p'; theme: 'light' | 'dark'; scenes: Scene[]; voice?: { name: string; data: string }; /** false: private info is left readable in exports */ hide?: false }
 
 /** The most scenes and marks a scene: the same when a story is made, saved and opened. */
 export const MAX_SCENES = 5000, MAX_MARKS = 5000;
@@ -213,7 +213,7 @@ export function sanitizeStory(d: unknown): Story {
   });
   const voice = o.voice as Record<string, unknown> | undefined;
   return {
-    v: 1, kind: 'story', title: str(o.title, 200) || 'Story', size: o.size === '720p' ? '720p' : '1080p', theme: o.theme === 'light' ? 'light' : 'dark', scenes,
+    v: 1, kind: 'story', title: str(o.title, 200) || 'Story', size: o.size === '720p' ? '720p' : '1080p', theme: o.theme === 'light' ? 'light' : 'dark', scenes, ...(o.hide === false ? { hide: false as const } : {}),
     ...(voice && typeof voice.data === 'string' && /^data:audio\/[\w.+-]+;base64,/.test(voice.data) ? { voice: { name: str(voice.name, 200) || 'Voiceover', data: voice.data } } : {}),
   };
 }

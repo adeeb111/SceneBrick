@@ -9,13 +9,16 @@ import { esc } from '../ui/dom';
 import { job, settings } from '../studio/studio';
 import { onClose } from '../studio/workspace';
 import { drawCursorRing, weight } from '../core/marks';
-import { cover, privateFinder, wordCleaner, type Finder } from '../core/blackout';
+import { coverThese, privateFinder, wordCleaner, type Finder } from '../core/blackout';
+import { stepDialog, touch, type Box } from './step';
 import { fileBase } from '../core/names';
 import type { Shot } from '../core/export';
 import type { Word } from '../core/ocr';
 import type { Finding } from '../core/private';
 
-interface Tut { kind: 'tutorial'; v: 1; title: string; skip: string[]; zoom: boolean; hide: boolean; /** steps already given a suggested title on opening */ tried?: string[] }
+interface Tut { kind: 'tutorial'; v: 1; title: string; skip: string[]; zoom: boolean; hide: boolean; /** steps already given a suggested title on opening */ tried?: string[];
+  /** per step: the black-outs as the person left them (for this picture only), and the place to click they set */
+  own?: Record<string, { sha: string; boxes: Box[] }>; click?: Record<string, [number, number] | null> }
 const KEY = 'Tutorial';
 
 export async function tutorial(main: HTMLElement, arg: string): Promise<void> {
@@ -28,6 +31,13 @@ export async function tutorial(main: HTMLElement, arg: string): Promise<void> {
     if (j?.kind === 'tutorial') t = { ...t, ...j, skip: Array.isArray(j.skip) ? j.skip.map(String) : [], tried: Array.isArray(j.tried) ? j.tried.map(String) : [] };
   } catch { /* a damaged settings file starts fresh */ }
   const items = meta.items.filter(i => !i.missing);
+  /* a damaged list of black-outs or clicks counts as none */
+  const nums = (v: unknown, n: number) => Array.isArray(v) && v.length === n && v.every(x => typeof x === 'number' && isFinite(x));
+  const plain = <T,>(o: Record<string, T> | undefined, good: (v: T) => boolean): Record<string, T> => Object.fromEntries(Object.entries(o && typeof o === 'object' ? o : {}).filter(([, v]) => good(v)));
+  t.own = plain(t.own, v => !!v && Array.isArray(v.boxes) && v.boxes.every(b => nums(b, 4)));
+  t.click = plain(t.click, v => v === null || nums(v, 2));
+  const clickOf = (it: Item): [number, number] | null => (t.click![it.file] !== undefined ? t.click![it.file] : it.cursor ?? null);
+  const boxesOf = (it: Item): Box[] | null => { const o = t.own![it.file]; return o && o.sha === it.sha256 ? o.boxes : null; };
   /* a repeat step's file, and the file of the step it repeats; shown with that step's number as used */
   const same = new Map<string, string>();
   const split = (c: string) => { const [a, ...b] = c.split('\n'); return [a ?? '', b.join('\n').trim()]; };
@@ -49,12 +59,12 @@ export async function tutorial(main: HTMLElement, arg: string): Promise<void> {
     main.innerHTML = `<div class="page tu">
       <div class="row tu-head"><input class="tu-title" type="text" value="${esc(t.title)}" aria-label="Tutorial title">
         <span class="spacer"></span>
-        <select class="tu-export" data-menu aria-label="Export"><option value="">${'Export…'}</option><option value="pdf">PDF</option><option value="docx">Document (.docx)</option><option value="mp4">Video</option><option value="html">Web page</option><option value="md">Markdown</option></select></div>
+        <select class="tu-export" data-menu aria-label="Export"><option value="">${'Export…'}</option><option value="pdf">PDF</option><option value="docx">Document (.docx)</option><option value="html">Web page</option><option value="mp4">Video</option><option value="slides">Slideshow (web page)</option><option value="md">Markdown</option></select></div>
       <div class="row tu-sub"><span>${n} of ${items.length} steps</span><div class="bar" style="width:120px"><i style="width:${items.length ? (n / items.length) * 100 : 0}%"></i></div>
         <span class="spacer"></span>
         <button class="btn" data-a="titles" title="Read the words under each click and suggest a title">${icons.ocr} Suggest titles</button>
         <button class="btn" data-a="dupes" title="Find steps where nothing changed">${icons.grid} Find repeats</button>
-        <button class="btn ${t.hide ? 'on' : ''}" data-a="hide" aria-pressed="${t.hide}" title="Black out IPs, emails, tokens and QR codes in the exported copies">${icons.lock} Hide private info</button>
+        <button class="btn ${t.hide ? 'on' : ''}" data-a="hide" aria-pressed="${t.hide}" title="Black out IPs, emails, card numbers, passwords and QR codes in the exported copies. Click a picture to check them.">${icons.lock} Hide private info</button>
         <button class="btn ${t.zoom ? 'on' : ''}" data-a="zoom" aria-pressed="${t.zoom}" title="A zoomed bubble of where each click was">${icons.region} Zoom on clicks</button></div>
       ${items.length ? `<ol class="tu-steps">${items.map((it, i) => {
         const [title, note] = split(it.caption);
@@ -63,12 +73,12 @@ export async function tutorial(main: HTMLElement, arg: string): Promise<void> {
         const prev = same.get(it.file), prevN = prev ? use.findIndex(x => x.file === prev) + 1 : 0;
         return `<li class="tu-step ${skip ? 'skip' : ''}" data-f="${esc(it.file)}">
           <span class="tu-n" aria-hidden="true">${skip ? '–' : num}</span>
-          <canvas class="tu-pic" width="320" height="200" aria-hidden="true"></canvas>
+          <button class="tu-open" data-a="look" title="Check the black-outs, or show where to click" aria-label="Open the picture of ${of}"><canvas class="tu-pic" width="320" height="200" aria-hidden="true"></canvas></button>
           <div class="tu-text">
             <input type="text" data-k="title" value="${esc(title)}" placeholder="Step title, e.g. Open Settings" aria-label="Title of ${of}">
             <textarea data-k="note" rows="2" placeholder="What to do or notice (optional)" aria-label="Note for ${of}">${esc(note)}</textarea>
             ${!skip && prevN ? `<button class="btn ghost tu-warn" data-a="unuse" title="Leave this step out">${icons.grid} Same as step ${prevN}: skip it?</button>` : ''}
-            ${it.cursor ? '' : '<span class="tu-hint">No click recorded (Steps mode was off)</span>'}
+            ${clickOf(it) ? '' : '<span class="tu-hint">No click here. Open the picture to show one.</span>'}
           </div>
           <div class="tu-acts">
             <button class="btn ghost" data-a="up" aria-label="Move step up" title="Move up" ${i ? '' : 'disabled'}>↑</button>
@@ -76,7 +86,7 @@ export async function tutorial(main: HTMLElement, arg: string): Promise<void> {
             <label class="row" title="Leave this step out"><input type="checkbox" data-a="skip" aria-label="Use ${skip ? 'this step' : `step ${num}`}" ${skip ? '' : 'checked'}> Use</label>
           </div></li>`;
       }).join('')}</ol>`
-        : `<div class="empty">${icons.steps}<p>No pictures yet. Turn on Steps mode, then take a screenshot of each step.</p></div>`}
+        : `<div class="empty">${icons.steps}<p>No pictures yet. Turn on Steps in Collect, then take a screenshot of each step.</p></div>`}
     </div>`;
     /* a step's small picture is read when it scrolls near; one read before is drawn again straight away */
     io.disconnect();
@@ -111,7 +121,9 @@ export async function tutorial(main: HTMLElement, arg: string): Promise<void> {
     const dx = (cv.width - b.width * k) / 2, dy = (cv.height - b.height * k) / 2;
     g.drawImage(b, dx, dy, b.width * k, b.height * k);
     /* the thumbnail is smaller than the picture: the click is scaled the same way */
-    if (it.cursor && it.w) { const s = (b.width / it.w) * k; drawCursorRing(g as unknown as OffscreenCanvasRenderingContext2D, dx + it.cursor[0] * s, dy + it.cursor[1] * s, 3); }
+    const s = it.w ? (b.width / it.w) * k : 0, at = clickOf(it);
+    if (s && t.hide) { g.fillStyle = '#1d1f29'; for (const [x, y, w, h] of boxesOf(it) ?? []) g.fillRect(dx + x * s, dy + y * s, w * s, h * s); }
+    if (at && s) drawCursorRing(g as unknown as OffscreenCanvasRenderingContext2D, dx + at[0] * s, dy + at[1] * s, 3);
   }
   async function thumb(it: Item, cv: HTMLCanvasElement): Promise<void> {
     let p = reading.get(it.file);
@@ -187,6 +199,7 @@ export async function tutorial(main: HTMLElement, arg: string): Promise<void> {
       void saveT(); render();
       main.querySelector<HTMLElement>(`.tu-step[data-f="${CSS.escape(f)}"] [data-a="skip"]`)?.focus();
     }
+    if (a === 'look' && li) await look(items.find(x => x.file === li.dataset.f)!);
     if (a === 'titles') await suggestTitles();
     if (a === 'dupes') await findRepeats();
   });
@@ -292,13 +305,43 @@ export async function tutorial(main: HTMLElement, arg: string): Promise<void> {
     const bmp = await createImageBitmap(new Blob([await api.read(coll, it.file) as BlobPart]));
     const c = new OffscreenCanvas(bmp.width, bmp.height), g = c.getContext('2d')!;
     g.drawImage(bmp, 0, 0); bmp.close();
-    if (find) (await cover(c, find)).texts.forEach(x => hid.add(x));
-    if (it.cursor) {
-      const [x, y] = it.cursor, lw = weight(c.width, c.height);
+    if (find) {
+      const own = boxesOf(it), found = await find(c);
+      /* the person's own black-outs win; words under them still go out of the titles */
+      const kept = own ? found.filter(f => own.some(b => touch(b, [f.x, f.y, f.w, f.h]))) : found;
+      kept.forEach(f => f.text && hid.add(f.text));
+      await coverThese(c, own ? own.map(([x, y, w, h]) => ({ x, y, w, h })) : found);
+    }
+    const at = clickOf(it);
+    if (at) {
+      const [x, y] = at, lw = weight(c.width, c.height);
       if (t.zoom) callout(g, c, x, y, lw);
       drawCursorRing(g, x, y, lw);
     }
     return new Uint8Array(await (await c.convertToBlob({ type: 'image/png' })).arrayBuffer());
+  }
+
+  /** The step's picture, large, with its black-outs as they will be exported. */
+  let looking = false;
+  async function look(it: Item): Promise<void> {
+    if (looking) return;
+    looking = true;
+    let bmp: ImageBitmap | null = null;
+    try {
+      const pic = bmp = await createImageBitmap(new Blob([await api.read(coll, it.file) as BlobPart]));
+      const own = boxesOf(it), had = clickOf(it);
+      const find = !own && t.hide ? async (): Promise<Box[]> => {
+        const c = new OffscreenCanvas(pic.width, pic.height); c.getContext('2d')!.drawImage(pic, 0, 0);
+        return (await (await privateFinder(settings.ocr_lang || 'eng'))(c)).map(f => [f.x, f.y, f.w, f.h].map(Math.round) as Box);
+      } : null;
+      const r = await stepDialog(split(it.caption)[0] || it.label, pic, { boxes: own ?? [], click: had }, find);
+      if (!r || left) return;
+      if (own || find || r.boxes.length) { t.own![it.file] = { sha: it.sha256, boxes: r.boxes }; if (r.boxes.length) t.hide = true; }
+      if (String(r.click) !== String(had)) t.click![it.file] = r.click;
+      void saveT(); render();
+      main.querySelector<HTMLElement>(`.tu-step[data-f="${CSS.escape(it.file)}"] [data-a="look"]`)?.focus();
+    } catch (e) { toast(errText(e), true); }
+    finally { looking = false; bmp?.close(); }
   }
 
   let exporting = false;
@@ -327,6 +370,7 @@ export async function tutorial(main: HTMLElement, arg: string): Promise<void> {
       let out: Uint8Array, name: string;
       if (kind === 'pdf') { const { toPdf } = await import('../core/export'); out = await toPdf(shots, o, api.systemFont); name = `${base}.pdf`; }
       else if (kind === 'docx') { const { toDocx } = await import('../core/export'); out = await toDocx(shots, o); name = `${base}.docx`; }
+      else if (kind === 'html') { const { toPage } = await import('../core/export'); out = await toPage(shots, o); name = `${base}.html`; }
       else if (kind === 'md') { const { toMarkdownZip } = await import('../core/export'); out = await toMarkdownZip(shots, o); name = `${base}.zip`; }
       else {
         const st = await storyOf(title, shots, steps);
@@ -341,7 +385,7 @@ export async function tutorial(main: HTMLElement, arg: string): Promise<void> {
           return p;
         };
         const video = await import('../story/video');
-        if (kind === 'html') { out = await video.makeHtml(st, pic); name = `${base}.html`; }
+        if (kind === 'slides') { out = await video.makeHtml(st, pic); name = `${base} slideshow.html`; }
         else {
           let stop = false;
           bar.innerHTML = 'Making the video… <span>0%</span> <button class="btn" style="padding:2px 8px">Stop</button>';
@@ -371,12 +415,13 @@ export async function tutorial(main: HTMLElement, arg: string): Promise<void> {
       const it = steps[i], [title, note] = split(s.caption);
       /* the camera moves from the whole screen to the area around the click */
       let to = { ...FULL };
-      if (it.cursor && it.w && it.h) {
+      const at = clickOf(it);
+      if (at && it.w && it.h) {
         /* a view keeps the video's 16:9 shape on the picture, as Story's own views do */
         const ar = (16 / 9) * (it.h / it.w);
         let w = 0.55, h = w / ar;
         if (h > 1) { h = 1; w = ar; }
-        to = { x: Math.min(1 - w, Math.max(0, it.cursor[0] / it.w - w / 2)), y: Math.min(1 - h, Math.max(0, it.cursor[1] / it.h - h / 2)), w, h };
+        to = { x: Math.min(1 - w, Math.max(0, at[0] / it.w - w / 2)), y: Math.min(1 - h, Math.max(0, at[1] / it.h - h / 2)), w, h };
       }
       st.scenes.push({ id: sid(), kind: 'picture', ref: { collection: '', file: '' }, title: '', caption: sceneCaption(i, title || s.label, note), seconds: 4, ease: 'ease', from: { ...FULL }, to, marks: [] });
     });
@@ -393,17 +438,46 @@ export async function tutorial(main: HTMLElement, arg: string): Promise<void> {
   }
 }
 
-/** A round, 2x zoomed bubble of the area around the click, placed where there is room, with a line back to it. */
+/** Where the bubble goes: beside the click, on the emptiest place, so it covers nothing the reader needs. Null: no room. */
+export function emptiest(W: number, H: number, x: number, y: number, a: number, r: number, gap: number, busy: (x: number, y: number) => number): [number, number] | null {
+  let best: [number, number] | null = null, least = Infinity;
+  for (const far of [1, 1.5, 2.2]) for (let k = 0; k < 16; k++) {
+    const d = (a + r + gap) * far, cx = x + Math.cos(k * Math.PI / 8) * d, cy = y + Math.sin(k * Math.PI / 8) * d;
+    if (cx - r < 0 || cx + r > W || cy - r < 0 || cy + r > H) continue;
+    /* what it would cover; a place close by, and to the right, wins between equals */
+    let n = far * 0.02 + (Math.cos(k * Math.PI / 8) < 0 ? 0.005 : 0);
+    for (let i = -4; i <= 4; i++) for (let j = -4; j <= 4; j++) if (i * i + j * j <= 16) n += busy(cx + (i / 4) * r, cy + (j / 4) * r) / 49;
+    if (n < least) { least = n; best = [cx, cy]; }
+  }
+  return best;
+}
+
+/** How much there is to see around a point (0: one plain colour), from a small grey copy of the picture. */
+function detail(src: OffscreenCanvas): (x: number, y: number) => number {
+  const k = Math.min(1, 480 / Math.max(src.width, src.height)), w = Math.max(1, Math.round(src.width * k)), h = Math.max(1, Math.round(src.height * k));
+  const g = new OffscreenCanvas(w, h).getContext('2d', { willReadFrequently: true })!;
+  g.imageSmoothingQuality = 'high'; g.drawImage(src, 0, 0, w, h);
+  const d = g.getImageData(0, 0, w, h).data, step = Math.max(2, Math.round(Math.min(w, h) * 0.03));
+  return (x, y) => {
+    let lo = 255, hi = 0;
+    for (let j = -step; j <= step; j++) for (let i = -step; i <= step; i++) {
+      const p = (Math.max(0, Math.min(h - 1, Math.round(y * k) + j)) * w + Math.max(0, Math.min(w - 1, Math.round(x * k) + i))) * 4, v = (d[p] * 77 + d[p + 1] * 150 + d[p + 2] * 29) >> 8;
+      if (v < lo) lo = v; if (v > hi) hi = v;
+    }
+    return (hi - lo) / 255;
+  };
+}
+
+/** A round, 2x zoomed bubble of the area around the click, on an empty place near it, with a line back to it. */
 function callout(g: OffscreenCanvasRenderingContext2D, src: OffscreenCanvas, x: number, y: number, lw: number): void {
   const W = src.width, H = src.height, a = Math.max(40, Math.min(W, H) * 0.07), r = a * 1.7;
-  const right = x + a + r * 2 + lw * 8 < W;
-  const cx = right ? x + a + r + lw * 6 : x - a - r - lw * 6;
-  const cy = Math.min(H - r - lw * 2, Math.max(r + lw * 2, y));
-  if (cx - r < 0 || cx + r > W) return;
+  const at = emptiest(W, H, x, y, a, r, lw * 6, detail(src));
+  if (!at) return;
+  const [cx, cy] = at, far = Math.hypot(cx - x, cy - y), ux = (cx - x) / far, uy = (cy - y) / far;
   const snap = new OffscreenCanvas(W, H); snap.getContext('2d')!.drawImage(src, 0, 0);
   g.save();
   g.strokeStyle = accent(); g.lineWidth = lw * 1.2;
-  g.beginPath(); g.moveTo(x + (right ? a * 0.6 : -a * 0.6), y); g.lineTo(cx + (right ? -r : r), cy); g.stroke();
+  g.beginPath(); g.moveTo(x + ux * a * 0.6, y + uy * a * 0.6); g.lineTo(cx - ux * r, cy - uy * r); g.stroke();
   g.beginPath(); g.arc(cx, cy, r, 0, Math.PI * 2); g.save(); g.clip();
   g.fillStyle = '#fff'; g.fillRect(cx - r, cy - r, r * 2, r * 2);
   g.drawImage(snap, x - r / 2, y - r / 2, r, r, cx - r, cy - r, r * 2, r * 2);

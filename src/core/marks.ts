@@ -29,11 +29,55 @@ export function weight(w: number, h: number): number {
   return Math.max(3, Math.round(Math.sqrt(w * h) / 200));
 }
 
+/** The font string of a text mark. */
+export const textFont = (m: Pick<Mark, 'b' | 'i' | 'f'>, size: number) => `${m.i ? 'italic ' : ''}${m.b === undefined ? 600 : m.b ? 800 : 500} ${size}px ${fontOf(m.f)}"Segoe UI", sans-serif`;
+let ruler: OffscreenCanvasRenderingContext2D | null = null;
+/** A new text as it fits the area: broken into lines at the right edge, and moved in only as far as it must. */
+export function fitText(m: Mark, area: { x: number; y: number; w: number; h: number }, size: number): Mark {
+  ruler ??= new OffscreenCanvas(1, 1).getContext('2d')!;
+  ruler.font = textFont(m, size);
+  const wide = (s: string) => ruler!.measureText(s).width, pad = size / 6, right = area.x + area.w - pad;
+  const lines = (m.text ?? '').split('\n'), need = Math.min(Math.max(...lines.map(wide)), size * 8, area.w - 2 * pad);
+  const x = Math.max(area.x + pad, Math.min(m.x, right - need)), room = Math.max(size, right - x);
+  const out: string[] = [];
+  for (const l of lines) {
+    let cur = '';
+    for (const word of l.split(/(?<=\s)/)) {
+      if (cur && wide((cur + word).trimEnd()) > room) { out.push(cur.trimEnd()); cur = ''; }
+      cur += word;
+      /* one word wider than the room (a long address) is cut */
+      while (wide(cur.trimEnd()) > room && cur.length > 1) { let n = cur.length - 1; while (n > 1 && wide(cur.slice(0, n)) > room) n--; out.push(cur.slice(0, n)); cur = cur.slice(n); }
+    }
+    out.push(cur.trimEnd());
+  }
+  const y = Math.max(area.y, Math.min(m.y, area.y + area.h - out.length * size * 1.25));
+  return { ...m, text: out.join('\n'), x, y, x2: x, y2: y };
+}
+
+/** Where a magnifier's lens goes and how far it enlarges: on the side of the marked area with room for it, inside the
+ *  picture. A flat, wide area gets a flat, wide lens. */
+export function lensAt(x: number, y: number, w: number, h: number, gap: number, area?: { x: number; y: number; w: number; h: number }): { cx: number; cy: number; rx: number; ry: number; zoom: number; round: boolean } {
+  const round = Math.max(w, h) < 1.6 * Math.min(w, h);
+  const hw = (round ? Math.max(w, h) : w) * 0.55, hh = (round ? Math.max(w, h) : h) * 0.55;
+  if (!area) return { cx: x + w + hw * 2 + gap, cy: y + h / 2, rx: hw * 2, ry: hh * 2, zoom: 2, round };
+  const mx = x + w / 2, my = y + h / 2, R = area.x + area.w, B = area.y + area.h, edge = gap / 4;
+  const sides = [
+    { d: 'r', rw: R - x - w - gap, rh: area.h }, { d: 'l', rw: x - area.x - gap, rh: area.h },
+    { d: 'b', rw: area.w, rh: B - y - h - gap }, { d: 't', rw: area.w, rh: y - area.y - gap },
+  ].map(s => ({ ...s, zoom: Math.min(2, (s.rw - edge) / (2 * hw), (s.rh - edge) / (2 * hh)) }));
+  /* the first side with room for the full size, else the one with the most; never smaller than what it enlarges */
+  const s = sides.find(q => q.zoom >= 2) ?? sides.reduce((a, b) => (b.zoom > a.zoom ? b : a)), zoom = Math.max(1.1, s.zoom);
+  const rx = hw * zoom, ry = hh * zoom;
+  const keep = (v: number, lo: number, hi: number) => (lo > hi ? (lo + hi) / 2 : Math.max(lo, Math.min(hi, v)));
+  const cx = s.d === 'r' ? x + w + gap + rx : s.d === 'l' ? x - gap - rx : mx, cy = s.d === 'b' ? y + h + gap + ry : s.d === 't' ? y - gap - ry : my;
+  return { cx: keep(cx, area.x + rx + edge, R - rx - edge), cy: keep(cy, area.y + ry + edge, B - ry - edge), rx, ry, zoom, round };
+}
+
 /** Draws the marks. Black-outs go first and again last, and a magnifier reads from a copy that already has them, so a
  *  secret can't show through an arrow, a highlight or an enlargement, and the screen shows what the file will. */
-export function drawMarks(g: Ctx, marks: Mark[], lw: number, src?: CanvasImageSource): void {
+export function drawMarks(g: Ctx, marks: Mark[], lw: number, src?: CanvasImageSource, area?: { x: number; y: number; w: number; h: number }): void {
   const redacts = marks.filter(m => m.t === 'redact');
-  if (!redacts.length) { for (const m of marks) drawMark(g, m, lw, src); return; }
+  if (!redacts.length) { for (const m of marks) drawMark(g, m, lw, src, area); return; }
   for (const m of redacts) drawMark(g, m, lw);
   let safeSrc = src, copy: OffscreenCanvas | null = null;
   if (src && marks.some(m => m.t === 'magnify')) {
@@ -45,12 +89,12 @@ export function drawMarks(g: Ctx, marks: Mark[], lw: number, src?: CanvasImageSo
     for (const m of redacts) drawMark(cg, m, lw);
     safeSrc = copy = c;
   }
-  for (const m of marks) if (m.t !== 'redact') drawMark(g, m, lw, safeSrc);
+  for (const m of marks) if (m.t !== 'redact') drawMark(g, m, lw, safeSrc, area);
   for (const m of redacts) drawMark(g, m, lw);
   if (copy) copy.width = copy.height = 0;
 }
 
-export function drawMark(g: Ctx, m: Mark, lw: number, src?: CanvasImageSource): void {
+export function drawMark(g: Ctx, m: Mark, lw: number, src?: CanvasImageSource, area?: { x: number; y: number; w: number; h: number }): void {
   const x = Math.min(m.x, m.x2), y = Math.min(m.y, m.y2), w = Math.abs(m.x2 - m.x), h = Math.abs(m.y2 - m.y);
   g.save();
   g.strokeStyle = g.fillStyle = m.color;
@@ -84,7 +128,7 @@ export function drawMark(g: Ctx, m: Mark, lw: number, src?: CanvasImageSource): 
     }
     case 'text': {
       const size = lw * 8;
-      g.font = `${m.i ? 'italic ' : ''}${m.b === undefined ? 600 : m.b ? 800 : 500} ${size}px ${fontOf(m.f)}"Segoe UI", sans-serif`;
+      g.font = textFont(m, size);
       g.textBaseline = 'top';
       g.lineWidth = Math.max(2, size / 6);
       g.strokeStyle = m.color === '#ffffff' || m.color === '#f2a33a' ? 'rgba(0,0,0,.65)' : 'rgba(255,255,255,.9)';
@@ -106,18 +150,22 @@ export function drawMark(g: Ctx, m: Mark, lw: number, src?: CanvasImageSource): 
       g.fillRect(x, y, w, h);
       break;
     case 'magnify': {
-      /* the dragged area, enlarged 2x in a round bubble beside it, with a line back to it */
+      /* the dragged area, enlarged in a bubble beside it, with a line back to it */
       if (!src || w < 4 || h < 4) { g.strokeRect(x, y, w, h); break; }
-      const r = Math.max(w, h) * 1.1, cx = x + w + r + lw * 6, cy = y + h / 2;
+      const { cx, cy, rx, ry, zoom, round } = lensAt(x, y, w, h, lw * 6, area), mx = x + w / 2, my = y + h / 2;
+      const shape = (c: Ctx) => { c.beginPath(); if (round) c.arc(cx, cy, rx, 0, Math.PI * 2); else c.roundRect(cx - rx, cy - ry, 2 * rx, 2 * ry, Math.min(rx, ry) * 0.35); };
+      /* the line runs from the edge of the area to the edge of the lens */
+      const dx = cx - mx, dy = cy - my, side = Math.abs(dx) * (h / 2 + ry) > Math.abs(dy) * (w / 2 + rx);
+      const from = side ? [mx + Math.sign(dx) * w / 2, my] : [mx, my + Math.sign(dy) * h / 2], to = side ? [cx - Math.sign(dx) * rx, cy] : [cx, cy - Math.sign(dy) * ry];
       g.strokeRect(x, y, w, h);
-      g.beginPath(); g.moveTo(x + w, y + h / 2); g.lineTo(cx - r, cy); g.stroke();
+      g.beginPath(); g.moveTo(from[0], from[1]); g.lineTo(to[0], to[1]); g.stroke();
       g.save();
-      g.beginPath(); g.arc(cx, cy, r, 0, Math.PI * 2); g.clip();
-      g.fillStyle = '#fff'; g.fillRect(cx - r, cy - r, 2 * r, 2 * r);
-      g.drawImage(src, x + w / 2 - r / 2, y + h / 2 - r / 2, r, r, cx - r, cy - r, 2 * r, 2 * r);
+      shape(g); g.clip();
+      g.fillStyle = '#fff'; g.fillRect(cx - rx, cy - ry, 2 * rx, 2 * ry);
+      g.drawImage(src, mx - rx / zoom, my - ry / zoom, 2 * rx / zoom, 2 * ry / zoom, cx - rx, cy - ry, 2 * rx, 2 * ry);
       g.restore();
       g.lineWidth = lw * 1.2;
-      g.beginPath(); g.arc(cx, cy, r, 0, Math.PI * 2); g.stroke();
+      shape(g); g.stroke();
       break;
     }
     case 'pen': {
@@ -156,7 +204,7 @@ export function cut(src: CanvasImageSource, crop: { x: number; y: number; w: num
   g.drawImage(src, crop.x, crop.y, crop.w, crop.h, 0, 0, crop.w, crop.h);
   const shifted = marks.map(m => ({ ...m, x: m.x - crop.x, y: m.y - crop.y, x2: m.x2 - crop.x, y2: m.y2 - crop.y, pts: m.pts?.map(([a, b]) => [a - crop.x, b - crop.y] as [number, number]) }));
   /* redaction reads from what is already on this canvas, so it covers pixels and nothing else */
-  drawMarks(g, shifted, weight(crop.w, crop.h), c);
+  drawMarks(g, shifted, weight(crop.w, crop.h), c, { x: 0, y: 0, w: c.width, h: c.height });
   return c;
 }
 /** The same as PNG bytes. */

@@ -6,11 +6,11 @@ import { prettyFrame, toPptx, manifest, FRAME_BGS } from '../core/extras';
 import { zipAsync } from '../core/zip';
 import { blackout, privateFinder, wordCleaner } from '../core/blackout';
 import { cleanName, fileBase } from '../core/names';
-import { exportProgress, headingOf, TEMPLATES, toDocx, toPdf, toMarkdownZip, toStrip, toSheet, type Options, type Section, type Shot, type Template } from '../core/export';
+import { exportProgress, headingOf, TEMPLATES, toDocx, toPdf, toMarkdownZip, toPage, toStrip, toSheet, type Options, type Section, type Shot, type Template } from '../core/export';
 import { settings, working } from './studio';
 
 const FORMATS: [string, string][] = [
-  ['docx', 'Document (.docx)'], ['pdf', 'PDF'], ['md', 'Markdown (zip)'], ['vstrip', 'One long picture, top to bottom'],
+  ['docx', 'Document (.docx)'], ['pdf', 'PDF'], ['html', 'Web page'], ['md', 'Markdown (zip)'], ['vstrip', 'One long picture, top to bottom'],
   ['hstrip', 'One long picture, side by side'], ['sheet', 'Contact sheet'], ['pptx', 'Slides (.pptx)'], ['pretty', 'Presentation-ready pictures'],
   ['manifest', 'Evidence manifest (SHA-256)'],
 ];
@@ -28,31 +28,34 @@ export async function exportDialog(collection: string, items: Item[]): Promise<v
 async function exportAsked(collection: string, items: Item[]): Promise<void> {
   const evidence = (await api.items(collection).catch(() => null))?.evidence || items.some(i => i.protected);
   const asked = dialog(`Export ${items.length} picture${items.length === 1 ? '' : 's'}`, `
-    <label class="sub" style="margin:0">Format</label>
-    <select name="fmt" style="width:100%">${FORMATS.map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join('')}</select>
-    <div data-doc><label class="sub" style="margin:0">Template</label>
-    <select name="tpl" style="width:100%">${TEMPLATES.map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join('')}</select>
-    <label class="sub" style="margin:0">Title</label><input type="text" name="title" style="width:100%" value="${esc(collection)}"></div>
-    <label class="row"><input type="checkbox" name="num" checked> Number the steps</label>
-    <label class="row"><input type="checkbox" name="cap" checked> Captions</label>
-    <label class="row"><input type="checkbox" name="ring" ${items.some(i => i.cursor) ? 'checked' : 'disabled'}> Ring where the mouse was</label>
-    <label class="row" title="Reads each picture first, so it is slower. The originals are not changed."><input type="checkbox" name="priv" checked> ${icons.redact} Black out IPs, emails, tokens and keys</label>
-    <label class="row" title="Word, PDF and Markdown: a last page with each original's SHA-256, the check and the history"><input type="checkbox" name="report" ${evidence ? 'checked' : ''}> ${icons.lock} Evidence report</label>
-    <div class="row" title="For presentation-ready pictures">Frame ${FRAME_BGS.map((c, i) => `<label><input type="radio" name="bg" value="${c}" ${i ? '' : 'checked'}><span style="display:inline-block;width:16px;height:16px;border-radius:4px;border:1px solid var(--line);background:${c}"></span></label>`).join('')}
-      <label class="row"><input type="checkbox" name="win"> Window bar</label>
-      <select name="device"><option value="">No device</option><option value="laptop">Laptop</option><option value="phone">Phone</option></select>
-      <input type="text" name="brand" placeholder="Your name or site (optional)" style="width:170px"></div>
-    <label class="row" title="For PDF and documents">Pictures <select name="q"><option value="full">Full quality</option><option value="small">Smaller file</option></select></label>
-    <label class="row"><input type="checkbox" name="preview"> Preview before saving (PDF)</label>
-    <label class="row"><input type="checkbox" name="pdfbrick"> Open the PDF in PDFBrick</label>`,
+    <div class="fields">
+    <label class="col">Format <select name="fmt">${FORMATS.map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join('')}</select></label>
+    <label class="col" data-for="docx pdf md html pptx">Template <select name="tpl">${TEMPLATES.map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join('')}</select></label>
+    <label class="col" data-for="docx pdf md html pptx sheet vstrip hstrip pretty">Title <input type="text" name="title" value="${esc(collection)}"></label>
+    <label class="row" data-for="docx pdf md html pptx"><input type="checkbox" name="num" checked> Number the steps</label>
+    <label class="row" data-for="docx pdf md html pptx manifest"><input type="checkbox" name="cap" checked> Captions</label>
+    <label class="row" data-for="docx pdf md html pptx sheet vstrip hstrip"><input type="checkbox" name="ring" ${items.some(i => i.cursor) ? 'checked' : 'disabled'}> Ring where the mouse was</label>
+    <label class="row" data-for="docx pdf md html pptx sheet vstrip hstrip pretty" title="Reads each picture first, so it is slower. The originals are not changed."><input type="checkbox" name="priv" checked> ${icons.redact} Black out IPs, emails, tokens and keys</label>
+    <label class="row" data-for="docx pdf md" title="A last page with each original's SHA-256, the check and the history"><input type="checkbox" name="report" ${evidence ? 'checked' : ''}> ${icons.lock} Evidence report</label>
+    <div class="row" data-for="pretty">Background ${FRAME_BGS.map((c, i) => `<label class="row" style="gap:4px"><input type="radio" name="bg" value="${c}" aria-label="Background ${i + 1}" ${i ? '' : 'checked'}><span style="display:inline-block;width:16px;height:16px;border-radius:4px;border:1px solid var(--line);background:${c}"></span></label>`).join('')}</div>
+    <div class="row" data-for="pretty"><label class="row"><input type="checkbox" name="win"> Window bar</label>
+      <select name="device" aria-label="Device"><option value="">No device</option><option value="laptop">Laptop</option><option value="phone">Phone</option></select></div>
+    <label class="col" data-for="pretty">Your name or site (optional) <input type="text" name="brand"></label>
+    <label class="col" data-for="docx pdf">Pictures <select name="q"><option value="full">Full quality</option><option value="small">Smaller file</option></select></label>
+    <label class="row" data-for="pdf"><input type="checkbox" name="preview"> Preview before saving</label>
+    <label class="row" data-for="pdf"><input type="checkbox" name="pdfbrick"> Open in PDFBrick</label></div>`,
     [['', 'Cancel'], ['ok', 'Export', 'primary']]);
-  /* the Evidence report is a page: only Word, PDF and Markdown have pages to add it to */
+  /* only what the chosen format uses is shown; what is hidden is not used either */
   const box = [...document.querySelectorAll<HTMLElement>('.dlg')].at(-1);
-  const fmtSel = box?.querySelector<HTMLSelectElement>('[name="fmt"]'), rep = box?.querySelector<HTMLInputElement>('[name="report"]');
-  const priv = box?.querySelector<HTMLInputElement>('[name="priv"]');
-  /* a manifest names each original as it is: nothing in it is blacked out, so the box says so */
-  const paged = () => { if (fmtSel && rep && priv) { rep.disabled = !['docx', 'pdf', 'md'].includes(fmtSel.value); priv.disabled = fmtSel.value === 'manifest'; } };
-  fmtSel?.addEventListener('change', paged); paged();
+  const fmtSel = box?.querySelector<HTMLSelectElement>('[name="fmt"]');
+  const fit = () => {
+    if (!fmtSel) return;
+    box!.querySelectorAll<HTMLElement>('[data-for]').forEach(x => { x.hidden = !x.dataset.for!.split(' ').includes(fmtSel.value); });
+    const rep = box!.querySelector<HTMLInputElement>('[name="report"]'), priv = box!.querySelector<HTMLInputElement>('[name="priv"]');
+    if (rep) rep.disabled = !!rep.closest<HTMLElement>('[data-for]')!.hidden;
+    if (priv) priv.disabled = !!priv.closest<HTMLElement>('[data-for]')!.hidden;
+  };
+  fmtSel?.addEventListener('change', fit); fit();
   const r = await asked;
   if (r?.value !== 'ok') return;
   const q = <T extends HTMLElement>(n: string) => r.root.querySelector<T>(`[name="${n}"]`)!;
@@ -122,6 +125,7 @@ async function exportAsked(collection: string, items: Item[]): Promise<void> {
       }
     } else if (fmt === 'docx') { out = await toDocx(shots, o); name = `${base}.docx`; }
     else if (fmt === 'pdf') { out = await toPdf(shots, o, api.systemFont); name = `${base}.pdf`; }
+    else if (fmt === 'html') { out = await toPage(shots, o); name = `${base}.html`; }
     else if (fmt === 'md') { out = await toMarkdownZip(shots, o); name = `${base}.zip`; }
     else if (fmt === 'sheet') { out = await toSheet(shots, shots.length > 6 ? 4 : 3, o.rings, o.title); name = `${base} sheet.png`; }
     else { out = await toStrip(shots, fmt === 'vstrip', o.rings); name = `${base} strip.png`; }
