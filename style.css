@@ -71,7 +71,9 @@ h1 { font-size: clamp(60px, min(12.4vw, 20svh), 260px); line-height: .88; letter
 .guide h2 { max-width: 14ch; } .guide .stage { padding-bottom: 0; overflow: hidden; } .guide .stage > img { width: 100%; border-radius: var(--round) var(--round) 0 0; }
 
 .agents { color: #fff; background: var(--ink); position: relative; } .agents .head p { color: #fff; }
-/* the feathers stay in view while the panels pass over them */
+/* the feathers stay in view while the panels pass over them; they are taller than what is left at the end, so the section cuts them off
+   (clip, not hidden: hidden would stop them from staying) */
+.agents { overflow: clip; }
 .agents::before { content: ''; position: sticky; top: 0; display: block; height: 100vh; margin: calc(var(--gap) * -1) calc(var(--pad) * -1) calc(var(--gap) - 100vh); background: url(img/p-hero.webp) center / cover; }
 .glass { position: relative; background: #04101fd1; -webkit-backdrop-filter: blur(64px); backdrop-filter: blur(64px); border-radius: calc(var(--round) * 1.6); box-shadow: inset 0 0 0 1px #ffffff24, inset 0 1px 0 #ffffff40, 0 24px 60px #0003; padding: clamp(24px, 4vw, 72px); }
 .glass + .glass { margin-top: clamp(20px, 2.4vw, 40px); }
@@ -87,7 +89,8 @@ h1 { font-size: clamp(60px, min(12.4vw, 20svh), 260px); line-height: .88; letter
 .charge { display: grid; grid-template-columns: 1fr 2fr; gap: 28px 5vw; } .charge ul { padding: 0; list-style: none; display: grid; gap: 12px; } .charge li { padding-left: 28px; position: relative; } .charge li::before { content: ''; position: absolute; left: 2px; top: .38em; width: 13px; height: 7px; border: solid #6fe3d5; border-width: 0 0 2px 2px; rotate: -45deg; } .connect ol { list-style: none; counter-reset: s; padding: 0; margin-top: 26px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 28px 4vw; } .connect li { counter-increment: s; border-top: 1px solid #ffffff2b; padding-top: 18px; } .connect li::before { content: counter(s); display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: #e5484d; font-weight: 620; margin-bottom: 16px; } .connect b { font-weight: 560; font-size: 1.15em; } .connect p { font-size: 1em; color: #e6eef2; margin-top: 6px; }
 .connect code { display: inline-block; background: #0b1c2e; border-radius: 9px; padding: 12px 15px; font-size: 16px; margin-top: 14px; }
 
-.more { padding-top: var(--gap); } .more h2 { font-size: clamp(34px, 4vw, 72px); margin-bottom: clamp(32px, 4vw, 64px); }
+/* a ground of its own: it covers the feathers where a browser doesn't know clip */
+.more { padding-top: var(--gap); background: var(--paper); } .more h2 { font-size: clamp(34px, 4vw, 72px); margin-bottom: clamp(32px, 4vw, 64px); }
 dl { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); gap: 40px 4vw; } dt { font-weight: 600; font-size: 1.16em; letter-spacing: -.02em; margin-bottom: 4px; } dd { margin: 0; max-width: 30ch; color: var(--soft); }
 
 .priv { background: #fff; } .priv h2 { line-height: 1.12; margin-bottom: 52px; }
