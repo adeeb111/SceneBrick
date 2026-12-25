@@ -8,7 +8,9 @@
   let area = null, begin = null, mine = false, moved = false;
   /* its head: right of the words on a wide screen, above them on a phone */
   const place = (w, h) => { if (w > 860) return { x: w * .735, y: h * .4, r: Math.min(h * .235, w * .15) }; const t = $('h1').getBoundingClientRect().top - hero.getBoundingClientRect().top; return { x: w * .53, y: 78 + (t - 78) * .52, r: Math.min(w * .3, (t - 78) * .4) }; };
-  let bird = null; try { bird = startBird($('#bird'), { place, calm: calm.matches }); } catch { /* the feathers stand in for it */ }
+  /* the drawing covers only the part of the hero the bird can reach */
+  const cv = $('#bird'), off = () => hero.clientWidth - cv.clientWidth, look = (x, y) => bird?.look(x - off(), y);
+  let bird = null; try { bird = startBird(cv, { place: () => { const p = place(hero.clientWidth, hero.clientHeight); return { ...p, x: p.x - off() }; }, calm: calm.matches }); } catch { /* the feathers stand in for it */ }
   if (!bird) hero.classList.add('flat');
   const put = () => {
     const [x, y, w, h] = area;
@@ -26,9 +28,9 @@
   }
   addEventListener('resize', settle);
   const here = e => { const r = hero.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
-  addEventListener('pointermove', e => bird?.look(...here(e)), { passive: true });
+  addEventListener('pointermove', e => look(...here(e)), { passive: true });
   /* a finger is still followed while the page scrolls */
-  for (const n of ['touchstart', 'touchmove']) addEventListener(n, e => bird?.look(...here(e.touches[0])), { passive: true });
+  for (const n of ['touchstart', 'touchmove']) addEventListener(n, e => look(...here(e.touches[0])), { passive: true });
   hero.addEventListener('pointerdown', e => { if (e.button || begin || e.pointerType === 'touch' || e.target.closest('a, button')) return; begin = here(e); moved = false; });
   hero.addEventListener('pointermove', e => {
     if (!begin) return;
@@ -38,7 +40,7 @@
     moved = mine = true; hero.classList.add('taken'); area = [Math.min(a, x), Math.min(b, y), Math.abs(x - a), Math.abs(y - b)]; put();
   });
   for (const n of ['pointerup', 'pointercancel']) hero.addEventListener(n, () => {
-    if (moved) { if (area[2] < 24 || area[3] < 24) settle(); else { bird?.look(area[0] + area[2] / 2, area[1] + area[3] / 2); shot(); } }
+    if (moved) { if (area[2] < 24 || area[3] < 24) settle(); else { look(area[0] + area[2] / 2, area[1] + area[3] / 2); shot(); } }
     begin = null; moved = false;
   });
   const nav = $('.nav'), top = () => nav.classList.toggle('solid', scrollY > hero.offsetHeight - 80);
@@ -47,9 +49,16 @@
   /* videos play while they are in view; pause is always there */
   const ICON = { play: '<path d="M7 5l12 7-12 7z"/>', pause: '<path d="M8 6v12M16 6v12" stroke-width="4"/>', off: '<path d="M4 9v6h4l5 4V5L8 9z"/><path d="M17 9l5 6M22 9l-5 6" fill="none"/>', on: '<path d="M4 9v6h4l5 4V5L8 9z"/><path d="M17 8a6 6 0 010 8M20 5a10 10 0 010 14" fill="none"/>' };
   const svg = i => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[i]}</svg>`;
+  /* a video far out of sight gives its memory back: its first picture stays, and it goes on from the same place */
+  const wake = v => { if (v.src) return; v.src = v.dataset.src; if (v.at) v.currentTime = v.at; };
+  const far = new IntersectionObserver(es => es.forEach(({ target: v, isIntersecting: near }) => {
+    if (near) { wake(v); return; }
+    if (!v.src) return;
+    v.dataset.src = v.getAttribute('src'); v.at = v.currentTime; v.pause(); v.removeAttribute('src'); v.load();
+  }), { rootMargin: '60% 0px' });
   const seen = new IntersectionObserver(es => es.forEach(e => {
     const v = e.target;
-    if (e.isIntersecting) { if (!v.stopped && !calm.matches) v.play().catch(() => {}); } else v.pause();
+    if (e.isIntersecting) { wake(v); if (!v.stopped && !calm.matches) v.play().catch(() => {}); } else v.pause();
   }), { threshold: .35 });
   for (const v of $$('video')) {
     const c = document.createElement('div'); c.className = 'vc';
@@ -63,7 +72,7 @@
     /* with the sound the film starts from the beginning */
     if (s) s.onclick = () => { v.muted = !v.muted; if (!v.muted) { v.currentTime = 0; v.stopped = false; v.play(); } };
     for (const e of ['play', 'pause', 'volumechange']) v.addEventListener(e, show);
-    show(); seen.observe(v);
+    show(); far.observe(v); seen.observe(v);
   }
   const once = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { e.target.classList.add('seen'); once.unobserve(e.target); } }), { threshold: .5 });
   once.observe($('.priv h2'));
