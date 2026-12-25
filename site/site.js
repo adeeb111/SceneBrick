@@ -3,35 +3,44 @@
   const root = document.documentElement, calm = matchMedia('(prefers-reduced-motion: reduce)');
   root.classList.add('js');
 
-  /* the hero is the capture screen: what is chosen is bright, the rest is dimmed */
-  const hero = $('.hero'), lit = $('#lit'), mq = $('#mq'), size = $('#size');
-  let area = null, begin = null, mine = false;
+  /* the hero is the capture screen: what is chosen is bright, the rest is dimmed; the bird looks at the pointer */
+  const hero = $('.hero'), mq = $('#mq'), size = $('#size');
+  let area = null, begin = null, mine = false, moved = false;
+  /* its head: right of the words on a wide screen, above them on a phone */
+  const place = (w, h) => { if (w > 860) return { x: w * .735, y: h * .4, r: Math.min(h * .235, w * .15) }; const t = $('h1').getBoundingClientRect().top - hero.getBoundingClientRect().top; return { x: w * .53, y: 78 + (t - 78) * .52, r: Math.min(w * .3, (t - 78) * .4) }; };
+  let bird = null; try { bird = startBird($('#bird'), { place, calm: calm.matches }); } catch { /* the feathers stand in for it */ }
+  if (!bird) hero.classList.add('flat');
   const put = () => {
     const [x, y, w, h] = area;
-    lit.style.clipPath = `inset(${y}px ${hero.clientWidth - x - w}px ${hero.clientHeight - y - h}px ${x}px)`;
     Object.assign(mq.style, { transform: `translate(${x}px, ${y}px)`, width: `${w}px`, height: `${h}px` });
     size.textContent = `${Math.round(w)} × ${Math.round(h)}`;
   };
-  const rest = () => { const W = hero.clientWidth, H = hero.clientHeight; return W > 860 ? [W * .5, H * .15, W * .445, H * .56] : [W * .06, 112, W * .88, Math.max(80, $('h1').getBoundingClientRect().top - hero.getBoundingClientRect().top - 136)]; };
+  const rest = () => { const w = hero.clientWidth, h = hero.clientHeight, p = place(w, h), wide = w > 860, a = wide ? 1.62 : 1.5, x = Math.max(w * .05, p.x - p.r * a), y = Math.max(wide ? 120 : 104, p.y - p.r * 1.25); return [x, y, Math.min(w * .95, p.x + p.r * a) - x, p.y + p.r * (wide ? 1.3 : 1.1) - y]; };
   const settle = () => { mine = true; area = rest(); put(); };
+  const shot = () => { mq.classList.remove('shot'); void mq.offsetWidth; mq.classList.add('shot'); bird?.blink(); };
   if (calm.matches) settle();
   else {
-    const t0 = performance.now() + 350;
-    const step = t => { if (mine) return; const [x, y, w, h] = rest(), k = Math.max(0, Math.min(1, (t - t0) / 1100)), e = k < .5 ? 8 * k ** 4 : 1 - (-2 * k + 2) ** 4 / 2; area = [x, y, w * e, h * e]; put(); if (k < 1) requestAnimationFrame(step); };
+    const t0 = performance.now() + 500;
+    const step = t => { if (mine) return; const [x, y, w, h] = rest(), k = Math.max(0, Math.min(1, (t - t0) / 1100)), e = k < .5 ? 8 * k ** 4 : 1 - (-2 * k + 2) ** 4 / 2; area = [x, y, w * e, h * e]; put(); if (k < 1) requestAnimationFrame(step); else shot(); };
     requestAnimationFrame(step);
   }
   addEventListener('resize', settle);
-  const here = e => { const r = hero.getBoundingClientRect(); return [Math.max(0, Math.min(r.width, e.clientX - r.left)), Math.max(0, Math.min(r.height, e.clientY - r.top))]; };
-  hero.addEventListener('pointerdown', e => { if (e.button || begin || e.pointerType === 'touch' || e.target.closest('a, button')) return; begin = here(e); });
-  let moved = false;
+  const here = e => { const r = hero.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  addEventListener('pointermove', e => bird?.look(...here(e)), { passive: true });
+  /* a finger is still followed while the page scrolls */
+  for (const n of ['touchstart', 'touchmove']) addEventListener(n, e => bird?.look(...here(e.touches[0])), { passive: true });
+  hero.addEventListener('pointerdown', e => { if (e.button || begin || e.pointerType === 'touch' || e.target.closest('a, button')) return; begin = here(e); moved = false; });
   hero.addEventListener('pointermove', e => {
     if (!begin) return;
-    const [x, y] = here(e), [a, b] = begin;
+    const p = here(e), x = Math.max(0, Math.min(hero.clientWidth, p[0])), y = Math.max(0, Math.min(hero.clientHeight, p[1])), [a, b] = begin;
     if (!moved && Math.hypot(x - a, y - b) < 6) return;
     if (!hero.hasPointerCapture(e.pointerId)) hero.setPointerCapture(e.pointerId);
     moved = mine = true; hero.classList.add('taken'); area = [Math.min(a, x), Math.min(b, y), Math.abs(x - a), Math.abs(y - b)]; put();
   });
-  for (const n of ['pointerup', 'pointercancel']) hero.addEventListener(n, () => { if (moved && (area[2] < 24 || area[3] < 24)) settle(); begin = null; moved = false; });
+  for (const n of ['pointerup', 'pointercancel']) hero.addEventListener(n, () => {
+    if (moved) { if (area[2] < 24 || area[3] < 24) settle(); else { bird?.look(area[0] + area[2] / 2, area[1] + area[3] / 2); shot(); } }
+    begin = null; moved = false;
+  });
   const nav = $('.nav'), top = () => nav.classList.toggle('solid', scrollY > hero.offsetHeight - 80);
   addEventListener('scroll', top, { passive: true }); top();
 
