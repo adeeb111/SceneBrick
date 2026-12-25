@@ -31,7 +31,7 @@ kbd { font: 550 .82em/1 Mona, sans-serif; display: inline-block; padding: .55em 
 
 .hero { min-height: 100svh; padding: 0; color: #fff; background: radial-gradient(circle at 73% 40%, #14395a, #0a2038 38%, var(--ink) 72%); overflow: hidden; display: flex; cursor: crosshair; user-select: none; -webkit-user-select: none; }
 /* the bird stands on a plain ground; without WebGL the feathers take its place */
-#bird { position: absolute; inset: 0; width: 100%; height: 100%; } .hero.flat { background: url(img/p-hero.webp) 70% 50% / cover; }
+#bird { position: absolute; right: 0; top: 0; width: 72%; height: 100%; } .hero.flat { background: url(img/p-hero.webp) 70% 50% / cover; }
 .mq { position: absolute; left: 0; top: 0; border: 1.500px solid #fff; pointer-events: none; box-shadow: 0 0 0 200vmax #04101f73; }
 .mq b { position: absolute; inset: 0; background: #fff; opacity: 0; } .mq.shot b { animation: shot 320ms ease-out; } @keyframes shot { from { opacity: .55; } }
 .mq i { position: absolute; width: 9px; height: 9px; background: #fff; translate: -50% -50%; box-shadow: 0 0 0 1px #04101f; }
@@ -111,6 +111,7 @@ footer { display: flex; flex-wrap: wrap; gap: 10px 32px; padding: 30px var(--pad
 @media (max-width: 860px) {
   .nav nav { display: none; } .nav .btn { margin-left: auto; } .hero { background: radial-gradient(circle at 50% 28%, #14395a, #0a2038 34%, var(--ink) 62%); }
   h1 { font-size: clamp(46px, min(15vw, 8.6svh), 110px); } .over { gap: 16px; padding-bottom: 24px; isolation: isolate; } .over::before { content: ''; position: absolute; inset: auto 0 0; height: 55%; background: linear-gradient(#04101f00, #04101fcc 30%, var(--ink) 62%); z-index: -1; }
+  #bird { width: 100%; }
   .intro { grid-template-columns: minmax(0, 1fr); gap: 14px; } .intro > p:first-child { font-size: 1em; } .hero .ctas { flex-wrap: nowrap; gap: 8px; } .hero .ctas .btn { min-height: 50px; padding: 0 16px; font-size: 15px; }
   .head, .live, .make article > div:last-child, .priv .row { grid-template-columns: minmax(0, 1fr); } .live { padding-right: var(--pad); } .live .clip, .live video { border-radius: var(--round); }
   .bar { position: static; translate: none; flex-wrap: wrap; margin-top: 12px; justify-content: center; box-shadow: 0 0 0 1px var(--line); } .bar i { display: none; } .hint { top: 10px; font-size: 13px; padding: 7px 11px; } .under { flex-direction: column; align-items: flex-start; }

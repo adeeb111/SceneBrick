@@ -173,9 +173,12 @@ function startBird(canvas, { place, calm = false }) {
   }));
   const top = half(true), low = half(false);
 
+  /* the feathers live on the graphics card now; the lists are not needed again */
+  out.length = 0; cells.clear();
+
   /* ---------- life ---------- */
-  const D = 7.2, F = 3.6, CY = .1; let W = 1, H = 1, dpr = 1, limit = 2, spot = { x: 0, y: 0, r: 100 };
-  const size = () => { W = canvas.clientWidth || 1; H = canvas.clientHeight || 1; dpr = Math.min(devicePixelRatio || 1, limit); canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr); spot = place(W, H); };
+  const D = 7.2, F = 3.6, CY = .1; let seen = true, W = 1, H = 1, dpr = 1, limit = 1.5, spot = { x: 0, y: 0, r: 100 };
+  const size = () => { W = canvas.clientWidth || 1; H = canvas.clientHeight || 1; dpr = Math.min(devicePixelRatio || 1, limit); if (!seen) return; canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr); spot = place(W, H); };
   size(); new ResizeObserver(() => { size(); if (calm) draw(); }).observe(canvas);
   const now = { x: -.35, y: .05, z: 0 }, vel = { x: 0, y: 0, z: 0 }, aim = { x: -.35, y: .05, z: 0 };
   let body = -.18, blinkAt = 0, lid = 0, jaw = 0, jawTo = 0, last = 0, touched = -1e9, nextLook = 1800, nextBlink = 2600, time = 0;
@@ -195,7 +198,7 @@ function startBird(canvas, { place, calm = false }) {
     for (const s of [-1, 1]) { const d = eyeDir(s), g = norm([d[0] * .92 + gx * .9, d[1] - gy * .9, d[2] + .12]); gl.uniform3f(u.uGaze, ...g); put(ball, 2, [...eyes[s < 0 ? 0 : 1], EYE_R]); }
     gl.useProgram(feather.p); gl.bindVertexArray(fa); gl.drawArraysInstanced(gl.TRIANGLES, 0, leaf.length / 2, count);
   };
-  let slow = 0, seen = true, on = false;
+  let slow = 0, on = false;
   const frame = t => {
     if (!seen || document.hidden) { on = false; return; }
     const real = t - last, dt = Math.min(40, real) / 1000; last = t; time = t;
@@ -210,7 +213,7 @@ function startBird(canvas, { place, calm = false }) {
     draw(); requestAnimationFrame(frame);
   };
   const go = () => { if (!on && !calm && seen && !document.hidden) { on = true; last = performance.now(); requestAnimationFrame(frame); } };
-  new IntersectionObserver(e => { seen = e[0].isIntersecting; go(); }).observe(canvas); document.addEventListener('visibilitychange', go);
+  new IntersectionObserver(e => { const s = e[0].isIntersecting; if (s === seen) return; seen = s; /* out of sight it holds no picture */ if (s) { size(); draw(); go(); } else canvas.width = canvas.height = 1; }).observe(canvas); document.addEventListener('visibilitychange', go);
   draw(); go();
   return {
     look(x, y) { touched = performance.now(); toward(x, y); if (calm) { Object.assign(now, aim); draw(); } },
