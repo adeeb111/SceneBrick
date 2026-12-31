@@ -62,3 +62,8 @@ pub fn region(mon: &Monitor, x: i32, y: i32, w: u32, h: u32) -> Option<image::Rg
     }
     Some(image::imageops::crop_imm(&img, x, y, w, h).to_image())
 }
+
+/// Why the screen gave no picture, for a person.
+pub fn no_picture(why: String) -> String {
+    if super::desktop::wayland() { "The desktop did not hand over its screen. SceneBrick needs its screen sharing: PipeWire and xdg-desktop-portal.".into() } else { why }
+}

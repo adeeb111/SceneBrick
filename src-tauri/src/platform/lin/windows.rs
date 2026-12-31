@@ -6,7 +6,7 @@
 // is an ordinary one, full screen on its monitor.
 use super::desktop::{composited, wayland};
 use gtk::{gdk, glib, prelude::*};
-use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
 use tauri::{PhysicalPosition, PhysicalSize, WebviewWindow};
 
 /// Whether the desktop leaves a window alone and still lets it have the keyboard.
@@ -52,6 +52,10 @@ pub fn cover(w: &WebviewWindow) {
     there(w, |w| {
         let Ok(g) = w.gtk_window() else { return };
         g.realize();
+        /* Live Draw's toolbar never has the keys */
+        if !w.label().starts_with("livebar") {
+            follow_mouse(w);
+        }
         if alone() {
             if let Some(d) = x11(&g) {
                 d.set_override_redirect(true);
@@ -156,10 +160,10 @@ pub fn keys_to(w: &WebviewWindow) {
             if g.is_active() || !g.is_visible() && tries > 1 || tries > 20 {
                 return glib::ControlFlow::Break;
             }
-            ask_front(&g);
+            let done = ask_front(&g);
             /* the page inside gets them as well */
             let _ = w.set_focus();
-            glib::ControlFlow::Continue
+            if done { glib::ControlFlow::Break } else { glib::ControlFlow::Continue }
         };
         if ask() == glib::ControlFlow::Continue {
             glib::timeout_add_local(std::time::Duration::from_millis(50), ask);
@@ -167,18 +171,27 @@ pub fn keys_to(w: &WebviewWindow) {
     });
 }
 
-fn ask_front(g: &gtk::ApplicationWindow) {
+/// Whether it surely has them now; else GTK hears it.
+fn ask_front(g: &gtk::ApplicationWindow) -> bool {
     use glib::translate::ToGlibPtr;
     extern "C" {
         fn gdk_x11_get_server_time(window: *mut std::ffi::c_void) -> u32;
     }
-    let Some(d) = x11(g) else { return g.present() };
+    let Some(d) = x11(g) else {
+        g.present();
+        return false;
+    };
     let id = number(&d);
     if OWN.lock().unwrap_or_else(|e| e.into_inner()).contains(&id) {
-        if d.is_viewable() {
-            take(id);
+        if !d.is_viewable() {
+            return false;
         }
-        return;
+        if wayland() {
+            /* the compositor undoes a focus it did not give; keys asked for the way a menu does stay */
+            return d.display().default_seat().is_some_and(|seat| seat.grab(&d, gdk::SeatCapabilities::KEYBOARD, false, None, None, None) == gdk::GrabStatus::Success);
+        }
+        take(id);
+        return false;
     }
     /* the call needs a window that hears about its own changes */
     d.set_events(d.events() | gdk::EventMask::PROPERTY_CHANGE_MASK);
@@ -187,6 +200,33 @@ fn ask_front(g: &gtk::ApplicationWindow) {
     let now = unsafe { gdk_x11_get_server_time(at.cast()) };
     g.present_with_time(now);
     d.focus(now);
+    false
+}
+
+/// The person clicked one of them: the keys stay there.
+static PICKED: AtomicBool = AtomicBool::new(false);
+
+/// With more monitors the keys go to the one that is clicked, and before that, on Wayland, to the one the mouse is on:
+/// nobody says there where the mouse was when it began.
+fn follow_mouse(w: &WebviewWindow) {
+    let v = w.clone();
+    let _ = w.with_webview(move |page| {
+        let page = page.inner();
+        let to = v.clone();
+        page.connect_button_press_event(move |_, _| {
+            PICKED.store(true, SeqCst);
+            if alone() {
+                keys_to(&to);
+            }
+            glib::Propagation::Proceed
+        });
+        page.connect_enter_notify_event(move |_, _| {
+            if wayland() && !PICKED.load(SeqCst) {
+                keys_to(&v);
+            }
+            glib::Propagation::Proceed
+        });
+    });
 }
 
 /// No desktop gives the keyboard to a window it leaves alone: it is taken, and who had it is remembered.
@@ -222,6 +262,15 @@ fn ours(c: &x11rb::rust_connection::RustConnection, id: u32) -> bool {
 /// The capture is over, or Live Draw went to the mouse: the person's program has the keyboard again.
 pub fn keys_back() {
     use x11rb::{connection::Connection, protocol::xproto::{ConnectionExt, InputFocus}};
+    PICKED.store(false, SeqCst);
+    if wayland() && alone() {
+        /* the main thread's part; from another one it is done a moment later */
+        glib::MainContext::default().invoke(|| {
+            if let Some(seat) = gdk::Display::default().and_then(|d| d.default_seat()) {
+                seat.ungrab();
+            }
+        });
+    }
     let to = BEFORE.swap(0, SeqCst);
     if to == 0 {
         return;

@@ -15,7 +15,7 @@ pub use here::screen::{app_version, before_grab, card_window, cursor_now, ease, 
 /* windows over a monitor, on top, in a corner; who has the keyboard */
 pub use here::windows::{above, cover, keys_back, over, see_through, small};
 /* the monitors, and what they show */
-pub use here::monitors::{monitors, region};
+pub use here::monitors::{monitors, no_picture, region};
 /* the picture shown at once until the capture screen is ready; live pins; the taskbar's list */
 pub use here::{freeze, jumplist, live};
 /* how this copy was installed, and what that changes */

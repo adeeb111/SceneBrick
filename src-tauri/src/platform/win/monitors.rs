@@ -31,3 +31,8 @@ pub fn region(m: &Monitor, x: i32, y: i32, w: u32, h: u32) -> Option<image::Rgba
     let (w, h) = (w.min(img.width() - x).max(1), h.min(img.height() - y).max(1));
     Some(image::imageops::crop_imm(&img, x, y, w, h).to_image())
 }
+
+/// Why the screen gave no picture, for a person.
+pub fn no_picture(why: String) -> String {
+    why
+}

@@ -66,6 +66,8 @@ def until_open(app):
         if any(f.startswith('appdoor') for f in os.listdir(run)): return True
         time.sleep(.25)
     return False
+# turned down, or a card on the screen that nobody has answered
+no_yes = lambda a: 'error' in a or 'waiting_for_yes' in json.dumps(a)
 INIT = {'id': 1, 'method': 'initialize', 'params': {'protocolVersion': '2025-06-18', 'clientInfo': {'name': 'Test helper'}}}
 LOOK = {'id': 2, 'method': 'tools/call', 'params': {'name': 'list_collections', 'arguments': {}}}
 a = relay_says(INIT, LOOK); ok('with SceneBrick closed it says to open it', "isn't open" in a[1]['error']['message'], a)
@@ -77,8 +79,8 @@ a = relay_says(INIT, {'id': 3, 'method': 'tools/list'}, {'id': 4, 'method': 'too
 ok('look and draft: adding is not offered and not done', 'find' in names and 'add_picture' not in names and 'capture_screen' not in names and 'show_on_screen' not in names and 'error' in a[2], a)
 app.kill(); app.wait(); [os.remove(os.path.join(run, f)) for f in os.listdir(run) if f.startswith('appdoor')]
 access(); app = start(); until_open(app)
-a = relay_says(INIT, {'id': 4, 'method': 'tools/call', 'params': {'name': 'set_caption', 'arguments': {'collection': 'Lab', 'file': 'ss1.png', 'caption': 'x'}}}); ok('a caption without a yes is not written', 'error' in a[1] and json.load(open(os.path.join(shots, 'Lab', '.scenebrick.json')))['items'][0]['caption'] == '', a)
-a = relay_says(INIT, *({'id': 5 + k, 'method': 'tools/call', 'params': {'name': t, 'arguments': x}} for k, (t, x) in enumerate([('capture_screen', {}), ('show_on_screen', {'items': ['pointer 5,5']}), ('wait_for_text', {'text': 'Port', 'area': [0, 0, 300, 100]})]))); ok('no yes: no picture of the screen, nothing drawn on it', all('error' in x for x in a[1:]) and not os.path.exists(os.path.join(shots, 'Lab', 'ss6.png')), a)
+a = relay_says(INIT, {'id': 4, 'method': 'tools/call', 'params': {'name': 'set_caption', 'arguments': {'collection': 'Lab', 'file': 'ss1.png', 'caption': 'x'}}}); ok('a caption without a yes is not written', no_yes(a[1]) and json.load(open(os.path.join(shots, 'Lab', '.scenebrick.json')))['items'][0]['caption'] == '', a)
+a = relay_says(INIT, *({'id': 5 + k, 'method': 'tools/call', 'params': {'name': t, 'arguments': x}} for k, (t, x) in enumerate([('capture_screen', {}), ('show_on_screen', {'items': ['pointer 5,5']}), ('wait_for_text', {'text': 'Port', 'area': [0, 0, 300, 100]})]))); ok('no yes: no picture of the screen, nothing drawn on it', all(no_yes(x) for x in a[1:]) and not os.path.exists(os.path.join(shots, 'Lab', 'ss6.png')), a)
 app.kill(); app.wait(); [os.remove(os.path.join(run, f)) for f in os.listdir(run) if f.startswith('appdoor')]
 app = start(SCENEBRICK_TEST_YES='1'); until_open(app)
 p = subprocess.Popen([EXE, '--mcp'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, env=env, text=True, bufsize=1)

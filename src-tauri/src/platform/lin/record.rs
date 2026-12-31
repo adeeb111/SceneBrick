@@ -69,7 +69,7 @@ pub fn rec_screens() -> Result<Vec<Screen>, String> {
 /// What a monitor shows now, to pick the part to record on.
 #[tauri::command(async)]
 pub fn rec_still(m: usize) -> Result<tauri::ipc::Response, String> {
-    let img = monitors()?.get(m).ok_or("That monitor is gone.")?.look.capture_image().map_err(|e| e.to_string())?;
+    let img = monitors()?.get(m).ok_or("That monitor is gone.")?.look.capture_image().map_err(|e| super::monitors::no_picture(e.to_string()))?;
     let mut out = std::io::Cursor::new(vec![]);
     image::DynamicImage::ImageRgba8(img).to_rgb8().write_to(&mut out, image::ImageFormat::Jpeg).map_err(|e| e.to_string())?;
     Ok(tauri::ipc::Response::new(out.into_inner()))

@@ -532,7 +532,7 @@ pub(crate) fn grab_monitors() -> Result<Vec<Shot>, String> {
         .enumerate()
         .filter_map(|(index, m)| {
             let (x, y, w, h) = (m.x, m.y, m.w, m.h);
-            let img = m.look.capture_image().map_err(|e| why = Some(e.to_string())).ok()?;
+            let img = m.look.capture_image().map_err(|e| why = Some(platform::no_picture(e.to_string()))).ok()?;
             Some(Shot { index, x, y, w, h, scale: m.scale, primary: m.primary, iw: img.width(), ih: img.height(), img })
         })
         .collect();
