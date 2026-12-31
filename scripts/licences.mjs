@@ -48,9 +48,9 @@ for (const [k, v] of Object.entries(lock)) {
   add(`${name} ${v.version}`, v.license ?? p.license, `https://www.npmjs.com/package/${name}/v/${v.version}`, ...own_or(texts(k), v.license ?? p.license, p.author?.name ?? p.author ?? repo ?? name));
 }
 
-/* ---------- Rust: what the Windows programs are built from (the app and its setup window) ---------- */
-for (const manifest of ['src-tauri/Cargo.toml', 'setup/Cargo.toml']) {
-  const m = JSON.parse(execFileSync('cargo', ['metadata', '--format-version', '1', '--locked', '--filter-platform', 'x86_64-pc-windows-msvc', '--manifest-path', manifest], { maxBuffer: 1 << 28 }));
+/* ---------- Rust: what the programs are built from (the app on Windows and Linux, and Windows' setup window) ---------- */
+for (const [manifest, system] of [['src-tauri/Cargo.toml', 'x86_64-pc-windows-msvc'], ['setup/Cargo.toml', 'x86_64-pc-windows-msvc'], ['src-tauri/Cargo.toml', 'x86_64-unknown-linux-gnu']]) {
+  const m = JSON.parse(execFileSync('cargo', ['metadata', '--format-version', '1', '--locked', '--filter-platform', system, '--manifest-path', manifest], { maxBuffer: 1 << 28 }));
   const by = new Map(m.packages.map(p => [p.id, p])), node = new Map(m.resolve.nodes.map(n => [n.id, n]));
   const seen = new Set(), todo = [m.resolve.root];
   while (todo.length) {

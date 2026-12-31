@@ -84,17 +84,7 @@ fn guides(args: &Value, all: &[Screen]) -> Result<Vec<Guide>, String> {
 /// Whether a yes card is on the screen, or a question is waiting for its turn. AppDoor's list of jobs says so, but not for
 /// the card that asks one yes for several calls: that one is looked for by its window (another app's card counts too).
 pub fn card_open(jobs: &Value) -> bool {
-    jobs.as_array().into_iter().flatten().any(|j| j["asking"] == true) || card_window()
-}
-
-#[cfg(windows)]
-fn card_window() -> bool {
-    use windows::{core::{w, PCWSTR}, Win32::UI::WindowsAndMessaging::FindWindowW};
-    unsafe { FindWindowW(w!("AppDoorYesCard"), PCWSTR::null()) }.is_ok_and(|h| !h.is_invalid())
-}
-#[cfg(not(windows))]
-fn card_window() -> bool {
-    false
+    jobs.as_array().into_iter().flatten().any(|j| j["asking"] == true) || crate::platform::card_window()
 }
 
 /// Whether the person was asked for this very picture. AppDoor also has one yes for several calls, good for ten minutes: with

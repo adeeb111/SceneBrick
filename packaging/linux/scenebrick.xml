@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-scenebrick">
+    <comment>SceneBrick project</comment>
+    <glob pattern="*.scenebrick"/>
+    <icon name="scenebrick"/>
+  </mime-type>
+</mime-info>

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-rec-look"
+description = "Enables the rec_look command without any pre-configured scope."
+commands.allow = ["rec_look"]
+
+[[permission]]
+identifier = "deny-rec-look"
+description = "Denies the rec_look command without any pre-configured scope."
+commands.deny = ["rec_look"]

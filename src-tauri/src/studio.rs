@@ -7,7 +7,7 @@ pub fn open(app: &AppHandle, route: Option<String>) {
     if let Some(w) = app.get_webview_window("studio") {
         let _ = w.unminimize();
         let _ = w.show();
-        let _ = w.set_focus();
+        crate::platform::front(&w);
         if let Some(r) = route {
             let _ = w.emit("route", r);
         }
@@ -379,7 +379,7 @@ static LAST_SAVED: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mut
 pub fn show_saved() -> Result<(), String> {
     let last = LAST_SAVED.lock().unwrap().clone();
     let dir = last.as_deref().and_then(std::path::Path::parent).ok_or("Nothing was saved yet.")?;
-    crate::library::open_path(dir)
+    crate::platform::open_path(dir)
 }
 
 /// One Batch result, written into a folder picked with `pick("output")`. Never over an existing file: "name (2).jpg"
@@ -415,8 +415,8 @@ pub fn free_name(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
     p
 }
 
-/// One of Windows' own fonts, for PDFs with text the standard PDF fonts can't show (Bengali, Greek, Arabic …). Only
-/// these names are served, read from the Windows Fonts folder; nothing is downloaded.
+/// One of Windows' own fonts (on Linux the one that stands in for it), for PDFs with text the standard PDF fonts can't show (Bengali, Greek, Arabic …). Only
+/// these names are served, read from the system's fonts; nothing is downloaded.
 #[tauri::command(async)]
 pub fn system_font(name: String) -> Result<tauri::ipc::Response, String> {
     const ALLOWED: [&str; 15] = [
@@ -426,8 +426,7 @@ pub fn system_font(name: String) -> Result<tauri::ipc::Response, String> {
     if !ALLOWED.contains(&name.as_str()) {
         return Err("Unknown font.".into());
     }
-    let dir = std::env::var_os("WINDIR").map(std::path::PathBuf::from).unwrap_or_else(|| "C:\\Windows".into()).join("Fonts");
-    std::fs::read(dir.join(&name)).map(tauri::ipc::Response::new).map_err(|_| format!("{name} is not on this PC."))
+    crate::platform::system_font(&name).map(tauri::ipc::Response::new).map_err(|_| format!("{name} is not on this PC."))
 }
 
 /// A sound file for Story's voiceover, picked with `pick`.

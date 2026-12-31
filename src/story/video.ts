@@ -1,6 +1,9 @@
 // Making the video on this PC with WebView2's own encoder (WebCodecs): H.264 in an MP4 where the PC supports it,
 // otherwise VP9 in a WebM; and GIFs with a small encoder. Adapted from PDFBrick's story video.
+import { os } from '../core/os';
 import { drawScene, type Story } from './model';
+
+const NO_VIDEO = os('This PC cannot make videos here. Run Windows Update, then try again.', 'This computer has no video parts yet. Install them with: sudo apt install gstreamer1.0-plugins-ugly gstreamer1.0-plugins-bad gstreamer1.0-libav');
 
 const FPS = 30, FADE = 0.5;
 export interface VideoResult { bytes: Uint8Array; ext: 'mp4' | 'webm' | 'gif' }
@@ -8,12 +11,12 @@ export interface VideoResult { bytes: Uint8Array; ext: 'mp4' | 'webm' | 'gif' }
 async function pickCodec(W: number, H: number, bitrate: number) {
   const tries = [{ codec: 'avc1.640028', ext: 'mp4' as const }, { codec: 'avc1.4d0028', ext: 'mp4' as const }, { codec: 'avc1.42001f', ext: 'mp4' as const },
     { codec: 'vp09.00.40.08', ext: 'webm' as const }, { codec: 'vp8', ext: 'webm' as const }];
-  if (typeof VideoEncoder === 'undefined') throw new Error('This PC cannot make videos here. Run Windows Update, then try again.');
+  if (typeof VideoEncoder === 'undefined') throw new Error(NO_VIDEO);
   for (const t of tries) {
     const config: VideoEncoderConfig = { codec: t.codec, width: W, height: H, bitrate, framerate: FPS, ...(t.ext === 'mp4' ? { avc: { format: 'avc' as const } } : {}) };
     try { if ((await VideoEncoder.isConfigSupported(config)).supported) return { config, ext: t.ext }; } catch { /* try the next */ }
   }
-  throw new Error('No video format is available on this PC.');
+  throw new Error(os('No video format is available on this PC.', NO_VIDEO));
 }
 
 /** One moment of the story, with the move into the next scene (fade, cut or slide) in its last half second. */
@@ -78,7 +81,7 @@ export async function makeVideo(st: Story, pics: (i: number) => Promise<ImageBit
   }
   const audioCodec = ext === 'mp4' ? 'mp4a.40.2' : 'opus';
   if (audio && (typeof AudioEncoder === 'undefined' || !(await AudioEncoder.isConfigSupported({ codec: audioCodec, sampleRate: audio.sampleRate, numberOfChannels: Math.min(2, audio.numberOfChannels), bitrate: 128000 })).supported)) {
-    throw new Error('This PC cannot add sound to videos here. Export without the voiceover, or update WebView2.');
+    throw new Error(os('This PC cannot add sound to videos here. Export without the voiceover, or update WebView2.', NO_VIDEO));
   }
   let failed: Error | null = null;
   const enc = new VideoEncoder({ output: (c, meta) => muxer.addVideoChunk(c, meta), error: e => { failed = e as Error; } });

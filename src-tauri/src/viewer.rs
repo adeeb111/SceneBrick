@@ -22,7 +22,7 @@ pub fn open(app: &AppHandle, path: String) {
         let _ = w.emit("view-open", ());
         let _ = w.unminimize();
         let _ = w.show();
-        let _ = w.set_focus();
+        crate::platform::front(&w);
         return;
     }
     /* sized to the picture, at most most of the screen: only the header is read here */
@@ -89,30 +89,5 @@ pub fn view_trash(app: AppHandle, path: String) -> Result<(), String> {
     if crate::library::in_collection_folder(p) || p.starts_with(&root) || crate::library::inside(&root, p) {
         return Err("This picture is in a collection: delete it in Studio.".into());
     }
-    recycle(&path)
-}
-
-#[cfg(windows)]
-fn recycle(path: &str) -> Result<(), String> {
-    use windows::Win32::UI::Shell::{SHFileOperationW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FOF_WANTNUKEWARNING, FO_DELETE, SHFILEOPSTRUCTW};
-    /* the list of files ends with two zeros */
-    let mut from: Vec<u16> = path.encode_utf16().collect();
-    from.extend([0, 0]);
-    /* a network folder or a USB stick may have no Recycle Bin: Windows then asks, it never deletes for good quietly */
-    let mut op = SHFILEOPSTRUCTW {
-        wFunc: FO_DELETE,
-        pFrom: windows::core::PCWSTR(from.as_ptr()),
-        fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI | FOF_WANTNUKEWARNING).0 as u16,
-        ..Default::default()
-    };
-    let r = unsafe { SHFileOperationW(&mut op) };
-    if r != 0 || op.fAnyOperationsAborted.as_bool() || std::path::Path::new(path).exists() {
-        return Err("That picture could not be moved to the Recycle Bin.".into());
-    }
-    Ok(())
-}
-
-#[cfg(not(windows))]
-fn recycle(_path: &str) -> Result<(), String> {
-    Err("The Recycle Bin is only on Windows.".into())
+    crate::platform::recycle(&path)
 }

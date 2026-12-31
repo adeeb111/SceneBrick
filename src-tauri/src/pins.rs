@@ -51,7 +51,7 @@ fn inside(at: (i32, i32), size: (i32, i32), area: (i32, i32, i32, i32)) -> (i32,
 
 /// The screen a new pin goes on, and the point it is meant for: where it was captured, else by the mouse.
 fn spot(app: &AppHandle, taken: Option<(i32, i32)>) -> Option<((i32, i32), tauri::Monitor)> {
-    let at = taken.or_else(|| crate::capture::cursor_now(app).map(|c| (c.0 + 16, c.1 + 16)))?;
+    let at = taken.or_else(|| crate::platform::cursor_now(app).map(|c| (c.0 + 16, c.1 + 16)))?;
     let m = app.monitor_from_point(at.0 as f64, at.1 as f64).ok().flatten().or_else(|| app.primary_monitor().ok().flatten())?;
     Some((at, m))
 }
@@ -200,7 +200,7 @@ pub fn pin_image(id: u32) -> Result<tauri::ipc::Response, String> {
 
 #[tauri::command]
 pub fn pin_close(app: AppHandle, id: u32) {
-    crate::live::close(id);
+    crate::platform::live::close(id);
     gone(&app, id);
     if let Some(w) = app.get_webview_window(&label(id)) {
         let _ = w.destroy();
@@ -210,7 +210,7 @@ pub fn pin_close(app: AppHandle, id: u32) {
 #[tauri::command]
 pub fn pins_list() -> Vec<Info> {
     let mut l: Vec<Info> = all().iter().map(|p| info(p, false)).collect();
-    l.extend(crate::live::list().into_iter().map(|(id, text)| Info { id, kind: "live", text, through: false, group: false }));
+    l.extend(crate::platform::live::list().into_iter().map(|(id, text)| Info { id, kind: "live", text, through: false, group: false }));
     l.sort_by_key(|i| i.id);
     l
 }
@@ -264,7 +264,7 @@ fn watch_corners(app: &AppHandle) {
                 }
                 pins
             };
-            let now = (crate::capture::cursor_now(&app), pins);
+            let now = (crate::platform::cursor_now(&app), pins);
             /* the mouse rests: nothing to ask the windows */
             if seen.as_ref() == Some(&now) {
                 continue;

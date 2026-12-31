@@ -4,7 +4,7 @@
 mod capture;
 mod clip;
 mod extra;
-mod freeze;
+mod platform;
 mod scroll;
 mod hotkey;
 mod library;
@@ -15,14 +15,11 @@ mod tray;
 mod viewer;
 mod launch;
 mod note;
-mod packaged;
-mod jumplist;
 mod mcp;
 mod door;
 mod screen;
 mod since;
 mod pins;
-mod live;
 mod mp4;
 mod livedraw;
 mod desk;
@@ -32,7 +29,6 @@ use tauri::{Emitter, Manager};
 
 /// The app's id for Windows (the bundle identifier, which the installer's shortcuts carry): taskbar grouping and the
 /// jump list go by it.
-#[cfg_attr(not(windows), allow(dead_code))]
 pub const APP_ID: &str = "io.github.adeeb111.scenebrick";
 
 fn main() {
@@ -40,18 +36,11 @@ fn main() {
     if std::env::args().nth(1).as_deref() == Some("--mcp") {
         std::process::exit(door::relay());
     }
-    if packaged::webview_missing() {
+    platform::before_windows();
+    if platform::packaged::webview_missing() {
         return;
     }
     let ctx = tauri::generate_context!();
-    /* set before any window, so the taskbar button, the pinned icon and the jump list are one (a Store copy has its
-       package's id, and its shortcuts carry that one) */
-    #[cfg(windows)]
-    if !packaged::yes() {
-        unsafe {
-            let _ = windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(&windows::core::HSTRING::from(APP_ID));
-        }
-    }
     tauri::Builder::default()
         // A second launch (Explorer's right-click entries, Send to, the jump list, a double-clicked picture, the Start
         // menu) hands what it was asked to the running SceneBrick and exits.
@@ -105,7 +94,7 @@ fn main() {
         } })
         .setup(|app| {
             let h = app.handle().clone();
-            tray::build(&h)?;
+            platform::tray(&h)?;
             hotkey::register(&h);
             capture::recall_last(&h);
             hotkey::ask_once(&h);
@@ -129,11 +118,11 @@ fn main() {
             // a double-clicked picture: Quick view only; a right-click entry: what it says; by hand: Studio; started with
             // Windows: the tray only
             let mut args: Vec<String> = std::env::args().skip(1).collect();
-            if packaged::at_sign_in() {
+            if platform::packaged::at_sign_in() {
                 args.push("--tray".into());
             }
             launch::run(&h, launch::parse(&args));
-            jumplist::set(&h);
+            platform::jumplist::set(&h);
             capture::warm(&h);
             Ok(())
         })
@@ -193,6 +182,13 @@ fn main() {
             library::lib_set_root,
             library::lib_save_named,
             share::share_items,
+            platform::record::rec_screens,
+            platform::record::rec_still,
+            platform::record::rec_start,
+            platform::record::rec_pause,
+            platform::record::rec_resume,
+            platform::record::rec_look,
+            platform::record::rec_stop,
             clip::clip_begin,
             clip::clip_append,
             clip::clip_finish,

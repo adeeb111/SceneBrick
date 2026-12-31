@@ -12,7 +12,7 @@ static CURRENT: std::sync::Mutex<Option<(PathBuf, std::fs::File, u64)>> = std::s
 /// 32 GB is several hours of 1080p. Past it the page stops the recording and saves what it has.
 const MAX_BYTES: u64 = 32 * 1024 * 1024 * 1024;
 
-fn part_dir(app: &AppHandle) -> Result<PathBuf, String> {
+pub(crate) fn part_dir(app: &AppHandle) -> Result<PathBuf, String> {
     let dir = app.path().app_cache_dir().map_err(|e| e.to_string())?.join("recordings");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     Ok(dir)
@@ -53,6 +53,7 @@ fn ext_of(part: &std::path::Path) -> &'static str {
 /// SceneBrick is quitting: a take being recorded is closed and kept. Only renamed: one that would have to be copied to
 /// another drive waits for the next start (`rescue`), so quitting is never held up.
 pub fn quitting() {
+    crate::platform::record::over();
     let Some((part, file, len)) = CURRENT.lock().unwrap_or_else(|e| e.into_inner()).take() else { return };
     let _ = file.sync_all();
     drop(file);
@@ -64,6 +65,19 @@ pub fn quitting() {
     if let Ok(dest) = kept_path(&format!("video {}.{}", stamp(), ext_of(&part))) {
         let _ = std::fs::rename(&part, &dest);
     }
+}
+
+/// A take that was written another way (record.rs) is closed and offered like the others.
+#[allow(dead_code, reason = "only where the page cannot record")]
+pub(crate) fn adopt(part: PathBuf) -> Result<(), String> {
+    let mut cur = CURRENT.lock().unwrap_or_else(|e| e.into_inner());
+    if cur.is_some() {
+        return Err("A recording is already being saved.".into());
+    }
+    let len = part.metadata().map_err(|e| e.to_string())?.len();
+    let file = std::fs::OpenOptions::new().append(true).open(&part).map_err(|e| e.to_string())?;
+    *cur = Some((part, file, len));
+    Ok(())
 }
 
 /// Starts a take. Each take has its own file, so a new one never touches the last one's file.
@@ -163,6 +177,7 @@ fn free_name(dir: &std::path::Path, name: &str) -> PathBuf {
 /// Studio closed while recording: the take is closed and kept in Videos\SceneBrick (an empty one is removed), so
 /// nothing recorded is lost and the next recording can start.
 pub fn studio_gone() {
+    crate::platform::record::over();
     let Some((part, file, len)) = CURRENT.lock().unwrap_or_else(|e| e.into_inner()).take() else { return };
     /* off the window's thread: a long take may have to be copied to another drive */
     std::thread::spawn(move || {

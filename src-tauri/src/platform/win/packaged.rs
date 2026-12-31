@@ -5,17 +5,14 @@ use std::path::{Path, PathBuf};
 
 /// The command Windows makes for a Store copy (the alias in store/Package.appxmanifest). It stays the same when the
 /// Store updates SceneBrick; the program's own folder doesn't.
-#[cfg_attr(not(windows), allow(dead_code))]
 const ALIAS: &str = "scenebrick.exe";
 /// The startup task's and the application's name in the manifest.
-#[cfg(windows)]
 const TASK: &str = "SceneBrick";
 
 /// The package's family name; None for the copy setup installs.
 fn family() -> Option<&'static str> {
     static F: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
     F.get_or_init(|| {
-        #[cfg(windows)]
         unsafe {
             use windows::Win32::Storage::Packaging::Appx::GetCurrentPackageFamilyName;
             let mut n = 0u32;
@@ -29,8 +26,6 @@ fn family() -> Option<&'static str> {
             b.truncate(b.iter().position(|c| *c == 0).unwrap_or(b.len()));
             String::from_utf16(&b).ok()
         }
-        #[cfg(not(windows))]
-        None
     })
     .as_deref()
 }
@@ -41,7 +36,6 @@ pub fn yes() -> bool {
 }
 
 /// Windows' name for this copy in its Default apps page.
-#[cfg(windows)]
 pub fn app_id() -> Option<String> {
     family().map(|f| format!("{f}!{TASK}"))
 }
@@ -49,7 +43,6 @@ pub fn app_id() -> Option<String> {
 /// The program as others should start it: the alias for a Store copy (when it isn't switched off in Windows' settings),
 /// else the program itself.
 pub fn exe() -> std::io::Result<PathBuf> {
-    #[cfg(windows)]
     if yes() {
         if let Some(a) = dirs::data_local_dir().map(|d| d.join("Microsoft\\WindowsApps").join(ALIAS)) {
             /* an alias is a link that can't be opened as a file: only asked whether it is there */
@@ -78,7 +71,6 @@ fn real_in(p: PathBuf, local: &Path, family: &str) -> PathBuf {
 
 /// Whether Windows started this Store copy at sign-in: then it goes to the tray, as setup's copy does with --tray.
 pub fn at_sign_in() -> bool {
-    #[cfg(windows)]
     if yes() {
         use windows::ApplicationModel::{Activation::ActivationKind, AppInstance};
         return AppInstance::GetActivatedEventArgs().and_then(|a| a.Kind()).is_ok_and(|k| k == ActivationKind::StartupTask);
@@ -87,13 +79,11 @@ pub fn at_sign_in() -> bool {
 }
 
 /// "Start with Windows" for a Store copy: its startup task.
-#[cfg(windows)]
 pub fn starts_with_windows() -> Option<bool> {
     use windows::ApplicationModel::StartupTaskState as S;
     off_thread(|| Ok(matches!(task()?.State()?, S::Enabled | S::EnabledByPolicy))).ok()
 }
 
-#[cfg(windows)]
 pub fn start_with_windows(on: bool) -> Result<(), String> {
     use windows::ApplicationModel::StartupTaskState as S;
     let state = off_thread(move || {
@@ -112,13 +102,11 @@ pub fn start_with_windows(on: bool) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(windows)]
 fn task() -> windows::core::Result<windows::ApplicationModel::StartupTask> {
     windows::ApplicationModel::StartupTask::GetAsync(&TASK.into())?.join()
 }
 
 /// Windows' answer is waited for on a thread of its own, never on the window's.
-#[cfg(windows)]
 fn off_thread<T: Send + 'static>(f: impl FnOnce() -> windows::core::Result<T> + Send + 'static) -> Result<T, String> {
     std::thread::spawn(f).join().map_err(|_| "Windows didn't answer.".to_string())?.map_err(|e| e.to_string())
 }
@@ -129,7 +117,6 @@ pub fn webview_missing() -> bool {
     if tauri::webview_version().is_ok() {
         return false;
     }
-    #[cfg(windows)]
     unsafe {
         use windows::core::w;
         use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONINFORMATION, MB_OK};
@@ -169,7 +156,7 @@ mod tests {
     /// The names the program goes by are the ones in the package's manifest.
     #[test]
     fn the_manifest_has_the_same_names() {
-        let m = include_str!("../../store/Package.appxmanifest");
+        let m = include_str!("../../../../store/Package.appxmanifest");
         for s in [format!("Alias=\"{ALIAS}\""), "TaskId=\"SceneBrick\"".into(), "<Application Id=\"SceneBrick\"".into(), "Executable=\"scenebrick.exe\"".into()] {
             assert!(m.contains(&s), "{s}");
         }

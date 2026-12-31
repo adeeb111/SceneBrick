@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Batch with SceneBrick
+Exec=scenebrick --batch %F
+Icon=scenebrick
+Terminal=false
+NoDisplay=true
+MimeType=image/png;image/jpeg;image/bmp;image/gif;image/webp;

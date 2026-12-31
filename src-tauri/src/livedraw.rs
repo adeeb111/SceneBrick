@@ -13,6 +13,7 @@ use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
+use crate::platform;
 use crate::capture::{self, Shot};
 use crate::library::now_ms;
 
@@ -374,13 +375,13 @@ fn place(screens: &[Screen], at: (i32, i32)) -> Option<(Screen, i32, i32)> {
 
 /// The screen the mouse is on, else the first one.
 fn mouse_screen(app: &AppHandle, screens: &[Screen]) -> Option<Screen> {
-    capture::cursor_now(app).and_then(|c| place(screens, c)).map(|p| p.0).or_else(|| screens.first().copied())
+    platform::cursor_now(app).and_then(|c| place(screens, c)).map(|p| p.0).or_else(|| screens.first().copied())
 }
 
 /// How a window is shown, without the side effects the usual calls have on Windows: there every change of a shown window
 /// also activates it, and going to mouse mode must leave the keyboard with the person's program.
 #[derive(Clone, Copy, PartialEq)]
-enum How {
+pub(crate) enum How {
     /// On top; the mouse and the keyboard go through it.
     Through,
     /// On top, and it takes clicks.
@@ -405,86 +406,9 @@ fn show(app: &AppHandle, label: &str, how: How) {
             return;
         }
         if let Some(w) = a.get_webview_window(&l) {
-            show_now(&w, how);
+            platform::show_live(&w, how);
         }
     });
-}
-
-/// The window that had the keyboard before drawing took it.
-#[cfg(windows)]
-static FRONT: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
-
-#[cfg(windows)]
-fn show_now(w: &WebviewWindow, how: How) {
-    use windows::Win32::Foundation::HWND;
-    use windows::Win32::UI::WindowsAndMessaging::{
-        GetForegroundWindow, GetWindowLongPtrW, IsWindow, IsWindowVisible, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_EXSTYLE, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE,
-        SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TRANSPARENT,
-    };
-    let Ok(h) = w.hwnd() else { return };
-    let h = HWND(h.0 as _);
-    unsafe {
-        if how == How::Hide {
-            let _ = ShowWindow(h, SW_HIDE);
-            return;
-        }
-        let front = GetForegroundWindow();
-        if how == How::Focus && front != h {
-            /* what the person works in (Studio too): it gets the keyboard back with mouse mode. Never Live Draw's own windows
-               or the capture screen: then what is known already stays */
-            let ours = w.app_handle().webview_windows().into_iter().any(|(l, o)| ["live", "overlay-", "agent"].iter().any(|p| l.starts_with(p)) && o.hwnd().is_ok_and(|o| o.0 as isize == front.0 as isize));
-            if !front.is_invalid() && !ours && IsWindowVisible(front).as_bool() {
-                FRONT.store(front.0 as isize, Ordering::SeqCst);
-            }
-        }
-        if how != How::Raise {
-            /* no-activate as well: Windows must not hand it the keyboard when another window closes */
-            let through = (WS_EX_TRANSPARENT.0 | WS_EX_LAYERED.0 | WS_EX_NOACTIVATE.0) as isize;
-            let was = GetWindowLongPtrW(h, GWL_EXSTYLE);
-            let now = if how == How::Through { was | through } else { was & !through };
-            if was != now {
-                SetWindowLongPtrW(h, GWL_EXSTYLE, now);
-            }
-        }
-        let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_FRAMECHANGED);
-        if how == How::Focus {
-            let _ = SetForegroundWindow(h);
-        }
-        let was = HWND(FRONT.load(Ordering::SeqCst) as _);
-        if how == How::Through && front == h && IsWindow(Some(was)).as_bool() {
-            let _ = SetForegroundWindow(was);
-        }
-    }
-}
-/// When a window was last raised by hiding and showing it.
-#[cfg(not(windows))]
-static RAISED: Mutex<Option<Instant>> = Mutex::new(None);
-/// Raising hands the focus back to the drawing, which asks for the toolbar on top again: answering that would never end.
-/// On Windows raising leaves the focus alone.
-fn just_raised() -> bool {
-    #[cfg(not(windows))]
-    return RAISED.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|t| t.elapsed() < Duration::from_millis(700));
-    #[cfg(windows)]
-    false
-}
-#[cfg(not(windows))]
-fn show_now(w: &WebviewWindow, how: How) {
-    if how == How::Hide {
-        let _ = w.hide();
-        return;
-    }
-    if how == How::Raise {
-        /* here a window comes up only when it shows anew */
-        *RAISED.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
-        let _ = w.hide();
-    }
-    let _ = w.show();
-    if how != How::Raise {
-        let _ = w.set_ignore_cursor_events(how == How::Through);
-    }
-    if how == How::Focus {
-        let _ = w.set_focus();
-    }
 }
 
 fn builder<'a>(app: &'a AppHandle, label: &str, view: &str, title: &str) -> WebviewWindowBuilder<'a, tauri::Wry, AppHandle> {
@@ -494,8 +418,7 @@ fn builder<'a>(app: &'a AppHandle, label: &str, view: &str, title: &str) -> Webv
         .transparent(true)
         .always_on_top(true)
         .skip_taskbar(true)
-        /* on Linux a window that can't be resized by hand can't be by the program either */
-        .resizable(cfg!(not(windows)))
+        .resizable(platform::GROWS)
         .maximizable(false)
         .minimizable(false)
         .shadow(false)
@@ -528,8 +451,8 @@ fn make(app: &AppHandle) -> Result<(), String> {
     for s in screens.iter().filter(|s| app.get_webview_window(&label(s.m)).is_none()) {
         let w = builder(app, &label(s.m), &format!("livedraw&m={}", s.m), PAGE_TITLE).build().map_err(|e| e.to_string())?;
         fit(&w, s);
-        capture::still(&w);
-        capture::watch_page(&w, s.m, page_failed);
+        platform::still(&w);
+        platform::watch_page(&w, s.m, page_failed);
     }
     if bar && app.get_webview_window("livebar").is_none() {
         let w = builder(app, "livebar", "livebar", BAR_TITLE)
@@ -544,8 +467,8 @@ fn make(app: &AppHandle) -> Result<(), String> {
             let k = w.scale_factor().unwrap_or(1.0);
             let _ = w.set_position(PhysicalPosition::new(s.x + ((f64::from(s.w) - 860.0 * k) / 2.0).max(8.0) as i32, s.y + (14.0 * k) as i32));
         }
-        capture::still(&w);
-        capture::watch_page(&w, 0, page_failed);
+        platform::still(&w);
+        platform::watch_page(&w, 0, page_failed);
     }
     Ok(())
 }
@@ -593,7 +516,7 @@ fn apply(app: &AppHandle, put: Put) {
         raise_bar(app);
     }
     if view.spot {
-        tell_mouse(app, &screens, capture::cursor_now(app));
+        tell_mouse(app, &screens, platform::cursor_now(app));
     }
 }
 
@@ -655,15 +578,19 @@ pub fn pen(app: &AppHandle) {
 }
 
 /// The mouse is on the pen in the tray.
+#[allow(dead_code, reason = "only where the tray tells where the mouse is")]
 static OVER_PEN: AtomicBool = AtomicBool::new(false);
+#[allow(dead_code, reason = "only where the tray tells where the mouse is")]
 static WARMING: AtomicBool = AtomicBool::new(false);
 /// How long the mouse has to stay there, so that passing over it loads nothing.
+#[allow(dead_code, reason = "only where the tray tells where the mouse is")]
 const REST: Duration = Duration::from_millis(60);
 /// How long it waits loaded. Windows does not always say that the mouse has left.
 const HOLD: Duration = Duration::from_secs(6);
 
 /// The mouse came to the pen in the tray, moves on it, or left it: its windows load before the click, unseen, and go
 /// again when no click comes. Called on the main thread.
+#[allow(dead_code, reason = "only where the tray tells where the mouse is")]
 pub fn near(app: &AppHandle, on: bool) {
     OVER_PEN.store(on, Ordering::SeqCst);
     if !on {
@@ -724,8 +651,7 @@ fn shut(app: &AppHandle) {
     let was = live().end();
     WAKE.notify_all();
     drop_esc(app);
-    #[cfg(windows)]
-    FRONT.store(0, Ordering::SeqCst);
+    platform::forget_front();
     for l in was.iter().map(|s| label(s.m)).chain(["livebar".to_string(), "livefrom".to_string()]) {
         if let Some(w) = app.get_webview_window(&l) {
             let _ = w.destroy();
@@ -788,7 +714,7 @@ fn tick(app: &AppHandle, gen: u32) {
             apply(app, Put::Stay);
         }
         if follow {
-            let at = capture::cursor_now(app);
+            let at = platform::cursor_now(app);
             if at != seen {
                 seen = at;
                 tell_mouse(app, &screens, at);
@@ -823,7 +749,7 @@ pub fn window_event(w: &tauri::Window, ev: &tauri::WindowEvent) {
             let (a, guides) = (app.clone(), l == "livefrom");
             std::thread::spawn(move || if guides { guide_clear(&a) } else { close(&a) });
         }
-        tauri::WindowEvent::Focused(true) if page && !just_raised() => raise_bar(app),
+        tauri::WindowEvent::Focused(true) if page => raise_bar(app),
         tauri::WindowEvent::Destroyed if l != "livefrom" && live().open() => {
             let a = app.clone();
             std::thread::spawn(move || close(&a));
@@ -1233,7 +1159,7 @@ fn inside(screens: &[Screen], at: (i32, i32), size: (i32, i32)) -> Option<(i32, 
 /// until the end for a window that never takes the keyboard.
 #[tauri::command(async)]
 pub fn livebar_drag(app: AppHandle, step: String) {
-    let (Some(win), Some(c)) = (app.get_webview_window("livebar"), capture::cursor_now(&app)) else { return };
+    let (Some(win), Some(c)) = (app.get_webview_window("livebar"), platform::cursor_now(&app)) else { return };
     let from = match step.as_str() {
         "start" => {
             let Ok(p) = win.outer_position() else { return };

@@ -22,17 +22,7 @@ pub fn lib_open_folder(app: AppHandle, collection: Option<String>) -> Result<(),
             r
         }
     };
-    open_path(&p)
-}
-
-pub fn open_path(p: &Path) -> Result<(), String> {
-    #[cfg(windows)]
-    let cmd = "explorer";
-    #[cfg(target_os = "macos")]
-    let cmd = "open";
-    #[cfg(all(unix, not(target_os = "macos")))]
-    let cmd = "xdg-open";
-    std::process::Command::new(cmd).arg(p).spawn().map(|_| ()).map_err(|e| e.to_string())
+    crate::platform::open_path(&p)
 }
 
 /// A new screenshots folder. It must be a full path (a relative one would move with the working folder).

@@ -1,4 +1,5 @@
 // Small things around the app: crash recovery files, starting with Windows, and handing a PDF to PDFBrick.
+use crate::platform;
 use tauri::{AppHandle, Manager};
 
 fn recovery_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
@@ -81,54 +82,15 @@ pub fn recovery_clear(app: AppHandle, key: String) {
     }
 }
 
-/// Starts SceneBrick with Windows, in the tray (HKCU Run: per user, no admin). Off by default.
+/// Starts SceneBrick with the computer, in the tray. Off by default.
 #[tauri::command]
 pub fn set_autostart(on: bool) -> Result<(), String> {
-    #[cfg(windows)]
-    {
-        if crate::packaged::yes() {
-            return crate::packaged::start_with_windows(on);
-        }
-        use winreg::enums::HKEY_CURRENT_USER;
-        let run = winreg::RegKey::predef(HKEY_CURRENT_USER)
-            .open_subkey_with_flags("Software\\Microsoft\\Windows\\CurrentVersion\\Run", winreg::enums::KEY_SET_VALUE)
-            .map_err(|e| e.to_string())?;
-        if on {
-            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-            run.set_value("SceneBrick", &format!("\"{}\" --tray", exe.display())).map_err(|e| e.to_string())?;
-        } else {
-            let _ = run.delete_value("SceneBrick");
-        }
-        Ok(())
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = on;
-        Err("Starting with the computer is set up on Windows only.".into())
-    }
+    platform::set_autostart(on)
 }
 
-/// Whether Windows starts SceneBrick at sign-in (None: not known here).
+/// Whether it starts with the computer (None: not known here).
 pub fn autostart_on() -> Option<bool> {
-    #[cfg(windows)]
-    {
-        if crate::packaged::yes() {
-            return crate::packaged::starts_with_windows();
-        }
-        let run = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER).open_subkey("Software\\Microsoft\\Windows\\CurrentVersion\\Run").ok()?;
-        Some(run.get_value::<String, _>("SceneBrick").is_ok())
-    }
-    #[cfg(not(windows))]
-    None
-}
-
-/// Where PDFBrick is installed for this user, if it is.
-fn pdfbrick_exe() -> Option<std::path::PathBuf> {
-    let local = dirs::data_local_dir()?;
-    ["PDFBrick\\PDFBrick.exe", "PDFBrick\\pdfbrick.exe", "Programs\\PDFBrick\\PDFBrick.exe", "Programs\\PDFBrick\\pdfbrick.exe"]
-        .iter()
-        .map(|p| local.join(p))
-        .find(|p| p.is_file())
+    platform::autostart_on()
 }
 
 /// Removes PDFs handed to PDFBrick more than a day ago (PDFBrick has saved its own copy by then). Runs at start.
@@ -149,23 +111,16 @@ pub fn cleanup_temp() {
 #[tauri::command]
 pub fn open_in_pdfbrick(request: tauri::ipc::Request) -> Result<(), String> {
     let tauri::ipc::InvokeBody::Raw(pdf) = request.body() else { return Err("Nothing to open.".into()) };
-    let exe = pdfbrick_exe().ok_or("PDFBrick isn't installed on this PC.")?;
+    let exe = platform::pdfbrick_exe().ok_or("PDFBrick isn't installed on this PC.")?;
     let f = std::env::temp_dir().join(format!("SceneBrick {}.pdf", crate::library::now_ms()));
     std::fs::write(&f, pdf).map_err(|e| e.to_string())?;
-    std::process::Command::new(exe).arg(crate::packaged::real(f)).spawn().map(|_| ()).map_err(|e| e.to_string())
+    std::process::Command::new(exe).arg(platform::packaged::real(f)).spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
-/// Opens Windows' Default apps page, where the person can make SceneBrick their picture editor (Windows does not let
-/// apps set this themselves).
+/// Where the person can make SceneBrick their picture viewer.
 #[tauri::command]
 pub fn open_default_apps() -> Result<(), String> {
-    #[cfg(windows)]
-    /* Windows 11 opens SceneBrick's own page there (its name in RegisteredApplications); older Windows shows the list */
-    return std::process::Command::new("explorer")
-        .arg(crate::packaged::app_id().map_or("ms-settings:defaultapps?registeredAppUser=SceneBrick".into(), |id| format!("ms-settings:defaultapps?registeredAUMID={id}")))
-        .spawn().map(|_| ()).map_err(|e| e.to_string());
-    #[cfg(not(windows))]
-    Err("This is a Windows setting.".into())
+    platform::open_default_apps()
 }
 
 #[cfg(test)]

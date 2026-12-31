@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Quick view in SceneBrick
+Exec=scenebrick --view %f
+Icon=scenebrick
+Terminal=false
+NoDisplay=true
+MimeType=image/png;image/jpeg;image/bmp;image/gif;image/webp;

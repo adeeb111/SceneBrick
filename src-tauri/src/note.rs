@@ -59,7 +59,8 @@ fn put(app: &AppHandle, note: Note) {
         .inner_size(w, h)
         .position(sw - w - 16.0, sh - h - 64.0)
         .decorations(false)
-        .resizable(false)
+        .resizable(crate::platform::GROWS)
+        .min_inner_size(20.0, 20.0)
         .always_on_top(true)
         .skip_taskbar(true)
         /* the next capture never shows it */
@@ -84,7 +85,8 @@ pub fn watching(app: &AppHandle, text: &str) -> Result<Watching, String> {
         .inner_size(w, h)
         .position(sw - w - 16.0, sh - 2.0 * h - 72.0)
         .decorations(false)
-        .resizable(false)
+        .resizable(crate::platform::GROWS)
+        .min_inner_size(20.0, 20.0)
         .always_on_top(true)
         .skip_taskbar(true)
         /* what is watched is never the note, which holds the text itself */

@@ -1,22 +1,30 @@
 // Screen video, no sound: pick a screen or window, pick the frame (free, reel, square or wide), count down, record,
 // pause when needed, stop. Pieces go straight to a file each second, so long takes don't fill memory. MP4 where
-// WebView2 can, otherwise WebM. Windows shows its own "sharing" border the whole time.
+// WebView2 can, otherwise WebM. Windows shows its own "sharing" border the whole time. On Linux ffmpeg records (record.rs):
+// the picking, the countdown and the bar are the same.
 import { zoned } from '../core/time';
 import { api, toast, errText } from '../api';
 import { icons } from '../ui/icons';
+import { dialog, esc } from '../ui/dom';
+import { linux } from '../core/os';
 
 type Box = { x: number; y: number; w: number; h: number };
 type Frame = 'free' | 'reel' | 'square' | 'wide';
 const RATIO: Record<Frame, number> = { free: 0, reel: 9 / 16, square: 1, wide: 16 / 9 };
 const FRAMES: [Frame, string][] = [['free', 'Free'], ['reel', 'Reel 9:16'], ['square', 'Square 1:1'], ['wide', 'Wide 16:9']];
 
-let rec: MediaRecorder | null = null;
+let rec: { state: string; stop: () => void } | null = null;
 /* from the click on Record until the video is saved: a second click can't start a second take */
 let busy = false;
 
 export async function recordClip(): Promise<void> {
   if (rec) { if (rec.state !== 'inactive') rec.stop(); return; }
   if (busy) return;
+  if (linux) {
+    busy = true;
+    try { await takeLinux(); } catch (e) { toast(errText(e), true); } finally { busy = false; }
+    return;
+  }
   if (!navigator.mediaDevices?.getDisplayMedia) return toast('Screen recording is not available on this PC.', true);
   busy = true;
   try { await take(); } finally { busy = false; }
@@ -38,6 +46,82 @@ async function take(): Promise<void> {
   const s = src.getSettings();
   const size = pick.box ? { w: pick.box.w & ~1, h: pick.box.h & ~1 } : { w: s.width ?? 1920, h: s.height ?? 1080 };
   await record(stream, cropped, size);
+}
+
+/** The same on Linux: pick a monitor when there are more, pick the part on a picture of it, count down, record. */
+async function takeLinux(): Promise<void> {
+  const screens = await api.recScreens();
+  let on = screens.find(s => s.primary) ?? screens[0];
+  if (!on) throw new Error('No monitor answered.');
+  if (screens.length > 1) {
+    const r = await dialog('Which screen?', '', [['', 'Cancel'], ...screens.map((s, i): [string, string, string?] => [String(s.m), `${i + 1}: ${s.w} × ${s.h}`, s.m === on.m ? 'primary' : undefined])]);
+    if (!r?.value) return;
+    on = screens.find(s => String(s.m) === r.value) ?? on;
+  }
+  const url = URL.createObjectURL(new Blob([await api.recStill(on.m) as BlobPart], { type: 'image/jpeg' }));
+  const img = new Image();
+  let pick: Awaited<ReturnType<typeof pickOn>>;
+  try { img.src = url; await img.decode(); pick = await pickOn(img, img.naturalWidth, img.naturalHeight); } finally { URL.revokeObjectURL(url); }
+  if (!pick || !(await countdown())) return;
+  const b = pick.box ?? { x: 0, y: 0, w: img.naturalWidth, h: img.naturalHeight };
+  await api.recStart(on.m, b, pick.fps);
+  await new Promise<void>(done => {
+    let over = false, was = Promise.resolve();
+    const state = { state: 'recording', stop: () => void stop() };
+    const bar = recBar({ w: b.w & ~1, h: b.h & ~1 }, () => state.state === 'recording', state.stop, async () => {
+      const go = state.state !== 'recording';
+      state.state = go ? 'recording' : 'paused';
+      was = was.then(() => (go ? api.recResume() : api.recPause()));
+      await was.catch(() => undefined);
+      return go;
+    });
+    rec = state;
+    /* one that ended by itself (a full disk, a monitor gone) is said and saved */
+    const look = setInterval(() => { if (state.state === 'recording') void was.then(() => api.recLook()).catch(e => { toast(errText(e), true); void stop(); }); }, 2000);
+    const stop = async () => {
+      if (over) return;
+      over = true; state.state = 'inactive';
+      clearInterval(look); bar();
+      try {
+        await was.catch(() => undefined);
+        await api.recStop();
+        const saved = await api.clipFinish(`video ${zoned(Date.now()).slice(0, 16).replace(/[ :]/g, '-')}`);
+        toast(saved.kept ? `Kept in ${saved.path}` : 'Video saved');
+      } catch (e) { toast(errText(e), true); }
+      finally { rec = null; done(); }
+    };
+  });
+}
+
+/** The bar while recording: the time, Pause and Stop. Returns what takes it away. */
+function recBar(size: { w: number; h: number }, running: () => boolean, stop: () => void, pause: () => boolean | Promise<boolean>): () => void {
+  const bar = document.createElement('div');
+  bar.className = 'recbar';
+  bar.setAttribute('role', 'status');
+  bar.innerHTML = `<span class="dot"></span><b aria-live="off">0:00</b><span class="sz">${esc(`${size.w} × ${size.h}`)}</span>
+    <button class="btn" data-r="pause" title="Pause" aria-label="Pause">${icons.pause}</button>
+    <button class="btn primary" data-r="stop">${icons.stop} Stop</button>`;
+  document.body.append(bar);
+  bar.querySelector<HTMLButtonElement>('[data-r="stop"]')!.focus();
+  let shown = 0, last = Date.now();
+  const tick = setInterval(() => {
+    if (running()) shown += Date.now() - last;
+    last = Date.now();
+    const sec = Math.floor(shown / 1000), hh = Math.floor(sec / 3600), mm = Math.floor(sec / 60) % 60, ss = String(sec % 60).padStart(2, '0');
+    bar.querySelector('b')!.textContent = hh ? `${hh}:${String(mm).padStart(2, '0')}:${ss}` : `${mm}:${ss}`;
+  }, 250);
+  bar.addEventListener('click', async e => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('[data-r]')?.dataset.r;
+    if (b === 'stop') stop();
+    if (b === 'pause') {
+      const pb = bar.querySelector<HTMLElement>('[data-r="pause"]')!, on = await pause();
+      bar.classList.toggle('paused', !on);
+      pb.innerHTML = on ? icons.pause : icons.play;
+      pb.title = on ? 'Pause' : 'Resume';
+      pb.setAttribute('aria-label', pb.title);
+    }
+  });
+  return () => { clearInterval(tick); bar.remove(); };
 }
 
 /** The part of the picture to keep, as its own video track. Frames are cropped as they arrive, so the video keeps going
@@ -73,7 +157,7 @@ function crop(stream: MediaStream, box: Box | undefined, fps: number): { stream:
 }
 
 /** 3, 2, 1 in the middle of Studio, so the first second of the video is not the click on Record. Esc cancels. */
-function countdown(src: MediaStreamTrack): Promise<boolean> {
+function countdown(src?: MediaStreamTrack): Promise<boolean> {
   return new Promise(res => {
     const el = document.createElement('div');
     el.className = 'countdown';
@@ -83,9 +167,9 @@ function countdown(src: MediaStreamTrack): Promise<boolean> {
     show();
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape') end(false); };
     const t = setInterval(() => { n--; if (n === 0) end(true); else show(); }, 1000);
-    const end = (go: boolean) => { clearInterval(t); el.remove(); removeEventListener('keydown', key); src.removeEventListener('ended', stopped); res(go); };
+    const end = (go: boolean) => { clearInterval(t); el.remove(); removeEventListener('keydown', key); src?.removeEventListener('ended', stopped); res(go); };
     const stopped = () => end(false);
-    src.addEventListener('ended', stopped);
+    src?.addEventListener('ended', stopped);
     addEventListener('keydown', key);
   });
 }
@@ -112,34 +196,14 @@ async function record(source: MediaStream, cropped: { stream: MediaStream; stop:
       catch (err) { failed = errText(err); if (r.state !== 'inactive') r.stop(); }
     });
   };
-  const bar = document.createElement('div');
-  bar.className = 'recbar';
-  bar.setAttribute('role', 'status');
-  bar.innerHTML = `<span class="dot"></span><b aria-live="off">0:00</b><span class="sz">${width} × ${height}</span>
-    <button class="btn" data-r="pause" title="Pause" aria-label="Pause">${icons.pause}</button>
-    <button class="btn primary" data-r="stop">${icons.stop} Stop</button>`;
-  document.body.append(bar);
-  bar.querySelector<HTMLButtonElement>('[data-r="stop"]')!.focus();
-  let shown = 0, last = Date.now();
-  const tick = setInterval(() => {
-    if (r.state === 'recording') shown += Date.now() - last;
-    last = Date.now();
-    const sec = Math.floor(shown / 1000), hh = Math.floor(sec / 3600), mm = Math.floor(sec / 60) % 60, ss = String(sec % 60).padStart(2, '0');
-    bar.querySelector('b')!.textContent = hh ? `${hh}:${String(mm).padStart(2, '0')}:${ss}` : `${mm}:${ss}`;
-  }, 250);
-  bar.addEventListener('click', e => {
-    const b = (e.target as HTMLElement).closest<HTMLElement>('[data-r]')?.dataset.r;
-    if (b === 'stop' && r.state !== 'inactive') r.stop();
-    if (b === 'pause') {
-      const pb = bar.querySelector<HTMLElement>('[data-r="pause"]')!;
-      if (r.state === 'recording') { r.pause(); bar.classList.add('paused'); pb.innerHTML = icons.play; pb.title = 'Resume'; pb.setAttribute('aria-label', 'Resume'); }
-      else if (r.state === 'paused') { r.resume(); bar.classList.remove('paused'); pb.innerHTML = icons.pause; pb.title = 'Pause'; pb.setAttribute('aria-label', 'Pause'); }
-    }
+  const bar = recBar({ w: width, h: height }, () => r.state === 'recording', () => { if (r.state !== 'inactive') r.stop(); }, () => {
+    if (r.state === 'recording') r.pause(); else if (r.state === 'paused') r.resume();
+    return r.state !== 'paused';
   });
   source.getVideoTracks()[0].addEventListener('ended', () => { if (r.state !== 'inactive') r.stop(); });
   await new Promise<void>(done => {
     r.onstop = async () => {
-      clearInterval(tick); bar.remove(); stopAll();
+      bar(); stopAll();
       rec = null;
       /* whatever happens below, the recorder is free again afterwards */
       try {
@@ -159,7 +223,10 @@ async function record(source: MediaStream, cropped: { stream: MediaStream; stop:
 async function pickArea(stream: MediaStream): Promise<{ box: Box | undefined; fps: number } | null> {
   const v = document.createElement('video'); v.srcObject = stream; v.muted = true; await v.play();
   await new Promise(r => setTimeout(r, 200));
-  const vw = v.videoWidth, vh = v.videoHeight;
+  return pickOn(v, v.videoWidth, v.videoHeight).finally(() => { v.srcObject = null; });
+}
+
+function pickOn(v: CanvasImageSource, vw: number, vh: number): Promise<{ box: Box | undefined; fps: number } | null> {
   return new Promise(res => {
     const back = document.createElement('div');
     back.className = 'viewer';
@@ -214,7 +281,7 @@ async function pickArea(stream: MediaStream): Promise<{ box: Box | undefined; fp
     };
     c.onpointerup = () => { a = null; };
     const fps = () => Number(back.querySelector<HTMLSelectElement>('.fps')!.value);
-    const done = (go: boolean) => { back.remove(); removeEventListener('keydown', key); v.srcObject = null; res(go ? { box: sel, fps: fps() } : null); };
+    const done = (go: boolean) => { back.remove(); removeEventListener('keydown', key); res(go ? { box: sel, fps: fps() } : null); };
     const key = (e: KeyboardEvent) => {
       if (e.key === 'Escape') done(false);
       /* Enter on a focused button or list presses that, not Record */

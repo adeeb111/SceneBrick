@@ -37,7 +37,7 @@ fn open(app: &AppHandle) {
 #[tauri::command(async)]
 pub fn desk_open(app: AppHandle) {
     if let Some(w) = app.get_webview_window("desk") {
-        let _ = w.set_focus();
+        crate::platform::front(&w);
     } else {
         open(&app);
     }
@@ -54,16 +54,7 @@ pub fn desk_close(app: AppHandle) {
 #[tauri::command(async)]
 pub fn open_link(url: String) -> Result<(), String> {
     let url = web(&url)?;
-    #[cfg(windows)]
-    {
-        use windows::core::{w, HSTRING, PCWSTR};
-        use windows::Win32::UI::Shell::ShellExecuteW;
-        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-        let r = unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(url), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
-        if r.0 as isize > 32 { Ok(()) } else { Err("The browser could not be opened.".into()) }
-    }
-    #[cfg(not(windows))]
-    crate::library::open_path(std::path::Path::new(url))
+    crate::platform::open_link(url)
 }
 
 fn web(url: &str) -> Result<&str, String> {

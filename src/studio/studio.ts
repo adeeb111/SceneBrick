@@ -1,4 +1,5 @@
 // Studio: the full workspace behind the tray. A narrow icon bar on the left, one page at a time on the right.
+import { linux, os } from '../core/os';
 import { listen } from '@tauri-apps/api/event';
 import { api, toast, errText, written, type Settings } from '../api';
 import { icons } from '../ui/icons';
@@ -25,8 +26,10 @@ export function applyTheme(): void {
 /* what takes a capture now: the key chosen, or the one used while another app has it */
 let keys: string[] = [];
 /** What the person does in Windows' settings, for a Store copy (it can't change them itself). */
-export const PS_HAND = 'Turn it off there, then sign out and in once.';
+export const PS_HAND = os('Turn it off there, then sign out and in once.', 'Add a key there that runs: scenebrick --capture');
 export const captureKey = () => (keys[0] ?? (settings.hotkey || 'PrintScreen')).replace('PrintScreen', 'Print Screen');
+/** On Wayland there may be no key at all until the desktop has one for SceneBrick. */
+const noKey = () => linux && !keys.length;
 export const askKeys = async () => { keys = await api.captureKeys().catch(() => []); };
 
 /* saves run one after another, so two quick changes cannot overwrite each other */
@@ -317,12 +320,12 @@ async function newest(main: HTMLElement, names: string[]): Promise<void> {
 
 /** Says where the pages name the key that Windows' own tool still has it, with the way to take it. */
 export async function keyNote(at: HTMLElement | null): Promise<void> {
-  if (!at || captureKey() !== 'Print Screen') return;
+  if (!at || (!linux && captureKey() !== 'Print Screen') || settings.hotkey !== 'PrintScreen') return;
   const ps = await api.printScreen().catch(() => null);
   if (!ps?.windows || !at.isConnected) return;
-  at.innerHTML = `<span class="hk-note">${icons.capture} Windows' own capture tool has Print Screen. ${ps.by_hand ? PS_HAND + ' ' : ''}<button class="btn">${ps.by_hand ? "Open Windows' settings" : 'Use it here'}</button></span>`;
+  at.innerHTML = `<span class="hk-note">${icons.capture} ${os("Windows' own capture tool has Print Screen.", "Your desktop's own screenshot tool has Print Screen.")} ${ps.by_hand ? PS_HAND + ' ' : ''}<button class="btn">${ps.by_hand ? os("Open Windows' settings", 'Open the key settings') : 'Use it here'}</button></span>`;
   at.querySelector('button')!.addEventListener('click', async () => {
-    try { await api.printScreenTake(); if (ps.by_hand) return; at.innerHTML = ''; toast('Sign out and in once, then Print Screen opens SceneBrick'); } catch (e) { toast(errText(e), true); }
+    try { await api.printScreenTake(); if (ps.by_hand) return; at.innerHTML = ''; toast(os('Sign out and in once, then Print Screen opens SceneBrick', 'Print Screen opens SceneBrick')); } catch (e) { toast(errText(e), true); }
   });
 }
 
@@ -335,7 +338,7 @@ function home(main: HTMLElement): void {
     <div class="ps-note"></div><h3 class="group">Capture</h3>
     <div class="tiles eight">
       ${tile('live', icons.pen, 'Live Draw', settings.draw_hotkey ? `Draw on the screen: ${settings.draw_hotkey}` : 'Draw on the screen', 'lead')}
-      ${tile('region', icons.region, 'Region', captureKey())}
+      ${tile('region', icons.region, 'Region', noKey() ? 'Drag over a part' : captureKey())}
       ${tile('window', icons.window, 'Window', 'Click a window')}
       ${tile('screen', icons.screen, 'Screen', 'The whole monitor')}
       ${tile('delay', icons.timer, 'In 3 seconds', 'Open a menu first')}

@@ -41,26 +41,25 @@ pub fn open(app: &AppHandle) -> Result<&'static Door, String> {
     let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let h = app.clone();
+    let a = app.clone();
     let d = Door::open(&abilities().to_string(), Some(dir.join("ai-access.json")), move |c: Call| {
         let go = || if c.may_commit() { Ok(()) } else { Err("It was stopped.".to_string()) };
         call(&h, &c.tool, &c.args, &go)
-    }, yes_off_windows)?;
+    }, move |q| ask_yes(&a, q))?;
     if catch_up(&d) {
         crate::studio::tell(app, "AI apps can do more now, also with your screen. Until you choose it again in Settings, AI apps, they only look and draft.".into());
     }
     Ok(DOOR.get_or_init(|| d))
 }
 
-/// On Windows AppDoor shows its own card and never asks this. Elsewhere (only to develop) nobody can be asked; the test
-/// says yes with an environment variable, in debug builds only.
-fn yes_off_windows(_: appdoor::Ask) -> Said {
-    #[cfg(all(debug_assertions, not(windows)))]
-    if std::env::var_os("SCENEBRICK_TEST_YES").is_some() {
+/// Asked where AppDoor has no card of its own (Linux). The test says yes with an environment variable, in debug builds only.
+fn ask_yes(app: &AppHandle, ask: appdoor::Ask) -> Said {
+    if cfg!(debug_assertions) && std::env::var_os("SCENEBRICK_TEST_YES").is_some() {
         /* (a person takes a moment too: capture_screen looks whether it was asked) */
         std::thread::sleep(Duration::from_millis(20));
         return Said::Yes;
     }
-    Said::CantAsk
+    crate::platform::ask_yes(app, &ask)
 }
 
 /// Counts what the person changed of what they share or hide: an answer begun before that is not given.
@@ -178,7 +177,7 @@ fn used(x: &Value) -> Use {
 /// What an AI app runs to use SceneBrick, for Settings to show.
 #[tauri::command]
 pub fn mcp_command() -> String {
-    crate::packaged::exe().map(|p| format!("\"{}\" --mcp", p.display())).unwrap_or_default()
+    crate::platform::packaged::exe().map(|p| format!("\"{}\" --mcp", p.display())).unwrap_or_default()
 }
 
 /* ---------------------------------------------------------------- what can be asked */
@@ -686,7 +685,7 @@ fn call(app: &AppHandle, name: &str, args: &Value, go: &dyn Fn() -> Result<(), S
         }
         "open_diagram" => {
             let d = diagram_text(args.get("mermaid").and_then(Value::as_str).unwrap_or(""))?;
-            let exe = crate::packaged::exe().map_err(|e| e.to_string())?;
+            let exe = crate::platform::packaged::exe().map_err(|e| e.to_string())?;
             /* it needs no yes, so at most one window in 10 s: thirty a minute would take the screen from the person */
             static LAST: Mutex<Option<std::time::Instant>> = Mutex::new(None);
             let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());

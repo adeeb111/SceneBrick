@@ -37,6 +37,13 @@ windows-collections = "0.3"
 webview2-com = "0.39"
 windows-core = "0.62"
 
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+# the same GTK Tauri uses: raising a window, and live pins
+gtk = "0.19"
+# the web view itself: whether its page is still alive
+webkit2gtk = "3.1.0"
+
 [profile.release]
 lto = true
 # speed, not size: PNGs are made 12 times faster (325 to 25 ms for a 4K screen), on every copy and save

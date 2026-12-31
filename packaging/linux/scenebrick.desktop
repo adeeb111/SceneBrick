@@ -1,0 +1,30 @@
+[Desktop Entry]
+Type=Application
+Name=SceneBrick
+GenericName=Screenshots and screen video
+Comment=Capture. Create. Animate.
+Exec={{exec}} %F
+Icon={{icon}}
+Terminal=false
+StartupNotify=true
+StartupWMClass=scenebrick
+Categories=Graphics;Utility;
+Keywords=screenshot;capture;record;draw;annotate;
+MimeType=image/png;image/jpeg;image/bmp;image/gif;image/webp;application/x-scenebrick;
+Actions=Region;Window;Screen;LiveDraw;
+
+[Desktop Action Region]
+Name=Capture a region
+Exec={{exec}} --capture region
+
+[Desktop Action Window]
+Name=Capture a window
+Exec={{exec}} --capture window
+
+[Desktop Action Screen]
+Name=Capture the screen
+Exec={{exec}} --capture screen
+
+[Desktop Action LiveDraw]
+Name=Live Draw
+Exec={{exec}} --livedraw

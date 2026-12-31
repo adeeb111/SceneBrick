@@ -4,6 +4,7 @@ import { icons } from '../ui/icons';
 import { size, esc, dialog, when } from '../ui/dom';
 import { splitCommand, joinCommand } from '../core/mcp';
 import type { McpServer } from '../api';
+import { os } from '../core/os';
 import { settings, saveSettings, go, captureKey, askKeys, PS_HAND } from './studio';
 import { OCR_LANGS } from '../core/ocr-langs';
 
@@ -33,8 +34,8 @@ export async function settingsPage(main: HTMLElement): Promise<void> {
   /* Print Screen: one click to take it from Windows' own capture tool, one to give it back */
   /* while SceneBrick holds the key it can always be given back, whichever key captures now */
   const psHtml = (ps: typeof ps0, key: string) => instead(key) + (!ps ? ''
-    : ps.taken && !ps.windows ? `<span class="hk-note">${icons.check} ${key !== 'PrintScreen' ? 'SceneBrick still holds Print Screen.' : ps.waiting ? 'Print Screen opens SceneBrick after you sign out and in once. Ctrl+Shift+X works until then.' : 'Print Screen opens SceneBrick.'} <button class="btn" data-a="ps-back">Give it back to Windows</button></span>`
-      : key === 'PrintScreen' && ps.windows ? `<span class="hk-note">${icons.capture} Windows' own capture tool has this key. ${ps.by_hand ? PS_HAND + ' ' : ''}<button class="btn" data-a="ps-take">${ps.by_hand ? "Open Windows' settings" : 'Use Print Screen here'}</button></span>` : '');
+    : ps.taken && !ps.windows ? `<span class="hk-note">${icons.check} ${key !== 'PrintScreen' ? 'SceneBrick still holds Print Screen.' : ps.waiting ? 'Print Screen opens SceneBrick after you sign out and in once. Ctrl+Shift+X works until then.' : 'Print Screen opens SceneBrick.'} <button class="btn" data-a="ps-back">${os('Give it back to Windows', 'Give it back')}</button></span>`
+      : key === 'PrintScreen' && ps.windows ? `<span class="hk-note">${icons.capture} ${os("Windows' own capture tool has this key.", "Your desktop's own screenshot tool has this key.")} ${ps.by_hand ? PS_HAND + ' ' : ''}<button class="btn" data-a="ps-take">${ps.by_hand ? os("Open Windows' settings", 'Open the key settings') : 'Use Print Screen here'}</button></span>` : '');
   /* the chosen key is another app's: what works now */
   const instead = (key: string) => captureKey() === key.replace('PrintScreen', 'Print Screen') ? '' : `<span class="hk-note">${icons.lock} Taken by another app. ${esc(captureKey())} works now.</span>`;
   const sel = (name: string, opts: [string, string][], v: string) =>
@@ -66,14 +67,14 @@ export async function settingsPage(main: HTMLElement): Promise<void> {
     ${q('What do you do?', sel('job', JOBS, settings.job || 'everyday') + '<span>Draw shows these icons first.</span>')}
     ${q('Treat these words as private', `<textarea rows="3" data-words aria-label="Treat these words as private" placeholder="Customer, site… one a line">${esc(settings.mcp_words ?? '')}</textarea><span>Blacked out with the other private info: in exports, guides, Batch, incidents and for AI apps. In a capture, when you press Find private info.</span>`)}
     ${q('Text in pictures is in', sel('ocr_lang', OCR_LANGS, settings.ocr_lang || 'eng') + '<span>For Copy text and Find private info.</span>')}
-    ${q('Start with Windows?', sel('autostart', [['false', 'No'], ['true', 'Yes, in the tray']], String(settings.autostart)) + `<span>${settings.autostart ? 'Your key works right after you sign in.' : 'Your key works once you have opened SceneBrick.'}</span>`)}
+    ${q(os('Start with Windows?', 'Start with the computer?'), sel('autostart', [['false', 'No'], ['true', 'Yes, in the tray']], String(settings.autostart)) + `<span>${settings.autostart ? 'Your key works right after you sign in.' : 'Your key works once you have opened SceneBrick.'}</span>`)}
     ${q('Open Studio faster?', sel('keep_warm', [['false', 'No, close it fully'], ['true', 'Yes, keep it ready']], String(settings.keep_warm)) + '<span>Keeping it ready uses more memory.</span>')}
     ${q('After a capture is saved', sel('note_after_save', [['true', 'Show a small note'], ['false', 'Nothing']], String(settings.note_after_save ?? true)) + '<span>Only when Studio is closed. Edit and Open are on it.</span>')}
     ${speedTile()}
-    ${q('Pictures open in', sel('open_with', [['view', 'Quick view (fast)'], ['edit', 'Edit']], settings.open_with ?? 'view') + `<span>← → next picture, E edit, Delete to the Recycle Bin. To make SceneBrick your viewer, pick it in Windows:</span><div class="row"><button class="btn" data-a="defaults">${icons.open} Default apps</button>${noAsk ? `<button class="btn ghost" data-a="ask-again" title="Quick view deletes without asking">${icons.trash} Ask before deleting</button>` : ''}</div>`)}
+    ${q('Pictures open in', sel('open_with', [['view', 'Quick view (fast)'], ['edit', 'Edit']], settings.open_with ?? 'view') + `<span>← → next picture, E edit, Delete to the ${os('Recycle Bin. To make SceneBrick your viewer, pick it in Windows:', 'Trash. To make SceneBrick your viewer:')}</span><div class="row"><button class="btn" data-a="defaults">${icons.open} Default apps</button>${noAsk ? `<button class="btn ghost" data-a="ask-again" title="Quick view deletes without asking">${icons.trash} Ask before deleting</button>` : ''}</div>`)}
     ${q('Let AI apps use SceneBrick?', sel('ai_mode', [['off', 'No'], ['look', 'Yes, look and draft'], ['add', 'Yes, and add pictures and use the screen']], aiNow) + `<span>It can't share or delete. Adding a picture, a story or a caption, taking a picture of your screen, watching it for a text and drawing on it ask you each time.</span><div class="ai-box">${aiFirst}</div><span>In the AI app, add this command (MCP):</span><div class="row"><code class="mcp-cmd">${mcpCmd.split(' ').map(w => (w.startsWith('-') ? `<span>${esc(w)}</span>` : esc(w))).join(' ')}</code><button class="btn ghost" data-a="mcp-copy" title="Copy" aria-label="Copy the command">${icons.copy}</button></div>`)}
     ${q('AI tools in Draw?', sel('mcp_client', [['false', 'No'], ['true', 'Yes']], String(settings.mcp_client ?? false)) + `<span>Tool programs (MCP) you add here can make pictures and diagrams. SceneBrick stays offline; a tool you add may not.</span><div class="mcp-list">${serversHtml()}</div><div class="row"><button class="btn" data-a="mcp-add">${icons.plus} Add a tool program</button></div>`)}
-    ${q('Look', sel('theme', [['system', 'Like Windows'], ['light', 'Light'], ['dark', 'Dark']], settings.theme)
+    ${q('Look', sel('theme', [['system', os('Like Windows', 'Like the desktop')], ['light', 'Light'], ['dark', 'Dark']], settings.theme)
       + `<div class="swatches" role="group" aria-label="Accent colour">${ACCENTS.map(([id, name, c]) => `<button data-accent="${id}" title="${name}" aria-label="${name}" aria-pressed="${(settings.accent || 'teal') === id}" style="background:${c}"></button>`).join('')}</div>`)}
     ${q('About SceneBrick', `<span>Free and open source (Apache-2.0). Nothing you capture leaves this PC unless you send it.</span><div class="row"><button class="btn" data-a="licences">${icons.steps} Licences</button></div>`)}
     </div></div>`;
@@ -129,7 +130,7 @@ export async function settingsPage(main: HTMLElement): Promise<void> {
       try {
         const ps = await (a === 'ps-take' ? api.printScreenTake() : api.printScreenGiveBack());
         main.querySelector('.hk-ps')!.innerHTML = psHtml(ps, settings.hotkey);
-        if (!ps.by_hand) toast(a === 'ps-take' ? 'Sign out and in once, then Print Screen opens SceneBrick' : 'Print Screen is back with Windows');
+        if (!ps.by_hand) toast(a === 'ps-take' ? os('Sign out and in once, then Print Screen opens SceneBrick', 'Print Screen opens SceneBrick') : os('Print Screen is back with Windows', 'Print Screen is back with your desktop'));
       } catch (err) { toast(errText(err), true); }
       return;
     }

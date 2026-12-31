@@ -12,6 +12,9 @@ pub enum Act {
     Add(Vec<String>),
     Batch(Vec<String>),
     Capture(String),
+    /// Desk and Live Draw, for a desktop that presses SceneBrick's keys (Linux on Wayland).
+    Desk,
+    LiveDraw,
     /// Studio, with any files it was given (projects, several pictures).
     Studio(Vec<String>),
     /// Started with Windows: the tray only.
@@ -33,6 +36,12 @@ pub fn parse(args: &[String]) -> Act {
     if let Some(i) = args.iter().position(|a| a == "--capture") {
         let mode = args.get(i + 1).map(String::as_str).filter(|m| ["region", "window", "screen"].contains(m)).unwrap_or("region");
         return Act::Capture(mode.to_string());
+    }
+    if flag("--desk") {
+        return Act::Desk;
+    }
+    if flag("--livedraw") {
+        return Act::LiveDraw;
     }
     let pictures: Vec<String> = files.iter().filter(|f| crate::viewer::is_picture(f)).cloned().collect();
     if flag("--batch") {
@@ -80,6 +89,8 @@ pub fn run(app: &AppHandle, act: Act) {
     match act {
         Act::Tray => {}
         Act::Capture(mode) => crate::capture::start(app, &mode),
+        Act::Desk => crate::desk::toggle(app),
+        Act::LiveDraw => crate::livedraw::key(app),
         Act::View(p) if crate::settings::load(app).open_with != "edit" => crate::viewer::open(app, p),
         Act::View(p) => to_studio(app, vec![p]),
         Act::Edit(files) | Act::Studio(files) => to_studio(app, files),

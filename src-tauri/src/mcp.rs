@@ -79,49 +79,11 @@ impl<W: Write> Session<W> {
     }
 }
 
-/// A Windows job: every program in it, and what those start, ends when the job's handle closes (SceneBrick crashing, too).
-#[cfg(windows)]
-struct Job(windows::Win32::Foundation::HANDLE);
-#[cfg(not(windows))]
-struct Job;
-
-#[cfg(windows)]
-impl Job {
-    fn with(child: &std::process::Child) -> Option<Job> {
-        use std::os::windows::io::AsRawHandle;
-        use windows::Win32::Foundation::HANDLE;
-        use windows::Win32::System::JobObjects::{
-            AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-        };
-        unsafe {
-            let job = Job(CreateJobObjectW(None, windows::core::PCWSTR::null()).ok()?);
-            let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
-            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-            SetInformationJobObject(job.0, JobObjectExtendedLimitInformation, (&raw const info).cast(), std::mem::size_of_val(&info) as u32).ok()?;
-            AssignProcessToJobObject(job.0, HANDLE(child.as_raw_handle())).ok()?;
-            Some(job)
-        }
-    }
-}
-#[cfg(not(windows))]
-impl Job {
-    fn with(_: &std::process::Child) -> Option<Job> {
-        None
-    }
-}
-#[cfg(windows)]
-impl Drop for Job {
-    fn drop(&mut self) {
-        let _ = unsafe { windows::Win32::Foundation::CloseHandle(self.0) };
-    }
-}
-
 /// A started tool program. Dropping it closes its input (most end at once) and then ends it.
 struct Running {
     child: std::process::Child,
     /// Ends whatever the program started itself (npx starts node), when this is dropped.
-    _job: Option<Job>,
+    _job: Option<crate::platform::Job>,
     session: Option<Session<std::process::ChildStdin>>,
 }
 
@@ -152,12 +114,6 @@ fn start(s: &Server) -> Result<Running, String> {
     let make = |program: &str, pre: &[&str]| {
         let mut c = Command::new(program);
         c.args(pre).args(&s.args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            /* CREATE_NO_WINDOW: no console flashes up */
-            c.creation_flags(0x0800_0000);
-        }
         c
     };
     if s.command.trim().is_empty() {
@@ -168,8 +124,7 @@ fn start(s: &Server) -> Result<Running, String> {
     let program = find_program(&s.command, &std::env::var("PATH").unwrap_or_default(), &std::env::var("PATHEXT").unwrap_or_default())
         .map(|p| p.to_string_lossy().to_string())
         .unwrap_or_else(|| s.command.clone());
-    let mut child = make(&program, &[]).spawn().map_err(|e| format!("{} could not start: {e}", s.name))?;
-    let job = Job::with(&child);
+    let (mut child, job) = crate::platform::spawn_tool(make(&program, &[])).map_err(|e| format!("{} could not start: {e}", s.name))?;
     let out = child.stdin.take().ok_or("The tool has no input.")?;
     let stdout = child.stdout.take().ok_or("The tool has no output.")?;
     let (tx, rx) = std::sync::mpsc::channel();
@@ -201,7 +156,7 @@ fn start(s: &Server) -> Result<Running, String> {
 /// PATHEXT. None when it has a folder or an ending already, or is not found: then it is started as typed.
 fn find_program(command: &str, path: &str, pathext: &str) -> Option<std::path::PathBuf> {
     let c = std::path::Path::new(command);
-    if !cfg!(windows) || c.components().count() != 1 || c.extension().is_some() {
+    if !crate::platform::ENDINGS || c.components().count() != 1 || c.extension().is_some() {
         return None;
     }
     let exts: Vec<&str> = pathext.split(';').map(str::trim).filter(|e| e.starts_with('.')).collect();

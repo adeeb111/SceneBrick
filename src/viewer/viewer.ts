@@ -2,6 +2,7 @@
 // on the graphics card, and zoom and pan only move it (nothing is redrawn). The pictures either side are read ahead
 // for instant flips; only those three are held. Keys: ← → next, wheel or + − zoom, double-click fit / actual size,
 // R turn (view only), Ctrl+C copy, E edit, Delete to the Recycle Bin, F11 full screen, Esc close.
+import { os } from '../core/os';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { listen } from '@tauri-apps/api/event';
 import { api, toast, errText } from '../api';
@@ -21,10 +22,10 @@ export async function viewer(): Promise<void> {
       <button data-a="copy" title="Copy (Ctrl+C)" aria-label="Copy">${icons.copy}</button>
       <button data-a="text" title="Copy the text in it (T)" aria-label="Copy the text in it">${icons.ocr}</button>
       <button data-a="edit" title="Edit (E)" aria-label="Edit" class="primary">${icons.edit}</button>
-      <button data-a="del" title="Move to the Recycle Bin (Delete)" aria-label="Move to the Recycle Bin">${icons.trash}</button>
+      <button data-a="del" title="${os('Move to the Recycle Bin', 'Move to the Trash')} (Delete)" aria-label="${os('Move to the Recycle Bin', 'Move to the Trash')}">${icons.trash}</button>
       <span class="vw-info"></span>
     </div>
-    <div class="vw-ask" hidden><span>Move to the Recycle Bin?</span><label><input type="checkbox" class="vw-noask"> Don't ask again</label>
+    <div class="vw-ask" hidden><span>${os('Move to the Recycle Bin', 'Move to the Trash')}?</span><label><input type="checkbox" class="vw-noask"> Don't ask again</label>
       <button data-a="yes" class="primary">${icons.trash} Delete</button><button data-a="no">Cancel</button></div>`;
   const img = document.querySelector<HTMLImageElement>('.vw-img')!, stage = document.querySelector<HTMLElement>('.vw-stage')!;
   const msg = document.querySelector<HTMLElement>('.vw-msg')!, bar = document.querySelector<HTMLElement>('.vw-bar')!;
@@ -130,7 +131,7 @@ export async function viewer(): Promise<void> {
     ask.hidden = true;
     const gone = path;
     try { await api.viewTrash(gone); } catch (e) { return toast(errText(e), true); }
-    toast('Moved to the Recycle Bin');
+    toast(os('Moved to the Recycle Bin', 'Moved to the Trash'));
     const i = list.indexOf(gone);
     list = list.filter(p => p !== gone);
     void urls.get(gone)?.then(URL.revokeObjectURL, () => undefined);

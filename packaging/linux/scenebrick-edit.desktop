@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Edit with SceneBrick
+Exec=scenebrick --edit %f
+Icon=scenebrick
+Terminal=false
+NoDisplay=true
+MimeType=image/png;image/jpeg;image/bmp;image/gif;image/webp;

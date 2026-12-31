@@ -1,37 +1,7 @@
 // The two tray icons: the only thing SceneBrick keeps running. Left-click on the bird takes a screenshot, on the pen
 // starts Live Draw; right-click on either opens Studio, where everything else lives (capture modes, Steps, Quit).
-use tauri::image::Image;
-use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use crate::platform;
 use tauri::{AppHandle, Emitter};
-
-pub fn build(app: &AppHandle) -> tauri::Result<()> {
-    one(app, "main", app.default_window_icon().cloned(), |a| crate::capture::start_from(a, "region", false))?;
-    /* without the pen SceneBrick still works: Live Draw has its key and its tile */
-    let _ = one(app, "draw", Some(tauri::include_image!("icons/livedraw.png")), crate::livedraw::pen);
-    set_draw_label(app, "");
-    Ok(())
-}
-
-fn one(app: &AppHandle, id: &str, icon: Option<Image<'_>>, left: fn(&AppHandle)) -> tauri::Result<()> {
-    let draw = id == "draw";
-    let mut tb = TrayIconBuilder::with_id(id).tooltip("SceneBrick");
-    if let Some(icon) = icon {
-        tb = tb.icon(icon);
-    }
-    tb.on_tray_icon_event(move |tray, ev| {
-        let app = tray.app_handle();
-        match ev {
-            TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } => left(app),
-            TrayIconEvent::Click { button: MouseButton::Right, button_state: MouseButtonState::Up, .. } => crate::studio::open(app, None),
-            /* the capture screen is always loaded; Live Draw loads while the mouse is on its way to the click */
-            TrayIconEvent::Enter { .. } | TrayIconEvent::Move { .. } if draw => crate::livedraw::near(app, true),
-            TrayIconEvent::Leave { .. } if draw => crate::livedraw::near(app, false),
-            _ => {}
-        }
-    })
-    .build(app)?;
-    Ok(())
-}
 
 #[tauri::command]
 pub fn set_steps(app: AppHandle, on: bool) -> Result<(), String> {
@@ -41,11 +11,13 @@ pub fn set_steps(app: AppHandle, on: bool) -> Result<(), String> {
 }
 
 pub fn set_hotkey_label(app: &AppHandle, key: &str) {
+    platform::tray_key("main", key);
     label(app, "main", tip("SceneBrick", key, "take a screenshot"));
 }
 
 /// `key` is empty when Live Draw has none, or another app has it.
 pub fn set_draw_label(app: &AppHandle, key: &str) {
+    platform::tray_key("draw", key);
     label(app, "draw", tip("Live Draw", key, "draw on the screen"));
 }
 
