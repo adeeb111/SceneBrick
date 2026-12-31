@@ -4,7 +4,7 @@
     "module": "ESNext",
     "moduleResolution": "bundler",
     "lib": ["ES2023", "DOM", "DOM.Iterable"],
-    "types": ["vite/client"],
+    "types": ["vite/client", "node"],
     "strict": true,
     "noEmit": true,
     "skipLibCheck": true,
@@ -15,5 +15,5 @@
     "noFallthroughCasesInSwitch": true,
     "paths": { "mindbot": ["./vendor/mindbot/index.d.ts"], "mindbot/*": ["./vendor/mindbot/*.d.ts"] }
   },
-  "include": ["src", "tests"]
+  "include": ["src", "tests", "pi/src"]
 }

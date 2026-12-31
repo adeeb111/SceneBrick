@@ -164,8 +164,9 @@ function layers(g: MGraph): Map<string, number> {
   return L;
 }
 
-/** Places the flowchart around (cx, cy) as boxes and links. */
-export function mermaidClip(g: MGraph, cx: number, cy: number, color = '#1F5FD6'): Clip {
+/** Places the flowchart around (cx, cy) as boxes and links. `made` is filled with the box of each node;
+ *  `room` is for a caller that needs other sizes, or more room between the rows. */
+export function mermaidClip(g: MGraph, cx: number, cy: number, color = '#1F5FD6', made?: Map<string, DBox>, room?: { size: (n: MNode) => { w: number; h: number } | undefined; gap: number }): Clip {
   const L = layers(g);
   let depth = 1;
   for (const v of L.values()) if (v + 1 > depth) depth = v + 1;
@@ -187,6 +188,8 @@ export function mermaidClip(g: MGraph, cx: number, cy: number, color = '#1F5FD6'
     }
   }
   const size = (n: MNode) => {
+    const own = room?.size(n);
+    if (own) return own;
     const ls = n.label.split('\n'), longest = Math.max(...ls.map(l => l.length));
     if (n.shape === 'circle') { const d = Math.max(56, longest * 6.6 + 22); return { w: d, h: d }; }
     return { w: Math.max(84, Math.min(220, longest * 6.6 + 26)), h: Math.max(36, ls.length * 15 + 18) };
@@ -196,7 +199,7 @@ export function mermaidClip(g: MGraph, cx: number, cy: number, color = '#1F5FD6'
   const boxes = new Map<string, DBox>();
   const rowSpan = rows.map(r => r.reduce((s, n) => s + (across ? size(n).w : size(n).h), 0) + (r.length - 1) * (across ? 40 : 28));
   const rowDepth = rows.map(r => Math.max(...r.map(n => (across ? size(n).h : size(n).w))));
-  const gap = across ? 54 : 70;
+  const gap = Math.max(across ? 54 : 70, room?.gap ?? 0);
   const total = rowDepth.reduce((s, d) => s + d, 0) + (depth - 1) * gap;
   let along = -total / 2;
   rows.forEach((r, ri) => {
@@ -206,7 +209,7 @@ export function mermaidClip(g: MGraph, cx: number, cy: number, color = '#1F5FD6'
       const s = size(n), extent = across ? s.w : s.h;
       const u = side + extent / 2, v = g.dir === 'BT' || g.dir === 'RL' ? -mid : mid;
       const b: DBox = { id: uid('DB:'), text: n.label, shape: n.shape, x: cx + (across ? u : v), y: cy + (across ? v : u), w: s.w, h: s.h, color };
-      boxes.set(n.id, b); p.boxes.push(b);
+      boxes.set(n.id, b); made?.set(n.id, b); p.boxes.push(b);
       side += extent + (across ? 40 : 28);
     }
     along += rowDepth[ri] + gap;

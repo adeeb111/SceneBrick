@@ -14,6 +14,7 @@
     "check:comments": "node scripts/trailing-comments.mjs",
     "test:ui": "vite build && python tests/ui/run.py",
     "coverage:ui": "node scripts/ui-coverage.mjs",
+    "pi": "node pi/build.mjs",
     "setup:pack": "node scripts/setup-pack.mjs"
   },
   "dependencies": {

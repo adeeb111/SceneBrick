@@ -29,7 +29,6 @@ One monitor, 1920x1080 at 125%. Another screenshot program held Print Screen: Ct
   Collect shows the new one); Evidence `com1.log` (made as `com1_.log`); Incident on real shots with Compare; Save as while drawing; white board. Reading
   the text of a wide area (54 words): 3.2 s each time.
 - **Not reached:** AI apps' tools with AI apps on (his setting), two monitors, 150%, sleep, Teams or Outlook, signed build, MSIX; Ask's Memory "Remember" and a 3000-character question got no answer in the test page.
-
 ## Ideas from the testers, his call
 Welcome card promises Print Screen before "Use it here" and signing out; Export has no plain PNG choice; Edit/Draw/Story are both side bar and editor tabs; Tutorial has no title or way back; Home lights Live Draw, not Region; the saved note names no folder; Draw's undo is two steps for a named box and never greys; a missing drawing opens blank without a word; story text scenes are cut to 3 lines; `make_story` covers only the first scene's picture.
 
@@ -39,6 +38,7 @@ Welcome card promises Print Screen before "Use it here" and signing out; Export 
 | 1 | The Live Draw key, then "Not reached" above and the Store part of `docs/WINDOWS-CHECKS.md`, then 1.1 | **PC session** |
 | 2 | The rest of P0: 30 warm and 5 first captures, 200 capture and cancel rounds with memory before and after, mixed scaling, a monitor unplugged, locked screen, upgrade and going back | after 1 |
 | 3 | Left out on purpose: reading text by itself after each capture, redaction profiles, the display scale of a scrolling capture; in Live Draw: showing keys and clicks (needs a keyboard hook), a live magnifier (it works on a frozen screen), drawings that follow a window | ask him |
+| 5 | **Engine for the Pi** (`pi/`, branch `pi`, 30 December): films with sound, story, Draw and finding text, for MindBuddy; no window. `npm run pi` makes `pi/dist`, `pi/README.md` says how it is called. Not run on a real Pi 5 and not wired into MindBuddy: it needs ffmpeg and a service of its own there. Still misses some words on painted backgrounds | he tries it |
 | 4 | SceneBrick Watch (recording in the background) is parked until he brings it up. Then: the PC monitor link, P4 guides that share a step, P3 rules, P6 short replay last | after |
 
 ## New on dev-1.0, not released
