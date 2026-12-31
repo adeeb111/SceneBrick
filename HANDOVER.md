@@ -38,7 +38,7 @@ Welcome card promises Print Screen before "Use it here" and signing out; Export 
 | 1 | The Live Draw key, then "Not reached" above and the Store part of `docs/WINDOWS-CHECKS.md`, then 1.1 | **PC session** |
 | 2 | The rest of P0: 30 warm and 5 first captures, 200 capture and cancel rounds with memory before and after, mixed scaling, a monitor unplugged, locked screen, upgrade and going back | after 1 |
 | 3 | Left out on purpose: reading text by itself after each capture, redaction profiles, the display scale of a scrolling capture; in Live Draw: showing keys and clicks (needs a keyboard hook), a live magnifier (it works on a frozen screen), drawings that follow a window | ask him |
-| 5 | **Engine for the Pi** (`pi/`, branch `pi`, 30 December): films with sound, story, Draw and finding text, for MindBuddy; no window. `npm run pi` makes `pi/dist`, `pi/README.md` says how it is called. Not run on a real Pi 5 and not wired into MindBuddy: it needs ffmpeg and a service of its own there. Still misses some words on painted backgrounds | he tries it |
+| 5 | **Engine for the Pi** (`pi/`, branch `pi`, 30 December): films with sound, story, Draw and finding text, for MindBuddy; no window. `npm run pi` makes `pi/dist`, `pi/README.md` says how it is called. In MindBuddy it is the service `buddy-film`, on that repo's branch `film`, not merged; no page there calls it yet. Not run on a real Pi 5. Still misses some words on painted backgrounds | he tries it |
 | 4 | SceneBrick Watch (recording in the background) is parked until he brings it up. Then: the PC monitor link, P4 guides that share a step, P3 rules, P6 short replay last | after |
 
 ## New on dev-1.0, not released
