@@ -1,0 +1,8 @@
+# SceneBrick
+
+> Capture a window, annotate screenshots or draw on your live screen with Ctrl+Shift+D. Create step-by-step guides offline on Windows.
+
+- [Official website](https://scenebrick.com/)
+- [Release notes and downloads](https://github.com/adeeb111/SceneBrick/releases/tag/v1.1.0)
+- [Privacy](https://scenebrick.com/privacy.html)
+- [Project repository](https://github.com/adeeb111/SceneBrick)
