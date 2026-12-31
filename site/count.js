@@ -2,7 +2,7 @@
 (function () {
   "use strict";
   /* The public code of this site, 32 letters and digits. It is no password. While it is empty nothing is counted and nothing is loaded. */
-  var code = "";
+  var code = "af03df616514465d9955070916026c4a";
   var here = /^(?:(?:www\.)?scenebrick\.com)$/.test(location.hostname);
   if (!here || !/^[a-f0-9]{32}$/i.test(code) || navigator.doNotTrack === "1" || navigator.globalPrivacyControl === true) return;
   var s = document.createElement("script");
