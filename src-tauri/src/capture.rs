@@ -6,7 +6,7 @@
 // are dropped, and the overlays hide and reload, ready for the next one.
 use serde::Serialize;
 use std::sync::{Arc, Mutex};
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 
 use crate::library::{self, Captured, ShotInfo};
 use crate::platform::{self, app_version, cursor_now, ease, freeze, give, keys_to_page, live, still, watch_page, window_list};
@@ -58,6 +58,8 @@ pub struct FrameInfo {
 }
 
 struct Frame {
+    /// How many pixels the picture has for each of the screen's (1 nearly everywhere).
+    k: f64,
     info: FrameInfo,
     rgba: Arc<Vec<u8>>,
 }
@@ -235,7 +237,7 @@ fn run(app: &AppHandle, mode: &str, pressed: u64, pointing: bool) {
             pressed,
             grabbed,
         };
-        frames.push(Frame { info, rgba });
+        frames.push(Frame { k: f64::from(kx), info, rgba });
     }
     /* overlays already waiting get the capture now; one still loading asks for it when it is ready (capture_armed) */
     let mut hand: Vec<(FrameInfo, Arc<Vec<u8>>)> = vec![];
@@ -357,8 +359,7 @@ fn fail(app: &AppHandle, why: &str) {
 fn put(app: &AppHandle, geo: &[Place]) {
     for (index, (x, y, w, h)) in geo {
         if let Some(win) = app.get_webview_window(&label(*index)) {
-            let _ = win.set_position(PhysicalPosition::new(*x, *y));
-            let _ = win.set_size(PhysicalSize::new(*w, *h));
+            platform::over(&win, (*x, *y, *w, *h));
         }
     }
 }
@@ -382,12 +383,14 @@ fn place(app: &AppHandle, geo: &[Place]) {
             .decorations(false)
             .always_on_top(true)
             .skip_taskbar(true)
-            .resizable(false)
+            .resizable(platform::GROWS)
+            .min_inner_size(20.0, 20.0)
             .shadow(false)
             .visible(false)
             .focused(true)
             .build()
             .map(|w| {
+                platform::cover(&w);
                 still(&w);
                 watch_page(&w, *index, page_failed);
             });
@@ -422,12 +425,7 @@ pub fn warm(app: &AppHandle) {
     let a = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(1500));
-        let geo: Vec<Place> = xcap::Monitor::all()
-            .unwrap_or_default()
-            .iter()
-            .enumerate()
-            .filter_map(|(i, m)| Some((i, (m.x().ok()?, m.y().ok()?, m.width().ok()?, m.height().ok()?))))
-            .collect();
+        let geo: Vec<Place> = platform::monitors().unwrap_or_default().iter().enumerate().map(|(i, m)| (i, (m.x, m.y, m.w, m.h))).collect();
         let b = a.clone();
         let _ = a.run_on_main_thread(move || place(&b, &geo));
         rest_soon(&a);
@@ -527,15 +525,15 @@ pub(crate) struct Shot {
 
 /// Every monitor's picture, at the moment of the key.
 pub(crate) fn grab_monitors() -> Result<Vec<Shot>, String> {
-    let monitors = xcap::Monitor::all().map_err(|e| e.to_string())?;
+    let monitors = platform::monitors()?;
     let mut why = None;
     let shots: Vec<Shot> = monitors
         .iter()
         .enumerate()
         .filter_map(|(index, m)| {
-            let (x, y, w, h) = (m.x().ok()?, m.y().ok()?, m.width().ok()?, m.height().ok()?);
-            let img = m.capture_image().map_err(|e| why = Some(e.to_string())).ok()?;
-            Some(Shot { index, x, y, w, h, scale: m.scale_factor().unwrap_or(1.0), primary: m.is_primary().unwrap_or(false), iw: img.width(), ih: img.height(), img })
+            let (x, y, w, h) = (m.x, m.y, m.w, m.h);
+            let img = m.look.capture_image().map_err(|e| why = Some(e.to_string())).ok()?;
+            Some(Shot { index, x, y, w, h, scale: m.scale, primary: m.primary, iw: img.width(), ih: img.height(), img })
         })
         .collect();
     match why {
@@ -627,7 +625,7 @@ pub fn capture_ready(app: AppHandle, m: usize, gen: u32) -> Option<Press> {
 }
 
 /// The freeze screen was pressed (picture pixels of monitor `m`).
-#[allow(dead_code, reason = "only where there is a freeze screen")]
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 pub fn freeze_press(app: &AppHandle, m: usize, x: i32, y: i32) {
     let st = app.state::<State>();
     let mut s = st.lock().unwrap();
@@ -637,7 +635,7 @@ pub fn freeze_press(app: &AppHandle, m: usize, x: i32, y: i32) {
 }
 
 /// ...and let go (picture pixels of the monitor it was pressed on).
-#[allow(dead_code, reason = "only where there is a freeze screen")]
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 pub fn freeze_release(app: &AppHandle, x: i32, y: i32) {
     let st = app.state::<State>();
     let mut s = st.lock().unwrap();
@@ -665,6 +663,7 @@ fn close_overlays(app: &AppHandle) {
             let _ = w.reload();
         }
     }
+    platform::keys_back();
     crate::livedraw::during_capture(app, false);
     rest_soon(app);
 }
@@ -763,7 +762,7 @@ pub async fn capture_finish(app: AppHandle, request: tauri::ipc::Request<'_>) ->
         let win = win.filter(|w| !joined || areas.iter().all(|a| shown_window(&f.info.windows, a).is_some_and(|x| x.pid == w.pid)));
         let shot = ShotInfo { taken: f.info.grabbed, app: win.map(|w| w.app.clone()).unwrap_or_default(), version: String::new(), scale: f.info.scale, how: if joined { "areas".into() } else { f.info.mode.clone() } };
         let live = win.map(|w| (w.hwnd, f.info.x, f.info.y, if w.title.is_empty() { w.app.clone() } else { w.title.clone() }));
-        let at = (region.len() == 4).then(|| (f.info.x + region[0], f.info.y + region[1]));
+        let at = (region.len() == 4).then(|| (f.info.x + (f64::from(region[0]) / f.k) as i32, f.info.y + (f64::from(region[1]) / f.k) as i32));
         (shot, win.map_or(0, |w| w.pid), live, at)
     });
     if ["saveas", "edit", "scroll"].contains(&action.as_str()) {
@@ -888,7 +887,7 @@ pub fn deliver(app: &AppHandle, action: &str, png: Vec<u8>, at: Captured) -> Res
     let gen = at.gen;
     match action {
         "copy" => {
-            let Err(e) = copy_png(&png) else {
+            let Err(e) = crate::clipboard::copy_png(&png) else {
                 crate::note::show(app, crate::note::Note { text: "Copied, not saved".into(), collection, ..Default::default() });
                 return Ok("Copied".into());
             };
@@ -910,13 +909,13 @@ pub fn deliver(app: &AppHandle, action: &str, png: Vec<u8>, at: Captured) -> Res
                 .blocking_save_file();
             /* the overlay is already gone: a cancelled dialog or a failed write keeps the picture in the collection */
             let keep = move |why: &str, at: Captured, png: &[u8]| -> Result<String, String> {
-                let item = library::save_png(app, &collection, png, at).map_err(|e| on_clipboard(e, copy_png(png)))?;
+                let item = library::save_png(app, &collection, png, at).map_err(|e| on_clipboard(e, crate::clipboard::copy_png(png)))?;
                 let _ = app.emit("library-changed", &collection);
                 let msg = format!("{why}; kept in {collection} as {}", item.label);
                 crate::note::show(app, crate::note::Note { text: msg.clone(), collection: collection.clone(), file: item.file, secs: 0 });
                 Ok(msg)
             };
-            let Some(path) = path.and_then(|p| p.into_path().ok()) else { return keep("Not saved as a file", at, &png) };
+            let Some(path) = path.and_then(|p| p.into_path().ok()).map(|p| library::ended(p, "png")) else { return keep("Not saved as a file", at, &png) };
             if library::is_kept(app, &path) {
                 return keep("That file belongs to a collection", at, &png);
             }
@@ -933,7 +932,7 @@ pub fn deliver(app: &AppHandle, action: &str, png: Vec<u8>, at: Captured) -> Res
         }
         "scroll" => Ok(String::new()),
         "edit" => {
-            let item = library::save_png(app, &collection, &png, at).map_err(|e| on_clipboard(e, copy_png(&png)))?;
+            let item = library::save_png(app, &collection, &png, at).map_err(|e| on_clipboard(e, crate::clipboard::copy_png(&png)))?;
             keep_marks(app, gen, &collection, &item.sha256);
             crate::studio::open(app, Some(format!("edit/{}/{}", library::pct_encode(&collection), library::pct_encode(&item.file))));
             Ok(String::new())
@@ -941,7 +940,7 @@ pub fn deliver(app: &AppHandle, action: &str, png: Vec<u8>, at: Captured) -> Res
         _ => {
             // "tray" and "save": into the active collection, and on the clipboard too, the way people expect
             // the clipboard first: that is what the person waits for to paste, and saving also makes the small picture
-            let copied = copy_png(&png);
+            let copied = crate::clipboard::copy_png(&png);
             let item = match library::save_png(app, &collection, &png, at) {
                 Ok(i) => i,
                 Err(e) => return Err(on_clipboard(e, copied)),
@@ -968,22 +967,6 @@ fn on_clipboard(why: String, copied: Result<(), String>) -> String {
     if copied.is_ok() { format!("{why} It is on the clipboard: paste it somewhere to keep it.") } else { why }
 }
 
-pub fn copy_png(png: &[u8]) -> Result<(), String> {
-    let img = crate::library::decode(png)?.into_rgba8();
-    let (w, h) = (img.width() as usize, img.height() as usize);
-    /* a remote desktop or a clipboard program can hold it for a moment: about a second of tries */
-    let mut tries = 0;
-    loop {
-        let put = arboard::Clipboard::new().and_then(|mut cb| cb.set_image(arboard::ImageData { width: w, height: h, bytes: img.as_raw().into() }));
-        match put {
-            Ok(()) => return Ok(()),
-            Err(e) if tries >= 6 => return Err(e.to_string()),
-            Err(_) => tries += 1,
-        }
-        std::thread::sleep(std::time::Duration::from_millis(150));
-    }
-}
-
 /// Studio's Last region: Studio gets out of the way first, or it would be in the picture.
 pub fn repeat_from_studio(app: &AppHandle) {
     let a = app.clone();
@@ -1007,12 +990,12 @@ fn repeat_last_now(app: &AppHandle) -> bool {
         return false;
     };
     let taken = || -> Result<(Vec<u8>, Captured), String> {
-        let monitors = xcap::Monitor::all().map_err(|e| e.to_string())?;
+        let monitors = platform::monitors()?;
         let mon = monitors.get(m).ok_or("that monitor is not connected.")?;
-        let part = grab_region(mon, x, y, w, h).ok_or("the monitor did not answer.")?;
+        let part = platform::region(mon, x, y, w, h).ok_or("the monitor did not answer.")?;
         let mut png = vec![];
         image::DynamicImage::ImageRgba8(part).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).map_err(|e| e.to_string())?;
-        Ok((png, from_screen("repeat", mon.scale_factor().unwrap_or(0.0))))
+        Ok((png, from_screen("repeat", mon.scale)))
     };
     match taken() {
         Err(why) => crate::studio::notify(app, format!("Can't take the last region: {why}")),
@@ -1028,33 +1011,11 @@ fn repeat_last_now(app: &AppHandle) -> bool {
     true
 }
 
-/// One region of a monitor (in its pixels), kept inside the monitor. Only the region is grabbed, not the whole screen
-/// (a 4K screen is 33 MB a grab); if that fails, the whole screen is grabbed and cut.
-pub fn grab_region(mon: &xcap::Monitor, x: i32, y: i32, w: u32, h: u32) -> Option<image::RgbaImage> {
-    let (mw, mh) = (mon.width().ok()?, mon.height().ok()?);
-    if mw == 0 || mh == 0 {
-        return None;
-    }
-    let x = x.clamp(0, mw as i32 - 1) as u32;
-    let y = y.clamp(0, mh as i32 - 1) as u32;
-    let (w, h) = (w.clamp(1, mw - x), h.clamp(1, mh - y));
-    if let Ok(img) = mon.capture_region(x, y, w, h) {
-        if img.width() == w && img.height() == h {
-            return Some(img);
-        }
-    }
-    let img = mon.capture_image().ok()?;
-    let x = x.min(img.width().saturating_sub(1));
-    let y = y.min(img.height().saturating_sub(1));
-    let (w, h) = (w.min(img.width() - x).max(1), h.min(img.height() - y).max(1));
-    Some(image::imageops::crop_imm(&img, x, y, w, h).to_image())
-}
-
 /// The page sends a finished picture to the clipboard (Studio's Copy).
 #[tauri::command(async)]
 pub fn copy_bytes(request: tauri::ipc::Request) -> Result<(), String> {
     let tauri::ipc::InvokeBody::Raw(png) = request.body() else { return Err("No picture.".into()) };
-    copy_png(png)
+    crate::clipboard::copy_png(png)
 }
 
 /// The page asks for a capture (Studio's buttons). A short wait lets Studio get out of the way first.
@@ -1086,7 +1047,7 @@ mod tests {
             gen: 1, index, x: 0, y: 0, w: 1, h: 1, scale: 1.0, primary: true, windows: vec![], cursor: None, pointing: true, mode: "region".into(),
             steps: false, ocr_lang: "eng".into(), words: String::new(), last: None, pressed: 0, grabbed: 0,
         };
-        Frame { info, rgba: Arc::new(vec![0; 4]) }
+        Frame { k: 1.0, info, rgba: Arc::new(vec![0; 4]) }
     }
 
     #[test]

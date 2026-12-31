@@ -1,5 +1,6 @@
 // The Export dialog: pick a format and a template, then save. Exported pictures are re-drawn, so no metadata leaves.
 import { api, toast, errText, type Item } from '../api';
+import { os } from '../core/os';
 import { esc, dialog } from '../ui/dom';
 import { icons } from '../ui/icons';
 import { prettyFrame, toPptx, manifest, copyOf, whenOf, FRAME_BGS } from '../core/extras';
@@ -219,8 +220,8 @@ async function evidenceReport(collection: string, items: Item[], blacked: number
     for (const h of hist.slice(-200)) out.push({ kind: 'meta', text: `${when(h.at)} · ${h.action} · ${name(h.file)}${h.sha256 && /edited|taken/.test(h.action) ? ` · SHA-256 ${h.sha256}` : ''}` });
   }
   out.push({ kind: 'h2', text: 'Check an original yourself' });
-  out.push({ kind: 'p', text: 'The pictures in this document are copies. To check an original from the SceneBrick folder, run this in PowerShell and compare the result with its SHA-256 above:' });
-  out.push({ kind: 'code', text: 'Get-FileHash "<file>" -Algorithm SHA256' });
+  out.push({ kind: 'p', text: `The pictures in this document are copies. To check an original from the SceneBrick folder, run this ${os('in PowerShell', 'in a terminal')} and compare the result with its SHA-256 above:` });
+  out.push({ kind: 'code', text: os('Get-FileHash "<file>" -Algorithm SHA256', 'sha256sum "<file>"') });
   return out;
 }
 

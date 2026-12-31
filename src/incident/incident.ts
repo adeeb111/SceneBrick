@@ -84,7 +84,7 @@ export async function checkFile(): Promise<void> {
   } catch (e) { toast(errText(e), true); }
 }
 export const finger = (fp: string) => `<div class="row">${icons.lock}<span>Fingerprint <code>${fp.slice(0, 16)}</code></span><button class="btn ghost" data-copyfp>${icons.copy} Copy</button></div>`;
-export const wireFinger = (fp: string) => document.querySelector('.dlg [data-copyfp]')?.addEventListener('click', () => void navigator.clipboard.writeText(fp).then(() => toast('Fingerprint copied'), e => toast(errText(e), true)));
+export const wireFinger = (fp: string) => document.querySelector('.dlg [data-copyfp]')?.addEventListener('click', () => void api.copyText(fp).then(() => toast('Fingerprint copied'), e => toast(errText(e), true)));
 
 export async function incident(main: HTMLElement, arg: string): Promise<void> {
   const [coll, id] = arg.split('/');

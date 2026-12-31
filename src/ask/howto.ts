@@ -1,4 +1,6 @@
 // How things are done in SceneBrick, in the words of its own buttons: Ask tells them, it never does them.
+import { os } from '../core/os';
+
 const inOrder = (id: string, title: string, words: string[]) => ({
   title,
   procedure: { id, version: 1, steps: words.map((_, i) => ({ id: `s${i + 1}`, tool: `${id}-${i + 1}`, authorization: 'none', pre: i ? [{ fact: `s${i}`, holds: true }] : [], effects: [{ fact: `s${i + 1}`, holds: true }] })) },
@@ -6,7 +8,7 @@ const inOrder = (id: string, title: string, words: string[]) => ({
 });
 
 export const HOWTO = [
-  inOrder('capture', 'take a screenshot', ['Press Print Screen (Ctrl+Shift+X works too)', 'Drag a region or click a window', 'Copy, save, pin it, or send it to Edit']),
+  inOrder('capture', 'take a screenshot', [os('Press Print Screen (Ctrl+Shift+X works too)', 'Press Print Screen, or the key in Settings'), 'Drag a region or click a window', 'Copy, save, pin it, or send it to Edit']),
   inOrder('steps', 'record steps for a guide', ['On Home, choose Record steps', 'Do the task: every capture is a numbered step', 'Turn Steps off and choose Make the tutorial']),
   inOrder('pin', 'pin a screenshot', ['Take the screenshot', 'Choose Pin: it stays on top of other windows']),
   inOrder('read', 'copy text from a screenshot', ['Open the picture in Collect', 'Choose Copy text', 'For a whole collection, choose Read all']),

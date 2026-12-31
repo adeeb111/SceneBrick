@@ -37,24 +37,46 @@ pub fn capture_keys() -> Vec<String> {
     IN_USE.lock().unwrap().clone()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn printscreen_state() -> PrintScreen {
     let windows = keys::system_has_it();
     PrintScreen { windows, taken: keys::taken(), waiting: !windows && keys::waiting(), by_hand: keys::by_hand() }
 }
 
+/// Desk's and Live Draw's keys, as far as they are free of each other and of the capture's (`used`), which goes first;
+/// then Desk's.
+pub fn others<'a>(desk: &'a str, draw: &'a str, used: &[&str]) -> (Option<&'a str>, Option<&'a str>) {
+    let same = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
+    let desk = Some(desk).filter(|d| !d.is_empty() && !used.iter().any(|u| same(u, d)));
+    let draw = Some(draw).filter(|d| !d.is_empty() && !desk.is_some_and(|k| same(k, d)) && !used.iter().any(|u| same(u, d)));
+    (desk, draw)
+}
+
 /// Print Screen opens SceneBrick: the system's own setting is changed, and what it was is kept.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn printscreen_take(app: AppHandle) -> Result<PrintScreen, String> {
     /* false: the person changes it, and the place to do that was opened */
-    if !keys::take()? {
+    let s = crate::settings::load(&app);
+    if !keys::take(&["PrintScreen", &s.desk_hotkey, &s.draw_hotkey])? {
         return Ok(printscreen_state());
     }
     let _ = crate::settings::update(&app, |s| {
         s.hotkey = "PrintScreen".into();
         s.prtsc_taken = true;
     });
-    /* on the main thread, where the keys arrive: changing them from another one can lock against a key pressed just then */
+    register_now(&app)?;
+    for _ in 0..keys::tries() {
+        if IN_USE.lock().unwrap().iter().any(|k| k == "PrintScreen") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        register_now(&app)?;
+    }
+    Ok(printscreen_state())
+}
+
+/// On the main thread, where the keys arrive: changing them from another one can lock against a key pressed just then.
+fn register_now(app: &AppHandle) -> Result<(), String> {
     let (tx, rx) = std::sync::mpsc::channel();
     let h = app.clone();
     app.run_on_main_thread(move || {
@@ -63,20 +85,26 @@ pub fn printscreen_take(app: AppHandle) -> Result<PrintScreen, String> {
     })
     .map_err(|e| e.to_string())?;
     let _ = rx.recv_timeout(std::time::Duration::from_secs(5));
-    Ok(printscreen_state())
+    Ok(())
 }
 
 /// The system's setting as it was before SceneBrick took the key.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn printscreen_give_back(app: AppHandle) -> Result<PrintScreen, String> {
     keys::give_back()?;
     let _ = crate::settings::update(&app, |s| s.prtsc_taken = false);
-    register(&app);
+    register_now(&app)?;
     Ok(printscreen_state())
 }
 
 /// Asked once, on the first start where something else has Print Screen: a small question, Yes takes the key.
 pub fn ask_once(app: &AppHandle) {
+    /* off the main thread: the system is asked who has the key, and it may be slow to answer */
+    let a = app.clone();
+    std::thread::spawn(move || ask(&a));
+}
+
+fn ask(app: &AppHandle) {
     let mut s = crate::settings::load(app);
     /* taken before, but an uninstall (as a reinstall over the top does) gave it back: ask again */
     if keys::ask_again(&s) {
@@ -88,13 +116,10 @@ pub fn ask_once(app: &AppHandle) {
     }
     let Some((ask, yes)) = keys::question(&s).filter(|_| !s.prtsc_asked) else { return };
     let _ = crate::settings::update(app, |s| s.prtsc_asked = true);
-    let a = app.clone();
-    std::thread::spawn(move || {
-        use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
-        if a.dialog().message(ask).title("SceneBrick").buttons(MessageDialogButtons::OkCancelCustom(yes.into(), "Not now".into())).blocking_show() {
-            let _ = printscreen_take(a);
-        }
-    });
+    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
+    if app.dialog().message(ask).title("SceneBrick").buttons(MessageDialogButtons::OkCancelCustom(yes.into(), "Not now".into())).blocking_show() {
+        let _ = printscreen_take(app.clone());
+    }
 }
 
 pub fn register(app: &AppHandle) {
@@ -126,8 +151,8 @@ pub fn register(app: &AppHandle) {
         used.push(FALLBACK);
     }
     /* Desk's key, unless it is the capture's: that one goes first */
-    let desk = set.desk_hotkey.clone();
-    if !desk.is_empty() && !used.iter().any(|u| u.eq_ignore_ascii_case(&desk)) {
+    let (desk, free_draw) = others(&set.desk_hotkey, &set.draw_hotkey, &used);
+    if let Some(desk) = desk {
         let took = desk.parse::<Shortcut>().is_ok_and(|sc| {
             gs.on_shortcut(sc, |app, _sc, ev| {
                 if ev.state == ShortcutState::Pressed {
@@ -144,7 +169,7 @@ pub fn register(app: &AppHandle) {
     let draw = &set.draw_hotkey;
     let mut draw_works = false;
     if !draw.is_empty() {
-        let own = draw.eq_ignore_ascii_case(&desk) || used.iter().any(|u| u.eq_ignore_ascii_case(draw));
+        let own = free_draw.is_none();
         let took = !own
             && draw.parse::<Shortcut>().is_ok_and(|sc| {
                 gs.on_shortcut(sc, |app, _sc, ev| {
@@ -177,7 +202,15 @@ pub fn register(app: &AppHandle) {
 
 #[cfg(test)]
 mod tests {
-    use super::keep_fallback;
+    use super::{keep_fallback, others};
+
+    #[test]
+    fn one_key_does_one_thing() {
+        assert_eq!(others("Shift+PrintScreen", "Ctrl+Shift+D", &["PrintScreen"]), (Some("Shift+PrintScreen"), Some("Ctrl+Shift+D")));
+        assert_eq!(others("ctrl+shift+x", "", &["PrintScreen", "Ctrl+Shift+X"]), (None, None));
+        assert_eq!(others("Ctrl+K", "ctrl+k", &[]), (Some("Ctrl+K"), None));
+        assert_eq!(others("", "Ctrl+K", &[]), (None, Some("Ctrl+K")));
+    }
 
     #[test]
     fn print_screen_keeps_a_second_key_while_windows_may_take_it() {

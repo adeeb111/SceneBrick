@@ -23,6 +23,15 @@ pub enum Act {
     Diagram(String),
 }
 
+/// What a second start was asked, from the folder it was in: "picture.png" is a file there, not in the running SceneBrick's.
+pub fn from(folder: &str, args: impl Iterator<Item = String>) -> Vec<String> {
+    args.map(|a| {
+        let there = std::path::Path::new(folder).join(&a);
+        if a.starts_with("--") || std::path::Path::new(&a).is_absolute() || !there.is_file() { a } else { there.to_string_lossy().into_owned() }
+    })
+    .collect()
+}
+
 /// Reads the arguments after the program's own name.
 pub fn parse(args: &[String]) -> Act {
     let flag = |f: &str| args.iter().any(|a| a == f);
@@ -164,6 +173,16 @@ fn add(app: &AppHandle, files: Vec<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_name_alone_is_a_file_in_the_folder_it_was_typed_in() {
+        let d = std::env::temp_dir().join(format!("sb-from-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("a.png"), b"x").unwrap();
+        let got = from(&d.to_string_lossy(), ["--view", "a.png", "b.png"].iter().map(|s| s.to_string()));
+        assert_eq!(got, ["--view".to_string(), d.join("a.png").to_string_lossy().into_owned(), "b.png".into()]);
+        let _ = std::fs::remove_dir_all(d);
+    }
 
     #[test]
     fn reads_what_explorer_and_the_jump_list_send() {

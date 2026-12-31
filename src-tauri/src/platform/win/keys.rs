@@ -59,13 +59,18 @@ pub fn by_hand() -> bool {
     packaged::yes()
 }
 
+/// Windows lets go of Print Screen at the next sign-in only: asking again changes nothing.
+pub fn tries() -> u32 {
+    0
+}
+
 /// Whether Ctrl+Shift+X is kept as well as the chosen key.
 pub fn second_too(want: &str) -> bool {
     keep_fallback(want, setting(), waiting() || packaged::yes())
 }
 
 /// Windows' setting is turned off, and what it was is kept. False: only its page was opened.
-pub fn take() -> Result<bool, String> {
+pub fn take(_keys: &[&str]) -> Result<bool, String> {
     if packaged::yes() {
         std::process::Command::new("explorer").arg("ms-settings:easeofaccess-keyboard").spawn().map_err(|e| e.to_string())?;
         return Ok(false);

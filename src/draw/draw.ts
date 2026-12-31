@@ -1188,7 +1188,10 @@ function run(main: HTMLElement, startPage: DPage, startWhere: { collection: stri
     /* as with a drop: a picture that cannot be placed says so */
     if (img) { e.preventDefault(); const f = img.getAsFile(); if (!f) return toast('That picture could not be read.', true); placeImage(f).catch(err => toast(errText(err), true)); return; }
     const t = e.clipboardData?.getData('text/plain');
-    if (t?.trim()) { e.preventDefault(); pasteText(t).catch(err => toast(errText(err), true)); }
+    if (t?.trim()) { e.preventDefault(); pasteText(t).catch(err => toast(errText(err), true)); return; }
+    /* some web views say nothing of a picture on the clipboard: SceneBrick looks itself */
+    e.preventDefault();
+    void api.pastePicture().then(b => (b.length ? placeImage(new File([b as BlobPart], 'picture.png', { type: 'image/png' })) : undefined)).catch(err => toast(errText(err), true));
   };
   addEventListener('keydown', onKey, { signal: life.signal });
   addEventListener('keyup', onUp, { signal: life.signal });

@@ -511,14 +511,14 @@ async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuff
       const { readWords, toCheck, wordsToText, worthCopying } = await import('../core/ocr');
       if (a === 'table') {
         const { copyTable } = await import('../core/table');
-        const got = await copyTable(await readWords(toRead(), info.ocr_lang || 'eng', 0));
+        const got = await copyTable(await readWords(toRead(), info.ocr_lang || 'eng', 0), api.copyText);
         return toast(got ? `Table copied: ${got.rows} rows, ${got.cols} columns${got.check}` : 'No table found here.');
       }
       if (a === 'ocr' || a === 'pintext') {
         const words = worthCopying(await readWords(toRead(), info.ocr_lang || 'eng', 0)), text = wordsToText(words);
         if (!text.trim()) return toast('No text found here.');
         if (a === 'pintext') { await api.pinText(text); return void api.captureCancel(info.gen); }
-        await navigator.clipboard.writeText(text);
+        await api.copyText(text);
         return toast(`${text.split(/\s+/).length} words copied${toCheck(words)}`);
       }
       const { privateFinder, lookToo } = await import('../core/blackout'), find = await privateFinder({ ocr_lang: info.ocr_lang, mcp_words: info.words });
@@ -556,7 +556,7 @@ async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuff
     box.addEventListener('click', async e => {
       const q = (e.target as HTMLElement).closest<HTMLElement>('[data-q]')?.dataset.q;
       try {
-        if (q === 'copy') { await navigator.clipboard.writeText(said); toast('Copied'); }
+        if (q === 'copy') { await api.copyText(said); toast('Copied'); }
         if (q === 'open') { await api.openLink(said); void api.captureCancel(info.gen); }
         if (q) box.remove();
       } catch (err) { toast(errText(err), true); }
@@ -772,7 +772,7 @@ async function start(m: number, info: FrameInfo, px: Uint8ClampedArray<ArrayBuff
       if (key === 'l' && info.last) { const [x, y, w, h] = info.last; choose({ x, y, w, h }); }
       if (key === 'c' && !e.ctrlKey) {
         const h = hex(mouse.x, mouse.y);
-        void navigator.clipboard.writeText(h).then(() => toast(`${h} copied`), err => toast(errText(err), true));
+        void api.copyText(h).then(() => toast(`${h} copied`), err => toast(errText(err), true));
       }
       if (e.key === 'Enter') {
         if (info.mode === 'window') { if (hoverWin) choose(hoverWin); }

@@ -15,6 +15,7 @@
     "allow-capture-finish",
     "allow-capture-marks",
     "allow-pin-text",
+    "allow-copy-text",
     "allow-open-link"
   ]
 }

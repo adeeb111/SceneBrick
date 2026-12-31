@@ -44,8 +44,13 @@ def ok(name, cond, info=''):
 def window_title_ok(t, want):
     return t == want
 
-async def page_for(b, view='studio', hash='', before='', key=True):
-    ctx = await b.new_context(viewport={'width': 1400, 'height': 860}, permissions=['clipboard-read', 'clipboard-write'])
+# The pages go by the browser's own name for the system (src/core/os.ts): here they are Windows' ones unless a test asks
+# for Linux', so that both are tested wherever this runs.
+WINDOWS = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36 Edg/143.0.0.0'
+LINUX = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15'
+
+async def page_for(b, view='studio', hash='', before='', key=True, agent=WINDOWS):
+    ctx = await b.new_context(user_agent=agent, viewport={'width': 1400, 'height': 860}, permissions=['clipboard-read', 'clipboard-write'])
     p = await ctx.new_page()
     errs = []
     p.on('pageerror', lambda e: errs.append(str(e)))
@@ -602,7 +607,7 @@ async def hunt(b):
 
     # Story: nothing under the props panel on a small screen or at 200%
     for vp, dsf in [((800, 600), 1), ((640, 430), 2)]:
-        ctx = await b.new_context(viewport={'width': vp[0], 'height': vp[1]}, device_scale_factor=dsf)
+        ctx = await b.new_context(user_agent=WINDOWS, viewport={'width': vp[0], 'height': vp[1]}, device_scale_factor=dsf)
         p = await ctx.new_page(); await p.add_init_script(MOCK); await p.goto(f'{URL}?view=studio#story'); await p.wait_for_timeout(900)
         r = await p.evaluate("(() => { const q = s => document.querySelector(s).getBoundingClientRect(); return { st: q('.sy-stage'), pr: q('.sy-props').left, md: q('.sy-modes').right, doc: document.documentElement.scrollWidth } })()")
         ok(f'story {vp[0]}x{vp[1]} at {dsf}x: nothing under the props', r['st']['right'] <= r['pr'] + 1 and r['md'] <= r['pr'] + 1 and r['doc'] <= vp[0] and r['st']['width'] > 100, str(r)[:200])
@@ -743,7 +748,7 @@ async def main():
     async with async_playwright() as pw:
         chrome = os.environ.get('CHROME') or next((c for c in ['/usr/bin/google-chrome', r'C:\Program Files\Google\Chrome\Application\chrome.exe'] if os.path.exists(c)), None)
         b = await pw.chromium.launch(executable_path=chrome, args=['--no-sandbox', '--enable-unsafe-swiftshader'])
-        which = sys.argv[1:] or ['home', 'collect', 'export', 'edit', 'draw', 'story', 'overlay', 'automate', 'settings', 'more', 'video', 'keys', 'photo', 'adjust', 'tutorial', 'hunt', 'viewer', 'batch', 'quick', 'note', 'incident', 'ask', 'daily', 'livedraw', 'saving', 'covers', 'closing', 'memory', 'tidy', 'fresh']
+        which = sys.argv[1:] or ['home', 'collect', 'export', 'edit', 'draw', 'story', 'overlay', 'automate', 'settings', 'more', 'video', 'keys', 'photo', 'adjust', 'tutorial', 'hunt', 'viewer', 'batch', 'quick', 'note', 'incident', 'ask', 'daily', 'livedraw', 'saving', 'covers', 'closing', 'memory', 'tidy', 'fresh', 'linux']
         if 'home' in which:
             p, errs = await page_for(b)
             ok('home renders tiles', await p.locator('.tile').count() >= 10)
@@ -1260,7 +1265,7 @@ async def main():
             ok('the PDF is in the package and is a PDF', z.read('report.pdf')[:5] == b'%PDF-'); open(TMP + 'scenebrick-ui-report.pdf', 'wb').write(z.read('report.pdf'))
             # the report opens on its own, with no network and nothing missing
             open(TMP + 'scenebrick-ui-report.html', 'wb').write(z.read('report.html'))
-            ctx = await b.new_context(offline=True, viewport={'width': 1100, 'height': 900}); q = await ctx.new_page(); await q.goto('file://' + TMP + 'scenebrick-ui-report.html')
+            ctx = await b.new_context(user_agent=WINDOWS, offline=True, viewport={'width': 1100, 'height': 900}); q = await ctx.new_page(); await q.goto('file://' + TMP + 'scenebrick-ui-report.html')
             ok('the report opens offline with its pictures', await q.evaluate("[...document.images].length === 2 && [...document.images].every(i => i.naturalWidth === 1280)"))
             await q.screenshot(path=TMP + 'scenebrick-ui-sent.png', full_page=True)
             # someone else checks it: whole, then with a file changed
@@ -2456,6 +2461,24 @@ async def main():
             ok('tutorial exports all formats', len(s) >= 5, ', '.join(f"{x['name']}:{x['n']}" for x in s))
             await p.screenshot(path=TMP + 'scenebrick-ui-tutorial.png')
             ok('tutorial no errors', not errs, '; '.join(errs)[:300])
+        if 'linux' in which:
+            # the same pages as Linux shows them: its words, and its recorder
+            p, errs = await page_for(b, hash='#settings', agent=LINUX)
+            await p.wait_for_timeout(700)
+            words = await p.evaluate("document.body.innerText")
+            ok('linux: settings say nothing of Windows', 'Windows' not in words and 'Recycle Bin' not in words, [l for l in words.split('\n') if 'Windows' in l or 'Recycle Bin' in l][:3])
+            ok('linux: starts with the computer', 'Start with the computer?' in words)
+            await p.context.close(); p, errs = await page_for(b, agent=LINUX)
+            await p.locator('.tile[data-a="clip"]').click(); await p.wait_for_selector('.clip-pick', timeout=5000)
+            await p.keyboard.press('Enter'); await p.wait_for_selector('.recbar', timeout=6000)
+            ok('linux: records the whole monitor', (await p.evaluate("window.__rec.start"))['w'] == 1280, await p.evaluate("window.__rec"))
+            await p.click('.recbar [data-r="pause"]'); await p.wait_for_timeout(200)
+            ok('linux: pause', await p.evaluate("window.__rec.calls.at(-1)") == 'pause' and await p.evaluate("document.querySelector('.recbar').classList.contains('paused')"))
+            await p.click('.recbar [data-r="pause"]'); await p.wait_for_timeout(200)
+            await p.click('.recbar [data-r="stop"]'); await p.wait_for_timeout(400)
+            ok('linux: goes on, stops, saves', await p.evaluate("window.__rec.calls.filter(c => c !== 'look').join()") == 'start,pause,resume,stop,finish', await p.evaluate("window.__rec.calls"))
+            ok('linux: no errors', not errs, '; '.join(errs)[:300])
+            await p.context.close()
         if 'video' in which:
             p, errs = await page_for(b)
             await p.evaluate('''navigator.mediaDevices.getDisplayMedia = async () => {

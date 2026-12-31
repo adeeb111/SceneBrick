@@ -8,6 +8,7 @@ pub mod jumplist;
 pub mod keys;
 pub mod live;
 pub mod livedraw;
+pub mod monitors;
 pub mod packaged;
 pub mod record;
 pub mod screen;

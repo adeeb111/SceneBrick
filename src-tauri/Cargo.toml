@@ -41,6 +41,8 @@ windows-core = "0.62"
 libc = "0.2"
 # the same GTK Tauri uses: raising a window, and live pins
 gtk = "0.19"
+# where the monitors are in real pixels, and whether there is a compositor
+x11rb = { version = "0.13", features = ["randr"] }
 # the web view itself: whether its page is still alive
 webkit2gtk = "3.1.0"
 

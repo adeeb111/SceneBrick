@@ -88,6 +88,7 @@ fn add(app: &AppHandle, what: What, w: f64, h: f64, spot: Option<((i32, i32), ta
                     let _ = win.set_position(tauri::PhysicalPosition::new(x - (i.x - o.x), y - (i.y - o.y)));
                 }
             }
+            crate::platform::small(&win);
             let _ = win.show();
             let _ = win.set_focus();
         }
@@ -308,15 +309,11 @@ pub fn pin_text(app: AppHandle, text: String) -> Result<(), String> {
 /// Pins what is on the clipboard now: a picture, else text. It is read only when the person asks, never watched.
 #[tauri::command(async)]
 pub fn pin_clipboard(app: AppHandle) -> Result<(), String> {
-    let mut cb = arboard::Clipboard::new().map_err(|e| e.to_string())?;
-    if let Ok(i) = cb.get_image() {
-        let img = image::RgbaImage::from_raw(i.width as u32, i.height as u32, i.bytes.into_owned()).ok_or("That picture can't be read.")?;
-        let mut png = vec![];
-        image::DynamicImage::ImageRgba8(img).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).map_err(|e| e.to_string())?;
+    if let Ok(png) = crate::clipboard::picture() {
         picture(&app, png, None);
         return Ok(());
     }
-    match cb.get_text() {
+    match crate::clipboard::text() {
         Ok(t) => text(&app, t),
         Err(_) => Err("Copy a picture or some text first.".into()),
     }

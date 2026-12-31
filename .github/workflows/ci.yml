@@ -1,4 +1,4 @@
-# Checks on every push to dev-1.0 and main: types, tests, the UI suite, the comment rule, Rust tests, the Windows
+# Checks on every push to dev-1.0, dev-1.2 and main: types, tests, the UI suite, the comment rule, Rust tests, the Windows
 # lint, and known vulnerabilities in what ships (npm and Rust), with an SBOM kept as an artifact. The Windows
 # installer is built only when started by hand or for a version tag. Releases: a beta tag (v0.1.0-beta.1) becomes a
 # hidden draft only the owner sees; a final tag (v0.1.0) is a draft too until scripts/finish-release.ps1 signs it and
@@ -6,7 +6,7 @@
 name: CI
 on:
   push:
-    branches: [dev-1.0, main]
+    branches: [dev-1.0, dev-1.2, main]
     tags: ['v*']
   pull_request:
   schedule:
@@ -15,6 +15,10 @@ on:
     inputs:
       windows:
         description: Build the Windows installer
+        type: boolean
+        default: false
+      linux:
+        description: Build the Linux packages
         type: boolean
         default: false
 permissions:
@@ -40,7 +44,10 @@ jobs:
       - run: npm sbom --sbom-format cyclonedx --omit dev > sbom.cdx.json
       - uses: actions/upload-artifact@v4
         with: { name: sbom, path: sbom.cdx.json }
+      - run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
       - run: cargo test --manifest-path src-tauri/Cargo.toml
+      # the Pi's engine is made from the same src/core
+      - run: sudo apt-get install -y ffmpeg fonts-inter && npm run pi && pi/dist/scenebrick self-test
       - name: The real program, asked as an AI app would
         run: npx tauri build --debug --no-bundle && xvfb-run -a python tests/mcp/run.py
       - run: cargo install cargo-audit --locked && cargo audit --file src-tauri/Cargo.lock && cargo audit --file setup/Cargo.lock
@@ -50,6 +57,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+      # what is only in platform/win is tested only here
+      - run: cargo test --manifest-path src-tauri/Cargo.toml
       - run: cargo clippy --manifest-path setup/Cargo.toml --all-targets -- -D warnings
       - run: cargo test --manifest-path setup/Cargo.toml
   windows:
@@ -73,6 +82,22 @@ jobs:
         shell: pwsh
       - uses: actions/upload-artifact@v4
         with: { name: SceneBrick-store, path: store/out/*.msix }
+  linux:
+    if: github.event_name == 'workflow_dispatch' && inputs.linux
+    needs: check
+    strategy:
+      matrix: { os: [ubuntu-24.04, ubuntu-24.04-arm] }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev libxrandr-dev libpipewire-0.3-dev libgbm-dev
+      - run: npm ci
+      - run: npx tauri build
+      - uses: actions/upload-artifact@v4
+        with: { name: SceneBrick-${{ matrix.os }}, path: "src-tauri/target/release/bundle/*/*.*" }
   release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: windows

@@ -2,9 +2,10 @@
 // straight from the screen, on Wayland from the frames the desktop hands over once the person says yes. Pausing ends a
 // piece and going on begins the next; at the end they are put behind each other without making them again. The take then
 // goes the same way as on Windows (clip.rs): the person picks where it is kept, and nothing recorded is lost.
+use crate::platform::monitors;
 use serde::Serialize;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
@@ -35,6 +36,8 @@ struct Take {
     dir: PathBuf,
     name: String,
     pieces: Vec<PathBuf>,
+    /// Pieces with nothing in them, so that no two have one name.
+    empty: usize,
     now: Option<Piece>,
 }
 
@@ -43,7 +46,7 @@ fn take_now() -> std::sync::MutexGuard<'static, Option<Take>> {
     TAKE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-const MISSING: &str = "Screen video needs ffmpeg. Install it with: sudo apt install ffmpeg";
+const MISSING: &str = "Screen video needs ffmpeg. Install it with: sudo apt install ffmpeg (Fedora: sudo dnf install ffmpeg-free)";
 
 #[derive(Serialize)]
 pub struct Screen {
@@ -60,18 +63,29 @@ pub fn rec_screens() -> Result<Vec<Screen>, String> {
     if Command::new("ffmpeg").arg("-version").stdout(Stdio::null()).stderr(Stdio::null()).status().is_err() {
         return Err(MISSING.into());
     }
-    let all = xcap::Monitor::all().map_err(|e| e.to_string())?;
-    Ok(all.iter().enumerate().filter_map(|(m, s)| Some(Screen { m, name: s.friendly_name().or_else(|_| s.name()).unwrap_or_default(), w: s.width().ok()?, h: s.height().ok()?, primary: s.is_primary().unwrap_or(false) })).collect())
+    Ok(monitors()?.into_iter().enumerate().map(|(m, s)| Screen { m, w: (f64::from(s.w) * s.k).round() as u32, h: (f64::from(s.h) * s.k).round() as u32, primary: s.primary, name: s.name }).collect())
 }
 
 /// What a monitor shows now, to pick the part to record on.
 #[tauri::command(async)]
 pub fn rec_still(m: usize) -> Result<tauri::ipc::Response, String> {
-    let all = xcap::Monitor::all().map_err(|e| e.to_string())?;
-    let img = all.get(m).ok_or("That monitor is gone.")?.capture_image().map_err(|e| e.to_string())?;
+    let img = monitors()?.get(m).ok_or("That monitor is gone.")?.look.capture_image().map_err(|e| e.to_string())?;
     let mut out = std::io::Cursor::new(vec![]);
     image::DynamicImage::ImageRgba8(img).to_rgb8().write_to(&mut out, image::ImageFormat::Jpeg).map_err(|e| e.to_string())?;
     Ok(tauri::ipc::Response::new(out.into_inner()))
+}
+
+/// The windows on that monitor, the top one first, in its picture's pixels: a click on one records it. None on Wayland.
+#[tauri::command(async)]
+pub fn rec_windows(m: usize) -> Vec<(i32, i32, i32, i32)> {
+    let Some(on) = monitors().ok().and_then(|l| l.into_iter().nth(m)) else { return vec![] };
+    let look = (on.x, on.y, on.w as i32, on.h as i32);
+    let at = |n: i32| (f64::from(n) * on.k).round() as i32;
+    super::screen::window_list()
+        .iter()
+        .filter_map(|w| crate::platform::inside((w.x, w.y, w.w as i32, w.h as i32), look))
+        .map(|(l, t, r, b)| (at(l), at(t), at(r - l), at(b - t)))
+        .collect()
 }
 
 #[tauri::command(async)]
@@ -85,7 +99,7 @@ pub fn rec_start(app: AppHandle, m: usize, x: u32, y: u32, w: u32, h: u32, fps: 
     if what.w < 16 || what.h < 16 {
         return Err("Pick a larger part.".into());
     }
-    let mut new = Take { what, dir: crate::clip::part_dir(&app)?, name: format!("take-{}", crate::library::now_ms()), pieces: vec![], now: None };
+    let mut new = Take { what, dir: crate::clip::part_dir(&app)?, name: format!("take-{}", crate::library::now_ms()), pieces: vec![], empty: 0, now: None };
     new.begin()?;
     *t = Some(new);
     Ok(())
@@ -93,7 +107,7 @@ pub fn rec_start(app: AppHandle, m: usize, x: u32, y: u32, w: u32, h: u32, fps: 
 
 #[tauri::command(async)]
 pub fn rec_pause() -> Result<(), String> {
-    take_now().as_mut().ok_or("Nothing is recording.")?.end()
+    take_now().as_mut().ok_or("Nothing is recording.")?.end(LONG)
 }
 
 #[tauri::command(async)]
@@ -120,19 +134,57 @@ pub fn rec_look() -> Result<u64, String> {
 #[tauri::command(async)]
 pub fn rec_stop() -> Result<(), String> {
     let mut t = take_now().take().ok_or("Nothing is recording.")?;
-    let ended = t.end();
-    let whole = t.join()?;
-    if whole.metadata().map(|m| m.len()).unwrap_or(0) == 0 {
-        let _ = std::fs::remove_file(&whole);
-        return ended.and(Err("Nothing was recorded.".into()));
+    let ended = t.end(LONG);
+    match t.join()? {
+        Some(whole) => crate::clip::adopt(whole),
+        None => ended.and(Err("Nothing was recorded.".into())),
     }
-    crate::clip::adopt(whole)
 }
 
-/// Studio closed or SceneBrick quits: what is recorded is kept.
-pub fn over() {
-    let _ = rec_stop();
+/// Whether a take is going on, or paused.
+pub fn going() -> bool {
+    take_now().is_some()
 }
+
+/// SceneBrick quits: the piece being written is closed and all of them stay where they are; the next start puts them
+/// together (`rescue`), so quitting is never held up.
+pub fn quitting() {
+    if let Some(mut t) = take_now().take() {
+        let _ = t.end(Duration::from_secs(2));
+    }
+}
+
+/// Pieces a quit or a crash left behind become one take each again. Before `clip::rescue` looks at the folder.
+pub fn rescue(dir: &Path) {
+    let mut takes = std::collections::BTreeMap::<String, Vec<(u32, PathBuf)>>::new();
+    for p in std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()) {
+        let name = p.file_name().unwrap_or_default().to_string_lossy().to_string();
+        /* a joining that never ended: its pieces are still there */
+        if name.ends_with(JOINING) {
+            let _ = std::fs::remove_file(&p);
+        } else if let Some((take, n)) = name.strip_suffix(".mp4.part").and_then(|n| n.rsplit_once('-')).and_then(|(t, n)| Some((t.to_string(), n.parse::<u32>().ok()?))).filter(|(t, _)| t.contains('-')) {
+            if p.metadata().is_ok_and(|m| m.len() < EMPTY) {
+                let _ = std::fs::remove_file(&p);
+            } else {
+                takes.entry(take).or_default().push((n, p));
+            }
+        }
+    }
+    for (name, mut pieces) in takes {
+        /* not the one being recorded now */
+        if take_now().as_ref().is_some_and(|t| t.name == name) {
+            continue;
+        }
+        pieces.sort();
+        let _ = join(dir, &name, pieces.into_iter().map(|p| p.1).collect());
+    }
+}
+
+const JOINING: &str = ".joining";
+/// How long a piece may take to end: what is still to be written goes to the disk.
+const LONG: Duration = Duration::from_secs(20);
+/// An MP4 with no picture in it is smaller than this: only its beginning was written.
+const EMPTY: u64 = 1500;
 
 fn why(said: &Mutex<String>) -> String {
     let s = said.lock().unwrap_or_else(|e| e.into_inner());
@@ -181,15 +233,14 @@ impl Drop for Frames {
 impl Take {
     fn begin(&mut self) -> Result<(), String> {
         let w = self.what;
-        let part = self.dir.join(format!("{}-{}.mp4.part", self.name, self.pieces.len() + 1));
+        let part = self.dir.join(format!("{}-{}.mp4.part", self.name, self.pieces.len() + self.empty + 1));
         let mut c = Command::new("ffmpeg");
         c.args(["-hide_banner", "-loglevel", "error", "-nostats", "-y"]);
         let fps = w.fps.to_string();
-        let monitors = xcap::Monitor::all().map_err(|e| e.to_string())?;
-        let on = monitors.get(w.m).ok_or("That monitor is gone.")?.clone();
+        let on = monitors()?.get(w.m).ok_or("That monitor is gone.")?.clone();
         let mut live = None;
         if super::desktop::wayland() {
-            let (from, fw, fh, first) = Frames::open(on)?;
+            let (from, fw, fh, first) = Frames::open(on.look)?;
             /* picked on a still picture, which may be larger or smaller than what comes now */
             if w.x + w.w > fw || w.y + w.h > fh {
                 return Err("The picture changed its size. Start again.".into());
@@ -197,9 +248,8 @@ impl Take {
             c.args(["-f", "rawvideo", "-pixel_format", "rgba", "-video_size", &format!("{fw}x{fh}"), "-framerate", &fps, "-i", "pipe:0", "-vf", &format!("crop={}:{}:{}:{}", w.w, w.h, w.x, w.y)]);
             live = Some((from, first));
         } else {
-            let (mx, my) = (on.x().map_err(|e| e.to_string())?, on.y().map_err(|e| e.to_string())?);
             let show = std::env::var("DISPLAY").map_err(|_| "There is no screen to record.")?;
-            c.args(["-f", "x11grab", "-draw_mouse", "1", "-framerate", &fps, "-video_size", &format!("{}x{}", w.w, w.h), "-i", &format!("{show}+{},{}", mx + w.x as i32, my + w.y as i32)]);
+            c.args(["-f", "x11grab", "-draw_mouse", "1", "-framerate", &fps, "-video_size", &format!("{}x{}", w.w, w.h), "-i", &format!("{show}+{},{}", on.x + w.x as i32, on.y + w.y as i32)]);
         }
         /* in pieces a player can open at any moment: a power cut costs a second, not the take */
         c.args(["-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-g", &(w.fps * 2).to_string(), "-movflags", "+frag_keyframe+empty_moov+default_base_moof", "-frag_duration", "1000000", "-flush_packets", "1", "-f", "mp4"]);
@@ -257,7 +307,7 @@ impl Take {
     }
 
     /// Ends the piece being written, and waits until it is whole.
-    fn end(&mut self) -> Result<(), String> {
+    fn end(&mut self, most: Duration) -> Result<(), String> {
         let Some(mut p) = self.now.take() else { return Ok(()) };
         if let Some((stop, t)) = p.feed.take() {
             stop.store(true, SeqCst);
@@ -266,38 +316,84 @@ impl Take {
         if let Some(mut i) = p.input.take() {
             let _ = i.write_all(b"q\n");
         }
-        let until = Instant::now() + Duration::from_secs(15);
-        loop {
+        let until = Instant::now() + most;
+        let ended = loop {
             match p.child.try_wait() {
-                Ok(Some(s)) => return if s.success() { Ok(()) } else { Err(why(&p.said)) },
+                Ok(Some(s)) => break if s.success() { Ok(()) } else { Err(why(&p.said)) },
                 Ok(None) if Instant::now() < until => std::thread::sleep(Duration::from_millis(20)),
                 _ => {
                     let _ = p.child.kill();
                     let _ = p.child.wait();
-                    return Err("The recording did not end by itself.".into());
+                    break Err("The recording did not end by itself.".into());
                 }
             }
+        };
+        /* paused before its first picture: there is nothing in it, and nothing went wrong */
+        if let Some(f) = self.pieces.last().filter(|f| f.metadata().map_or(0, |m| m.len()) < EMPTY) {
+            let _ = std::fs::remove_file(f);
+            self.pieces.pop();
+            self.empty += 1;
+            return if p.said.lock().unwrap_or_else(|e| e.into_inner()).contains("No space left") { ended } else { Ok(()) };
         }
+        ended
     }
 
-    /// All pieces as one file.
-    fn join(self) -> Result<PathBuf, String> {
-        let good: Vec<PathBuf> = self.pieces.into_iter().filter(|p| p.metadata().is_ok_and(|m| m.len() > 0)).collect();
-        let whole = self.dir.join(format!("{}.mp4.part", self.name));
-        let Some(first) = good.first() else { return std::fs::write(&whole, b"").map(|_| whole).map_err(|e| e.to_string()) };
-        let list = self.dir.join(format!("{}.txt", self.name));
-        let text: String = good.iter().map(|p| format!("file '{}'\n", p.to_string_lossy().replace('\'', "'\\''"))).collect();
-        std::fs::write(&list, text).map_err(|e| e.to_string())?;
-        let ok = Command::new("ffmpeg").args(["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-f", "concat", "-safe", "0", "-i"]).arg(&list).args(["-c", "copy", "-movflags", "+faststart", "-f", "mp4"]).arg(&whole).status().is_ok_and(|s| s.success());
-        let _ = std::fs::remove_file(&list);
-        if !ok {
-            /* the disk may be full: the pieces play by themselves, and the first one is the take */
-            let _ = std::fs::remove_file(&whole);
-            return if good.len() == 1 { std::fs::rename(first, &whole).map(|_| whole).map_err(|e| e.to_string()) } else { Err(format!("The pieces could not be joined. They are here: {}", self.dir.display())) };
+    fn join(self) -> Result<Option<PathBuf>, String> {
+        join(&self.dir, &self.name, self.pieces)
+    }
+}
+
+/// All pieces as one file; None when there is nothing in them.
+fn join(dir: &Path, name: &str, pieces: Vec<PathBuf>) -> Result<Option<PathBuf>, String> {
+    let good: Vec<PathBuf> = pieces.into_iter().filter(|p| p.metadata().is_ok_and(|m| m.len() >= EMPTY)).collect();
+    let whole = dir.join(format!("{name}.mp4.part"));
+    let Some(first) = good.first() else { return Ok(None) };
+    /* one piece is the take already (`clip::index` gives it its length) */
+    if good.len() == 1 {
+        return std::fs::rename(first, &whole).map(|_| Some(whole)).map_err(|e| e.to_string());
+    }
+    let made = dir.join(format!("{name}{JOINING}"));
+    let list: String = good.iter().map(|p| format!("file 'file:{}'\n", p.to_string_lossy().replace('\'', "'\\''"))).collect();
+    let mut c = Command::new("ffmpeg");
+    c.args(["-hide_banner", "-loglevel", "error", "-y", "-protocol_whitelist", "file,pipe", "-f", "concat", "-safe", "0", "-i", "pipe:0", "-c", "copy", "-f", "mp4"]).arg(&made).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null());
+    let ok = super::tools::spawn_kept(c).is_ok_and(|mut c| {
+        /* the list goes in and its end is told by letting go */
+        let sent = c.stdin.take().is_some_and(|mut i| i.write_all(list.as_bytes()).is_ok());
+        c.wait().is_ok_and(|s| s.success()) && sent
+    });
+    if !ok || std::fs::rename(&made, &whole).is_err() {
+        /* the disk may be full. Each piece plays by itself */
+        let _ = std::fs::remove_file(&made);
+        return Err(format!("The parts of the video could not be put together. They are in {} and come to Videos the next time SceneBrick starts.", dir.display()));
+    }
+    for p in &good {
+        let _ = std::fs::remove_file(p);
+    }
+    Ok(Some(whole))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pieces_left_behind_are_one_take_again() {
+        if Command::new("ffmpeg").arg("-version").stdout(Stdio::null()).status().is_err() {
+            return;
         }
-        for p in &good {
-            let _ = std::fs::remove_file(p);
+        let d = std::env::temp_dir().join(format!("sb-rec it's {}", crate::library::now_ms()));
+        std::fs::create_dir_all(&d).unwrap();
+        for n in [1, 2, 10] {
+            let ok = Command::new("ffmpeg").args(["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=64x64:d=1", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-f", "mp4"]).arg(d.join(format!("take-5-{n}.mp4.part"))).status().unwrap().success();
+            assert!(ok);
         }
-        Ok(whole)
+        std::fs::write(d.join("take-5-11.mp4.part"), b"only a beginning").unwrap();
+        std::fs::write(d.join("take-5.joining"), b"half").unwrap();
+        std::fs::write(d.join("take-7.mp4.part"), b"another take, whole").unwrap();
+        rescue(&d);
+        let mut left: Vec<String> = std::fs::read_dir(&d).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+        left.sort();
+        assert_eq!(left, ["take-5.mp4.part", "take-7.mp4.part"]);
+        std::fs::remove_dir_all(&d).unwrap();
     }
 }

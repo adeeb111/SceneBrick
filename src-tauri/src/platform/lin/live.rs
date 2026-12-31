@@ -50,7 +50,16 @@ pub fn start(app: &AppHandle, id: isize, region: (i32, i32, i32, i32), name: Str
     };
     let pin = crate::pins::next_id();
     let (stop, shown): (Arc<AtomicBool>, Shown) = (Default::default(), Default::default());
-    let cut = move |w: &xcap::Window| w.capture_image().ok().filter(|i| i.width() as i32 >= r && i.height() as i32 >= b).map(|i| image::imageops::crop_imm(&i, l as u32, t as u32, (r - l) as u32, (b - t) as u32).to_image());
+    let cut = move |w: &xcap::Window| {
+        let i = w.capture_image().ok()?;
+        let (w, h) = ((r - l) as u32, (b - t) as u32);
+        /* the window became smaller: what is left of the part, and grey where there is nothing any more */
+        let mut out = image::RgbaImage::from_pixel(w, h, image::Rgba([120, 126, 134, 255]));
+        if i.width() as i32 > l && i.height() as i32 > t {
+            image::imageops::replace(&mut out, &*image::imageops::crop_imm(&i, l as u32, t as u32, w.min(i.width() - l as u32), h.min(i.height() - t as u32)), 0, 0);
+        }
+        Some(out)
+    };
     *shown.lock().unwrap_or_else(|e| e.into_inner()) = Some(cut(&source).ok_or("That window can't be shown live.")?);
     all().push((pin, name, stop.clone()));
     /* looks at the window; ends with it */
@@ -80,9 +89,23 @@ pub fn start(app: &AppHandle, id: isize, region: (i32, i32, i32, i32), name: Str
         }
     });
     let a = app.clone();
-    app.run_on_main_thread(move || window(a, pin, (at.0 + l + 24, at.1 + t + 24), (r - l, b - t), stop, shown, fresh)).map_err(|e| e.to_string())?;
+    let at = beside(at, size, (l, t, r, b));
+    app.run_on_main_thread(move || window(a, pin, at, (r - l, b - t), stop, shown, fresh)).map_err(|e| e.to_string())?;
     crate::pins::changed(app);
     Ok(())
+}
+
+/// Where the pin begins: a little beside its part. Without a compositor what lies over a window is missing in its picture, the
+/// pin itself too: there it begins outside the window.
+fn beside(at: (i32, i32), size: (i32, i32), part: (i32, i32, i32, i32)) -> (i32, i32) {
+    if super::desktop::composited() {
+        return (at.0 + part.0 + 24, at.1 + part.1 + 24);
+    }
+    let wide = part.2 - part.0;
+    /* right of it, or left when there is no room on any monitor */
+    let edge = crate::platform::monitors().unwrap_or_default().iter().map(|m| m.x + m.w as i32).max().unwrap_or(i32::MAX);
+    let right = at.0 + size.0 + 16;
+    (if right + wide <= edge { right } else { (at.0 - wide - 16).max(0) }, at.1 + part.1)
 }
 
 fn window(app: AppHandle, id: u32, at: (i32, i32), part: (i32, i32), stop: Arc<AtomicBool>, shown: Shown, fresh: Arc<AtomicBool>) {
@@ -139,11 +162,11 @@ fn window(app: AppHandle, id: u32, at: (i32, i32), part: (i32, i32), stop: Arc<A
             return glib::Propagation::Stop;
         }
         if ev.state().contains(gdk::ModifierType::CONTROL_MASK) {
-            win.set_opacity((win.opacity() + up * 0.08).clamp(0.2, 1.0));
+            win.set_opacity((win.opacity() + up * 0.1).clamp(60.0 / 255.0, 1.0));
         } else {
-            let f = 1.0 + up * 0.08;
+            let f = 1.1f64.powf(up);
             let was = sz.get();
-            let wide = (f64::from(was.0 - 2 * EDGE) * f).clamp(48.0, 6000.0);
+            let wide = (f64::from(was.0 - 2 * EDGE) * f).clamp(80.0, 3000.0);
             let high = wide * f64::from(part.1) / f64::from(part.0);
             sz.set((wide.round() as i32 + 2 * EDGE, high.round().max(8.0) as i32 + 2 * EDGE));
             ar.set_size_request(sz.get().0, sz.get().1);

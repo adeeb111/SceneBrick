@@ -17,6 +17,7 @@
     "allow-view-trash",
     "allow-start-siblings",
     "allow-get-settings",
-    "allow-drag-file"
+    "allow-drag-file",
+    "allow-copy-text"
   ]
 }

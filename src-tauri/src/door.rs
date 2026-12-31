@@ -59,7 +59,9 @@ fn ask_yes(app: &AppHandle, ask: appdoor::Ask) -> Said {
         std::thread::sleep(Duration::from_millis(20));
         return Said::Yes;
     }
-    crate::platform::ask_yes(app, &ask)
+    /* asked no more: the AI app took it back, or AppDoor's minute is over */
+    let still = || jobs().as_array().into_iter().flatten().any(|j| j["asking"] == true);
+    crate::platform::ask_yes(app, &ask, &still)
 }
 
 /// Counts what the person changed of what they share or hide: an answer begun before that is not given.

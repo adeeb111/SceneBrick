@@ -2,6 +2,7 @@
 // masks, cutouts, clone and heal and adjustments. Pixels live in layer canvases; marks (arrows, boxes, steps) stay
 // editable on their own layer. In an Evidence collection, saving writes a new picture and keeps the original.
 import { api, toast, errText, type Item } from '../api';
+import { linux } from '../core/os';
 import { shaOf } from '../core/pair';
 import { icons } from '../ui/icons';
 import { announce, ask, esc, dialog, accentColor, quietFocus } from '../ui/dom';
@@ -15,6 +16,14 @@ import { AI } from './adjust';
 import { go, settings, saveSettings } from '../studio/studio';
 import { startEdit, syncDraw, isLive, isShown, savedBoth, modeSwitch, wireModeSwitch, onClose, pictureReshaped } from '../studio/workspace';
 import { takeDropped } from '../studio/drop';
+
+/** Whether a font can be drawn here: measured against two very different ones it would fall back to. Windows has them all. */
+function here(font: string): boolean {
+  if (!linux || font === FONTS[0][0]) return true;
+  const c = new OffscreenCanvas(1, 1).getContext('2d')!;
+  const wide = (last: string) => { c.font = `40px "${font}", ${last}`; return c.measureText('mil WQ 01').width; };
+  return wide('monospace') === wide('serif');
+}
 
 type T = 'view' | 'persp' | 'select' | 'lasso' | 'magic' | 'pen' | 'move' | 'pencil' | 'brush' | 'eraser' | 'fill' | 'line' | 'arrow' | 'box' | 'ellipse' | 'text' | 'marker' | 'num' | 'redact' | 'spot' | 'pick' | 'clone' | 'heal' | 'maskpaint';
 interface Layer { id: number; name: string; c: HTMLCanvasElement; visible: boolean; opacity: number; blend: GlobalCompositeOperation; mask: HTMLCanvasElement | null; marks: Mark[] }
@@ -151,7 +160,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
     <div class="ed-bottom row">
       <button class="btn ghost" data-a="looks" aria-pressed="false" title="Ready-made looks for a photo">${I.looks} Looks</button>
       <label class="row" data-mark>Size <input type="range" min="50" max="400" step="10" value="100" data-a="msize"> <span data-v="msize">100%</span></label><label class="row" data-brush>Size <input type="range" min="1" max="200" value="${size}" data-a="size"> <span data-v="size">${size}</span></label>
-      <div class="row" data-textstyle hidden role="group" aria-label="Text style"><select data-a="font" aria-label="Font" title="Font">${FONTS.map(([v, l]) => `<option value="${v}" style="font-family:'${v}'">${l}</option>`).join('')}</select><button class="btn ghost fmt" data-a="bold" aria-pressed="false" title="Bold (Ctrl+B)" aria-label="Bold"><b>B</b></button><button class="btn ghost fmt" data-a="italic" aria-pressed="false" title="Italic (Ctrl+I)" aria-label="Italic"><i>I</i></button></div>
+      <div class="row" data-textstyle hidden role="group" aria-label="Text style"><select data-a="font" aria-label="Font" title="Font">${FONTS.filter(([v]) => here(v)).map(([v, l]) => `<option value="${v}" style="font-family:'${v}'">${l}</option>`).join('')}</select><button class="btn ghost fmt" data-a="bold" aria-pressed="false" title="Bold (Ctrl+B)" aria-label="Bold"><b>B</b></button><button class="btn ghost fmt" data-a="italic" aria-pressed="false" title="Italic (Ctrl+I)" aria-label="Italic"><i>I</i></button></div>
       <label class="row" data-tol>Tolerance <input type="range" min="0" max="128" value="${tolerance}" data-a="tol"></label>
       <span class="spacer"></span><span data-v="info" class="sub" style="margin:0"></span>
       <button class="btn ghost" data-a="zoomfit" title="Fit">Fit</button><button class="btn ghost" data-a="zoom100" title="Actual size">100%</button>
@@ -602,7 +611,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
         const hex = '#' + [d[0], d[1], d[2]].map(v => v.toString(16).padStart(2, '0')).join('');
         if (e.button === 2) color2 = hex; else color = hex;
         syncColors();
-        void navigator.clipboard.writeText(hex);
+        void api.copyText(hex);
         toast(`${hex} copied`);
         down = null; return;
       }
@@ -1069,7 +1078,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
   side.addEventListener('click', async e => {
     const t = e.target as HTMLElement;
     const hx = t.closest<HTMLElement>('[data-hex]')?.dataset.hex;
-    if (hx) { color = hx; syncColors(); void navigator.clipboard.writeText(hx); toast(`${hx} copied`); showContrast(); return; }
+    if (hx) { color = hx; syncColors(); void api.copyText(hx); toast(`${hx} copied`); showContrast(); return; }
     const row = t.closest<HTMLElement>('[data-l]');
     if (row) {
       const l = layers.find(x => x.id === Number(row.dataset.l))!;
@@ -1345,7 +1354,7 @@ function start(main: HTMLElement, src: Src, W0: number, H0: number, bmp: ImageBi
   }
   infoPanel.addEventListener('click', e => {
     if (!(e.target as HTMLElement).closest('[data-a="copysha"]') || !src.item?.sha256) return;
-    void navigator.clipboard.writeText(src.item.sha256).then(() => toast('SHA-256 copied'), () => toast('Could not copy', true));
+    void api.copyText(src.item.sha256).then(() => toast('SHA-256 copied'), () => toast('Could not copy', true));
   });
   /* a second Save while one runs waits for it (Story's save needs to know how it went) */
   let saving: Promise<void> | null = null;

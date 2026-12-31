@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-paste-picture"
+description = "Enables the paste_picture command without any pre-configured scope."
+commands.allow = ["paste_picture"]
+
+[[permission]]
+identifier = "deny-paste-picture"
+description = "Denies the paste_picture command without any pre-configured scope."
+commands.deny = ["paste_picture"]

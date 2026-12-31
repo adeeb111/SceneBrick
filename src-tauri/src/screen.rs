@@ -8,6 +8,7 @@ use tauri::AppHandle;
 
 use crate::library::Captured;
 use crate::livedraw::{self, Guide};
+use crate::platform::{region, Monitor};
 
 pub const MAX_ITEMS: usize = 20;
 const MAX_TEXT: usize = 160;
@@ -22,9 +23,9 @@ pub struct Screen {
     pub primary: bool,
 }
 
-fn screens() -> Result<(Vec<xcap::Monitor>, Vec<Screen>), String> {
-    let all = xcap::Monitor::all().map_err(|e| e.to_string())?;
-    let s = all.iter().map(|m| Screen { w: m.width().unwrap_or(0), h: m.height().unwrap_or(0), primary: m.is_primary().unwrap_or(false) }).collect();
+fn screens() -> Result<(Vec<Monitor>, Vec<Screen>), String> {
+    let all = crate::platform::monitors()?;
+    let s = all.iter().map(|m| Screen { w: m.w, h: m.h, primary: m.primary }).collect();
     Ok((all, s))
 }
 
@@ -217,7 +218,7 @@ pub fn take(app: &AppHandle, args: &Value, jobs: fn() -> Value, go: &dyn Fn() ->
     }
     go()?;
     let mon = &monitors[at.monitor];
-    let img = crate::capture::grab_region(mon, 0, 0, all[at.monitor].w, all[at.monitor].h).ok_or("The monitor did not answer.")?;
+    let img = region(mon, 0, 0, u32::MAX, u32::MAX).ok_or("The monitor did not answer.")?;
     if card_open(&jobs()) {
         return Err(WAITING.into());
     }
@@ -233,7 +234,7 @@ pub fn take(app: &AppHandle, args: &Value, jobs: fn() -> Value, go: &dyn Fn() ->
         let p = png_of(img)?;
         (p.clone(), Some((p, [0, 0, iw, ih])))
     };
-    Ok(Taken { png, about: crate::capture::from_screen(if part { "region" } else { "screen" }, mon.scale_factor().unwrap_or(0.0)), shown: Shown { at, own, all }, around })
+    Ok(Taken { png, about: crate::capture::from_screen(if part { "region" } else { "screen" }, mon.scale), shown: Shown { at, own, all }, around })
 }
 
 /* ---------------------------------------------------------------- waiting for a text */
@@ -303,10 +304,10 @@ pub fn wait(app: &AppHandle, args: &Value, jobs: fn() -> Value, go: &dyn Fn() ->
         if !card_open(&jobs()) && !crate::capture::is_busy(app) {
             let (monitors, all) = screens()?;
             let (Some(mon), Some(on)) = (monitors.get(at.monitor), all.get(at.monitor)) else { return Err("That monitor is no longer there.".into()) };
-            let now = crate::capture::grab_region(mon, at.x, at.y, at.w, at.h).ok_or("The monitor did not answer.")?;
+            let now = region(mon, (f64::from(at.x) * mon.k) as i32, (f64::from(at.y) * mon.k) as i32, (f64::from(at.w) * mon.k).round() as u32, (f64::from(at.h) * mon.k).round() as u32).ok_or("The monitor did not answer.")?;
             /* read only when something changed */
             if last.as_ref() != Some(&now) {
-                let img = crate::capture::grab_region(mon, 0, 0, on.w, on.h).ok_or("The monitor did not answer.")?;
+                let img = region(mon, 0, 0, u32::MAX, u32::MAX).ok_or("The monitor did not answer.")?;
                 let c = cut(&at, *on, (img.width(), img.height()));
                 let found = page.find(png_of(image::imageops::crop_imm(&img, c[0], c[1], c[2], c[3]).to_image())?)?;
                 let open = if found.is_empty() { None } else { let hidden = page.private(png_of(img)?, c)?; found.into_iter().find(|f| !hidden.iter().any(|h| meet(f, h))) };

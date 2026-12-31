@@ -43,6 +43,7 @@ pub fn watch_page(w: &tauri::WebviewWindow, m: usize, failed: fn(&AppHandle, usi
 
 pub fn window_list() -> Vec<WinRect> {
     let Ok(all) = xcap::Window::all() else { return vec![] };
+    let edges = Edges::new();
     all.iter()
         .filter(|w| !w.is_minimized().unwrap_or(true))
         .filter_map(|w| {
@@ -52,9 +53,40 @@ pub fn window_list() -> Vec<WinRect> {
             if ww < 40 || hh < 30 || own_window(&title) {
                 return None;
             }
-            Some(WinRect { x, y, w: ww, h: hh, title, app, pid: w.pid().unwrap_or(0), hwnd: w.id().unwrap_or(0) as isize })
+            let id = w.id().unwrap_or(0);
+            let (x, y, ww, hh) = edges.as_ref().and_then(|e| e.around(id)).map_or((x, y, ww, hh), |e| framed((x, y, ww, hh), e));
+            Some(WinRect { x, y, w: ww, h: hh, title, app, pid: w.pid().unwrap_or(0), hwnd: id as isize })
         })
         .collect()
+}
+
+/// How far a window's frame goes past its inside: left, right, top, bottom. Below 0 where a program draws its own frame with
+/// a shadow around it: the shadow is not the window.
+fn framed((x, y, w, h): (i32, i32, u32, u32), [l, r, t, b]: [i32; 4]) -> (i32, i32, u32, u32) {
+    (x - l, y - t, (w as i32 + l + r).max(1) as u32, (h as i32 + t + b).max(1) as u32)
+}
+
+struct Edges {
+    c: x11rb::rust_connection::RustConnection,
+    frame: u32,
+    shadow: u32,
+}
+impl Edges {
+    fn new() -> Option<Self> {
+        use x11rb::protocol::xproto::ConnectionExt;
+        let (c, _) = x11rb::connect(None).ok()?;
+        let name = |n: &[u8]| Some(c.intern_atom(false, n).ok()?.reply().ok()?.atom);
+        let (frame, shadow) = (name(b"_NET_FRAME_EXTENTS")?, name(b"_GTK_FRAME_EXTENTS")?);
+        Some(Edges { c, frame, shadow })
+    }
+    fn around(&self, id: u32) -> Option<[i32; 4]> {
+        use x11rb::protocol::xproto::{AtomEnum, ConnectionExt};
+        let read = |a: u32| {
+            let v: Vec<i32> = self.c.get_property(false, id, a, AtomEnum::CARDINAL, 0, 4).ok()?.reply().ok()?.value32()?.map(|n| n.min(400) as i32).collect();
+            <[i32; 4]>::try_from(v).ok()
+        };
+        read(self.shadow).filter(|e| e.iter().any(|n| *n > 0)).map(|e| e.map(|n| -n)).or_else(|| read(self.frame))
+    }
 }
 
 /// The version of the package a program came with ("128.0-1"), empty when it came another way.
@@ -85,4 +117,13 @@ pub fn before_grab(app: &AppHandle) {
 /// The yes card is a window of SceneBrick's own here (door.rs).
 pub fn card_window() -> bool {
     super::card::up()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_picked_window_has_its_title_bar_and_no_shadow() {
+        assert_eq!(super::framed((101, 120, 784, 544), [1, 1, 20, 5]), (100, 100, 786, 569));
+        assert_eq!(super::framed((74, 77, 852, 652), [-26, -26, -23, -29]), (100, 100, 800, 600));
+    }
 }

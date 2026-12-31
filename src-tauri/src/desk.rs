@@ -31,7 +31,15 @@ fn open(app: &AppHandle) {
         .always_on_top(true)
         .skip_taskbar(true)
         .shadow(true)
-        .build();
+        .visible(crate::platform::SHOWS)
+        .build()
+        .map(|w| {
+            crate::platform::small(&w);
+            /* Find is ready to type in */
+            if !crate::platform::SHOWS {
+                crate::platform::front(&w);
+            }
+        });
 }
 
 #[tauri::command(async)]

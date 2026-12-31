@@ -1,7 +1,7 @@
 # Working on SceneBrick
 
 SceneBrick: Capture. Create. Animate. A one-click screenshot tool outside, a full visual workstation inside.
-Tauri 2 (Rust) + TypeScript + Vite, the same stack as PDFBrick. Apache-2.0. Windows first.
+Tauri 2 (Rust) + TypeScript + Vite, the same stack as PDFBrick. Apache-2.0. Windows, Linux, and an engine for the Pi, from one core.
 
 Read this file and `HANDOVER.md`, then start. Nothing else first. Old check reports were deleted on purpose; don't dig them out of git.
 
@@ -39,9 +39,16 @@ Fix the cause, not the one case. Say "not checked on Windows" when it wasn't. Ne
 - **UI.** Short text, icons, the restrained palette (one accent: teal by default, changeable in Settings). No extra animation.
 - **No company, product or competitor names** in the code, the app or the website. `tests/names.test.ts` checks.
 
+## One core (Adeeb, 30 December)
+- One change goes to everyone. Shared code never asks which system it runs on: `tests/platform.test.ts` fails if it does.
+- What differs is behind one list, `src-tauri/src/platform/mod.rs`; `platform/win` and `platform/lin` both have all of it, or it does not
+  compile. In the pages it is `src/core/os.ts`. The Pi's engine (`pi/`) is made from the same `src/core`.
+- After a change in Rust check both: `cargo clippy --all-targets`, and the same with `--target x86_64-pc-windows-msvc`.
+- Try it on Linux: `docs/LINUX-CHECKS.md`.
+
 ## Layout
 - `src-tauri/src`: `capture.rs` (monitors, overlays, finish, pins), `library.rs` (folder, collections, Recycle bin),
-  `tray.rs`, `hotkey.rs`, `studio.rs`, `settings.rs`, `door.rs` (AI apps, through AppDoor), `mcp.rs` (Draw's AI tools).
+  `tray.rs`, `hotkey.rs`, `studio.rs`, `settings.rs`, `platform/` (what differs per system), `door.rs` (AI apps, through AppDoor), `mcp.rs` (Draw's AI tools).
 - `src/ask`: Ask, on MindBot. `vendor/`: MindBot and AppDoor, replaced only as a whole (`vendor/README.md`).
 - `setup/`: SceneBrick's own setup window (plain Win32). `npm run setup:pack` appends the installer `tauri build` made.
 - `src/overlay`: the capture overlay. `src/pin`: pinned pictures. `src/studio`: Studio pages.
@@ -65,7 +72,7 @@ More detail: `docs/MAP.md`. The checks by hand on Windows: `docs/WINDOWS-CHECKS.
 
 ## Git
 
-Work on `dev-1.0`, author Adeeb. Never push `main`, tag or release unless he says so. He signs releases on his PC (`scripts/finish-release.ps1`).
+Work on `dev-1.2` (Windows, Linux and the Pi together; `dev-1.0` is 1.1 for Windows until that is out), author Adeeb. Never push `main`, tag or release unless he says so. He signs releases on his PC (`scripts/finish-release.ps1`).
 
 ## Before you end
 

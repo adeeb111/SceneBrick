@@ -17,9 +17,29 @@ pub fn before_windows() {
 pub fn exe() -> PathBuf {
     std::env::var_os("APPIMAGE").map(PathBuf::from).filter(|p| p.is_absolute()).or_else(|| std::env::current_exe().ok()).unwrap_or_else(|| "scenebrick".into())
 }
-pub fn exe_words() -> String {
-    let e = exe().to_string_lossy().to_string();
-    if e == "/usr/bin/scenebrick" { "scenebrick".into() } else if e.contains([' ', '"', '\\', '$', '`']) { format!("\"{}\"", e.replace(['"', '\\', '$', '`'], "")) } else { e }
+/// The program as a command line starts it, whatever its folder is called.
+pub fn exe_line() -> String {
+    line(&exe().to_string_lossy())
+}
+fn line(e: &str) -> String {
+    if e == "/usr/bin/scenebrick" {
+        return "scenebrick".into();
+    }
+    if e.chars().all(|c| c.is_ascii_alphanumeric() || "/._-+".contains(c)) {
+        return e.into();
+    }
+    let mut out = String::from("\"");
+    for c in e.chars() {
+        if "\"\\$`".contains(c) {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out + "\""
+}
+/// The same in a .desktop file, where a backslash and a per cent sign mean something of their own.
+fn exec(line: &str) -> String {
+    line.replace('\\', "\\\\").replace('%', "%%")
 }
 fn autostart_file() -> Option<PathBuf> {
     dirs::config_dir().map(|d| d.join("autostart").join(APP_FILE))
@@ -36,7 +56,7 @@ pub fn set_autostart(on: bool) -> Result<(), String> {
         };
     }
     std::fs::create_dir_all(f.parent().unwrap_or(Path::new("/"))).map_err(|e| e.to_string())?;
-    crate::library::write_atomic(&f, format!("[Desktop Entry]\nType=Application\nName=SceneBrick\nExec={} --tray\nIcon=scenebrick\nX-GNOME-Autostart-enabled=true\n", exe_words()).as_bytes())
+    crate::library::write_atomic(&f, format!("[Desktop Entry]\nType=Application\nName=SceneBrick\nExec={} --tray\nIcon=scenebrick\nX-GNOME-Autostart-enabled=true\n", exec(&exe_line())).as_bytes())
 }
 
 /// To the desktop's Trash, where it can be put back from.
@@ -83,4 +103,17 @@ fn open(what: &std::ffi::OsStr) -> Result<(), String> {
 pub fn front(w: &tauri::WebviewWindow) {
     let v = w.clone();
     let _ = w.run_on_main_thread(move || super::windows::keys_to(&v));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_path_is_one_word_of_a_command() {
+        assert_eq!(line("/usr/bin/scenebrick"), "scenebrick");
+        assert_eq!(line("/opt/sb-1.2/scenebrick"), "/opt/sb-1.2/scenebrick");
+        assert_eq!(line("/home/it's/my $cene"), "\"/home/it's/my \\$cene\"");
+        assert_eq!(exec("\"/a 100%/\\$b\""), "\"/a 100%%/\\\\$b\"");
+    }
 }

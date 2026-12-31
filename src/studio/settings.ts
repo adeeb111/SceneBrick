@@ -129,13 +129,14 @@ export async function settingsPage(main: HTMLElement): Promise<void> {
     if (a === 'ps-take' || a === 'ps-back') {
       try {
         const ps = await (a === 'ps-take' ? api.printScreenTake() : api.printScreenGiveBack());
+        await askKeys();
         main.querySelector('.hk-ps')!.innerHTML = psHtml(ps, settings.hotkey);
         if (!ps.by_hand) toast(a === 'ps-take' ? os('Sign out and in once, then Print Screen opens SceneBrick', 'Print Screen opens SceneBrick') : os('Print Screen is back with Windows', 'Print Screen is back with your desktop'));
       } catch (err) { toast(errText(err), true); }
       return;
     }
     if (a === 'ask-again') { try { localStorage.removeItem('view.noask'); } catch { /* storage off: nothing kept anyway */ } (e.target as HTMLElement).closest('button')?.remove(); return toast('Quick view asks again'); }
-    if (a === 'mcp-copy') return void navigator.clipboard.writeText(mcpCmd).then(() => toast('Copied'), () => toast('Could not copy', true));
+    if (a === 'mcp-copy') return void api.copyText(mcpCmd).then(() => toast('Copied'), () => toast('Could not copy', true));
     if (a === 'mcp-add' || a === 'mcp-del') {
       const next = [...servers];
       if (a === 'mcp-del') next.splice(Number((e.target as HTMLElement).closest<HTMLElement>('[data-i]')?.dataset.i), 1);

@@ -399,7 +399,7 @@ async function quit(): Promise<void> {
 const JOBS: [string, string][] = [['network', 'Network'], ['it', 'IT and office'], ['developer', 'Developer'], ['teacher', 'Teacher'], ['creator', 'Designer or creator'], ['everyday', 'Everyday']];
 
 async function firstRun(): Promise<void> {
-  const r = await dialog('What do you do?', `<p style="margin:0 0 8px"><b>${esc(captureKey())}</b> takes a screenshot, any time.</p><p class="sub" style="margin:0">For Draw: the icons for your work come first. You can change it in Settings.</p>
+  const r = await dialog('What do you do?', `<p style="margin:0 0 8px">${noKey() ? 'SceneBrick is in the tray: a screenshot is one click away. A key for it is in Settings.' : `<b>${esc(captureKey())}</b> takes a screenshot, any time.`}</p><p class="sub" style="margin:0">For Draw: the icons for your work come first. You can change it in Settings.</p>
     <div class="row" style="margin-top:10px">${JOBS.map(([v, l]) => `<button class="chip" data-v="${v}">${esc(l)}</button>`).join('')}</div>`, [['everyday', 'Skip', 'primary']]);
   await saveSettings({ job: r?.value || 'everyday' });
 }

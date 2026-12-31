@@ -363,7 +363,7 @@ pub async fn save_file(app: AppHandle, request: tauri::ipc::Request<'_>) -> Resu
     if !ext.is_empty() {
         d = d.add_filter(ext.to_uppercase(), &[ext.as_str()]);
     }
-    let Some(path) = d.blocking_save_file().and_then(|p| p.into_path().ok()) else { return Ok(String::new()) };
+    let Some(path) = d.blocking_save_file().and_then(|p| p.into_path().ok()).map(|p| crate::library::ended(p, &ext)) else { return Ok(String::new()) };
     if crate::library::is_kept(&app, &path) {
         return Err("That file belongs to a collection. Pick another name or folder.".into());
     }

@@ -1,7 +1,7 @@
 // The desktop and its keys. On Xorg SceneBrick takes its keys itself, once the desktop has let go of Print Screen. On Wayland
 // no program may listen for keys; there the desktop runs `scenebrick --capture` when the key is pressed (GNOME and Cinnamon
 // let that be set up from here, elsewhere the person adds it).
-use super::start::exe_words;
+use super::start::exe_line;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -14,9 +14,47 @@ pub fn wayland() -> bool {
     })
 }
 
+/// What a small program of the system says, or None when it fails, is not there or takes longer than two seconds: nothing
+/// here may hold SceneBrick up.
 pub fn run(cmd: &str, args: &[&str]) -> Option<String> {
-    let o = Command::new(cmd).args(args).stdin(std::process::Stdio::null()).output().ok()?;
-    o.status.success().then(|| String::from_utf8_lossy(&o.stdout).trim().to_string())
+    use std::process::Stdio;
+    let mut c = Command::new(cmd).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+    let mut out = c.stdout.take()?;
+    /* read beside the waiting: a program with much to say stops until somebody listens */
+    let said = std::thread::spawn(move || {
+        let mut s = vec![];
+        let _ = std::io::Read::read_to_end(&mut out, &mut s);
+        String::from_utf8_lossy(&s).trim().to_string()
+    });
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    let ok = loop {
+        match c.try_wait().ok()? {
+            Some(s) => break s.success(),
+            None if std::time::Instant::now() < until => std::thread::sleep(std::time::Duration::from_millis(4)),
+            None => {
+                let _ = c.kill();
+                let _ = c.wait();
+                return None;
+            }
+        }
+    };
+    ok.then(|| said.join().ok()).flatten()
+}
+
+/// Whether something puts the windows together (the owner of _NET_WM_CM_S0 does).
+pub fn composited() -> bool {
+    use x11rb::protocol::xproto::ConnectionExt;
+    /* on Wayland always */
+    if wayland() {
+        return true;
+    }
+    let look = || -> Option<bool> {
+        let (c, screen) = x11rb::connect(None).ok()?;
+        let name = c.intern_atom(false, format!("_NET_WM_CM_S{screen}").as_bytes()).ok()?.reply().ok()?.atom;
+        let owner = c.get_selection_owner(name).ok()?.reply().ok()?.owner;
+        Some(owner != x11rb::NONE)
+    };
+    look().unwrap_or(true)
 }
 
 /* ---------- Print Screen and the desktop ---------- */
@@ -49,25 +87,35 @@ fn holders(d: Desktop) -> &'static [(&'static str, &'static str)] {
     match d {
         Desktop::Gnome => &[
             ("org.gnome.shell.keybindings", "show-screenshot-ui"),
+            ("org.gnome.shell.keybindings", "screenshot"),
+            ("org.gnome.shell.keybindings", "screenshot-window"),
             ("org.gnome.settings-daemon.plugins.media-keys", "screenshot"),
         ],
-        Desktop::Cinnamon => &[("org.cinnamon.desktop.keybindings.media-keys", "screenshot")],
+        Desktop::Cinnamon => &[
+            ("org.cinnamon.desktop.keybindings.media-keys", "screenshot"),
+            ("org.cinnamon.desktop.keybindings.media-keys", "area-screenshot"),
+            ("org.cinnamon.desktop.keybindings.media-keys", "window-screenshot"),
+        ],
         Desktop::Mate => &[("org.mate.Marco.global-keybindings", "run-command-screenshot")],
         _ => &[],
     }
 }
 
-/// Whether one of the desktop's own keys, as gsettings writes it, is Print Screen alone.
-fn has_print(value: &str) -> bool {
-    value.split(['\'', '"']).any(|k| k == "Print")
+/// Whether one of the desktop's own keys, as gsettings writes it, is one of `keys` (in the desktop's words).
+fn has(value: &str, keys: &[String]) -> bool {
+    value.split(['\'', '"']).any(|k| keys.iter().any(|w| w == k))
+}
+/// The Print Screen keys SceneBrick uses, alone or with Shift and the like, in the desktop's words.
+fn wanted(keys: &[&str]) -> Vec<String> {
+    keys.iter().filter(|k| k.contains("PrintScreen")).filter_map(|k| gnome_key(k)).collect()
 }
 
-/// The same without Print Screen; its other keys stay.
-fn without_print(value: &str) -> String {
+/// The same without them; its other keys stay.
+fn without(value: &str, keys: &[String]) -> String {
     if !value.contains('[') {
         return if value.contains('\'') { "'disabled'".into() } else { value.into() };
     }
-    let left: Vec<String> = value.split('\'').skip(1).step_by(2).filter(|k| *k != "Print").map(|k| format!("'{k}'")).collect();
+    let left: Vec<String> = value.split('\'').skip(1).step_by(2).filter(|k| !keys.iter().any(|w| w == k)).map(|k| format!("'{k}'")).collect();
     if left.is_empty() { "@as []".into() } else { format!("[{}]", left.join(", ")) }
 }
 
@@ -77,11 +125,18 @@ pub fn desktop_has_print() -> bool {
     if d == Desktop::Xfce {
         return run("xfconf-query", &["-c", "xfce4-keyboard-shortcuts", "-p", "/commands/custom/Print"]).is_some_and(|v| !v.is_empty());
     }
-    holders(d).iter().any(|(s, k)| run("gsettings", &["get", s, k]).is_some_and(|v| has_print(&v)))
+    holders(d).iter().any(|(s, k)| run("gsettings", &["get", s, k]).is_some_and(|v| has(&v, &["Print".into()])))
 }
 
-/// What the desktop's settings were before SceneBrick took the key: (place, name, value).
-type Was = Vec<(String, String, String)>;
+/// One setting of the desktop: what it was before SceneBrick took the key, and what SceneBrick made it.
+#[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, Debug)]
+struct Kept {
+    place: String,
+    name: String,
+    was: String,
+    ours: String,
+}
+type Was = Vec<Kept>;
 fn was_file() -> Option<PathBuf> {
     dirs::config_dir().map(|d| d.join("io.github.adeeb111.scenebrick").join("printscreen-was.json"))
 }
@@ -101,55 +156,75 @@ pub fn can_take() -> bool {
     }
 }
 
-/// The desktop lets go of Print Screen.
-pub fn take() -> Result<(), String> {
-    let d = desktop();
-    let mut was = read_was().unwrap_or_default();
-    let mut found: Was = vec![];
-    if d == Desktop::Xfce {
-        if let Some(v) = run("xfconf-query", &["-c", "xfce4-keyboard-shortcuts", "-p", "/commands/custom/Print"]) {
-            found.push(("xfce".into(), "/commands/custom/Print".into(), v));
-        }
+const XFCE: &str = "xfce";
+fn get(place: &str, name: &str) -> Option<String> {
+    if place == XFCE { run("xfconf-query", &["-c", "xfce4-keyboard-shortcuts", "-p", name]) } else { run("gsettings", &["get", place, name]) }
+}
+/// `value` empty: the setting goes (Xfce, where a key is an entry of its own).
+fn put(place: &str, name: &str, value: &str) -> Option<()> {
+    match (place == XFCE, value) {
+        (true, "") => run("xfconf-query", &["-c", "xfce4-keyboard-shortcuts", "-p", name, "-r"]),
+        (true, v) => run("xfconf-query", &["-c", "xfce4-keyboard-shortcuts", "-p", name, "-n", "-t", "string", "-s", v]),
+        (false, v) => run("gsettings", &["set", place, name, v]),
     }
-    for (s, k) in holders(d) {
-        if let Some(v) = run("gsettings", &["get", s, k]).filter(|v| has_print(v)) {
-            found.push((s.to_string(), k.to_string(), v));
-        }
-    }
-    /* kept before anything is changed; what was kept the first time is the person's own and stays */
-    for f in &found {
-        if !was.iter().any(|w| w.0 == f.0 && w.1 == f.1) {
-            was.push(f.clone());
-        }
-    }
-    let at = was_file().ok_or("No settings folder.")?;
-    std::fs::create_dir_all(at.parent().unwrap_or(Path::new("/"))).map_err(|e| e.to_string())?;
-    crate::library::write_atomic(&at, &serde_json::to_vec(&was).map_err(|e| e.to_string())?)?;
-    for (s, k, v) in &found {
-        let ok = if s == "xfce" { run("xfconf-query", &["-c", "xfce4-keyboard-shortcuts", "-p", k, "-r"]) } else { run("gsettings", &["set", s, k, &without_print(v)]) };
-        ok.ok_or("The desktop did not let go of Print Screen.")?;
-    }
-    Ok(())
+    .map(|_| ())
 }
 
-pub fn give_back() {
-    for (s, k, v) in read_was().unwrap_or_default() {
-        if s == "xfce" {
-            let _ = run("xfconf-query", &["-c", "xfce4-keyboard-shortcuts", "-p", &k, "-n", "-t", "string", "-s", &v]);
-        } else {
-            let _ = run("gsettings", &["set", &s, &k, &v]);
+fn keep(was: &Was) -> Result<(), String> {
+    let at = was_file().ok_or("No settings folder.")?;
+    std::fs::create_dir_all(at.parent().unwrap_or(Path::new("/"))).map_err(|e| e.to_string())?;
+    crate::library::write_atomic(&at, &serde_json::to_vec(was).map_err(|e| e.to_string())?)
+}
+
+/// The desktop lets go of Print Screen, and of what else SceneBrick uses with it (`keys`, in the app's words).
+pub fn take(keys: &[&str]) -> Result<(), String> {
+    let keys = wanted(keys);
+    let d = desktop();
+    let mut places: Vec<(&str, &str)> = holders(d).to_vec();
+    if d == Desktop::Xfce {
+        places.push((XFCE, "/commands/custom/Print"));
+    }
+    let mut was = read_was().unwrap_or_default();
+    for (place, name) in places {
+        let Some(now) = get(place, name).filter(|v| if place == XFCE { !v.is_empty() } else { has(v, &keys) }) else { continue };
+        let ours = if place == XFCE { String::new() } else { without(&now, &keys) };
+        /* kept before anything is changed. It is the person's own, also when they gave the key back by hand meanwhile */
+        was.retain(|k| !(k.place == place && k.name == name));
+        was.push(Kept { place: place.into(), name: name.into(), was: now, ours: ours.clone() });
+        keep(&was)?;
+        put(place, name, &ours).ok_or("The desktop did not let go of Print Screen.")?;
+        /* as the desktop writes it itself, to know it again */
+        if let (Some(k), Some(v)) = (was.last_mut(), get(place, name)) {
+            k.ours = v;
         }
+    }
+    keep(&was)
+}
+
+/// The settings go back to what they were. One the person changed meanwhile is theirs and stays. What can't be put back now
+/// is kept for the next try.
+pub fn give_back() -> Result<(), String> {
+    let was = read_was().unwrap_or_default();
+    let left: Was = was.into_iter().filter(|k| match get(&k.place, &k.name) {
+        Some(now) if now != k.ours => false,
+        None if k.place != XFCE => true,
+        _ => put(&k.place, &k.name, &k.was).is_none(),
+    }).collect();
+    if !left.is_empty() {
+        keep(&left)?;
+        return Err("The desktop did not take Print Screen back. Try again, or set it in the desktop's keyboard settings.".into());
     }
     set_desktop_keys(&[]);
     if let Some(f) = was_file() {
         let _ = std::fs::remove_file(f);
     }
+    Ok(())
 }
 
 /// Opens the place where the person can set the key, where SceneBrick can't.
 pub fn open_key_settings() -> Result<(), String> {
     let tries: &[(&str, &[&str])] = &[("systemsettings", &["kcm_keys"]), ("systemsettings5", &["kcm_keys"]), ("gnome-control-center", &["keyboard"]), ("lxqt-config-globalkeyshortcuts", &[]), ("xfce4-keyboard-settings", &[])];
-    tries.iter().any(|(c, a)| Command::new(c).args(*a).spawn().is_ok()).then_some(()).ok_or_else(|| format!("In your desktop's keyboard settings, add a key that runs: {} --capture", exe_words()))
+    tries.iter().any(|(c, a)| Command::new(c).args(*a).spawn().is_ok()).then_some(()).ok_or_else(|| format!("In your desktop's keyboard settings, add a key that runs: {} --capture", exe_line()))
 }
 
 /* ---------- keys the desktop presses for SceneBrick (Wayland) ---------- */
@@ -209,12 +284,16 @@ pub fn set_desktop_keys(want: &[(&str, &str, &str)]) -> Vec<String> {
         let at = format!("{one}:{path}{n}/");
         let binding = if cinnamon { format!("['{k}']") } else { format!("'{k}'") };
         let title = match *n { "scenebrick-desk" => "SceneBrick: Desk", "scenebrick-livedraw" => "SceneBrick: Live Draw", _ => "SceneBrick: take a screenshot" };
-        let command = format!("{} {args}", exe_words());
+        let command = format!("{} {args}", exe_line());
         let ok = [("name", format!("'{title}'")), ("command", format!("'{}'", command.replace('\'', "\\'"))), ("binding", binding)].iter().all(|(k, v)| run("gsettings", &["set", &at, k, v]).is_some());
         if ok {
             all.push(entry(n));
             set.push(key.to_string());
         }
+    }
+    /* the ones taken away leave nothing behind */
+    for n in NAMES.iter().filter(|n| !want.iter().any(|w| w.0 == **n)) {
+        let _ = run("gsettings", &["reset-recursively", &format!("{one}:{path}{n}/")]);
     }
     let text = if all.is_empty() { "@as []".into() } else { format!("[{}]", all.iter().map(|e| format!("'{e}'")).collect::<Vec<_>>().join(", ")) };
     if text != now {
@@ -229,11 +308,15 @@ mod tests {
 
     #[test]
     fn print_screen_leaves_and_the_other_keys_stay() {
-        assert!(has_print("['Print']") && has_print("'Print'"));
-        assert!(!has_print("['<Shift>Print']") && !has_print("@as []") && !has_print("'<Alt>Print'"));
-        assert_eq!(without_print("['Print']"), "@as []");
-        assert_eq!(without_print("['Print', '<Super>s']"), "['<Super>s']");
-        assert_eq!(without_print("'Print'"), "'disabled'");
+        let p = wanted(&["PrintScreen", "Ctrl+Shift+D"]);
+        assert_eq!(p, ["Print"]);
+        assert!(has("['Print']", &p) && has("'Print'", &p));
+        assert!(!has("['<Shift>Print']", &p) && !has("@as []", &p) && !has("'<Alt>Print'", &p));
+        assert_eq!(without("['Print']", &p), "@as []");
+        assert_eq!(without("['Print', '<Super>s']", &p), "['<Super>s']");
+        assert_eq!(without("'Print'", &p), "'disabled'");
+        let both = wanted(&["PrintScreen", "Shift+PrintScreen"]);
+        assert_eq!(without("['<Shift>Print', '<Ctrl>s']", &both), "['<Ctrl>s']");
     }
 
     #[test]

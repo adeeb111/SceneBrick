@@ -12,6 +12,10 @@ mod here;
 
 /* the capture screen: its keys, its memory, its picture, the mouse, the windows that can be picked */
 pub use here::screen::{app_version, before_grab, card_window, cursor_now, ease, give, handle, keys_to_page, still, watch_page, window_list};
+/* windows over a monitor, on top, in a corner; who has the keyboard */
+pub use here::windows::{above, cover, keys_back, over, see_through, small};
+/* the monitors, and what they show */
+pub use here::monitors::{monitors, region};
 /* the picture shown at once until the capture screen is ready; live pins; the taskbar's list */
 pub use here::{freeze, jumplist, live};
 /* how this copy was installed, and what that changes */
@@ -35,9 +39,27 @@ pub use here::record;
 /* the yes card for AI apps, where AppDoor has none of its own */
 pub use here::card::ask_yes;
 
+/// One monitor. Its place and size are in the pixels windows are placed in, whatever the scaling; `k`: how many pixels its
+/// picture has for each of those (1 nearly everywhere).
+#[derive(Clone)]
+pub struct Monitor {
+    pub x: i32,
+    pub y: i32,
+    pub w: u32,
+    pub h: u32,
+    pub scale: f32,
+    pub primary: bool,
+    pub k: f64,
+    #[cfg_attr(windows, allow(dead_code))]
+    pub name: String,
+    pub look: xcap::Monitor,
+}
+
 /// Whether a small window has to be one that can be resized: on Linux one that can't be by hand can't be by the program
 /// either, and is never smaller than 200 points.
 pub const GROWS: bool = cfg!(target_os = "linux");
+/// Whether a small window comes up by being made; elsewhere `small` shows it.
+pub const SHOWS: bool = cfg!(windows);
 
 /// Whether a program is found on PATH by trying endings (npx is npx.cmd on Windows).
 pub const ENDINGS: bool = cfg!(windows);

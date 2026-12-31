@@ -425,10 +425,10 @@ pub fn start(app: &AppHandle, monitor: usize, x: i32, y: i32, w: u32, h: u32) ->
     };
     /* the Done window is kept out of screenshots by Windows itself (content protection), and placed inside the
        monitor: below the region when there is room, otherwise at the monitor's top */
-    let mon = xcap::Monitor::all().ok().and_then(|v| v.into_iter().nth(monitor));
+    let mon = crate::platform::monitors().ok().and_then(|v| v.into_iter().nth(monitor));
     /* where the monitor stands, to find it again below; not found now: nothing is grabbed, never another screen */
-    let place = mon.as_ref().map(|m| (m.x().unwrap_or(0), m.y().unwrap_or(0)));
-    let (mx, my, mh) = mon.map(|m| (m.x().unwrap_or(0), m.y().unwrap_or(0), m.height().unwrap_or(1080) as i32)).unwrap_or((0, 0, 1080));
+    let place = mon.as_ref().map(|m| (m.x, m.y));
+    let (mx, my, mh) = mon.map(|m| (m.x, m.y, m.h as i32)).unwrap_or((0, 0, 1080));
     let below = y + h as i32 + 20;
     let wy = if y > 140 { my + 20 } else if below + 90 < mh { my + below } else { my + 20 };
     let win = match WebviewWindowBuilder::new(app, "scroll", WebviewUrl::App("index.html?view=scroll".into()))
@@ -473,8 +473,8 @@ pub fn start(app: &AppHandle, monitor: usize, x: i32, y: i32, w: u32, h: u32) ->
             }
             /* found by where it stands, not by its place in the list: a monitor plugged in or out meanwhile changes the
                list, and a part of another screen would be joined in */
-            if let Some(m) = xcap::Monitor::all().ok().and_then(|v| v.into_iter().find(|m| Some((m.x().unwrap_or(0), m.y().unwrap_or(0))) == place)) {
-                if let Some(part) = crate::capture::grab_region(&m, x, y, w, h) {
+            if let Some(m) = crate::platform::monitors().ok().and_then(|v| v.into_iter().find(|m| Some((m.x, m.y)) == place)) {
+                if let Some(part) = crate::platform::region(&m, x, y, w, h) {
                     let mut s = st.lock().unwrap();
                     if s.gen == gen && s.active {
                         let j = s.joined.get_or_insert_with(|| Joined::new(part.width()));

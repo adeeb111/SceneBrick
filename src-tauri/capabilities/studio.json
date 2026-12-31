@@ -61,6 +61,7 @@
     "allow-share-items",
     "allow-rec-screens",
     "allow-rec-still",
+    "allow-rec-windows",
     "allow-rec-start",
     "allow-rec-pause",
     "allow-rec-resume",
@@ -111,6 +112,8 @@
     "allow-lib-import-bytes",
     "allow-drag-items",
     "allow-pin-text",
+    "allow-copy-text",
+    "allow-paste-picture",
     "allow-desk-open",
     "allow-livedraw-open"
   ]

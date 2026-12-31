@@ -1,6 +1,7 @@
 // Collect: the screenshots folder as instant-photo cards. Each card shows the picture with its name (ss1, ss2 … or the
 // name you gave it) and date on the white strip. Click to select, double-click to open, drag to reorder.
 import { api, toast, errText, type Item, type LibInfo, type Meta } from '../api';
+import { os } from '../core/os';
 import { icons } from '../ui/icons';
 import { el, esc, when, dialog, ask, blobUrl, trackDialog, trapTab } from '../ui/dom';
 import { settings, saveSettings, go, toggleSteps, captureKey, keyNote } from './studio';
@@ -63,7 +64,7 @@ export async function collect(main: HTMLElement, arg: string): Promise<void> {
       ${name === info.active ? '' : `<button class="btn" data-none data-a="active">${icons.check} Capture into this</button>`}
       <button class="btn" data-none data-a="add" title="Add pictures from this PC, such as photos your phone sent">${icons.import} Add</button>
       <button class="btn" data-a="export" ${meta.items.length ? '' : 'disabled'}>${icons.export} Export</button>
-      <button class="btn" data-a="phone" ${meta.items.length ? '' : 'disabled'} title="Send to phone: Nearby sharing, Phone Link, Mail and other apps">${icons.phone} <span class="wd">Send</span></button>
+      <button class="btn" data-a="phone" ${meta.items.length ? '' : 'disabled'} title="${os('Send to phone: Nearby sharing, Phone Link, Mail and other apps', 'Shows the files in their folder, to send from there')}">${icons.phone} <span class="wd">Send</span></button>
       <button class="btn" data-sel data-a="compare" title="Select two pictures to compare">${icons.compare} <span class="wd">Compare</span></button>
       <button class="btn" data-sel data-a="stitch" title="Join overlapping screenshots top to bottom">${icons.stitch} <span class="wd">Stitch</span></button>
       <button class="btn" data-sel data-a="batch" title="The same steps for all of them: resize, watermark, black out private info">${icons.batch} <span class="wd">Batch</span></button>
@@ -214,14 +215,14 @@ function wire(main: HTMLElement, name: string, meta: Meta): void {
         const { readWords, toCheck, wordsToText, worthCopying } = await import('../core/ocr');
         const words = worthCopying(await readWords(new Blob([await api.read(name, f) as BlobPart]), settings.ocr_lang || 'eng', 0)), text = wordsToText(words);
         if (!text.trim()) return toast('No text found.');
-        await navigator.clipboard.writeText(text);
+        await api.copyText(text);
         return toast(`Text of ${it.label} copied${toCheck(words)}`);
       }
       if (c === 'table') {
         toast('Reading…');
         const { readWords } = await import('../core/ocr');
         const { copyTable } = await import('../core/table');
-        const got = await copyTable(await readWords(new Blob([await api.read(name, f) as BlobPart]), settings.ocr_lang || 'eng', 0));
+        const got = await copyTable(await readWords(new Blob([await api.read(name, f) as BlobPart]), settings.ocr_lang || 'eng', 0), api.copyText);
         return toast(got ? `Table copied: ${got.rows} rows, ${got.cols} columns${got.check}` : 'No table found.');
       }
       if (c === 'pin') return void api.pinBytes(await api.read(name, f));
@@ -617,7 +618,7 @@ async function verify(name: string): Promise<void> {
     <p class="sub" style="margin:4px 0 0">It changes with each new history line. Keep it outside this PC: if no line was added and it differs later, the history was rewritten.</p>` : ''}
     <p class="sub" style="margin:8px 0 0">This shows whether files or history changed after they were recorded. It does not prove who took them or when.</p>`,
     [['ok', 'OK', 'primary']]);
-  document.querySelector('.dlg [data-copyfp]')?.addEventListener('click', () => void navigator.clipboard.writeText(v.fingerprint).then(() => toast('Fingerprint copied'), err => toast(errText(err), true)));
+  document.querySelector('.dlg [data-copyfp]')?.addEventListener('click', () => void api.copyText(v.fingerprint).then(() => toast('Fingerprint copied'), err => toast(errText(err), true)));
   await shown;
   /* the cards show it at once */
   if (location.hash.startsWith('#collect') && (v.changed.length || had)) void go('collect', name);

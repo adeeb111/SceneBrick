@@ -20,6 +20,9 @@ pub(crate) fn part_dir(app: &AppHandle) -> Result<PathBuf, String> {
 
 /// Takes left behind by a crash or a power cut go to Videos\SceneBrick; empty ones are removed. Runs at start.
 pub fn rescue(app: &AppHandle) {
+    if let Ok(d) = part_dir(app) {
+        crate::platform::record::rescue(&d);
+    }
     let Ok(rd) = part_dir(app).and_then(|d| std::fs::read_dir(d).map_err(|e| e.to_string())) else { return };
     for e in rd.flatten() {
         let p = e.path();
@@ -53,7 +56,7 @@ fn ext_of(part: &std::path::Path) -> &'static str {
 /// SceneBrick is quitting: a take being recorded is closed and kept. Only renamed: one that would have to be copied to
 /// another drive waits for the next start (`rescue`), so quitting is never held up.
 pub fn quitting() {
-    crate::platform::record::over();
+    crate::platform::record::quitting();
     let Some((part, file, len)) = CURRENT.lock().unwrap_or_else(|e| e.into_inner()).take() else { return };
     let _ = file.sync_all();
     drop(file);
@@ -68,7 +71,7 @@ pub fn quitting() {
 }
 
 /// A take that was written another way (record.rs) is closed and offered like the others.
-#[allow(dead_code, reason = "only where the page cannot record")]
+#[cfg_attr(windows, allow(dead_code))]
 pub(crate) fn adopt(part: PathBuf) -> Result<(), String> {
     let mut cur = CURRENT.lock().unwrap_or_else(|e| e.into_inner());
     if cur.is_some() {
@@ -142,7 +145,7 @@ pub async fn clip_finish(app: AppHandle, name: String) -> Result<Saved, String> 
     index(&part);
     let ext = ext_of(&part);
     let name = crate::library::clean_file_name(&name, ext, "video");
-    let pick = app.dialog().file().set_directory(crate::library::root(&app)).set_file_name(&name).add_filter(ext.to_uppercase(), &[ext]).blocking_save_file().and_then(|p| p.into_path().ok());
+    let pick = app.dialog().file().set_directory(crate::library::root(&app)).set_file_name(&name).add_filter(ext.to_uppercase(), &[ext]).blocking_save_file().and_then(|p| p.into_path().ok()).map(|p| crate::library::ended(p, ext));
     /* never over a file in a collection: the take is kept in Videos instead */
     if let Some(dest) = pick.filter(|d| !crate::library::is_kept(&app, d)) {
         /* a full or missing drive: the take is kept in Videos\SceneBrick instead */
@@ -177,7 +180,19 @@ fn free_name(dir: &std::path::Path, name: &str) -> PathBuf {
 /// Studio closed while recording: the take is closed and kept in Videos\SceneBrick (an empty one is removed), so
 /// nothing recorded is lost and the next recording can start.
 pub fn studio_gone() {
-    crate::platform::record::over();
+    /* a take that is still being recorded ends first; off the window's thread, as putting it together can take a while */
+    if crate::platform::record::going() {
+        std::thread::spawn(|| {
+            if crate::platform::record::rec_stop().is_ok() {
+                keep();
+            }
+        });
+        return;
+    }
+    keep();
+}
+
+fn keep() {
     let Some((part, file, len)) = CURRENT.lock().unwrap_or_else(|e| e.into_inner()).take() else { return };
     /* off the window's thread: a long take may have to be copied to another drive */
     std::thread::spawn(move || {

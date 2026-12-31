@@ -60,12 +60,9 @@ export function tableWords(read: Word[]): Word[] {
 }
 
 /** Copies the table in these words (read with minConf 0) and says which cells to check; null when they are not one (fewer than two columns or rows). */
-export async function copyTable(read: Word[]): Promise<{ rows: number; cols: number; check: string } | null> {
+export async function copyTable(read: Word[], put: (text: string, html: string) => Promise<void>): Promise<{ rows: number; cols: number; check: string } | null> {
   const words = tableWords(worthCopying(read, true)), tsv = wordsToTsv(words), rows = rowsOf(tsv), cols = Math.max(0, ...rows.map(r => r.length));
   if (rows.length < 2 || cols < 2) return null;
-  await navigator.clipboard.write([new ClipboardItem({
-    'text/plain': new Blob([rows.map(r => r.join('\t')).join('\n')], { type: 'text/plain' }),
-    'text/html': new Blob([tableHtml(rows)], { type: 'text/html' }),
-  })]);
+  await put(rows.map(r => r.join('\t')).join('\n'), tableHtml(rows));
   return { rows: rows.length, cols, check: toCheck(words) };
 }

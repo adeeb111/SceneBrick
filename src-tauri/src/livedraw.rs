@@ -364,8 +364,7 @@ fn label(m: usize) -> String {
 }
 
 fn screens_now() -> Vec<Screen> {
-    let all = xcap::Monitor::all().unwrap_or_default();
-    all.iter().enumerate().filter_map(|(m, s)| Some(Screen { m, x: s.x().ok()?, y: s.y().ok()?, w: s.width().ok()?, h: s.height().ok()? })).collect()
+    platform::monitors().unwrap_or_default().iter().enumerate().map(|(m, s)| Screen { m, x: s.x, y: s.y, w: s.w, h: s.h }).collect()
 }
 
 /// The screen a point is on, and where on it.
@@ -444,12 +443,16 @@ fn make(app: &AppHandle) -> Result<(), String> {
     if screens.is_empty() {
         return Err("no monitor answered.".into());
     }
+    if !platform::see_through() {
+        return Err("this desktop shows no see-through windows. Turn on its compositor, or draw on a capture.".into());
+    }
     if fresh {
         let a = app.clone();
         std::thread::spawn(move || tick(&a, gen));
     }
     for s in screens.iter().filter(|s| app.get_webview_window(&label(s.m)).is_none()) {
         let w = builder(app, &label(s.m), &format!("livedraw&m={}", s.m), PAGE_TITLE).build().map_err(|e| e.to_string())?;
+        platform::above(&w);
         fit(&w, s);
         platform::still(&w);
         platform::watch_page(&w, s.m, page_failed);
@@ -467,6 +470,7 @@ fn make(app: &AppHandle) -> Result<(), String> {
             let k = w.scale_factor().unwrap_or(1.0);
             let _ = w.set_position(PhysicalPosition::new(s.x + ((f64::from(s.w) - 860.0 * k) / 2.0).max(8.0) as i32, s.y + (14.0 * k) as i32));
         }
+        platform::above(&w);
         platform::still(&w);
         platform::watch_page(&w, 0, page_failed);
     }
@@ -474,10 +478,9 @@ fn make(app: &AppHandle) -> Result<(), String> {
 }
 
 fn fit(w: &WebviewWindow, s: &Screen) {
-    let _ = w.set_position(PhysicalPosition::new(s.x, s.y));
     /* one pixel short of the monitor: a window on top that covers all of it is full screen to Windows, which then puts
        the taskbar behind it for as long as Live Draw is open. The page scales by its width, so nothing moves */
-    let _ = w.set_size(PhysicalSize::new(s.w, s.h.saturating_sub(1).max(1)));
+    platform::over(w, (s.x, s.y, s.w, s.h.saturating_sub(1).max(1)));
 }
 
 /// What `apply` does with the windows besides telling them.
@@ -578,19 +581,19 @@ pub fn pen(app: &AppHandle) {
 }
 
 /// The mouse is on the pen in the tray.
-#[allow(dead_code, reason = "only where the tray tells where the mouse is")]
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 static OVER_PEN: AtomicBool = AtomicBool::new(false);
-#[allow(dead_code, reason = "only where the tray tells where the mouse is")]
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 static WARMING: AtomicBool = AtomicBool::new(false);
 /// How long the mouse has to stay there, so that passing over it loads nothing.
-#[allow(dead_code, reason = "only where the tray tells where the mouse is")]
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 const REST: Duration = Duration::from_millis(60);
 /// How long it waits loaded. Windows does not always say that the mouse has left.
 const HOLD: Duration = Duration::from_secs(6);
 
 /// The mouse came to the pen in the tray, moves on it, or left it: its windows load before the click, unseen, and go
 /// again when no click comes. Called on the main thread.
-#[allow(dead_code, reason = "only where the tray tells where the mouse is")]
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 pub fn near(app: &AppHandle, on: bool) {
     OVER_PEN.store(on, Ordering::SeqCst);
     if !on {

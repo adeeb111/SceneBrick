@@ -3,6 +3,7 @@
 
 mod capture;
 mod clip;
+mod clipboard;
 mod extra;
 mod platform;
 mod scroll;
@@ -36,16 +37,20 @@ fn main() {
     if std::env::args().nth(1).as_deref() == Some("--mcp") {
         std::process::exit(door::relay());
     }
-    platform::before_windows();
+    /* the package is being removed: Print Screen goes back to the desktop first (packaging/linux/remove.sh) */
+    if std::env::args().nth(1).as_deref() == Some("--give-back") {
+        std::process::exit(platform::keys::give_back().is_err().into());
+    }
     if platform::packaged::webview_missing() {
         return;
     }
+    platform::before_windows();
     let ctx = tauri::generate_context!();
     tauri::Builder::default()
         // A second launch (Explorer's right-click entries, Send to, the jump list, a double-clicked picture, the Start
         // menu) hands what it was asked to the running SceneBrick and exits.
-        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
-            let args: Vec<String> = argv.into_iter().skip(1).collect();
+        .plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
+            let args = launch::from(&cwd, argv.into_iter().skip(1));
             /* --tray on a second start (signing in twice) means nothing new: show Studio as a start by hand would */
             let act = match launch::parse(&args) { launch::Act::Tray => launch::Act::Studio(vec![]), a => a };
             launch::run(app, act);
@@ -184,6 +189,7 @@ fn main() {
             share::share_items,
             platform::record::rec_screens,
             platform::record::rec_still,
+            platform::record::rec_windows,
             platform::record::rec_start,
             platform::record::rec_pause,
             platform::record::rec_resume,
@@ -210,6 +216,8 @@ fn main() {
             pins::pin_bytes,
             pins::pin_info,
             pins::pin_text,
+            clipboard::copy_text,
+            clipboard::paste_picture,
             pins::pin_clipboard,
             pins::pin_set,
             pins::pins_list,
@@ -261,6 +269,9 @@ fn main() {
         .expect("SceneBrick could not start")
         .run(|app, ev| {
             // closing Studio or a capture leaves the tray running; only Quit ends the app
+            if let tauri::RunEvent::Exit = ev {
+                clipboard::hand_over();
+            }
             if let tauri::RunEvent::ExitRequested { api, code, .. } = ev {
                 if code.is_none() {
                     api.prevent_exit();

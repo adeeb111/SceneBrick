@@ -18,7 +18,7 @@ export async function pin(id: number): Promise<void> {
   let copy: () => Promise<void>;
   if (text) {
     body.textContent = info.text;
-    copy = () => navigator.clipboard.writeText(getSelection()?.toString() || info.text);
+    copy = () => api.copyText(getSelection()?.toString() || info.text);
   } else {
     const png = await api.pinImage(id), img = body as HTMLImageElement;
     img.src = URL.createObjectURL(new Blob([png as BlobPart], { type: 'image/png' })); img.draggable = false; img.alt = 'Pinned picture';

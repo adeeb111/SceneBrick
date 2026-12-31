@@ -3,7 +3,7 @@
 import { os } from '../core/os';
 import { drawScene, type Story } from './model';
 
-const NO_VIDEO = os('This PC cannot make videos here. Run Windows Update, then try again.', 'This computer has no video parts yet. Install them with: sudo apt install gstreamer1.0-plugins-ugly gstreamer1.0-plugins-bad gstreamer1.0-libav');
+const NO_VIDEO = os('This PC cannot make videos here. Run Windows Update, then try again.', 'This computer has no video parts yet. Install GStreamer\'s plugins (bad, ugly and libav) with your package manager.');
 
 const FPS = 30, FADE = 0.5;
 export interface VideoResult { bytes: Uint8Array; ext: 'mp4' | 'webm' | 'gif' }
@@ -131,9 +131,11 @@ async function encodeAudio(buf: AudioBuffer, codec: string, seconds: number, out
   const src = ctx.createBufferSource(); src.buffer = buf; src.connect(ctx.destination); src.start();
   const r = await ctx.startRendering();
   let failed: Error | null = null;
-  const enc = new AudioEncoder({ output: out, error: e => { failed = e as Error; } });
+  let made = 0;
+  const enc = new AudioEncoder({ output: (c, m) => { try { out(c, m); made++; } catch (e) { failed ??= e as Error; } }, error: e => { failed = e as Error; } });
   enc.configure({ codec, sampleRate: rate, numberOfChannels: 2, bitrate: 128000 });
-  const step = 960, l = r.getChannelData(0), rr = r.getChannelData(1);
+  /* AAC is made of pieces of 1024: others make some encoders start late, and then no sound gets into the file */
+  const step = codec === 'opus' ? 960 : 1024, l = r.getChannelData(0), rr = r.getChannelData(1);
   for (let i = 0; i < len; i += step) {
     const n = Math.min(step, len - i), data = new Float32Array(n * 2);
     data.set(l.subarray(i, i + n), 0); data.set(rr.subarray(i, i + n), n);
@@ -143,6 +145,7 @@ async function encodeAudio(buf: AudioBuffer, codec: string, seconds: number, out
   }
   await enc.flush(); enc.close();
   if (failed) throw failed;
+  if (!made) throw new Error('The voice could not be put into the video.');
 }
 
 /** Every frame as a PNG, at `fps`, in a zip. Each frame goes into the zip as it is made, so only the zip is held. */

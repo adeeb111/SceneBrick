@@ -67,7 +67,9 @@ fn put(app: &AppHandle, note: Note) {
         .content_protected(true)
         .focused(false)
         .shadow(true)
-        .build();
+        .visible(crate::platform::SHOWS)
+        .build()
+        .map(|w| crate::platform::small(&w));
 }
 
 /// The note that an AI app watches the screen: up for as long as it does, whatever is chosen about notes. Its Stop closes
@@ -93,7 +95,9 @@ pub fn watching(app: &AppHandle, text: &str) -> Result<Watching, String> {
         .content_protected(true)
         .focused(false)
         .shadow(true)
+        .visible(crate::platform::SHOWS)
         .build()
+        .map(|w| crate::platform::small(&w))
         .map_err(|e| format!("SceneBrick could not say that it watches, so it does not: {e}"))?;
     Ok(Watching(app.clone()))
 }
@@ -116,7 +120,8 @@ impl Drop for Watching {
 fn corner(app: &AppHandle) -> (f64, f64) {
     let mon = app.primary_monitor().ok().flatten();
     let scale = mon.as_ref().map(|m| m.scale_factor()).unwrap_or(1.0);
-    mon.as_ref().map(|m| (m.size().width as f64 / scale, m.size().height as f64 / scale)).unwrap_or((1600.0, 900.0))
+    /* the first monitor need not begin at the top left */
+    mon.as_ref().map(|m| ((f64::from(m.position().x) + f64::from(m.size().width)) / scale, (f64::from(m.position().y) + f64::from(m.size().height)) / scale)).unwrap_or((1600.0, 900.0))
 }
 
 #[tauri::command]

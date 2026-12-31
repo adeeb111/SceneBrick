@@ -121,7 +121,7 @@ export async function viewer(): Promise<void> {
       c.getContext('2d')!.drawImage(img, 0, 0);
       const words = worthCopying(await readWords(c, s?.ocr_lang || 'eng', 0)), text = wordsToText(words);
       if (!text.trim()) return toast('No text found here.');
-      await navigator.clipboard.writeText(text);
+      await api.copyText(text);
       toast(`${text.split(/\s+/).length} words copied${toCheck(words)}`);
     } catch (e) { toast(errText(e), true); }
     finally { reading = false; }

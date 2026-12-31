@@ -20,10 +20,14 @@ pub fn show_live(w: &WebviewWindow, how: How) {
             g.raise();
         }
     }
-    if how == How::Focus {
-        super::windows::keys_to(w);
+    match how {
+        How::Focus => super::windows::keys_to(w),
+        How::Through => super::windows::keys_back(),
+        _ => {}
     }
 }
 
-/// The desktop gives the keyboard back by itself.
-pub fn forget_front() {}
+/// Live Draw closed: the person's program has the keyboard again.
+pub fn forget_front() {
+    super::windows::keys_back();
+}

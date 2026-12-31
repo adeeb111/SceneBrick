@@ -345,6 +345,19 @@ pub fn clean_file_name(stem: &str, ext: &str, fallback: &str) -> String {
     if ext.is_empty() { stem } else { format!("{stem}.{ext}") }
 }
 
+/// Where a save dialog said, with an ending when the person typed a name without one (not every system's dialog adds it).
+pub fn ended(path: std::path::PathBuf, ext: &str) -> std::path::PathBuf {
+    let has = path.extension().is_some_and(|e| !e.is_empty() && e.len() <= 9 && !e.to_string_lossy().contains(' '));
+    if ext.is_empty() || has { return path; }
+    let mut name = path.into_os_string();
+    name.push(format!(".{ext}"));
+    let to = std::path::PathBuf::from(name);
+    /* the dialog asked about the name without the ending: a file that is there already is never written over unasked */
+    if !to.exists() { return to; }
+    let stem = to.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+    (2..).map(|n| to.with_file_name(format!("{stem} {n}.{ext}"))).find(|p| !p.exists()).unwrap_or(to)
+}
+
 /// "Report.docx" into ("Report", "docx"); a name without a short extension is all name.
 pub fn split_ext(name: &str) -> (&str, &str) {
     match name.rsplit_once('.') {

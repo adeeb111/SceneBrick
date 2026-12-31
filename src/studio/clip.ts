@@ -61,7 +61,7 @@ async function takeLinux(): Promise<void> {
   const url = URL.createObjectURL(new Blob([await api.recStill(on.m) as BlobPart], { type: 'image/jpeg' }));
   const img = new Image();
   let pick: Awaited<ReturnType<typeof pickOn>>;
-  try { img.src = url; await img.decode(); pick = await pickOn(img, img.naturalWidth, img.naturalHeight); } finally { URL.revokeObjectURL(url); }
+  try { img.src = url; await img.decode(); const wins = await api.recWindows(on.m).catch(() => []); pick = await pickOn(img, img.naturalWidth, img.naturalHeight, wins.map(([x, y, w, h]) => ({ x, y, w, h }))); } finally { URL.revokeObjectURL(url); }
   if (!pick || !(await countdown())) return;
   const b = pick.box ?? { x: 0, y: 0, w: img.naturalWidth, h: img.naturalHeight };
   await api.recStart(on.m, b, pick.fps);
@@ -71,13 +71,15 @@ async function takeLinux(): Promise<void> {
     const bar = recBar({ w: b.w & ~1, h: b.h & ~1 }, () => state.state === 'recording', state.stop, async () => {
       const go = state.state !== 'recording';
       state.state = go ? 'recording' : 'paused';
-      was = was.then(() => (go ? api.recResume() : api.recPause()));
-      await was.catch(() => undefined);
-      return go;
+      /* one after the other, and one that failed doesn't hold up the next */
+      const mine = was.catch(() => undefined).then(() => (go ? api.recResume() : api.recPause()));
+      was = mine;
+      try { await mine; } catch (e) { if (!over) { toast(errText(e), true); void stop(); } }
+      return state.state === 'recording';
     });
     rec = state;
     /* one that ended by itself (a full disk, a monitor gone) is said and saved */
-    const look = setInterval(() => { if (state.state === 'recording') void was.then(() => api.recLook()).catch(e => { toast(errText(e), true); void stop(); }); }, 2000);
+    const look = setInterval(() => { if (state.state === 'recording') void was.catch(() => undefined).then(() => (state.state === 'recording' ? api.recLook() : 0)).catch(e => { toast(errText(e), true); void stop(); }); }, 2000);
     const stop = async () => {
       if (over) return;
       over = true; state.state = 'inactive';
@@ -226,7 +228,8 @@ async function pickArea(stream: MediaStream): Promise<{ box: Box | undefined; fp
   return pickOn(v, v.videoWidth, v.videoHeight).finally(() => { v.srcObject = null; });
 }
 
-function pickOn(v: CanvasImageSource, vw: number, vh: number): Promise<{ box: Box | undefined; fps: number } | null> {
+/** `wins`: windows on it, the top one first; a click on one picks it. */
+function pickOn(v: CanvasImageSource, vw: number, vh: number, wins: Box[] = []): Promise<{ box: Box | undefined; fps: number } | null> {
   return new Promise(res => {
     const back = document.createElement('div');
     back.className = 'viewer';
@@ -235,7 +238,7 @@ function pickOn(v: CanvasImageSource, vw: number, vh: number): Promise<{ box: Bo
         <span class="spacer"></span>
         <select class="fps" aria-label="Frames per second"><option value="30">30 fps</option><option value="60">60 fps</option></select></div>
       <div style="position:relative"><canvas></canvas><div class="box"></div></div>
-      <div class="row"><span class="hint">Drag the part to record, or use the arrows (Ctrl+arrows: size). No sound.</span><span class="spacer"></span>
+      <div class="row"><span class="hint">Drag the part to record${wins.length ? ', click a window' : ''}, or use the arrows (Ctrl+arrows: size). No sound.</span><span class="spacer"></span>
         <button class="btn" data-v="cancel">Cancel</button><button class="btn primary" data-v="ok">${icons.record} Record</button></div></div>`;
     document.body.append(back);
     const c = back.querySelector('canvas')!; c.width = vw; c.height = vh; c.getContext('2d')!.drawImage(v, 0, 0);
@@ -279,7 +282,13 @@ function pickOn(v: CanvasImageSource, vw: number, vh: number): Promise<{ box: Bo
       sel = w > 16 && h > 16 ? { x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.round(h) } : whole();
       draw(sel);
     };
-    c.onpointerup = () => { a = null; };
+    c.onpointerup = e => {
+      const at = a, r = c.getBoundingClientRect();
+      a = null;
+      if (!at || RATIO[frame] || Math.hypot((e.clientX - r.left) * k() - at[0], (e.clientY - r.top) * k() - at[1]) > 6) return;
+      const win = wins.find(q => at[0] >= q.x && at[1] >= q.y && at[0] < q.x + q.w && at[1] < q.y + q.h);
+      if (win) { sel = win; draw(sel); }
+    };
     const fps = () => Number(back.querySelector<HTMLSelectElement>('.fps')!.value);
     const done = (go: boolean) => { back.remove(); removeEventListener('keydown', key); res(go ? { box: sel, fps: fps() } : null); };
     const key = (e: KeyboardEvent) => {

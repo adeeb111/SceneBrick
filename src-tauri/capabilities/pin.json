@@ -13,6 +13,7 @@
     "allow-pin-close",
     "allow-copy-bytes",
     "allow-pin-info",
-    "allow-pin-set"
+    "allow-pin-set",
+    "allow-copy-text"
   ]
 }

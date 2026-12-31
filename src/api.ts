@@ -144,6 +144,8 @@ export const api = {
   pinInfo: (id: number) => invoke<PinInfo>('pin_info', { id }),
   pinSet: (id: number, o: { through?: boolean; group?: boolean }) => invoke<void>('pin_set', { id, through: o.through ?? null, group: o.group ?? null }),
   pinsList: () => invoke<PinInfo[]>('pins_list'),
+  copyText: (text: string, html?: string) => invoke<void>('copy_text', { text, html }),
+  pastePicture: async () => bytes(await invoke('paste_picture')),
   pinText: (text: string) => invoke<void>('pin_text', { text }),
   pinClipboard: () => invoke<void>('pin_clipboard'),
   deskOpen: () => invoke<void>('desk_open'),
@@ -210,6 +212,7 @@ export const api = {
   importBytes: (collection: string, name: string, data: Uint8Array) => invoke<Item>('lib_import_bytes', data, { headers: { 'x-collection': encodeURIComponent(collection), 'x-name': encodeURIComponent(name) } }),
   /* Linux: ffmpeg records, as the web view there can't ask for the screen (record.rs) */
   recScreens: () => invoke<{ m: number; name: string; w: number; h: number; primary: boolean }[]>('rec_screens'),
+  recWindows: (m: number) => invoke<[number, number, number, number][]>('rec_windows', { m }),
   recStill: async (m: number) => bytes(await invoke('rec_still', { m })),
   recStart: (m: number, b: { x: number; y: number; w: number; h: number }, fps: number) => invoke<void>('rec_start', { m, ...b, fps }),
   recPause: () => invoke<void>('rec_pause'),
@@ -240,8 +243,8 @@ export function toast(text: string, bad = false, act?: { label: string; run: () 
     t.append(b);
   }
   document.body.append(t);
-  /* a long message needs longer to read */
-  setTimeout(() => t.remove(), act ? 8000 : text.length > 60 ? 6000 : 2600);
+  /* a long message needs longer to read; one that says something is going on ("Reading…") waits for the next */
+  setTimeout(() => t.remove(), text.endsWith('…') ? 20000 : act ? 8000 : text.length > 60 ? 6000 : 2600);
 }
 
 export function errText(e: unknown): string {
